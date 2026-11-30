@@ -86,3 +86,60 @@ fn partly_missing_method_selection_keeps_the_found_ones_and_warns() {
     assert!(engine.warnings().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn outline_hides_std_calls_unless_the_engine_is_asked_or_the_rows_are_filtered() {
+    use callgraph::i18n::Lang;
+    use callgraph::query::format::FormatterRegistry;
+    use callgraph::query::{QueryEngine, QueryResult};
+    let dir = std::env::temp_dir().join(format!("callgraph-stdcalls-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("shop.php"),
+        "<?php\nclass Shop\n{\n    public function run(array $xs): int\n    {\n        $this->log();\n        return count($xs) + strlen('a');\n    }\n\n    private function log(): void\n    {\n    }\n}\n",
+    )
+    .unwrap();
+    let selectors = SelectorSet::parse(&[PathBuf::from("shop.php")]).unwrap();
+    let render = |format: &str, rows: &[QueryResult]| {
+        FormatterRegistry::with_defaults()
+            .in_lang(Lang::En)
+            .render_with(format, rows, None, None)
+            .unwrap()
+    };
+    // alapból: a beépített hívások (`count`, `strlen`) helyett egy záró sor; a projekt hívása megmarad
+    let rows = QueryEngine::new(Some(&dir), None)
+        .query(&selectors)
+        .unwrap();
+    let outline = render("outline", &rows);
+    assert!(!outline.contains("native_php"), "{outline}");
+    assert!(outline.contains("log"), "{outline}");
+    assert!(outline.ends_with("(+2 std calls, --full)\n"), "{outline}");
+    // a gépi formátum változatlan: a json-ban minden hívás benne van
+    let json = render("json", &rows);
+    assert!(
+        json.contains("strlen") && json.contains("native_php"),
+        "{json}"
+    );
+    // `--full` (with_std_calls): minden hívás kiírva, záró sor nélkül
+    let rows = QueryEngine::new(Some(&dir), None)
+        .with_std_calls(true)
+        .query(&selectors)
+        .unwrap();
+    let outline = render("outline", &rows);
+    assert!(
+        outline.contains("    native_php count, strlen\n"),
+        "{outline}"
+    );
+    assert!(!outline.contains("std calls"), "{outline}");
+    // szűrt sorok (`--category`): a kért kategória nem maradhat el
+    let rows = QueryEngine::new(Some(&dir), None)
+        .query_filtered(&selectors, None, Some(&["native_php".to_owned()]))
+        .unwrap();
+    let outline = render("outline", &rows);
+    assert!(
+        outline.contains("    native_php count, strlen\n"),
+        "{outline}"
+    );
+    assert!(!outline.contains("std calls"), "{outline}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

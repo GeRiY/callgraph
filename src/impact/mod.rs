@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use crate::analysis::Analyzer;
 use crate::error::Result;
 use crate::graph::ProjectGraph;
-use crate::index::CallerRow;
+use crate::index::{CallerRow, Uncertain};
 use crate::io::FileWalker;
 use crate::lang::LanguageRole;
 use crate::project::ProjectStore;
@@ -264,39 +264,23 @@ fn analyse(
                 Some(pattern) if searched < MAX_SEARCHED => {
                     searched += 1;
                     let index = graph.caller_index();
-                    let mut rows = index.callers(&pattern, depth).unwrap_or_default();
-                    // a method call whose receiver type is unknown: a name-only match, shown with `?`
-                    // a name-only match is a fallback: only when no certain caller (and no route entry) was found,
-                    // so a common name (`build`, `store`, `of`) does not flood a method that has real callers
+                    // a `?::name` (unknown receiver) call matches by name, shown with `?` — but only as a fallback:
+                    // when the symbol has a certain caller the name-only rows are dropped (in every language), so a
+                    // common name (`build`, `text`, `of`) does not flood a symbol that has real callers
+                    let mut rows = index
+                        .callers_filtered(&pattern, depth, false, Uncertain::UnlessCertain)
+                        .unwrap_or_default();
+                    // nothing at all: the calls of the name with a variable / unknown receiver (`cart.total`,
+                    // `$cart->total`), in the same language family (a Vue template's own `destroy()` is not a call
+                    // of the PHP controller's `destroy`), and only in a call form that can reach this definition
+                    // (`x.name()` never calls a free function or an associated function without `self`)
                     if touched.kind == Kind::Method
                         && touched.container.is_some()
                         && !touched.name.starts_with("__")
                         && rows.is_empty()
                     {
-                        let seen: std::collections::HashSet<(String, u32)> =
-                            rows.iter().map(|r| (r.file.clone(), r.line)).collect();
-                        let by_name = format!(r"(^|::|\.|->){}$", regex::escape(&touched.name));
-                        let receiver_unknown = index
-                            .callers(&by_name, 1)
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter(|row| unknown_receiver(&row.target, &touched.name));
-                        let mut extra: Vec<CallerRow> = index
-                            .name_only_callers(&touched.name)
-                            .into_iter()
-                            .chain(receiver_unknown)
-                            .filter(|row| !seen.contains(&(row.file.clone(), row.line)))
-                            // a name-only match only counts inside the same language family (a Vue template's
-                            // own `destroy()` is not a call of the PHP controller's `destroy`)
-                            .filter(|row| same_family(&row.file, &file.path))
-                            .collect();
-                        extra.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
-                        extra.dedup_by(|a, b| a.file == b.file && a.line == b.line);
-                        rows.extend(extra.into_iter().take(MAX_NAME_ONLY).map(|mut row| {
-                            row.level = 1;
-                            row.guessed = true;
-                            row
-                        }));
+                        let extra = index.name_matches(&pattern, &touched.name, &file.path);
+                        rows.extend(extra.into_iter().take(MAX_NAME_ONLY));
                     }
                     rows
                 }
@@ -490,56 +474,5 @@ mod tests {
     }
 }
 
-/// Same source-language family by extension (JS / TS / Vue / Svelte count as one; Blade is `.php`).
-fn same_family(a: &str, b: &str) -> bool {
-    fn family(path: &str) -> &str {
-        let ext = path.rsplit('.').next().unwrap_or("");
-        match ext {
-            "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "vue" | "svelte" => "js",
-            "php" => "php",
-            other => other,
-        }
-    }
-    family(a) == family(b)
-}
-
-/// A call whose receiver type is unknown: `name`, `?::name`, or a variable receiver such as `cart.name` /
-/// `$cart->name` / `self.repo.name` (lower-case qualifier). A call resolved to another class (`Other::name`,
-/// `Other.name`) is not a caller of the changed method and stays out.
-fn unknown_receiver(target: &str, name: &str) -> bool {
-    if target.eq_ignore_ascii_case(name) {
-        return true;
-    }
-    let Some(qualifier) = ["::", "->", "."]
-        .iter()
-        .find_map(|sep| target.strip_suffix(name).and_then(|t| t.strip_suffix(sep)))
-    else {
-        return false;
-    };
-    let last = qualifier
-        .rsplit(['.', ':', '\\', '>', '-', '$'])
-        .find(|p| !p.is_empty())
-        .unwrap_or(qualifier);
-    qualifier == "?"
-        || last
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_lowercase() || c == '_')
-}
-
 #[cfg(test)]
-mod receiver_tests {
-    use super::unknown_receiver;
-
-    #[test]
-    fn variable_and_unknown_receivers_are_name_only_matches() {
-        assert!(unknown_receiver("total", "total"));
-        assert!(unknown_receiver("?::total", "total"));
-        assert!(unknown_receiver("cart.total", "total"));
-        assert!(unknown_receiver("$cart->total", "total"));
-        assert!(unknown_receiver("self.repo.total", "total"));
-        assert!(!unknown_receiver("Other::total", "total"));
-        assert!(!unknown_receiver("App\\Models\\Other::total", "total"));
-        assert!(!unknown_receiver("cart.subtotal", "total"));
-    }
-}
+mod caller_tests;

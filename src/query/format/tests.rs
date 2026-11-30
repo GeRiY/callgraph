@@ -126,11 +126,29 @@ fn summary_shows_the_folder_for_multi_file_output() {
 
 #[test]
 fn procedural_outline_follows_the_language() {
+    // alapból a beépített hívás (`strlen`) elmarad: a „hívások sorrendben” lista helyett egy záró sor
     let (en, hu) = both("outline", &[row("src/run.php", SCRIPT)]);
     assert!(
         en.contains("(procedural file — no class/interface/trait)\n"),
         "{en}"
     );
+    assert!(en.contains("  conditionals:\n"), "{en}");
+    assert!(
+        !en.contains("calls in order") && !en.contains("strlen"),
+        "{en}"
+    );
+    assert!(en.ends_with("(+1 std calls, --full)\n"), "{en}");
+    assert!(hu.ends_with("(+1 std hívás, --full)\n"), "{hu}");
+    // `--full` (a sor `std_calls` jelzője): a teljes procedurális nézet
+    let mut full = row("src/run.php", SCRIPT);
+    full.std_calls = true;
+    let (en, hu) = both("outline", &[full]);
+    assert!(
+        en.contains("(procedural file — no class/interface/trait)\n"),
+        "{en}"
+    );
+    assert!(en.contains("  native_php strlen\n"), "{en}");
+    assert!(!en.contains("std calls"), "{en}");
     assert!(
         en.contains("  conditionals:\n") && en.contains("  branches: L"),
         "{en}"

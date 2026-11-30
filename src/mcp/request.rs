@@ -22,6 +22,8 @@ enum Subcommand {
     Trace,
     /// `impact`: a git diff módosult szimbólumai; nincs cél-út.
     Impact,
+    /// `callers --def <fájl>::<metódus>`: definícióhoz horgonyzott hívó-keresés (a `find_callers` `method` módja).
+    Callers,
 }
 
 /// Egy `show`- (vagy `locate`-) hívás leírása, a gyökér feloldása előtt.
@@ -114,6 +116,25 @@ impl ShowQuery {
                 "'depth' must be between 1 and {MAX_DEPTH} (got: {depth}).",
                 "A 'depth' 1 és {MAX_DEPTH} között lehet (kaptam: {depth})."
             ));
+        }
+        // `path` + `method`: a definícióhoz horgonyzott keresés (`callers --def --depth <n> <út>::<metódus>`)
+        if let Some(method) = p
+            .method
+            .map(|m| m.trim().to_owned())
+            .filter(|m| !m.is_empty())
+        {
+            let Some(path) = p.path.filter(|path| !path.trim().is_empty()) else {
+                return Err(crate::t!(
+                    "'method' needs 'path': the file that defines the method.",
+                    "A 'method' mellé 'path' kell: a metódust definiáló fájl."
+                )
+                .into());
+            };
+            let mut query = Self::new(p.project, path, false);
+            query.command = Subcommand::Callers;
+            query.flags = vec!["--def".into(), "--depth".into(), depth.to_string()];
+            query.methods.push(method);
+            return Ok(query);
         }
         let path = p.path.unwrap_or_default();
         let mut query = Self::new(p.project, path, p.full)
@@ -269,6 +290,7 @@ impl ShowQuery {
                 Subcommand::Locate => "locate",
                 Subcommand::Trace => "trace",
                 Subcommand::Impact => "impact",
+                Subcommand::Callers => "callers",
             }
             .to_owned(),
             "--project".to_owned(),
@@ -392,6 +414,43 @@ mod tests {
             q.to_args(&root()).unwrap(),
             s(&["--body", "--raw", "Cargo.toml::a"])
         );
+    }
+
+    #[test]
+    fn find_callers_with_path_and_method_is_anchored_on_the_definition() {
+        let q = ShowQuery::find_callers(FindCallersParams {
+            path: Some("Cargo.toml".into()),
+            method: Some("run".into()),
+            depth: Some(2),
+            ..FindCallersParams::default()
+        })
+        .unwrap();
+        let root = root();
+        assert_eq!(q.head(&root)[0], "callers");
+        assert_eq!(q.head(&root).len(), 3);
+        assert_eq!(
+            q.to_args(&root).unwrap(),
+            s(&["--def", "--depth", "2", "Cargo.toml::run"])
+        );
+        assert_eq!(q.symbol().as_deref(), Some("run"));
+        // a teljes argumentumlista a CLI-n definíció-keresésként értelmeződik (a fájl a gyökérhez képest létezik)
+        let mut args = q.head(&root);
+        args.extend(q.to_args(&root).unwrap());
+        assert!(matches!(
+            crate::cli::CliArgs::parse(args).unwrap(),
+            crate::cli::CliArgs::CallersOf { depth: 2, .. }
+        ));
+        // `method` fájl nélkül: hiba; üres `method`: a minta kell
+        let no_path = FindCallersParams {
+            method: Some("run".into()),
+            ..FindCallersParams::default()
+        };
+        assert!(ShowQuery::find_callers(no_path).is_err());
+        let blank = FindCallersParams {
+            method: Some(" ".into()),
+            ..FindCallersParams::default()
+        };
+        assert!(ShowQuery::find_callers(blank).is_err());
     }
 
     #[test]

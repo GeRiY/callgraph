@@ -13,6 +13,11 @@ use crate::packages::{Inertia, Packages};
 /// Az egyezés fajtája, a legerősebbtől a leggyengébbig (a sorrend a rangsor és a kiírás sorrendje is).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Kind {
+    /// Legalább két, egymást követő kifejezés sorban összefűzve pontosan egy tároló (osztály, komponens, modul)
+    /// vagy a fájlnév szavait adja (`work` + `order` ~ `WorkOrder`, `work_orders.php`; `cancel` + `event` +
+    /// `registration` ~ `CancelEventRegistration`): a fájl maga a keresett dolog. Metódusnál / konstansnál ugyanez
+    /// `Definition`.
+    Whole,
     /// A konténer (osztály, struct, komponens, modul), metódus / függvény, konstans vagy property / mező neve maga a
     /// kifejezés; a `route::név` kifejezésnél az útvonal definíciója (`routes/*.php`: `->name('név')`).
     Definition,
@@ -103,6 +108,8 @@ pub(crate) struct Matcher<'a> {
     slashed: Vec<String>,
     /// Van-e `Típus::név` alakú kifejezés: enélkül a definíciók tulajdonosát nem kell kisbetűsíteni.
     has_member: bool,
+    /// Van-e legalább két egymást követő, összefűzhető (név / fogalom) kifejezés: enélkül nincs `joined_run`.
+    joinable: bool,
 }
 
 impl<'a> Matcher<'a> {
@@ -116,7 +123,44 @@ impl<'a> Matcher<'a> {
                 .map(|term| term.lower.replace('\\', "/"))
                 .collect(),
             has_member: terms.iter().any(|term| term.member.is_some()),
+            joinable: terms.windows(2).any(|pair| pair.iter().all(Self::joins)),
         }
+    }
+
+    /// Összefűzhető-e a kifejezés a szomszédjával: sima név / fogalom, `Típus::név` alak nélkül.
+    fn joins(term: &Term) -> bool {
+        term.is_plain() && term.member.is_none() && !term.words.is_empty()
+    }
+
+    /// Az egymást követő kifejezések (legalább kettő) sávja, amelynek szavai sorban, hiánytalanul kiadják az
+    /// azonosító szavait (`ident`; egyes / többes szám tűréssel): `work` + `order` ~ [`work`, `orders`]. Az
+    /// azonosító minden szavát le kell fedni — a `WorkOrderController` a `work` + `order` párra nem ilyen.
+    fn joined_run(&self, ident: &[String]) -> Option<std::ops::Range<usize>> {
+        if !self.joinable || ident.len() < 2 {
+            return None;
+        }
+        for start in 0..self.terms.len() {
+            let mut covered = 0;
+            for (at, term) in self.terms.iter().enumerate().skip(start) {
+                if !Self::joins(term) {
+                    break;
+                }
+                let rest = &ident[covered..];
+                if term.words.len() > rest.len()
+                    || !term.words.iter().zip(rest).all(|(w, x)| same_word(x, w))
+                {
+                    break;
+                }
+                covered += term.words.len();
+                if covered == ident.len() {
+                    if at > start {
+                        return Some(start..at + 1);
+                    }
+                    break;
+                }
+            }
+        }
+        None
     }
 
     /// A csomag-egyezéssel (`package_hits`).
@@ -299,6 +343,12 @@ impl<'a> Matcher<'a> {
         // a szavak az eredeti írásmódból (a kisbetűsítés a camelCase-határt eltüntetné)
         let original = rel.rsplit(['/', '\\']).next().unwrap_or(rel);
         let stem_words = words(original.rsplit_once('.').map_or(original, |(stem, _)| stem));
+        // a kifejezések sorban összefűzve a fájlnév törzse (`work` + `order` ~ `WorkOrder.php`)
+        let joined = if code {
+            self.joined_run(&stem_words)
+        } else {
+            None
+        };
         for (i, term) in self.terms.iter().enumerate() {
             if !term.is_plain() {
                 continue;
@@ -309,6 +359,8 @@ impl<'a> Matcher<'a> {
             let exact = name == t || stem == t || (t.contains('/') && (path == t || tail()));
             if exact {
                 Self::push(hits, i, Kind::FileName, Symbol::File);
+            } else if joined.as_ref().is_some_and(|run| run.contains(&i)) {
+                Self::push(hits, i, Kind::Whole, Symbol::File);
             } else if code && term.matches_words(&stem_words) {
                 Self::push(hits, i, Kind::NamePart, Symbol::File);
             }
@@ -323,7 +375,7 @@ impl<'a> Matcher<'a> {
                 line: c.line,
                 end: c.end_line,
             };
-            self.name_hits(&c.name, None, symbol, hits);
+            self.name_hits(&c.name, None, Kind::Whole, symbol, hits);
         }
         for m in &graph.methods {
             let symbol =
@@ -346,14 +398,26 @@ impl<'a> Matcher<'a> {
                         ""
                     },
                 };
-            self.name_hits(&m.name, m.container.as_deref(), symbol, hits);
+            self.name_hits(
+                &m.name,
+                m.container.as_deref(),
+                Kind::Definition,
+                symbol,
+                hits,
+            );
         }
         for k in &graph.constants {
             let symbol = || Symbol::Constant {
                 name: k.name.clone(),
                 line: k.line,
             };
-            self.name_hits(&k.name, k.container.as_deref(), symbol, hits);
+            self.name_hits(
+                &k.name,
+                k.container.as_deref(),
+                Kind::Definition,
+                symbol,
+                hits,
+            );
         }
     }
 
@@ -408,11 +472,14 @@ impl<'a> Matcher<'a> {
         }
     }
 
-    /// Egy definíció neve: pontos egyezés (a név, a rövid neve, vagy `Típus::név`), különben név-részlet.
+    /// Egy definíció neve: pontos egyezés (a név, a rövid neve, vagy `Típus::név`), különben név-részlet. Ha
+    /// egymást követő kifejezések sorban összefűzve pontosan a (rövid) név szavait adják (`joined_run`), azok a
+    /// kifejezések a `joined` fajtát kapják (tároló: `Whole`, metódus / konstans: `Definition`).
     fn name_hits(
         &self,
         name: &str,
         owner: Option<&str>,
+        joined: Kind,
         symbol: impl Fn() -> Symbol,
         hits: &mut Vec<Hit>,
     ) {
@@ -422,6 +489,17 @@ impl<'a> Matcher<'a> {
         // a JS objektum-literál metódusa (`api.refund`) a saját „típusát” a nevében hordja
         let (inner_owner, bare) = split_member(&lower);
         let mut name_words: Option<Vec<String>> = None;
+        let run = if self.joinable {
+            // a névtér és a tulajdonos nélkül (`App\Models\WorkOrder` → `WorkOrder`)
+            let short = short_name(name);
+            if short.len() == name.len() {
+                self.joined_run(name_words.get_or_insert_with(|| words(name)))
+            } else {
+                self.joined_run(&words(short))
+            }
+        } else {
+            None
+        };
         for (i, term) in self.terms.iter().enumerate() {
             if !term.is_plain() {
                 continue;
@@ -431,14 +509,18 @@ impl<'a> Matcher<'a> {
                 || term.is_member(inner_owner, bare);
             if exact {
                 Self::push(hits, i, Kind::Definition, symbol());
+            } else if run.as_ref().is_some_and(|run| run.contains(&i)) {
+                Self::push(hits, i, joined, symbol());
             } else if term.matches_words(name_words.get_or_insert_with(|| words(name))) {
                 Self::push(hits, i, Kind::NamePart, symbol());
             }
         }
     }
 
-    /// String-literálok: a név / fogalom részstringként (legalább 3 betű), a több szavas kifejezés egészében (a
-    /// szóközök számától függetlenül), az útvonalnév pontosan — a `routes/` alatti PHP-fájlban definícióként.
+    /// String-literálok: a név / fogalom szóhatáron kezdődő részstringként (legalább 3 betű; az `order` nem illik a
+    /// `border`-re, de a `work_orders`-re, a `workOrder`-re igen), a CSS-osztálylistának látszó string kivételével
+    /// (`w-full rounded-[4px] border`); a több szavas kifejezés egészében (a szóközök számától függetlenül), az
+    /// útvonalnév pontosan — a `routes/` alatti PHP-fájlban definícióként.
     fn strings(&self, rel: &str, graph: &FileGraph, hits: &mut Vec<Hit>) {
         let route_kind = if is_route_file(rel) {
             Kind::Definition
@@ -450,10 +532,14 @@ impl<'a> Matcher<'a> {
         for s in &graph.strings {
             lower_into(&mut value, &s.value);
             let mut flat: Option<String> = None;
+            // CSS-osztálylista-e: csak akkor dől el, ha egy kifejezés egyáltalán illik a stringre
+            let mut class_list: Option<bool> = None;
             for (i, term) in self.terms.iter().enumerate() {
                 let kind = match &term.kind {
                     TermKind::Name => {
-                        let found = term.lower.chars().count() >= 3 && value.contains(&term.lower);
+                        let found = term.lower.chars().count() >= 3
+                            && starts_a_word(&s.value, &value, &term.lower)
+                            && !*class_list.get_or_insert_with(|| is_class_list(&s.value));
                         found.then_some(Kind::StringLit)
                     }
                     TermKind::Phrase => {
@@ -550,7 +636,10 @@ impl<'a> Matcher<'a> {
 /// Azonosító-egyezés-e: egy definíció neve vagy a fájlnév illik a kifejezésre (pontosan vagy név-részletként). A
 /// property / mező nem számít: a sok modellben ismétlődő mező (`user_id`) ne emelje a fájlt a pontos szintre.
 fn identifier_hit(hit: &Hit) -> bool {
-    let kind = matches!(hit.kind, Kind::Definition | Kind::FileName | Kind::NamePart);
+    let kind = matches!(
+        hit.kind,
+        Kind::Whole | Kind::Definition | Kind::FileName | Kind::NamePart
+    );
     let symbol = match hit.symbol {
         Symbol::File
         | Symbol::Container { .. }
@@ -564,6 +653,55 @@ fn identifier_hit(hit: &Hit) -> bool {
         | Symbol::Page { .. } => false,
     };
     kind && symbol
+}
+
+/// A `needle` (kisbetűs) szóhatáron kezdődik-e a stringben (`lower`: a string kisbetűsítve, `original`: ahogy a
+/// forrásban áll): a string elején, nem betű / számjegy után (`work_orders`, `/work-orders`, `orders.status`), vagy
+/// camelCase-határon (`workOrder`; csak ASCII stringnél, ahol a két alak bájtra együtt áll). A vége szabad
+/// (`cancel` ~ `cancelled`). A nem betűvel / számjeggyel kezdődő kifejezés (`$fillable`, `--name`) részstringként.
+pub(crate) fn starts_a_word(original: &str, lower: &str, needle: &str) -> bool {
+    if !needle.chars().next().is_some_and(char::is_alphanumeric) {
+        return lower.contains(needle);
+    }
+    let aligned = original.is_ascii() && original.len() == lower.len();
+    let bytes = original.as_bytes();
+    lower.match_indices(needle).any(|(at, _)| {
+        let Some(prev) = lower[..at].chars().next_back() else {
+            return true;
+        };
+        if !prev.is_alphanumeric() {
+            return true;
+        }
+        // camelCase-határ az eredeti írásmódban: nagybetű kisbetű / számjegy után, vagy egy nagybetűs rövidítés
+        // vége (`HTTPServer` → `server`)
+        aligned
+            && bytes[at].is_ascii_uppercase()
+            && (!bytes[at - 1].is_ascii_uppercase()
+                || bytes.get(at + 1).is_some_and(u8::is_ascii_lowercase))
+    })
+}
+
+/// CSS-osztálylistának látszik-e a string (Tailwind / utility osztályok: `w-full rounded-[4px] border`,
+/// `order-2 md:order-1`): legalább két szóközzel tagolt darab, mind osztálynév-karakterekből (kisbetű, számjegy,
+/// `- _ : / . [ ] # % ! & > * ( ) +`), és legalább kettő — a daraboknak legalább a fele — `-` vagy `:` jelet
+/// tartalmaz. Egy mondat vagy felirat (nagybetű, írásjel, kevés kötőjel) nem ilyen.
+pub(crate) fn is_class_list(value: &str) -> bool {
+    let mut tokens = 0usize;
+    let mut marked = 0usize;
+    for token in value.split_whitespace() {
+        let class_like = token.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_:/.[]#%!&>*()+".contains(&b)
+        });
+        // mondatvégi írásjel (`first-class.`) nem osztálynév vége
+        if !class_like || token.ends_with(['.', ':', '!']) {
+            return false;
+        }
+        tokens += 1;
+        if token.contains(['-', ':']) {
+            marked += 1;
+        }
+    }
+    tokens >= 2 && marked >= 2 && marked * 2 >= tokens
 }
 
 /// Útvonal-definíciós fájl-e: PHP-fájl a `routes/` mappában (Laravel: `routes/web.php`, `routes/api.php`; a

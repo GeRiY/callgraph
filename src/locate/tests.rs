@@ -1182,3 +1182,196 @@ fn translation_paths_are_recognized() {
         assert!(!is_translation_path(path), "{path}");
     }
 }
+
+fn kinds_of(hits: &[Hit], term: usize) -> Vec<Kind> {
+    hits.iter()
+        .filter(|h| h.term == term)
+        .map(|h| h.kind)
+        .collect()
+}
+
+#[test]
+fn consecutive_terms_forming_an_identifier_are_a_whole_match() {
+    let terms = Term::parse_all(&["work", "order", "status", "change"]);
+    let callers = CallerCounts::build(std::iter::empty::<&FileGraph>());
+    let matcher = Matcher::new(&terms, &callers);
+    // `WorkOrder` (névtérrel is) és a `WorkOrder.php` fájlnév: a `work` + `order` sorban összefűzve a teljes név
+    let mut model = graph("app/Models/WorkOrder.php");
+    model
+        .containers
+        .push(container("App\\Models\\WorkOrder", 16, 65));
+    let model_hits = matcher.file_hits("app/Models/WorkOrder.php", &model, true);
+    for term in 0..2 {
+        assert_eq!(
+            kinds_of(&model_hits, term),
+            [Kind::Whole, Kind::Whole],
+            "{model_hits:?}"
+        );
+    }
+    // a `WorkOrderController` szavait a két kifejezés nem fedi le teljesen: marad név-részlet
+    let controller_path = "app/Http/Controllers/WorkOrderController.php";
+    let mut controller = graph(controller_path);
+    controller
+        .containers
+        .push(container("WorkOrderController", 20, 147));
+    let controller_hits = matcher.file_hits(controller_path, &controller, true);
+    assert_eq!(
+        kinds_of(&controller_hits, 0),
+        [Kind::NamePart, Kind::NamePart],
+        "{controller_hits:?}"
+    );
+    // metódusnál (többes számmal is) definíció-szint, nem `Whole`
+    let mut client = graph("app/Models/Client.php");
+    client.containers.push(container("Client", 10, 60));
+    client
+        .methods
+        .push(method(Some("Client"), "workOrders", 40, 43));
+    client.strings.push(string(23, "status"));
+    let client_hits = matcher.file_hits("app/Models/Client.php", &client, true);
+    for term in 0..2 {
+        assert_eq!(
+            kinds_of(&client_hits, term),
+            [Kind::Definition],
+            "{client_hits:?}"
+        );
+    }
+    // a rangsorban a teljes név elöl: a modell a több kifejezésre (részben stringgel) illő fájlok előtt
+    let files: Vec<FileMatch> = [
+        ("app/Models/Client.php", client_hits),
+        (controller_path, controller_hits),
+        ("app/Models/WorkOrder.php", model_hits),
+    ]
+    .into_iter()
+    .map(|(path, hits)| {
+        let multi = matcher.multi_terms(&hits);
+        FileMatch::new(path.into(), hits).unwrap().with_multi(multi)
+    })
+    .collect();
+    let ranked = rank(files, super::rank::is_test_path);
+    let order: Vec<&str> = ranked.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        order,
+        [
+            "app/Models/WorkOrder.php",
+            "app/Models/Client.php",
+            controller_path,
+        ]
+    );
+    // a címke a pontos tárolóé (a fájlnévé „fájlnév”)
+    let labels: Vec<String> = group(&ranked[0].hits)
+        .iter()
+        .map(|reason| super::reasons::describe(reason, &terms))
+        .collect();
+    let exact_class = crate::t!("(exact class)", "(pontos class)");
+    assert!(
+        labels
+            .iter()
+            .any(|l| l.contains("← \"work\", \"order\"") && l.contains(exact_class)),
+        "{labels:?}"
+    );
+}
+
+#[test]
+fn joined_terms_need_order_adjacency_and_full_coverage() {
+    let callers = CallerCounts::build(std::iter::empty::<&FileGraph>());
+    let mut action = graph("app/Actions/CancelEventRegistration.php");
+    action
+        .containers
+        .push(container("CancelEventRegistration", 19, 48));
+    let file_hits = |inputs: &[&str]| {
+        let terms = Term::parse_all(inputs);
+        let matcher = Matcher::new(&terms, &callers);
+        matcher.file_hits("app/Actions/CancelEventRegistration.php", &action, true)
+    };
+    // három kifejezés sorban: mind `Whole` (fájlnév + osztály)
+    let hits = file_hits(&["cancel", "event", "registration"]);
+    for term in 0..3 {
+        assert_eq!(
+            kinds_of(&hits, term),
+            [Kind::Whole, Kind::Whole],
+            "{hits:?}"
+        );
+    }
+    // egy több szavas név is összefűzhető a szomszédjával (többes számmal is), előtte más kifejezés állhat
+    let hits = file_hits(&["refund", "cancel_event", "registrations"]);
+    assert!(kinds_of(&hits, 0).is_empty(), "{hits:?}");
+    assert_eq!(kinds_of(&hits, 1), [Kind::Whole, Kind::Whole], "{hits:?}");
+    assert_eq!(kinds_of(&hits, 2), [Kind::Whole, Kind::Whole], "{hits:?}");
+    // rossz sorrend, közbeékelt kifejezés vagy hiányzó szó: csak név-részlet
+    let partial: [&[&str]; 3] = [
+        &["event", "cancel", "registration"],
+        &["cancel", "refund", "event", "registration"],
+        &["cancel", "event"],
+    ];
+    for inputs in partial {
+        let hits = file_hits(inputs);
+        assert!(
+            !hits.is_empty() && hits.iter().all(|hit| hit.kind == Kind::NamePart),
+            "{inputs:?}: {hits:?}"
+        );
+    }
+}
+
+#[test]
+fn string_matches_start_on_a_word_boundary_and_skip_class_lists() {
+    use super::matcher::{is_class_list, starts_a_word};
+    let at =
+        |original: &str, needle: &str| starts_a_word(original, &original.to_lowercase(), needle);
+    for (value, needle) in [
+        ("order", "order"),
+        ("work_orders", "order"),
+        ("/work-orders", "order"),
+        ("orders.status", "status"),
+        ("workOrder", "order"),
+        ("HTTPServer", "server"),
+        ("cancelled_at", "cancel"),
+        ("a border, then an order", "order"),
+        ("protected $fillable", "$fillable"),
+    ] {
+        assert!(at(value, needle), "{needle} in {value}");
+    }
+    for (value, needle) in [
+        ("border", "order"),
+        ("Border", "order"),
+        ("reorder", "order"),
+        ("border-landing-border-dark", "order"),
+    ] {
+        assert!(!at(value, needle), "{needle} in {value}");
+    }
+    for value in [
+        "w-full rounded-[4px] border border-landing-border-dark bg-white",
+        "order-2 md:order-1",
+        "flex items-center gap-2",
+    ] {
+        assert!(is_class_list(value), "{value}");
+    }
+    for value in [
+        "order",
+        "work order status",
+        "Order status changed",
+        "The work-order is first-class.",
+        "Y-m-d H:i:s",
+        "work-order",
+    ] {
+        assert!(!is_class_list(value), "{value}");
+    }
+    // a matcherben: a `border` és az osztálylista nem találat, a szóhatáron álló igen
+    let terms = Term::parse_all(&["order"]);
+    let callers = CallerCounts::build(std::iter::empty::<&FileGraph>());
+    let matcher = Matcher::new(&terms, &callers);
+    let mut view = graph("resources/js/pages/Dashboard.vue");
+    view.strings.push(string(1, "w-full rounded-[4px] border"));
+    view.strings.push(string(2, "border"));
+    view.strings.push(string(3, "order-2 md:order-1"));
+    view.strings.push(string(4, "work_orders"));
+    view.strings.push(string(5, "Order status changed"));
+    let hits = matcher.file_hits("resources/js/pages/Dashboard.vue", &view, true);
+    let lines: Vec<u32> = hits
+        .iter()
+        .filter_map(|hit| match &hit.symbol {
+            Symbol::Str { line, .. } => Some(*line),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines, [4, 5], "{hits:?}");
+}

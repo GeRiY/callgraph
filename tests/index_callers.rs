@@ -113,3 +113,55 @@ fn depth_follows_callers_inside_the_project() {
     assert_eq!(rows[1]["level"], 2);
     assert_eq!(rows[1]["caller"], "outer");
 }
+
+const HELP_RS: &str = "pub struct Help;\n\nimpl Help {\n    pub fn text() -> String {\n        String::new()\n    }\n\n    pub fn only(&self) -> String {\n        String::new()\n    }\n}\n";
+const PAGE_RS: &str = "use crate::help::Help;\n\npub fn label(label: &Unknown) -> String {\n    label.inner.text()\n}\n\npub fn show() -> String {\n    Help::text()\n}\n\npub fn maybe(x: &Unknown) -> String {\n    x.inner.only()\n}\n\npub fn ufcs(h: &Help) -> String {\n    Help::only(h)\n}\n\npub fn outer(h: &Help) -> String {\n    ufcs(h)\n}\n";
+
+/// `callers <fájl>::<metódus> --depth <n>` szöveges kimenete a projektben.
+fn callers_of(project: &TempDir, method: &str, depth: usize) -> String {
+    let target = format!(
+        "{}::{method}",
+        project.0.join("src").join("help.rs").display()
+    );
+    let args = CliArgs::parse([
+        "callers".into(),
+        target,
+        "--depth".into(),
+        depth.to_string(),
+        "--project".into(),
+        project.0.to_string_lossy().into_owned(),
+    ])
+    .unwrap();
+    assert!(matches!(args, CliArgs::CallersOf { .. }), "{args:?}");
+    let command = build_command(args).unwrap();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    assert_eq!(command.run(&mut out, &mut err).unwrap(), 0, "{err:?}");
+    String::from_utf8(out).unwrap()
+}
+
+/// A definícióhoz horgonyzott keresés: előbb a biztos hívók szintenként, utána külön a bizonytalanok (`?`);
+/// a tag-hívás (`x.m()`) nem hívója a `self` nélküli társított függvénynek.
+#[test]
+fn callers_of_a_definition_lists_certain_then_uncertain() {
+    let project = TempDir::new();
+    fs::create_dir_all(project.0.join("src")).unwrap();
+    fs::write(project.0.join("src").join("help.rs"), HELP_RS).unwrap();
+    fs::write(project.0.join("src").join("page.rs"), PAGE_RS).unwrap();
+    // példány-metódus: az UFCS-hívás biztos, a feloldatlan fogadójú tag-hívás bizonytalan
+    let only = callers_of(&project, "only", 2);
+    assert!(only.contains("Help::only()  L8-10  [method"), "{only}");
+    let (certain, uncertain) = only.split_once("(?)").expect("an uncertain section");
+    assert!(certain.contains("page::ufcs()  L15-17\n"), "{only}");
+    assert!(certain.contains("L16 │ Help::only(h)"), "{only}");
+    assert!(certain.contains("page::outer()  L19-21  ← "), "{only}");
+    assert!(!certain.contains("page::maybe()"), "{only}");
+    assert!(uncertain.contains("page::maybe()  L11-13\n"), "{only}");
+    assert!(uncertain.contains("L12 │ x.inner.only()"), "{only}");
+    // `self` nélküli társított függvény: a `label.inner.text()` tag-hívás sehol sem szerepel
+    let text = callers_of(&project, "Help::text", 1);
+    assert!(text.contains("Help::text()  L4-6  [assoc"), "{text}");
+    assert!(text.contains("page::show()  L7-9\n"), "{text}");
+    assert!(!text.contains("page::label()"), "{text}");
+    assert!(!text.contains("(?)"), "{text}");
+}

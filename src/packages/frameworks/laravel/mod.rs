@@ -15,6 +15,7 @@ mod parts;
 pub(crate) mod preset;
 mod route_cfg;
 mod routes;
+mod rule_fields;
 mod rules;
 mod schema;
 mod table;
@@ -43,7 +44,24 @@ use crate::packages::Packages;
 pub(crate) use models::extends_model_base;
 use parts::{FormContracts, ModelCatalog, RouteRefs, RouteTable};
 pub(crate) use routes::{Action, Route, short_class};
+pub(crate) use rule_fields::rule_sources;
 pub(crate) use schema::{plural, snake};
+
+/// Egy route-fájl (`text`: a forrása, `imports`: a `use`-ai) controller-akciói: (a route sora, a teljes osztálynév, a
+/// metódus). A hívó-index (`crate::index::PhpWiring`) ebből köti a route-ot a controller-metódushoz ott, ahol a route
+/// sorában nincs `X::class` (controller-csoport, `'X@m'`); a csoportból betöltött további fájlok nélkül.
+pub(crate) fn controller_actions(
+    text: &str,
+    imports: &crate::model::Imports,
+) -> Vec<(u32, String, String)> {
+    routes::parse_file("", text, imports)
+        .into_iter()
+        .filter_map(|route| match route.action {
+            Action::Controller { class, method } => Some((route.line, class, method)),
+            _ => None,
+        })
+        .collect()
+}
 
 /// A framework neve a `FRAMEWORKS` regiszterben (`laravel/framework`): ez kapcsolja be a stratégiát.
 pub(crate) const NAME: &str = "laravel";

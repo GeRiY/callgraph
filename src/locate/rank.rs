@@ -76,10 +76,12 @@ impl FileMatch {
     }
 }
 
-/// Az egyezés-fajta súlya: a pontos definíció és a fájlnév messze erősebb, mint a név-részlet, a string és a hívás
+/// Az egyezés-fajta súlya: a kifejezések összefűzésével pontosan kiadott tároló / fájlnév (`Whole`) a legerősebb
+/// (a fájl maga a keresett dolog), a pontos definíció és a fájlnév messze erősebb, mint a név-részlet, a string és a hívás
 /// (így egy pontos osztálynév nem marad le a több kifejezésre csak név-részlettel illő fájlok mögött).
 fn weight(kind: Kind) -> u64 {
     match kind {
+        Kind::Whole => 1500,
         Kind::Definition => 1000,
         Kind::FileName => 800,
         Kind::NamePart => 300,
@@ -90,7 +92,7 @@ fn weight(kind: Kind) -> u64 {
 
 /// A fajta súlya a fájlban: a típusdeklarációs fájl definíciója kevesebbet ér.
 fn file_weight(kind: Kind, declaration: bool) -> u64 {
-    if declaration && kind == Kind::Definition {
+    if declaration && matches!(kind, Kind::Whole | Kind::Definition) {
         DECLARATION_DEFINITION_WEIGHT
     } else {
         weight(kind)
@@ -278,6 +280,7 @@ fn exact(file: &FileMatch, rare_property: &dyn Fn(usize) -> bool) -> bool {
     (file.multi >= 2 && !declaration)
         || file.hits.iter().any(|hit| match hit.kind {
             Kind::FileName => true,
+            Kind::Whole => !declaration,
             Kind::Definition if exact_property(hit) => !declaration && rare_property(hit.term),
             Kind::Definition => !declaration,
             _ => false,

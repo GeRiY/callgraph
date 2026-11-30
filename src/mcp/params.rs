@@ -123,11 +123,18 @@ pub(crate) struct MethodBodyParams {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct FindCallersParams {
     /// Callee: a plain word `cancel` = the whole name; regex `(^|::|\.|->)cancel$`, `.*cancel.*` (substring); `Order::cancel` (resolved to that type); JS keys:
-    /// `useForm.js::submit`, `route::orders.show`.
+    /// `useForm.js::submit`, `route::orders.show`. Not needed with `method`.
+    #[serde(default)]
     pub pattern: String,
-    /// Search scope (file or directory) relative to the project root; default: the whole root.
+    /// Search scope (file or directory) relative to the project root; default: the whole root. With `method`: the
+    /// file that defines it.
     #[serde(default)]
     pub path: Option<String>,
+    /// Instead of `pattern`: the callers of the method / function `method` (or `Type::method`) defined in the file
+    /// `path` — certain callers by level, then name-only (`?`) ones that can call it (`x.m()` never matches a free
+    /// function). Only `depth` applies.
+    #[serde(default)]
+    pub method: Option<String>,
     /// Registered project alias; default: the server's working directory.
     #[serde(default)]
     pub project: Option<String>,

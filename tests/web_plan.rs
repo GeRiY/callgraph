@@ -74,6 +74,13 @@ impl Fixture {
         command
     }
 
+    /// Egy további fájl a másolatba (a repó mintaprojektje érintetlen).
+    fn write(&self, rel: &str, text: &str) {
+        let path = self.0.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
     fn run(&self, args: &[&str]) -> String {
         let out = self.command(args, true).output().expect("callgraph runs");
         assert!(
@@ -98,6 +105,15 @@ impl Drop for Fixture {
 
 fn lines_starting<'a>(out: &'a str, prefix: &str) -> Vec<&'a str> {
     out.lines().filter(|l| l.starts_with(prefix)).collect()
+}
+
+/// A `head` kezdetű fejsor alatti (behúzott) sorok.
+fn block_under<'a>(out: &'a str, head: &str) -> Vec<&'a str> {
+    out.lines()
+        .skip_while(|l| !l.starts_with(head))
+        .skip(1)
+        .take_while(|l| l.starts_with("  "))
+        .collect()
 }
 
 /// A kimenet FILE-sora a platform elválasztóját használja (Windows-on `\`).
@@ -146,8 +162,98 @@ fn h01_events_view_has_no_noise_and_keeps_the_real_events() {
         lines_starting(&out, "event ").is_empty(),
         "hamis `event` sorok:\n{out}"
     );
-    assert!(out.contains("BookLoaned::dispatch"), "{out}");
+    // a figyelővel kötött kiváltás egyetlen `wired` sor (a `dispatch` sora ismétlés lenne); a kötetlen megmarad
+    let wired = lines_starting(&out, "wired ");
+    assert!(
+        wired.len() == 1
+            && wired[0].contains("BookLoaned")
+            && wired[0].contains("dispatch: LoanDesk::checkout L15"),
+        "{out}"
+    );
+    assert!(!out.contains("-->  BookLoaned::dispatch"), "{out}");
+    assert!(out.contains("BuildOverdueDigest::dispatch"), "{out}");
     assert!(out.contains("Event::listen"), "{out}");
+}
+
+/// Csak kapcsolat-sorok: a string-literál (`"event_id"`), az `event` nevű saját metódus (`$this->event()`,
+/// `self::event()`), a konstans (`self::EVENT`), a `new Event` és a migráció `->on(..)->onDelete(..)` nem esemény;
+/// az `event(new X)` helper kiváltás.
+#[test]
+fn events_view_keeps_only_dispatch_and_listen_relations() {
+    let fixture = Fixture::laravel();
+    fixture.write(
+        "app/Security/LoginMonitor.php",
+        r"<?php
+
+namespace App\Security;
+
+use App\Events\BookLoaned;
+
+class LoginMonitor
+{
+    public const EVENT = 'login.event';
+
+    public function hit(array $row): string
+    {
+        $id = $row['event_id'];
+        $name = self::event($id) . self::EVENT . $this->event($id);
+        event(new BookLoaned($id));
+
+        return $name;
+    }
+
+    private static function event(string $id): string
+    {
+        return 'event:' . $id;
+    }
+}
+",
+    );
+    fixture.write(
+        "database/migrations/2026_01_01_000000_create_loans_table.php",
+        r"<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('loans', function (Blueprint $table) {
+            $table->foreign('event_id')->references('id')->on('events')->onDelete('cascade');
+        });
+    }
+};
+",
+    );
+    let out = fixture.run(&["show", ".", "--format", "events"]);
+    for line in out.lines() {
+        let label = line.split_whitespace().next().unwrap_or("");
+        assert!(
+            matches!(
+                label,
+                "dispatch" | "listen" | "wired" | "listener" | "observer"
+            ),
+            "nem kapcsolat-sor: {line}\n{out}"
+        );
+    }
+    for noise in [
+        "event_id",
+        "self::event",
+        "self::EVENT",
+        "onDelete",
+        "up  -->  on",
+    ] {
+        assert!(!out.contains(noise), "{noise} a kimenetben:\n{out}");
+    }
+    assert!(!out.contains("LoginMonitor::hit  -->  event  L14"), "{out}");
+    // az `event(new BookLoaned)` helper: figyelője van, ezért `wired` sor a kiváltó hellyel
+    assert!(
+        out.contains("dispatch: LoginMonitor::hit L15"),
+        "nincs event()-kiváltás:\n{out}"
+    );
 }
 
 #[test]
@@ -179,8 +285,139 @@ fn h03_validation_view_only_shows_real_validation() {
     for noise in ["invalidate", "cards.renewed", "expire-reader", "Your card"] {
         assert!(!out.contains(noise), "{noise} a kimenetben:\n{out}");
     }
-    assert!(out.contains("StoreShelfRequest::rules"), "{out}");
-    assert!(out.contains("\"required\""), "{out}");
+    // forrásonként egy fejsor (osztály::metódus + fájl:sor), mezőnként egy sor
+    assert_eq!(
+        out,
+        format!(
+            "App\\Http\\Requests\\StoreShelfRequest::rules  {}:11\n  L12  title: required|string|max:120\n  L13  stocked_at: nullable|date\n",
+            sep("app/Http/Requests/StoreShelfRequest.php")
+        ),
+        "{out}"
+    );
+}
+
+/// A mezők a valódi forrásokból jönnek (inline `->validate([..])`, `Validator::make`); a szabály-tokennel egyező
+/// tömb-kulcs / érték (seeder: `'email' => ..`, `'required' => true`) és a Vue-sablon nem validáció.
+#[test]
+fn validation_view_lists_fields_per_source_and_skips_plain_arrays() {
+    let fixture = Fixture::laravel();
+    fixture.write(
+        "app/Http/Controllers/ReaderFormController.php",
+        r"<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
+
+class ReaderFormController extends Controller
+{
+    public function store(Request $request)
+    {
+        $data = $request->validate([
+            'email' => 'required|email',
+            'state' => ['required', Rule::in(['open', 'closed'])],
+        ]);
+
+        return $data;
+    }
+
+    public function check(array $input)
+    {
+        Validator::make($input, [
+            'card' => ['nullable', 'uuid'],
+        ])->validate();
+    }
+}
+",
+    );
+    fixture.write(
+        "database/seeders/ReaderSeeder.php",
+        r"<?php
+
+namespace Database\Seeders;
+
+class ReaderSeeder
+{
+    public function run(): array
+    {
+        return ['email' => 'a@b.c', 'required' => true, 'kind' => 'string'];
+    }
+}
+",
+    );
+    fixture.write(
+        "resources/js/Pages/ReaderLogin.vue",
+        "<script setup>\nconst validate = () => true\nvalidate()\n</script>\n<template><input type=\"email\" name=\"email\" required></template>\n",
+    );
+    let out = fixture.run(&["show", ".", "--format", "validation"]);
+    assert!(
+        !out.contains("ReaderSeeder") && !out.contains("ReaderLogin"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("rule  ") && !out.contains("validate  "),
+        "{out}"
+    );
+    assert_eq!(
+        block_under(
+            &out,
+            "App\\Http\\Controllers\\ReaderFormController::store  "
+        ),
+        vec![
+            "  L14  email: required|email",
+            "  L15  state: required|Rule::in(['open', 'closed'])",
+        ],
+        "{out}"
+    );
+    assert_eq!(
+        block_under(
+            &out,
+            "App\\Http\\Controllers\\ReaderFormController::check  "
+        ),
+        vec!["  L24  card: nullable|uuid"],
+        "{out}"
+    );
+    // a FormRequest forrása változatlanul megvan
+    assert!(
+        out.contains("  L12  title: required|string|max:120"),
+        "{out}"
+    );
+}
+
+/// A controller-csoport route-ja (`Route::controller(X::class)->group(..)` + `Route::post('/', 'store')`) hívó: a
+/// `--depth` a route-fájlt mutatja, nem „semmi sem hívja”-t.
+#[test]
+fn controller_group_route_is_a_caller_in_depth() {
+    let out = Fixture::laravel().run(&[
+        "show",
+        ".",
+        "--grep",
+        "ReaderCardController::store",
+        "--depth",
+        "2",
+    ]);
+    assert!(!out.contains("nothing calls it"), "{out}");
+    let route = sep("routes/web.php");
+    assert!(
+        out.lines().any(|l| l.contains(&route) && l.contains("22")),
+        "nincs route-hívó:\n{out}"
+    );
+    // a tömb-alakú route (`[ShelfController::class, 'store']`) továbbra is egyszer szerepel
+    let array = Fixture::laravel().run(&[
+        "show",
+        ".",
+        "--grep",
+        "ShelfController::store",
+        "--depth",
+        "2",
+    ]);
+    let hits = array
+        .lines()
+        .filter(|l| l.trim_start().starts_with("L10 "))
+        .count();
+    assert_eq!(hits, 1, "{array}");
 }
 
 #[test]

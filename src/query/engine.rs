@@ -56,6 +56,10 @@ pub struct QueryResult {
     pub(crate) livewire: Option<std::sync::Arc<crate::packages::Livewire>>,
     /// The Filament resources, pages, widgets and panels (`crate::packages::filament`): only the `filament` view loads it.
     pub(crate) filament: Option<std::sync::Arc<crate::packages::Filament>>,
+    /// Az outline a szabványkönyvtári / beépített hívásokat (`native_*` kategóriák) is kiírja-e. Alapból nem (a
+    /// fájl végén egy `(+N std calls, --full)` sor jelzi, mennyi maradt el); a `--full` (`QueryEngine::
+    /// with_std_calls`), a `--grep` és a `--category` szűrő sorain igen. A gépi formátumokat nem érinti.
+    pub std_calls: bool,
 }
 
 /// Egy rokon típuson át illesztett hívás: sor + cél (a `resolved` / `target`), és a hívás típusának rövid neve.
@@ -81,6 +85,7 @@ impl QueryResult {
             vue_contract: None,
             livewire: None,
             filament: None,
+            std_calls: false,
         }
     }
 
@@ -149,6 +154,8 @@ pub struct QueryEngine {
     layers: Option<crate::profile::LayerScope>,
     /// `--compact`: the depth view as a file-grouped list without call-site code (`with_compact`).
     compact: bool,
+    /// `--full`: az outline a szabványkönyvtári / beépített hívásokat is kiírja (`with_std_calls`).
+    std_calls: bool,
     /// A lekérdezés során beolvasott, szintaktikai hibás fájlok (gyökérhez relatív út, az első hiba sora), a
     /// beolvasás sorrendjében — a szűrés (`--grep`) előtt gyűjtve, a kimenet záró `⚠` sorához (`parse_issues`).
     parse_issues: std::sync::Mutex<Vec<(String, u32)>>,
@@ -183,6 +190,7 @@ impl QueryEngine {
             slim: false,
             layers: None,
             compact: false,
+            std_calls: false,
             parse_issues: std::sync::Mutex::new(Vec::new()),
             warnings: std::sync::Mutex::new(Vec::new()),
             scope_catalog: std::sync::Mutex::new(None),
@@ -194,6 +202,12 @@ impl QueryEngine {
     /// `--compact`: the `--grep --depth N` output as a token-cheap, file-grouped list (default off).
     pub fn with_compact(mut self, on: bool) -> Self {
         self.compact = on;
+        self
+    }
+    /// `--full`: a sorok outline-ja a szabványkönyvtári / beépített hívásokat (`native_*`) is kiírja (alapból a
+    /// fájl végén egy `(+N std calls, --full)` sor áll helyettük).
+    pub fn with_std_calls(mut self, on: bool) -> Self {
+        self.std_calls = on;
         self
     }
     pub fn use_slim_rows(mut self, on: bool) -> Self {
@@ -223,7 +237,11 @@ impl QueryEngine {
         self.with_rows(selectors, |rows| {
             Ok(rows
                 .into_iter()
-                .map(|(graph, methods)| QueryResult::new(graph.into_owned(), methods))
+                .map(|(graph, methods)| {
+                    let mut row = QueryResult::new(graph.into_owned(), methods);
+                    row.std_calls = self.std_calls;
+                    row
+                })
                 .collect())
         })
     }
@@ -409,8 +427,21 @@ impl QueryEngine {
             }
             _ => None,
         };
-        let chain = FilterChain::new(pattern, categories, via.as_ref().map(|(_, v)| v.clone()))
-            .map_err(invalid)?;
+        // a `Típus::név` minta nevű definíciók alakja a hatókörben: a `?::név` (feloldatlan fogadójú) hívás csak
+        // akkor találat, ha az alakja szerint hívhatja őket (`x.név()` nem hív szabad függvényt)
+        let shapes = pattern.and_then(crate::index::pattern_name).map(|name| {
+            crate::index::DefShapes::from_graphs(
+                rows.iter().map(|row| (row.0.file.as_str(), &*row.0)),
+                Some(name),
+            )
+        });
+        let chain = FilterChain::with_shapes(
+            pattern,
+            categories,
+            via.as_ref().map(|(_, v)| v.clone()),
+            shapes,
+        )
+        .map_err(invalid)?;
         let mut kept_rows = Vec::new();
         for (row, _) in rows {
             let Some(graph) = chain.apply(row) else {
@@ -418,6 +449,8 @@ impl QueryEngine {
             };
             // a `query` sorain a jegyzetek és a csomag-kötések még üresek (`QueryResult::new`): nincs mit átvenni
             let mut kept = QueryResult::new(graph, None);
+            // szűrt nézet (`--grep` / `--category`): a találat maga is lehet beépített hívás, semmi sem marad el
+            kept.std_calls = true;
             if let Some((regex, matcher)) = &via {
                 kept.via = kept
                     .graph

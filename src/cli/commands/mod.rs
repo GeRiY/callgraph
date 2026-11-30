@@ -2,6 +2,7 @@
 
 mod analyze;
 mod callers;
+mod callers_of;
 mod deps;
 mod error;
 mod feedback;
@@ -37,6 +38,7 @@ use crate::skill::{ProjectRegistry, SkillHome};
 
 pub use analyze::AnalyzeCommand;
 pub use callers::CallersCommand;
+pub use callers_of::CallersOfCommand;
 pub use deps::DepsCommand;
 pub use error::ErrorCommand;
 pub use feedback::FeedbackCommand;

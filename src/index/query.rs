@@ -5,11 +5,23 @@ use std::collections::{HashMap, HashSet};
 use regex::RegexBuilder;
 use serde::Serialize;
 
+use super::forms::{DefShapes, same_family};
 use super::hierarchy::{TypeHierarchy, ViaMatcher, normalize, same_type, split_target};
-use super::uncertain::{bare_name, is_uncertain, uncertain_match};
+use super::uncertain::{bare_name, is_uncertain, uncertain_match, unknown_receiver};
 use super::wiring::PhpWiring;
 use crate::error::Result;
-use crate::model::FileGraph;
+use crate::model::{CallForm, FileGraph};
+
+/// Mit tegyen a hívó-keresés a csak név szerint illeszkedő (`?`, feloldatlan fogadójú) 1. szintű hívókkal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Uncertain {
+    /// Mind marad (`?` jelöléssel).
+    Keep,
+    /// Kimaradnak, ha van legalább egy biztos hívó (a név szerinti egyezés csak pótlék).
+    UnlessCertain,
+    /// Mind kimarad: csak a biztos hívók és az ő hívóik.
+    Drop,
+}
 
 /// A `callers` JSONL-kimenetének egy sora.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -42,6 +54,8 @@ struct Edge {
     wire: Option<(u32, u32)>,
     /// Az index írta át a célt (Swift fogadó-lánc, Rust `T: A + B`, Kotlin útvonal): a hívás saját `target`-je más.
     rewritten: bool,
+    /// A hívás szintaktikai alakja (`x.m()` / `m()` / `Type::m()`): a név szerinti illesztés szűrője.
+    form: CallForm,
 }
 
 /// A teljes projektből épített, memóriabeli fordított hívó-index.
@@ -54,6 +68,8 @@ pub(crate) struct CallerIndex {
     /// A bekötött closure hívásai (`edge_key`) → a tárolt closure-t meghívó metódusok hívás-élei (`via <property>`):
     /// a closure hívottjának a hívója a bekötő metódus mellett a valódi kiváltó is.
     callbacks: HashMap<String, Vec<Edge>>,
+    /// A projekt definícióinak alakja (példány-metódus / társított / szabad függvény) név szerint.
+    shapes: DefShapes,
 }
 
 impl CallerIndex {
@@ -62,6 +78,7 @@ impl CallerIndex {
     pub(crate) fn build<'a>(graphs: impl IntoIterator<Item = (&'a str, &'a FileGraph)>) -> Self {
         let records: Vec<(&str, &FileGraph)> = graphs.into_iter().collect();
         let hierarchy = TypeHierarchy::from_graphs(records.iter().map(|(_, graph)| *graph));
+        let shapes = DefShapes::from_graphs(records.iter().copied(), None);
         let properties = property_types(&records);
         let rust_traits = rust_trait_methods(&records);
         let kotlin_routes = kotlin_routes(&records);
@@ -149,6 +166,7 @@ impl CallerIndex {
                     rewritten: chained.is_some(),
                     wire: (call.kind == "wire")
                         .then_some((call.line, call.end_line.unwrap_or(call.line))),
+                    form: call.form(),
                 });
             }
         }
@@ -180,6 +198,7 @@ impl CallerIndex {
                 guessable: false,
                 wire: None,
                 rewritten: true,
+                form: CallForm::Unknown,
             });
         }
         let mut reverse: HashMap<String, Vec<Edge>> = HashMap::new();
@@ -202,6 +221,7 @@ impl CallerIndex {
             by_method,
             hierarchy,
             callbacks,
+            shapes,
         }
     }
 
@@ -332,9 +352,52 @@ impl CallerIndex {
                     && edge.row.target == edge.lookup
                     && edge.row.target.eq_ignore_ascii_case(name)
                     && !edge.row.caller.eq_ignore_ascii_case(name)
+                    // a hívás alakja kizárhatja: `x.m()` nem szabad függvényt, `m()` nem példány-metódust hív
+                    && self.shapes.allows_name(&edge.row.file, name, edge.form)
             })
             .map(|edge| edge.row.clone())
             .collect()
+    }
+
+    /// Az `anchor` mintával megadott definíció(k) `name` nevére csak név szerint illeszkedő hívások: a cél a puszta
+    /// név, `?::név`, vagy változó-fogadójú (`cart.név`, `$cart->név`) — más típusra feloldott hívás nem. A hívás
+    /// alakja szűr (lásd `forms`): a mintára illeszkedő definíciók közül legalább egyet hívhat így. Csak a `file`
+    /// (a definíció fájlja) nyelvcsaládjában; 1. szintű, bizonytalan (`guessed`) sorok. Hibás minta: üres.
+    /// Rustban a kisbetűs minősítő modul (`other::név` egy másik modul függvényére feloldott hívás), nem változó:
+    /// ott csak a puszta név és a `?::név` számít.
+    pub(crate) fn name_matches(&self, anchor: &str, name: &str, file: &str) -> Vec<CallerRow> {
+        let Ok(anchor) = RegexBuilder::new(&crate::query::filter::namespace_pattern(anchor))
+            .case_insensitive(true)
+            .build()
+        else {
+            return Vec::new();
+        };
+        let by_name = |edge: &Edge| {
+            if edge.row.file.ends_with(".rs") {
+                bare_name(&edge.row.target).eq_ignore_ascii_case(name)
+            } else {
+                unknown_receiver(&edge.row.target, name)
+            }
+        };
+        let mut rows: Vec<CallerRow> = self
+            .edges
+            .iter()
+            .filter(|edge| {
+                by_name(edge)
+                    && edge.wire.is_none()
+                    && same_family(&edge.row.file, file)
+                    && self.shapes.allows(&anchor, &edge.row.file, name, edge.form)
+            })
+            .map(|edge| {
+                let mut row = edge.row.clone();
+                row.level = 1;
+                row.guessed = true;
+                row
+            })
+            .collect();
+        rows.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+        rows.dedup_by(|a, b| a.file == b.file && a.line == b.line);
+        rows
     }
 
     pub fn callers(&self, pattern: &str, depth: usize) -> Result<Vec<CallerRow>> {
@@ -347,6 +410,17 @@ impl CallerIndex {
         depth: usize,
         guess: bool,
     ) -> Result<Vec<CallerRow>> {
+        self.callers_filtered(pattern, depth, guess, Uncertain::Keep)
+    }
+
+    /// A minta hívói `depth` szintig; az `uncertain` a csak név szerint illeszkedő 1. szintű hívók sorsa.
+    pub(crate) fn callers_filtered(
+        &self,
+        pattern: &str,
+        depth: usize,
+        guess: bool,
+        uncertain: Uncertain,
+    ) -> Result<Vec<CallerRow>> {
         let matcher = RegexBuilder::new(&crate::query::filter::namespace_pattern(pattern))
             .case_insensitive(true)
             .build()
@@ -358,19 +432,32 @@ impl CallerIndex {
         let is_match = |target: &str| super::uncertain::target_matches(&matcher, target);
         let direct =
             |edge: &Edge| is_match(&edge.row.target) || own_target(edge).is_some_and(is_match);
-        // a `?::név` (feloldatlan fogadójú) cél a `Típus::név` mintára név szerint, bizonytalanként illeszkedik
+        // a `?::név` (feloldatlan fogadójú) cél a `Típus::név` mintára név szerint, bizonytalanként illeszkedik —
+        // kivéve, ha a hívás alakja kizárja (`x.név()` nem hív szabad vagy `self` nélküli függvényt)
+        let shaped = |edge: &Edge| {
+            !is_uncertain(&edge.row.target)
+                || self.shapes.allows(
+                    &matcher,
+                    &edge.row.file,
+                    bare_name(&edge.row.target),
+                    edge.form,
+                )
+        };
         let mut front: Vec<Edge> = self
             .edges
             .iter()
-            .filter(|edge| direct(edge) || uncertain_match(&matcher, &edge.row.target))
+            .filter(|edge| {
+                (direct(edge) || uncertain_match(&matcher, &edge.row.target)) && shaped(edge)
+            })
             .cloned()
             .map(|mut edge| {
                 edge.row.guessed |= is_uncertain(&edge.row.target);
                 edge
             })
             .collect();
+        let mut related: Vec<Edge> = Vec::new();
         if let Some(via) = ViaMatcher::new(&self.hierarchy, pattern, &matcher) {
-            front.extend(self.edges.iter().filter_map(|edge| {
+            related.extend(self.edges.iter().filter_map(|edge| {
                 if direct(edge) {
                     return None;
                 }
@@ -382,6 +469,21 @@ impl CallerIndex {
                 Some(edge)
             }));
         }
+        // a név szerinti egyezés pótlék: biztos hívó mellett (a rekurzív önhívás nem az) zaj
+        let drop_uncertain = match uncertain {
+            Uncertain::Keep => false,
+            Uncertain::Drop => true,
+            Uncertain::UnlessCertain => {
+                !related.is_empty()
+                    || front
+                        .iter()
+                        .any(|edge| !edge.row.guessed && edge.caller_key != edge.lookup)
+            }
+        };
+        if drop_uncertain {
+            front.retain(|edge| !edge.row.guessed);
+        }
+        front.extend(related);
         if guess {
             let names: HashSet<_> = self
                 .edges
@@ -481,6 +583,13 @@ impl CallerIndex {
                                 && bare_name(&parent.row.target) == name
                                 && parent.row.target == parent.lookup
                                 && bare_name(&parent.row.target) != parent.row.caller
+                                // a hívó definíciója ismert: a hívás alakja kizárhatja
+                                && self.shapes.allows_key(
+                                    &edge.caller_key,
+                                    &parent.row.file,
+                                    name,
+                                    parent.form,
+                                )
                         })
                         .cloned(),
                 );
@@ -670,7 +779,7 @@ fn own_target(edge: &Edge) -> Option<&str> {
     (edge.lookup != edge.row.target).then_some(edge.lookup.as_str())
 }
 
-fn symbol_key(namespace: &str, container: Option<&str>, caller: &str) -> String {
+pub(super) fn symbol_key(namespace: &str, container: Option<&str>, caller: &str) -> String {
     let prefix = if namespace.is_empty() {
         String::new()
     } else {

@@ -3,6 +3,9 @@
 //! az observer a modelljével (`Model::observe(O::class)`, `#[ObservedBy]`), a job / notification kiváltója és a
 //! `handle` / `toMail` metódusa, és az Eloquent local scope (`Shelf::query()->stocked()` → `Shelf::scopeStocked`).
 //! A bemenet a szűkített gráf (hívás-argumentum nélkül): a `class_ref` hívások sorrendje és sora adja a párokat.
+//! A route → controller-metódus kötés ott, ahol a route sorában nincs `X::class` (controller-csoport:
+//! `Route::controller(X::class)->group(..)` + `Route::get('/x', 'm')`, vagy `'X@m'` string): a route-fájl forrásából,
+//! a Laravel route-értelmezővel (`crate::packages::frameworks::laravel::controller_actions`).
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -35,6 +38,8 @@ pub(crate) enum LinkKind {
     Job,
     /// `->notify(new X)` → `X::toMail` / `via`.
     Notification,
+    /// Route → controller-metódus (a route sorában nincs `X::class`: controller-csoport, `'X@m'`).
+    Route,
 }
 
 /// Egy hívási hely és a keretrendszer által hívott cél.
@@ -107,6 +112,7 @@ impl PhpWiring {
         wiring.collect_scopes(&php, &classes);
         wiring.collect_listeners(&php, &classes);
         wiring.collect_links(&php, &classes);
+        wiring.collect_routes(&php, &classes);
         wiring
     }
 
@@ -317,6 +323,57 @@ impl PhpWiring {
         }
     }
 
+    /// A route-fájlok controller-akciói, amelyeket a gráf nem köt (nincs `X::class` a route sorában). Csak az a fájl
+    /// olvasódik be a lemezről, amelyben van `Route::` hívás és controller-csoport vagy `'X@m'` string.
+    fn collect_routes(&mut self, php: &[(&str, &FileGraph)], classes: &HashMap<String, ClassInfo>) {
+        for (path, graph) in php {
+            if !needs_route_scan(graph) {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            self.route_links(path, graph, &text, classes);
+        }
+    }
+
+    /// Egy route-fájl (`text`: a forrása) controller-akciói linkként: a hívó a fájl `__top__`-ja a route sorában, a
+    /// cél a controller-metódus. Kimarad, amit a gráf már köt (`[X::class, 'm']`: `class_ref` a metódusra; `X::class`
+    /// a route sorában: invokálható / resource), és aminek a metódusa nincs a projekt osztályában.
+    fn route_links(
+        &mut self,
+        path: &str,
+        graph: &FileGraph,
+        text: &str,
+        classes: &HashMap<String, ClassInfo>,
+    ) {
+        let actions =
+            crate::packages::frameworks::laravel::controller_actions(text, &graph.imports);
+        let mut seen: BTreeSet<(u32, String)> = BTreeSet::new();
+        for (line, class, method) in actions {
+            let class = class.trim_start_matches('\\').to_owned();
+            let known = classes
+                .get(&class)
+                .is_some_and(|info| info.methods.contains(&method));
+            let target = format!("{class}::{method}");
+            if !known || route_is_bound(graph, line, &class, &target) {
+                continue;
+            }
+            if !seen.insert((line, target.clone())) {
+                continue;
+            }
+            self.links.push(Link {
+                file: path.to_owned(),
+                container: None,
+                caller: "__top__".to_owned(),
+                line,
+                target,
+                kind: LinkKind::Route,
+                subject: class,
+            });
+        }
+    }
+
     fn observe(
         &mut self,
         path: &str,
@@ -439,6 +496,51 @@ fn is_dispatch(lower: &str) -> bool {
         lower,
         "dispatch" | "dispatchif" | "dispatchunless" | "dispatchsync" | "dispatchafterresponse"
     )
+}
+
+/// Kell-e a route-fájl forrása: van benne `Route::` hívás, és controller-csoport (`->controller(..)`,
+/// `Route::controller(..)`, a `Route::group(['controller' => ..])` kulcsa) vagy `'X@m'` alakú string.
+fn needs_route_scan(graph: &FileGraph) -> bool {
+    let mut route = false;
+    let mut group = false;
+    for call in &graph.calls {
+        route |= call.target.starts_with("Route::");
+        group |= call.target == "controller" || call.target == "Route::controller";
+    }
+    route
+        && (group
+            || graph.strings.iter().any(|s| {
+                s.value == "controller"
+                    || s.value
+                        .split_once('@')
+                        .is_some_and(|(class, method)| is_class_name(class) && is_word(method))
+            }))
+}
+
+/// Osztálynév-alakú-e (`X`, `App\Http\X`): nagybetűvel kezdődik, csak szó-karakter és `\`.
+fn is_class_name(text: &str) -> bool {
+    let name = text.trim_start_matches('\\');
+    name.chars().next().is_some_and(char::is_uppercase)
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '\\')
+}
+
+fn is_word(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// A gráf már köti-e a route-ot a céljához: `class_ref` a metódusra a route sorában vagy az utána következő
+/// néhány sorban (több soros `[X::class, 'm']`), vagy a puszta osztályra a route sorában (invokálható, resource).
+fn route_is_bound(graph: &FileGraph, line: u32, class: &str, target: &str) -> bool {
+    graph.calls.iter().any(|c| {
+        if c.kind != "class_ref" {
+            return false;
+        }
+        let name = c.resolved.as_deref().unwrap_or(&c.target);
+        let name = name.trim_start_matches('\\');
+        (name == target && (line..=line + 3).contains(&c.line)) || (name == class && c.line == line)
+    })
 }
 
 /// Az osztály teljes neve (`Ns\Osztály`).
@@ -661,5 +763,101 @@ mod tests {
         let link = &wiring.links()[0];
         assert_eq!(link.target, "App\\Listeners\\Send::handle");
         assert_eq!((link.kind, link.line), (LinkKind::Event, 15));
+    }
+
+    /// A route-fájl gráfja: `Route::` hívások a megadott sorokban, a csoport `controller` hívása és `X::class`-a.
+    fn routes_graph() -> FileGraph {
+        let mut routes = FileGraphBuilder::new("/p/routes/web.php").build();
+        routes.imports.insert(
+            "CardController".to_owned(),
+            "App\\Http\\CardController".to_owned(),
+        );
+        routes.imports.insert(
+            "ShelfController".to_owned(),
+            "App\\Http\\ShelfController".to_owned(),
+        );
+        let top = |call: Call, line: u32| call.at(line).within(None, Some("__top__".into()));
+        routes.calls.push(top(
+            Call::new("static_call", "Route::controller", "framework_use"),
+            5,
+        ));
+        let mut class = Call::new("class_ref", "CardController", "external_call")
+            .resolved(Some("App\\Http\\CardController".to_owned()));
+        class.handler = Some(true);
+        routes.calls.push(top(class, 5));
+        for line in [6, 7, 9] {
+            routes.calls.push(top(
+                Call::new("static_call", "Route::get", "framework_use"),
+                line,
+            ));
+        }
+        // a tömb-alakot a gráf már köti: `class_ref` a metódusra
+        let mut bound = Call::new("class_ref", "ShelfController::index", "external_call")
+            .resolved(Some("App\\Http\\ShelfController::index".to_owned()));
+        bound.handler = Some(true);
+        routes.calls.push(top(bound, 9));
+        routes
+    }
+
+    const ROUTES: &str = "<?php\n\nuse App\\Http\\CardController;\nuse App\\Http\\ShelfController;\nRoute::controller(CardController::class)->group(function () {\n    Route::get('/cards', 'index')->name('cards.index');\n    Route::delete('/cards/{card}', 'destroy');\n});\nRoute::get('/shelves', [ShelfController::class, 'index']);\n";
+
+    fn controllers() -> FileGraph {
+        let mut ctl = graph("/p/app/Http/Controllers.php", "App\\Http");
+        ctl.containers.push(container("CardController", 3));
+        ctl.containers.push(container("ShelfController", 20));
+        ctl.methods.push(method("CardController", "index", &[]));
+        ctl.methods.push(method("CardController", "destroy", &[]));
+        ctl.methods.push(method("ShelfController", "index", &[]));
+        ctl
+    }
+
+    #[test]
+    fn controller_group_route_links_to_the_controller_method() {
+        let routes = routes_graph();
+        let ctl = controllers();
+        assert!(needs_route_scan(&routes));
+        assert!(!needs_route_scan(&ctl));
+        let php = [
+            ("/p/routes/web.php", &routes),
+            ("/p/app/Http/Controllers.php", &ctl),
+        ];
+        let classes = class_table(&php);
+        let mut wiring = PhpWiring::default();
+        wiring.route_links("/p/routes/web.php", &routes, ROUTES, &classes);
+        let links: Vec<(u32, &str, &str)> = wiring
+            .links()
+            .iter()
+            .map(|link| (link.line, link.caller.as_str(), link.target.as_str()))
+            .collect();
+        // a tömb-alakú route (9. sor) nem kap második élt
+        assert_eq!(
+            links,
+            vec![
+                (6, "__top__", "App\\Http\\CardController::index"),
+                (7, "__top__", "App\\Http\\CardController::destroy"),
+            ]
+        );
+        assert!(
+            wiring
+                .links()
+                .iter()
+                .all(|link| link.kind == LinkKind::Route)
+        );
+    }
+
+    #[test]
+    fn controller_group_route_without_the_method_is_not_linked() {
+        let routes = routes_graph();
+        let mut ctl = controllers();
+        ctl.methods.retain(|m| m.name != "destroy");
+        let php = [
+            ("/p/routes/web.php", &routes),
+            ("/p/app/Http/Controllers.php", &ctl),
+        ];
+        let classes = class_table(&php);
+        let mut wiring = PhpWiring::default();
+        wiring.route_links("/p/routes/web.php", &routes, ROUTES, &classes);
+        assert_eq!(wiring.links().len(), 1);
+        assert_eq!(wiring.links()[0].target, "App\\Http\\CardController::index");
     }
 }

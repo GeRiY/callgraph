@@ -92,10 +92,14 @@ fn outline(
     // jegyzetek (PILOT): fájl-jegyzetek, és a nem listázott (konténer nélküli) függvényeiké
     crate::notes::file_lines(&mut s, &row.notes);
     crate::notes::unlisted_lines(&mut s, &row.notes, g);
+    // a szabványkönyvtári / beépített hívások (`native_*`) alapból elmaradnak; a `--grep` nézetben (a találat
+    // maga is lehet ilyen) és a `--full` / szűrt sorokon (`std_calls`) megmaradnak
+    let show_std = row.std_calls || source.is_some();
     if g.containers.is_empty() {
-        super::outline_procedural::procedural(row, &mut s, lang, source);
+        super::outline_procedural::procedural(row, &mut s, lang, source, show_std);
         return s;
     }
+    let mut hidden = 0usize;
     // a Vue `defineProps<X>()` interfésze nem külön konténer (a komponens props-listája ugyanezt mondja)
     let visible = g
         .containers
@@ -203,7 +207,9 @@ fn outline(
                     writeln!(s, "    {form}").unwrap();
                 }
             }
-            for (category, list) in categories(row, m, lang) {
+            let (listed, skipped) = categories(row, m, lang, show_std);
+            hidden += skipped;
+            for (category, list) in listed {
                 let list = if compact { cap_list(&list) } else { list };
                 // Eloquent-reláció: a cél az `orm_relation` sor végén (`belongsToMany → Role`)
                 let target = row
@@ -242,14 +248,56 @@ fn outline(
             }
         }
     }
+    std_hidden_line(&mut s, hidden, lang);
     s
 }
+
+/// Szabványkönyvtári / beépített hívás kategóriája-e (`native_rust`, `native_php`, `native_js` …): az outline
+/// alapból nem sorolja fel (zaj: `len`, `map`, `unwrap_or`, `in_array`), csak a darabszámukat jelzi.
+pub(super) fn is_std_category(category: &str) -> bool {
+    category.starts_with("native_")
+}
+
+/// A fájl outline-jának záró sora, ha maradtak el szabványkönyvtári / beépített hívások: `(+N std calls, --full)`
+/// (`n`: az elmaradt lista-elemek száma — metódusonként az egyedi célok); nulla esetén nincs sor.
+pub(super) fn std_hidden_line(s: &mut String, n: usize, lang: Lang) {
+    if n > 0 {
+        s.push_str(&ltf!(
+            lang,
+            "(+{n} std calls, --full)\n",
+            "(+{n} std hívás, --full)\n"
+        ));
+    }
+}
+
 /// A kompakt alakban egy hívás-lista legfeljebb ennyi célt mutat (a többi `… +N`).
 const COMPACT_TARGETS: usize = 8;
 
+/// A lista (`a, b::{c, d}, e`) elemei: a `, ` mentén bontva, a kapcsos zárójelen belüli vesszők kivételével.
+fn top_level_parts(list: &str) -> Vec<&str> {
+    let bytes = list.as_bytes();
+    let mut parts = Vec::new();
+    let (mut depth, mut start, mut at) = (0usize, 0usize, 0usize);
+    while at < bytes.len() {
+        match bytes[at] {
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 && bytes.get(at + 1) == Some(&b' ') => {
+                parts.push(&list[start..at]);
+                start = at + 2;
+                at += 1;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    parts.push(&list[start..]);
+    parts
+}
+
 /// A hívás-lista (`a, b, c`) első `COMPACT_TARGETS` eleme, a többi `… +N`.
 fn cap_list(list: &str) -> String {
-    let parts: Vec<&str> = list.split(", ").collect();
+    let parts = top_level_parts(list);
     if parts.len() <= COMPACT_TARGETS + 2 {
         return list.to_owned();
     }
@@ -424,10 +472,18 @@ pub(crate) fn call_lines(
 /// Egy hívás-csoport kulcsa: (kategória, a csomag rövid címkéje).
 type CategoryKey = (String, Option<String>);
 
-pub(super) fn categories(row: &QueryResult, m: &Method, lang: Lang) -> Vec<(String, String)> {
+/// `show_std` nélkül a szabványkönyvtári / beépített hívások (`is_std_category`) kimaradnak; a második elem az így
+/// elmaradt egyedi célok száma (a `(+N std calls, --full)` sorhoz).
+pub(super) fn categories(
+    row: &QueryResult,
+    m: &Method,
+    lang: Lang,
+    show_std: bool,
+) -> (Vec<(String, String)>, usize) {
     let g = &row.graph;
     let mut grouped: std::collections::BTreeMap<CategoryKey, Vec<String>> =
         std::collections::BTreeMap::new();
+    let mut hidden: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for c in g
         .calls
         .iter()
@@ -436,6 +492,10 @@ pub(super) fn categories(row: &QueryResult, m: &Method, lang: Lang) -> Vec<(Stri
         // a HTML belépő-import sora már a metódus-sor (`import /src/main.ts`)
         .filter(|c| c.kind != crate::lang::html::IMPORT_KIND)
     {
+        if !show_std && is_std_category(&c.category) {
+            hidden.insert(c.resolved.as_deref().unwrap_or(&c.target));
+            continue;
+        }
         // wire / inject / nav: a hívás-fajta a kategória-oszlopban (`wire RealtimeSocket::onFrame`)
         let column = if matches!(c.kind.as_str(), "wire" | "inject" | "nav") {
             c.kind.clone()
@@ -457,7 +517,7 @@ pub(super) fn categories(row: &QueryResult, m: &Method, lang: Lang) -> Vec<(Stri
     let mut ordered: Vec<(CategoryKey, Vec<String>)> = grouped.into_iter().collect();
     // a `dynamic_call` a lista végére (a rendezés stabil: a többi marad ábécében)
     ordered.sort_by_key(|((category, _), _)| crate::model::category_rank(category));
-    ordered
+    let listed = ordered
         .into_iter()
         .map(|((category, label), targets)| {
             // az azonos cél egyszer; dokumentum-linknél a darabszámmal (`docs/install.md ×3`)
@@ -483,6 +543,8 @@ pub(super) fn categories(row: &QueryResult, m: &Method, lang: Lang) -> Vec<(Stri
                     }
                 })
                 .collect();
+            // az ismétlődő import-modul egyszer: `@/components/ui/dialog::{Dialog, DialogContent}`
+            let items = group_modules(items);
             let list = if category == "component_use" {
                 factor_paths(&items)
             } else {
@@ -494,7 +556,65 @@ pub(super) fn categories(row: &QueryResult, m: &Method, lang: Lang) -> Vec<(Stri
             };
             (category, list)
         })
-        .collect()
+        .collect();
+    (listed, hidden.len())
+}
+
+/// Az import-modulból jövő célok (`modul::Név`, ahol a modul JS / TS import-specifikáció: `@/…`, `@scope/pkg`,
+/// `./…`, `../…`) modulonként összevonva, ha egy modulból legalább kettő van: `@/components/ui/dialog::Dialog,
+/// @/components/ui/dialog::DialogContent` → `@/components/ui/dialog::{Dialog, DialogContent}`. A csoport az első
+/// tagja helyén áll; a jelölést hordozó elem (`(ref)`, `×3`, `→ …`: szóköz, vessző, kapcsos zárójel) és minden más
+/// cél változatlan.
+fn group_modules(items: Vec<String>) -> Vec<String> {
+    // az elem `modul::név` bontása: (a `::` helye, a név kezdete); `None`: nem csoportosítható elem
+    let split = |item: &str| -> Option<(usize, usize)> {
+        if item.contains([' ', ',', '{', '}'])
+            || !(item.starts_with('@') || item.starts_with("./") || item.starts_with("../"))
+        {
+            return None;
+        }
+        let at = item.find("::")?;
+        (at > 0 && at + 2 < item.len()).then_some((at, at + 2))
+    };
+    let module_of = |item: &str| split(item).map(|(at, _)| item[..at].to_owned());
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for item in &items {
+        if let Some(module) = module_of(item) {
+            match counts.iter_mut().find(|(seen, _)| *seen == module) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((module, 1)),
+            }
+        }
+    }
+    if counts.iter().all(|(_, count)| *count < 2) {
+        return items;
+    }
+    let mut out: Vec<String> = Vec::with_capacity(items.len());
+    let mut done: Vec<String> = Vec::new();
+    for item in &items {
+        let module = module_of(item).filter(|module| {
+            counts
+                .iter()
+                .any(|(seen, count)| seen == module && *count >= 2)
+        });
+        let Some(module) = module else {
+            out.push(item.clone());
+            continue;
+        };
+        if done.contains(&module) {
+            continue;
+        }
+        let names: Vec<&str> = items
+            .iter()
+            .filter_map(|other| {
+                let (at, name) = split(other)?;
+                (other[..at] == module).then(|| &other[name..])
+            })
+            .collect();
+        out.push(format!("{module}::{{{}}}", names.join(", ")));
+        done.push(module);
+    }
+    out
 }
 
 /// A komponens-utak közös mappa-előtagja kiemelve: `ui/src/components/{atoms/A, organisms/B}.vue`, ha minden

@@ -1,6 +1,6 @@
 //! A framework-nézetek gyűjtői (a callgraph.sh azonos nevű jq-ágainak mása, szekciónként azonos sorrendben).
 
-use super::{at_line, call_site, quoted_line, re, resolved_or_target, string_site};
+use super::{at_line, call_site, quoted_line, re, resolved_or_target, site};
 use crate::model::{Call, FileGraph};
 
 /// A nézetek hívásai: a hivatkozás (`handler`, `X::class`, függvény értékként) nem hívás — nem dispatch, nem
@@ -9,50 +9,56 @@ fn calls(g: &FileGraph) -> impl Iterator<Item = &Call> {
     g.calls.iter().filter(|c| !c.is_reference())
 }
 
+/// `events`: csak a valódi kapcsolatok — kiváltás (`X::dispatch`, `->dispatch`, az `event(..)` helper), figyelés
+/// (`Event::listen`, `attachListener`, `->on(..)`), kezelő-regisztráció és a Yii `trigger`. Nem sor: a string-literál
+/// (`"event_id"`), az `on…` nevű hívás (`onMounted`, `onDelete`), az `event` nevű saját metódus (`$this->event()`,
+/// `self::event()`), a `new Event` és a konstans (`self::EVENT`). A kiváltó ↔ figyelő / observer sorokat a
+/// `wired::events_finish` adja.
 pub(super) fn events(g: &FileGraph, ns: &str, out: &mut Vec<String>) {
-    let arrow = |label: &str, pattern: &regex::Regex, out: &mut Vec<String>| {
-        for c in calls(g).filter(|c| pattern.is_match(&c.target)) {
-            out.push(format!(
-                "{label}{}  -->  {}  L{}",
-                call_site(ns, c),
-                c.target,
-                c.line
-            ));
-        }
+    let php = g.file.to_ascii_lowercase().ends_with(".php");
+    let laravel = g.framework.as_deref() == Some("laravel");
+    // a fájl saját `event()` függvénye nem a Laravel-helper
+    let own_event = g
+        .methods
+        .iter()
+        .any(|m| m.container.is_none() && m.name == "event");
+    let invoked = || calls(g).filter(|c| !matches!(c.kind.as_str(), "new" | "const_fetch"));
+    let arrow = |label: &str, c: &Call, out: &mut Vec<String>| {
+        out.push(format!(
+            "{label}{}  -->  {}  L{}",
+            call_site(ns, c),
+            c.target,
+            c.line
+        ));
     };
-    // A `Call.target` nem tartalmaz zárójelet; a minták a metódusnévre horgonyoznak (a `(?i)on[A-Z]` korábban
-    // minden `config` / `response` hívásra illett).
-    arrow(
-        "dispatch  ",
-        re!(r"(?i)Event::dispatch|(?:^|::|->|\.)(?:event|dispatch)$"),
-        out,
+    // A `Call.target` nem tartalmaz zárójelet; a minták a metódusnévre horgonyoznak.
+    let dispatch = re!(r"(?i)(?:^|::|->|\.)dispatch$");
+    for c in invoked() {
+        let helper = c.target == "event" && c.kind == "func_call" && c.on.is_none() && !own_event;
+        if helper || dispatch.is_match(&c.target) {
+            arrow("dispatch  ", c, out);
+        }
+    }
+    // Laravel PHP-ben a `->on(..)` idegen kulcs / join / kapcsolat-választó, nem figyelő
+    let (listen, on) = (
+        re!(r"(?i)Event::listen$|attachListener"),
+        re!(r"(?:^|::|->|\.)on$"),
     );
-    arrow(
-        "listen    ",
-        re!(r"(?i)Event::listen|attachListener|(?:^|::|->|\.)on$"),
-        out,
-    );
-    arrow("event     ", re!(r"(?:^|::|->|\.)on[A-Z]"), out);
-    arrow("off       ", re!(r"(?:^|::|->|\.)off[A-Z]"), out);
-    arrow(
-        "handler   ",
-        re!(r"(?i)attachEventHandler|detachEventHandler|hasEventHandler"),
-        out,
-    );
-    for c in calls(g).filter(|c| c.target == "trigger") {
+    for c in invoked() {
+        if listen.is_match(&c.target) || (!(php && laravel) && on.is_match(&c.target)) {
+            arrow("listen    ", c, out);
+        }
+    }
+    let handler = re!(r"(?i)attachEventHandler|detachEventHandler|hasEventHandler");
+    for c in invoked().filter(|c| handler.is_match(&c.target)) {
+        arrow("handler   ", c, out);
+    }
+    // a `trigger` csak PHP-ben (Yii) esemény-kiváltás: JS-ben a teszt-eszközök DOM-szimulációja
+    for c in invoked().filter(|c| php && c.target == "trigger") {
         out.push(format!(
             "trigger   {}  -->  trigger()  L{}",
             call_site(ns, c),
             c.line
-        ));
-    }
-    let pattern = re!(r"(?i)Event|event|Listener|listener|EVENT_");
-    for s in g.strings.iter().filter(|s| pattern.is_match(&s.value)) {
-        out.push(format!(
-            "string    {}  \"{}\"  L{}",
-            string_site(ns, s),
-            s.value,
-            s.line
         ));
     }
 }
@@ -86,85 +92,74 @@ pub(super) fn middleware(g: &FileGraph, ns: &str, out: &mut Vec<String>) {
     }
 }
 
+/// `validation`: csak a valódi validációs források (FormRequest `rules()`, `->validate([..])`, `Validator::make`,
+/// Livewire `$rules` / `#[Validate]`), forrásonként egy fejsor (`Osztály::metódus  fájl:sor`) és mezőnként egy sor
+/// (`  L12  title: required|string|max:255`). A mezőkhöz a fájl forrása kell (a gráfban nincs kulcs ↔ érték pár):
+/// csak az a PHP-fájl olvasódik be, amelynek a gráfja validációt sejtet.
 pub(super) fn validation(g: &FileGraph, ns: &str, out: &mut Vec<String>) {
-    // metódusnévre horgonyozva (az `invalidate` nem `validate`)
-    let call = re!(
-        r"(?i)Validator::make|(?:^|::|->|\.)(?:validate\w*|rules|withValidator|setRules|addError)$"
-    );
-    for c in calls(g).filter(|c| call.is_match(&c.target)) {
-        out.push(at_line("validate  ", &c.target, ns, c));
+    if !may_validate(g) {
+        return;
     }
-    for s in g.strings.iter().filter(|s| is_rule_string(&s.value)) {
-        out.push(quoted_line("rule      ", ns, s));
-    }
+    let Ok(text) = std::fs::read_to_string(&g.file) else {
+        return;
+    };
+    validation_lines(g, ns, &text, out);
 }
 
-/// Paraméter nélküli validációs szabályok (`'required'`, `'nullable'`, …).
-const PLAIN_RULES: [&str; 28] = [
-    "required",
-    "nullable",
-    "sometimes",
-    "present",
-    "filled",
-    "email",
-    "string",
-    "integer",
-    "numeric",
-    "boolean",
-    "array",
-    "date",
-    "url",
-    "uuid",
-    "json",
-    "file",
-    "image",
-    "confirmed",
-    "accepted",
-    "alpha",
-    "alpha_num",
-    "alpha_dash",
-    "timezone",
-    "ip",
-    "bail",
-    "safe",
-    "unique",
-    "exists",
-];
+/// Lehet-e a fájlban validációs forrás: `rules` metódus / property, validáló hívás, vagy a `Validate` / `Rule`
+/// import (attribútum).
+fn may_validate(g: &FileGraph) -> bool {
+    if !g.file.to_ascii_lowercase().ends_with(".php") {
+        return false;
+    }
+    let call = re!(r"(?i)Validator::make$|^(?:validate|validateWithBag|validator)$");
+    g.methods.iter().any(|m| m.name == "rules")
+        || g.properties
+            .iter()
+            .any(|p| p.name.trim_start_matches('$') == "rules")
+        || g.imports.get("Validate").is_some()
+        || g.imports.get("Rule").is_some()
+        || calls(g).any(|c| call.is_match(&c.target))
+}
 
-/// Paraméteres szabályok (`'max:120'`, `'in:a,b'`, …): a `:` kötelező.
-const ARG_RULES: [&str; 22] = [
-    "min",
-    "max",
-    "size",
-    "between",
-    "digits",
-    "in",
-    "not_in",
-    "exists",
-    "unique",
-    "regex",
-    "after",
-    "before",
-    "after_or_equal",
-    "before_or_equal",
-    "date_format",
-    "same",
-    "different",
-    "mimes",
-    "mimetypes",
-    "required_if",
-    "required_with",
-    "gt",
-];
-
-/// A string érvényes szabály-lista-e: a `|`-jelekkel tagolt részek mindegyike ismert szabály (a `passwords.updated`,
-/// az artisan-szignatúra és a mondatok nem azok).
-fn is_rule_string(value: &str) -> bool {
-    !value.is_empty()
-        && value.split('|').all(|part| match part.split_once(':') {
-            Some((name, _)) => ARG_RULES.contains(&name),
-            None => PLAIN_RULES.contains(&part),
-        })
+/// A fájl (`text`: a forrása) validációs forrásai a kimenet soraiként. A kijelölt metódusokra szűkített gráfnál csak
+/// a megmaradt metódusok (osztály-szintű forrásnál: osztályok) forrásai.
+pub(super) fn validation_lines(g: &FileGraph, ns: &str, text: &str, out: &mut Vec<String>) {
+    for source in crate::packages::frameworks::laravel::rule_sources(text) {
+        let shown = if source.is_top() {
+            true
+        } else if source.is_class_level() {
+            source
+                .container
+                .as_deref()
+                .is_none_or(|name| g.containers.iter().any(|c| c.name == name))
+        } else {
+            g.methods.iter().any(|m| m.name == source.method)
+        };
+        if !shown {
+            continue;
+        }
+        out.push(format!(
+            "{}  {}:{}",
+            site(
+                ns,
+                source.container.as_deref(),
+                Some(source.method.as_str())
+            ),
+            g.file,
+            source.line
+        ));
+        for field in &source.fields {
+            if field.field.is_empty() {
+                out.push(format!("  L{}  {}", field.line, field.rules));
+            } else {
+                out.push(format!(
+                    "  L{}  {}: {}",
+                    field.line, field.field, field.rules
+                ));
+            }
+        }
+    }
 }
 
 /// Eltérés a callgraph-tól: ott a `later\\(` minta bezáratlan zárójelet ad, a jq hibával kilép, és mindig „nincs találat” lesz;

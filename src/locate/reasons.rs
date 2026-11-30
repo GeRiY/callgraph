@@ -213,7 +213,11 @@ fn label(reason: &Reason) -> String {
         Kind::Definition if matches!(reason.symbol, Symbol::Str { .. }) => {
             crate::t!("route definition", "útvonal-definíció").to_owned()
         }
-        Kind::Definition => {
+        // az összefűzött kifejezésekkel kiadott fájlnév
+        Kind::Whole if matches!(reason.symbol, Symbol::File) => {
+            crate::t!("file name", "fájlnév").to_owned()
+        }
+        Kind::Whole | Kind::Definition => {
             let what = match &reason.symbol {
                 Symbol::Container { kind, .. } => kind.clone(),
                 Symbol::Method {

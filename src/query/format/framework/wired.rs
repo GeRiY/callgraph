@@ -1,6 +1,7 @@
 //! A Laravel-nézetek, amelyek a legacy sorok mellé a gráf tényeiből épített, fájlokon átívelő sorokat is adnak (R7 / F3):
 //! `events` (kiváltó ↔ figyelő, observer ↔ modell), `jobs` (a sorba állítható osztályok és kiváltóik) és `middleware`
-//! (a route-tábla middleware-oszlopa). A sorokat a `finish` függvény egészíti ki; a legacy gyűjtő sorai változatlanok.
+//! (a route-tábla middleware-oszlopa). A sorokat a `finish` függvény egészíti ki; a gyűjtő sorai közül csak az marad
+//! ki, amit egy kötött sor teljesen lefed (`events`: a `wired` sor kiváltó helye; `jobs`: az event-kiváltás).
 
 use std::collections::BTreeSet;
 
@@ -73,6 +74,24 @@ fn site(container: Option<&str>, caller: &str) -> String {
 /// `events`: az event kiváltója ↔ figyelője, a figyelő kiváltó nélkül, és az observer ↔ modell.
 pub(super) fn events_finish(rows: &[QueryResult], lines: &mut Vec<String>) {
     let wiring = PhpWiring::build(&records(rows));
+    // a `wired` sor a kiváltó helyet is hordozza: az ugyanarra a helyre szóló `dispatch` sor ismétlés lenne
+    let wired: Vec<(String, String)> = wiring
+        .links()
+        .iter()
+        .filter(|link| link.kind == LinkKind::Event)
+        .map(|link| {
+            (
+                format!("{}  -->  ", site(link.container.as_deref(), &link.caller)),
+                format!("  L{}", link.line),
+            )
+        })
+        .collect();
+    lines.retain(|line| {
+        !(line.starts_with("dispatch  ")
+            && wired
+                .iter()
+                .any(|(from, at)| line.contains(from.as_str()) && line.ends_with(at.as_str())))
+    });
     for listener in wiring.listeners() {
         let target = format!("{}::{}", listener.class, listener.method);
         let event = short(&listener.event);

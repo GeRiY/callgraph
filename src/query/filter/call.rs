@@ -1,6 +1,6 @@
 use regex::Regex;
 
-use crate::index::ViaMatcher;
+use crate::index::{DefShapes, UNKNOWN_RECEIVER, ViaMatcher};
 use crate::model::{Call, FileGraph};
 
 pub(crate) trait CallFilter {
@@ -27,8 +27,9 @@ pub(crate) fn receiver_target(graph: &FileGraph, call: &Call) -> Option<String> 
     )
 }
 
-/// A minta: a hívás-célra illeszkedő regex, vagy (ha van) a rokon típuson át hívott keresett metódus.
-struct RegexSpec(Regex, Option<ViaMatcher>);
+/// A minta: a hívás-célra illeszkedő regex, vagy (ha van) a rokon típuson át hívott keresett metódus; a
+/// harmadik tag (ha van) a hatókör definícióinak alakja a név szerinti (`?::név`) illesztés szűréséhez.
+struct RegexSpec(Regex, Option<ViaMatcher>, Option<DefShapes>);
 impl CallFilter for RegexSpec {
     fn matches(&self, graph: &FileGraph, call: &Call) -> bool {
         // a dinamikus hívás jelölés, nem hívó-él: a `--grep` nem találja meg (csak a `--category dynamic_call`)
@@ -36,6 +37,13 @@ impl CallFilter for RegexSpec {
             return false;
         }
         let target = call.resolved.as_deref().unwrap_or(&call.target);
+        // feloldatlan fogadó (`?::név`): a hívás alakja kizárhatja — `x.név()` nem hív szabad függvényt vagy
+        // `self` nélküli társított függvényt (ha a mintára illeszkedő definíció ismert a hatókörben)
+        if let (Some(name), Some(shapes)) = (target.strip_prefix(UNKNOWN_RECEIVER), &self.2)
+            && !shapes.allows(&self.0, &graph.file, name, call.form())
+        {
+            return false;
+        }
         // `?::név` (feloldatlan fogadó): a `Típus::név` minta név szerint illeszkedik rá
         if crate::index::target_matches(&self.0, target)
             || crate::index::uncertain_match(&self.0, target)
@@ -67,15 +75,28 @@ pub(crate) struct FilterChain {
     specs: Vec<Box<dyn CallFilter>>,
 }
 impl FilterChain {
-    /// A szűrőlánc; a `via` a mintát kiegészítő „interfészen át” illesztés (lásd `index::ViaMatcher`).
+    /// A szűrőlánc a definíciók alakja nélkül (a név szerinti illesztés szűretlen).
+    #[cfg(test)]
     pub(crate) fn new(
         pattern: Option<&str>,
         categories: Option<&[String]>,
         via: Option<ViaMatcher>,
     ) -> Result<Self, regex::Error> {
+        Self::with_shapes(pattern, categories, via, None)
+    }
+
+    /// A szűrőlánc; a `via` a mintát kiegészítő „interfészen át” illesztés (lásd `index::ViaMatcher`). A `shapes` a
+    /// hatókör definícióinak alakja: a `?::név` célú (feloldatlan fogadójú) hívás csak akkor illeszkedik név
+    /// szerint, ha az alakja szerint hívhatja a mintára illeszkedő definíciót.
+    pub(crate) fn with_shapes(
+        pattern: Option<&str>,
+        categories: Option<&[String]>,
+        via: Option<ViaMatcher>,
+        shapes: Option<DefShapes>,
+    ) -> Result<Self, regex::Error> {
         let mut specs: Vec<Box<dyn CallFilter>> = Vec::new();
         if let Some(pattern) = pattern {
-            specs.push(Box::new(RegexSpec(pattern_regex(pattern)?, via)));
+            specs.push(Box::new(RegexSpec(pattern_regex(pattern)?, via, shapes)));
         }
         if let Some(categories) = categories {
             specs.push(Box::new(CategorySpec(categories.to_vec())));
@@ -202,6 +223,54 @@ mod tests {
         // a kicsomagolt tag önmagában (a `usePageChrome().site.x` hívás a `site.x` mintára) viszont találat
         let by_member = FilterChain::new(Some("site\\.x"), None, None).unwrap();
         assert_eq!(by_member.apply(&first).map(|g| g.calls.len()), Some(1));
+    }
+
+    /// `x.rank()` (`?::rank`) nem a `rank::rank` szabad függvény hívása; a `Role::rank` metódusé lehet.
+    #[test]
+    fn a_dot_call_does_not_match_a_free_function_by_name() {
+        let mut defs = graph(Vec::new());
+        defs.file = "/p/defs.rs".into();
+        let def = |container: &str, params: &[&str]| crate::model::Method {
+            container: Some(container.into()),
+            name: "rank".into(),
+            line: 1,
+            end_line: Some(2),
+            visibility: None,
+            is_static: false,
+            is_abstract: false,
+            kind: None,
+            params: params.iter().map(|p| (*p).to_owned()).collect(),
+            return_type: None,
+            doc_types: None,
+            doc: None,
+            body: None,
+        };
+        defs.methods = vec![def("rank", &["files: Vec<u8>"]), def("Role", &["&self"])];
+        let shapes = || DefShapes::from_graphs([("/p/defs.rs", &defs)], Some("rank"));
+        let mut dot = call("external_call", "method_call", "rank");
+        dot.resolved = Some("?::rank".into());
+        let mut path = call("internal_helper", "func_call", "rank");
+        path.resolved = Some("rank::rank".into());
+        let mut users = graph(vec![dot, path]);
+        users.file = "/p/users.rs".into();
+        let free = FilterChain::with_shapes(Some("rank::rank$"), None, None, Some(shapes()))
+            .unwrap()
+            .apply(&users)
+            .expect("the path call matches");
+        assert_eq!(free.calls.len(), 1);
+        assert_eq!(free.calls[0].kind, "func_call");
+        let method = FilterChain::with_shapes(Some("Role::rank$"), None, None, Some(shapes()))
+            .unwrap()
+            .apply(&users)
+            .expect("the dot call matches by name");
+        assert_eq!(method.calls.len(), 1);
+        assert_eq!(method.calls[0].kind, "method_call");
+        // a definíciók ismerete nélkül marad a régi viselkedés: mindkettő találat
+        let plain = FilterChain::new(Some("rank::rank$"), None, None)
+            .unwrap()
+            .apply(&users)
+            .unwrap();
+        assert_eq!(plain.calls.len(), 2);
     }
 
     #[test]

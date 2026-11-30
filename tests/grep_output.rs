@@ -295,3 +295,61 @@ fn depth_level_one_merges_identical_call_lines() {
         "{out}"
     );
 }
+
+#[test]
+fn compact_without_depth_prints_one_line_per_hit() {
+    let project = Project::new();
+    write_many(&project);
+    // egyetlen cél: a `← cél` egyszer, utána találatonként egy sor az úttal; az azonos sorok összevonva, levágás nélkül
+    let plain = project.run(&["show", "src/Many.php", "--grep", "Repo::find"]);
+    let out = project.run(&["show", "src/Many.php", "--grep", "Repo::find", "--compact"]);
+    let file = sep("src/Many.php");
+    let expected = format!(
+        "← App\\Services\\Repo::find\n\
+         {file}: Many::run()  L10, L12 │ $this->repo->find($id);\n\
+         {file}: Many::run()  L11 │ $this->repo->find(1);\n\
+         {file}: Many::run()  L13 │ $this->repo->find(2);\n\
+         {file}: Many::run()  L14 │ $this->repo->find(3);\n\
+         {file}: Many::run()  L15 │ $this->repo->find(4);\n"
+    );
+    assert!(out.contains(&expected), "{out}");
+    assert!(!out.contains("FILE  "), "{out}");
+    // a kapcsoló nélküli kimenet változatlan (outline)
+    assert!(
+        plain.contains("FILE  ") && plain.contains("  run()  L8-17\n"),
+        "{plain}"
+    );
+    assert!(out.len() < plain.len(), "{out}\n---\n{plain}");
+}
+
+#[test]
+fn compact_without_depth_keeps_the_target_and_the_via_mark() {
+    let project = Project::new();
+    let out = project.run(&[
+        "show",
+        "src",
+        "--grep",
+        "PlaylistResolver::getPlayables",
+        "--compact",
+    ]);
+    let file = sep("src/Controller.php");
+    // találatonként egy sor a hívóval és a hívás sorával; a cél (`← cél`) és az interfészen át a `via` megmarad
+    assert!(out.contains("← "), "{out}");
+    let index = out
+        .lines()
+        .find(|line| line.starts_with(&format!("{file}: Controller::index()  L14")))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        index.ends_with(" via Resolver │ return $this->resolver->getPlayables($id);"),
+        "{out}"
+    );
+    let direct = out
+        .lines()
+        .find(|line| line.starts_with(&format!("{file}: Controller::direct()  L19")))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        direct.ends_with(" │ $items = $this->playlists->getPlayables( $id );"),
+        "{out}"
+    );
+    assert!(!out.contains("FILE  "), "{out}");
+}

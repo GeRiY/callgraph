@@ -35,6 +35,30 @@ pub(crate) fn uncertain_match(regex: &Regex, target: &str) -> bool {
         || pattern_name(regex.as_str()).is_some_and(|wanted| wanted.eq_ignore_ascii_case(name))
 }
 
+/// Ismeretlen fogadó-típusú hívás-e a `name` névre: `név`, `?::név`, vagy változó-fogadó (`cart.név`,
+/// `$cart->név`, `self.repo.név` — kisbetűs minősítő). A más osztályra feloldott hívás (`Other::név`,
+/// `Other.név`) nem a keresett metódus hívója.
+pub(crate) fn unknown_receiver(target: &str, name: &str) -> bool {
+    if target.eq_ignore_ascii_case(name) {
+        return true;
+    }
+    let Some(qualifier) = ["::", "->", "."]
+        .iter()
+        .find_map(|sep| target.strip_suffix(name).and_then(|t| t.strip_suffix(sep)))
+    else {
+        return false;
+    };
+    let last = qualifier
+        .rsplit(['.', ':', '\\', '>', '-', '$'])
+        .find(|p| !p.is_empty())
+        .unwrap_or(qualifier);
+    qualifier == "?"
+        || last
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_lowercase() || c == '_')
+}
+
 /// Illeszkedik-e a minta a hívás-célra. A kicsomagolt használat (`const { site } = usePageChrome(); site.x()` → cél
 /// `usePageChrome().site.x`) a hívás eredményének tagját hívja, nem a `usePageChrome`-ot: ilyen célnál a minta csak
 /// a `().` utáni részre illik (maga a `usePageChrome()` hívás külön él).
@@ -73,6 +97,18 @@ mod tests {
         assert!(!uncertain_match(&regex("Store::fetch"), "?::fetch_all"));
         assert!(!uncertain_match(&regex("Store::fetch"), "fetch"));
         assert!(!uncertain_match(&regex("Store::save"), "?::fetch"));
+    }
+
+    #[test]
+    fn variable_and_unknown_receivers_are_name_only_matches() {
+        assert!(unknown_receiver("total", "total"));
+        assert!(unknown_receiver("?::total", "total"));
+        assert!(unknown_receiver("cart.total", "total"));
+        assert!(unknown_receiver("$cart->total", "total"));
+        assert!(unknown_receiver("self.repo.total", "total"));
+        assert!(!unknown_receiver("Other::total", "total"));
+        assert!(!unknown_receiver("App\\Models\\Other::total", "total"));
+        assert!(!unknown_receiver("cart.subtotal", "total"));
     }
 
     #[test]

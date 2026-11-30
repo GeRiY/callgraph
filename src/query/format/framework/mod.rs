@@ -226,6 +226,106 @@ mod tests {
         }
     }
 
+    fn render(name: &str, graph: FileGraph) -> String {
+        let row = QueryResult::new(graph, None);
+        let mut registry = FormatterRegistry::default().in_lang(Lang::En);
+        register(&mut registry);
+        registry.render(name, std::slice::from_ref(&row)).unwrap()
+    }
+
+    /// Csak kapcsolat-sorok: az `event(..)` helper és a `dispatch` kiváltás, az `Event::listen` figyelés; a saját
+    /// `event` metódus, a konstans, a `new Event`, és Laravel PHP-ben az `->on(..)` / `->onDelete(..)` nem.
+    #[test]
+    fn events_view_keeps_relations_and_drops_helpers() {
+        let mut graph = FileGraphBuilder::new("app/Http/Desk.php").build();
+        graph.framework = Some("laravel".to_owned());
+        let at = |call: Call, line: u32| {
+            call.at(line)
+                .within(Some("Desk".into()), Some("run".into()))
+        };
+        let on = |mut call: Call, receiver: &str| {
+            call.on = Some(receiver.to_owned());
+            call
+        };
+        let calls = [
+            Call::new("func_call", "event", "global_helper"),
+            Call::new("static_call", "Loaned::dispatch", "static_call"),
+            on(Call::new("method_call", "event", "internal_helper"), "this"),
+            Call::new("static_call", "self::event", "static_call"),
+            Call::new("const_fetch", "self::EVENT", "internal_helper"),
+            Call::new("new", "Event", "model_use"),
+            on(Call::new("method_call", "on", "external_call"), "<expr>"),
+            on(
+                Call::new("method_call", "onDelete", "external_call"),
+                "<expr>",
+            ),
+            Call::new("static_call", "Event::listen", "framework_use"),
+        ];
+        for (line, call) in (5u32..).zip(calls) {
+            graph.calls.push(at(call, line));
+        }
+        assert_eq!(
+            render("events", graph),
+            "dispatch  Desk::run  -->  event  L5\n\
+             dispatch  Desk::run  -->  Loaned::dispatch  L6\n\
+             listen    Desk::run  -->  Event::listen  L13\n"
+        );
+    }
+
+    /// JS-ben az `.on(..)` figyelés és a `dispatch` kiváltás marad; a `trigger` (teszt-eszköz), az `on…` nevű hook
+    /// és a `new Event` nem.
+    #[test]
+    fn events_view_in_js_keeps_on_and_dispatch_only() {
+        let mut graph = FileGraphBuilder::new("resources/js/app.ts").build();
+        let targets = [
+            ("call", "bus.on"),
+            ("call", "store.dispatch"),
+            ("call", "trigger"),
+            ("call", "onMounted"),
+            ("new", "Event"),
+        ];
+        for (line, (kind, target)) in (1u32..).zip(targets) {
+            let call = Call::new(kind, target, "external_call");
+            graph
+                .calls
+                .push(call.at(line).within(None, Some("setup".into())));
+        }
+        assert_eq!(
+            render("events", graph),
+            "dispatch  __top__::setup  -->  store.dispatch  L2\n\
+             listen    __top__::setup  -->  bus.on  L1\n"
+        );
+    }
+
+    /// A `validation` sorai: forrásonként fejsor (`hely  fájl:sor`), mezőnként egy sor; a kijelölésből kimaradt
+    /// metódus forrása nem jelenik meg (itt a gráfban nincs `rules` metódus), a fájl-szintű hívásé igen.
+    #[test]
+    fn validation_lines_group_fields_under_their_source() {
+        let text = "<?php\nclass R {\n    public function rules() {\n        return ['a' => 'required'];\n    }\n}\n$request->validate([\n    'q' => ['nullable', 'string'],\n    'email' => 'required|email',\n]);\n";
+        let graph = FileGraphBuilder::new("app/x.php").build();
+        let mut lines = Vec::new();
+        rules::validation_lines(&graph, "", text, &mut lines);
+        assert_eq!(
+            lines,
+            vec![
+                "__top__::__top__  app/x.php:7",
+                "  L8  q: nullable|string",
+                "  L9  email: required|email",
+            ]
+        );
+    }
+
+    /// Nem PHP-fájl és validációt nem sejtető gráf: a fájl be sem olvasódik, a nézet üres.
+    #[test]
+    fn validation_view_skips_non_php_files() {
+        let mut graph = FileGraphBuilder::new("resources/js/Login.vue").build();
+        let call = Call::new("call", "validate", "external_call");
+        graph
+            .calls
+            .push(call.at(3).within(None, Some("submit".into())));
+        assert_eq!(render("validation", graph), "(no validation matches)\n");
+    }
+
     #[test]
     fn inertia_view_without_bindings_reports_empty() {
         let row = QueryResult::new(FileGraphBuilder::new("app/x.php").build(), None);

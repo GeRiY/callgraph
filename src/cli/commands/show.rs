@@ -94,7 +94,8 @@ impl Command for ShowCommand {
         let engine = QueryEngine::new(self.project.as_deref(), self.label.clone())
             .use_project_graph(true)
             .use_slim_rows(self.slim_rows())
-            .with_compact(self.compact);
+            .with_compact(self.compact)
+            .with_std_calls(self.full);
         // réteg-kapcsolók nélkül nincs osztályozó: a kimenet bájtra azonos
         let engine = if self.layers.any() {
             match engine.with_layers(self.layers.layer.as_deref(), self.layers.by_layer) {

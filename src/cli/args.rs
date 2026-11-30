@@ -33,9 +33,32 @@ fn prune_usage() -> &'static str {
 
 fn callers_usage() -> &'static str {
     crate::t!(
-        "callgraph callers <pattern> [--depth N] [--project <dir>] [--by-layer]",
-        "callgraph callers <minta> [--depth N] [--project <mappa>] [--by-layer]"
+        "callgraph callers <file>::<method> [--depth N] [--project <dir>]  (the callers of that definition: certain ones, then name-only \"?\") | callgraph callers <pattern> [--depth N] [--project <dir>] [--by-layer]  (JSON lines)",
+        "callgraph callers <fájl>::<metódus> [--depth N] [--project <mappa>]  (a definíció hívói: a biztosak, utána a csak név szerintiek \"?\") | callgraph callers <minta> [--depth N] [--project <mappa>] [--by-layer]  (JSON-sorok)"
     )
+}
+
+/// A `callers` célja definícióként: `<fájl>::<metódus>` vagy `<fájl>::<Konténer>::<metódus>`, ha a `::` előtti
+/// rész létező fájl (a munkakönyvtárhoz, vagy a `project` mappához képest). Más (minta, JS-kulcs): `None`.
+fn definition_target(target: &str, project: Option<&std::path::Path>) -> Option<(PathBuf, String)> {
+    for (at, _) in target.match_indices("::") {
+        let (file, method) = (&target[..at], &target[at + 2..]);
+        if file.is_empty() || method.is_empty() {
+            continue;
+        }
+        let direct = PathBuf::from(file);
+        let found = if direct.is_file() {
+            Some(direct)
+        } else {
+            project
+                .map(|root| root.join(file))
+                .filter(|joined| joined.is_file())
+        };
+        if let Some(found) = found {
+            return Some((found, method.to_owned()));
+        }
+    }
+    None
 }
 
 fn show_usage() -> &'static str {
@@ -147,6 +170,14 @@ pub enum CliArgs {
         project: Option<PathBuf>,
         /// `--by-layer`: a hívók rétegek szerint rendezve, `layer` mezővel.
         by_layer: bool,
+    },
+    /// Definícióhoz horgonyzott hívó-keresés: `callers <fájl>::<metódus>` (a fájl létezik).
+    CallersOf {
+        file: PathBuf,
+        /// A metódus neve, vagy `Konténer::név`.
+        method: String,
+        depth: usize,
+        project: Option<PathBuf>,
     },
     /// Egy vagy több fájl gráfjának lekérdezése.
     Show {
@@ -805,18 +836,24 @@ impl CliArgs {
         Ok(Self::Hook { action, settings })
     }
 
+    /// `callers <minta|fájl::metódus> [kapcsolók]`: a cél az egyetlen pozicionális argumentum (bárhol állhat). Ha
+    /// a cél `<fájl>::<metódus>` és a fájl létezik (a munkakönyvtárhoz vagy a `--project` mappához képest), a
+    /// keresés a definícióhoz horgonyzott; a `--def` ezt kikényszeríti (hiányzó fájlnál hiba, nem minta-keresés).
     fn parse_callers(args: &[String]) -> Result<Self> {
-        let Some(pattern) = args.first().filter(|value| !value.starts_with('-')) else {
-            return Err(CallgraphError::Usage(callers_usage().into()));
-        };
+        let mut pattern: Option<&String> = None;
         let mut depth = 1;
         let mut project = None;
         let mut by_layer = false;
-        let mut i = 1;
+        let mut definition = false;
+        let mut i = 0;
         while i < args.len() {
             match args[i].as_str() {
                 "--by-layer" => {
                     by_layer = true;
+                    i += 1;
+                }
+                "--def" => {
+                    definition = true;
                     i += 1;
                 }
                 "--depth" if i + 1 < args.len() => {
@@ -839,18 +876,38 @@ impl CliArgs {
                     project = Some(PathBuf::from(&value[10..]));
                     i += 1;
                 }
+                value if !value.starts_with('-') && pattern.is_none() => {
+                    pattern = Some(&args[i]);
+                    i += 1;
+                }
                 _ => return Err(CallgraphError::Usage(callers_usage().into())),
             }
         }
+        let Some(pattern) = pattern else {
+            return Err(CallgraphError::Usage(callers_usage().into()));
+        };
         if depth == 0 {
             return Err(CallgraphError::Usage(callers_usage().into()));
         }
-        Ok(Self::Callers {
-            pattern: pattern.clone(),
-            depth,
-            project,
-            by_layer,
-        })
+        let target = definition_target(pattern, project.as_deref());
+        match target {
+            Some((file, method)) if !by_layer => Ok(Self::CallersOf {
+                file,
+                method,
+                depth,
+                project,
+            }),
+            None if definition => Err(CallgraphError::Usage(crate::tf!(
+                "No such file in '{pattern}' — expected <file>::<method>",
+                "Nincs ilyen fájl ebben: '{pattern}' — a várt alak <fájl>::<metódus>"
+            ))),
+            _ => Ok(Self::Callers {
+                pattern: pattern.clone(),
+                depth,
+                project,
+                by_layer,
+            }),
+        }
     }
 
     fn parse_analyze(args: Vec<String>) -> Result<Self> {
@@ -1359,5 +1416,57 @@ mod tests {
                 args: vec!["--check".into()]
             }
         );
+    }
+
+    #[test]
+    fn callers_with_an_existing_file_is_anchored_on_the_definition() {
+        let manifest = env!("CARGO_MANIFEST_DIR");
+        let file = PathBuf::from(manifest).join("Cargo.toml");
+        let target = format!("{}::main", file.display());
+        assert_eq!(
+            parse(&["callers", target.as_str(), "--depth", "2"]).unwrap(),
+            CliArgs::CallersOf {
+                file: file.clone(),
+                method: "main".into(),
+                depth: 2,
+                project: None,
+            }
+        );
+        // projekt-relatív út, a cél a kapcsolók után áll; a metódus `Konténer::név` is lehet
+        let src = PathBuf::from(manifest).join("src");
+        let project = src.to_string_lossy().into_owned();
+        assert_eq!(
+            parse(&[
+                "callers",
+                "--project",
+                project.as_str(),
+                "main.rs::Type::run"
+            ])
+            .unwrap(),
+            CliArgs::CallersOf {
+                file: src.join("main.rs"),
+                method: "Type::run".into(),
+                depth: 1,
+                project: Some(src.clone()),
+            }
+        );
+        // nem létező fájl: minta-keresés (JSON-sorok); `--def`-fel hiba
+        assert!(matches!(
+            parse(&["callers", "Order::cancel"]).unwrap(),
+            CliArgs::Callers { depth: 1, .. }
+        ));
+        assert!(matches!(
+            parse(&["callers", "useForm.js::submit", "--depth=3"]).unwrap(),
+            CliArgs::Callers { depth: 3, .. }
+        ));
+        assert!(parse(&["callers", "--def", "missing.rs::run"]).is_err());
+        // a `--by-layer` a minta-keresésé
+        assert!(matches!(
+            parse(&["callers", target.as_str(), "--by-layer"]).unwrap(),
+            CliArgs::Callers { by_layer: true, .. }
+        ));
+        assert!(parse(&["callers"]).is_err());
+        assert!(parse(&["callers", "a", "b"]).is_err());
+        assert!(parse(&["callers", "a", "--depth", "0"]).is_err());
     }
 }

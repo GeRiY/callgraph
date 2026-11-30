@@ -52,6 +52,14 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
         } => Ok(Box::new(
             commands::CallersCommand::new(pattern, depth, project).by_layer(by_layer),
         )),
+        CliArgs::CallersOf {
+            file,
+            method,
+            depth,
+            project,
+        } => Ok(Box::new(commands::CallersOfCommand::new(
+            file, method, depth, project,
+        ))),
         CliArgs::Show {
             paths,
             project,

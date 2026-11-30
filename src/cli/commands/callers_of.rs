@@ -1,0 +1,493 @@
+//! `callgraph callers <fájl>::<metódus> [--depth N] [--project <mappa>]`: definícióhoz horgonyzott hívó-keresés.
+//! A definíció (fajta, konténer, nyelv) ismert, ezért a kimenet két részre válik: a biztos hívók szintenként (a
+//! `--grep … --depth` kimenet alakjában), utána külön a bizonytalan (`?`, csak név szerint illeszkedő) hívók —
+//! ezekből a hívás alakja kiszűri azt, ami ezt a definíciót nem hívhatja (`crate::index`).
+
+use std::fmt::Write as _;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use crate::analysis::Analyzer;
+use crate::cli::Command;
+use crate::error::{CallgraphError, Result};
+use crate::graph::ProjectGraph;
+use crate::i18n::Lang;
+use crate::index::{CallerRow, DefinitionCallers};
+use crate::io::FileWalker;
+use crate::model::{FileGraph, Method};
+use crate::project::{Project, ProjectLocator, ProjectStore};
+use crate::query::snippet::{self, SourceLines};
+use crate::{tf, tfl};
+
+/// Egy definíció (`<fájl>::<metódus>`) hívóit írja ki szövegként.
+pub struct CallersOfCommand {
+    file: PathBuf,
+    /// A metódus neve, vagy `Konténer::név` (több azonos nevű definíció szétválasztásához).
+    method: String,
+    depth: usize,
+    project: Option<PathBuf>,
+}
+
+/// Egy hívó metódus sortartománya (fájl, konténer, név), ha a gráf ismeri.
+type RangeOf<'a> = dyn Fn(&str, Option<&str>, &str) -> Option<(u32, u32)> + 'a;
+
+/// Egy definíció kimenetének bemenete.
+struct View<'a> {
+    root: &'a Path,
+    /// A definíció fájljának kulcsa a gráfban (abszolút út).
+    file: &'a str,
+    graph: &'a FileGraph,
+    method: &'a Method,
+    /// A nyelv azonosítója (`rust`, `php`…), ha ismert.
+    language: Option<&'a str>,
+    depth: usize,
+    found: &'a DefinitionCallers,
+    range: &'a RangeOf<'a>,
+    source: &'a SourceLines,
+    lang: Lang,
+}
+
+impl CallersOfCommand {
+    pub fn new(file: PathBuf, method: String, depth: usize, project: Option<PathBuf>) -> Self {
+        Self {
+            file,
+            method,
+            depth,
+            project,
+        }
+    }
+
+    /// A projekt-gyökér: a megadott mappából, különben a fájltól felfelé (mint az elemzésnél).
+    fn root(&self) -> Project {
+        let start = self.project.as_deref().unwrap_or(self.file.as_path());
+        ProjectLocator::default().locate(start)
+    }
+
+    /// A fájl kulcsa a projekt-gráfban: a gyökérhez fűzött relatív út (a bejárás ilyen alakban tárolja).
+    fn key(&self, root: &Path) -> String {
+        let real = self
+            .file
+            .canonicalize()
+            .unwrap_or_else(|_| self.file.clone());
+        let base = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        let joined = real
+            .strip_prefix(&base)
+            .ok()
+            .map(|relative| root.join(relative));
+        joined.unwrap_or(real).to_string_lossy().into_owned()
+    }
+
+    /// A kért definíciók a fájl gráfjában: pontos név, vagy `Konténer::név`; azonos (konténer, név) egyszer.
+    fn definitions<'g>(&self, graph: &'g FileGraph) -> Vec<&'g Method> {
+        let exact = |name: &str, container: Option<&str>| -> Vec<&'g Method> {
+            let mut found: Vec<&'g Method> = Vec::new();
+            for method in &graph.methods {
+                let wanted = method.name == name
+                    && container.is_none_or(|c| method.container.as_deref() == Some(c));
+                let listed = found
+                    .iter()
+                    .any(|seen| seen.container == method.container && seen.name == method.name);
+                if wanted && !listed {
+                    found.push(method);
+                }
+            }
+            found
+        };
+        let found = exact(&self.method, None);
+        if !found.is_empty() {
+            return found;
+        }
+        match self.method.rsplit_once("::") {
+            Some((container, name)) => exact(name, Some(container)),
+            None => found,
+        }
+    }
+
+    /// A kimenet szövege (a projekt-gráf frissítése után).
+    fn text(&self) -> Result<String> {
+        let project = self.root();
+        let root = project.root();
+        let store = ProjectStore::new(&project);
+        store.ensure()?;
+        let analyzer = Analyzer::with_defaults();
+        let files = crate::graph::legacy_order(
+            analyzer.registry(),
+            FileWalker::for_registry(analyzer.registry())
+                .collect(&[root.to_path_buf()], &mut |_| {}),
+        );
+        let shared = crate::graph::shared(root);
+        let mut guard = shared.as_ref().map(crate::graph::lock);
+        let mut owned = None;
+        let graph: &mut ProjectGraph = match guard.as_deref_mut() {
+            Some(graph) => graph,
+            None => owned.insert(ProjectGraph::open(store.dir().to_path_buf())),
+        };
+        graph.refresh(&files, true, &analyzer)?;
+        graph.ensure_callers(&analyzer)?;
+        // a sikertelen mentés (csak olvasható tároló) nem akasztja meg a választ
+        let _ = graph.save();
+        let graph: &ProjectGraph = graph;
+        let key = self.key(root);
+        let Some(file_graph) = graph.slim_graph(&key) else {
+            return Err(CallgraphError::Usage(tf!(
+                "Not an indexed source file of the project: {}",
+                "Nem a projekt indexelt forrásfájlja: {}",
+                self.file.display()
+            )));
+        };
+        let definitions = self.definitions(file_graph);
+        if definitions.is_empty() {
+            return Err(CallgraphError::Usage(tf!(
+                "No such method: {}::{} (see --format outline for the file's full list)",
+                "Nincs ilyen metódus: {}::{} (lásd: --format outline a fájl teljes listájához)",
+                self.file.display(),
+                self.method
+            )));
+        }
+        let language = analyzer
+            .registry()
+            .for_path(Path::new(&key))
+            .map(|language| language.id());
+        let range = |file: &str, container: Option<&str>, name: &str| {
+            graph.method_range(file, container, name)
+        };
+        let mut text = String::new();
+        for method in definitions {
+            let found = graph
+                .caller_index()
+                .definition_callers(&key, file_graph, method, self.depth)?;
+            // a hívás-sorok a projekt-gráfból (a fájlok újraolvasása nélkül)
+            let mut source = SourceLines::default();
+            for row in found.certain.iter().chain(&found.uncertain) {
+                if let Some(snippets) = graph.snippets(&row.file) {
+                    source.remember(&row.file, snippets);
+                }
+            }
+            text.push_str(&render(&View {
+                root,
+                file: &key,
+                graph: file_graph,
+                method,
+                language,
+                depth: self.depth,
+                found: &found,
+                range: &range,
+                source: &source,
+                lang: crate::i18n::lang(),
+            }));
+        }
+        Ok(text)
+    }
+}
+
+impl Command for CallersOfCommand {
+    fn run(&self, out: &mut dyn Write, _err: &mut dyn Write) -> Result<i32> {
+        let text = self.text()?;
+        out.write_all(text.as_bytes())?;
+        Ok(0)
+    }
+}
+
+/// A gyökérhez relatív út (a gyökéren kívüli fájl változatlan).
+fn relative(root: &Path, file: &str) -> String {
+    let path = Path::new(file);
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Állandó szöveg a kimenet nyelvén (a `t!` párja explicit nyelvvel).
+fn pick(lang: Lang, en: &'static str, hu: &'static str) -> &'static str {
+    match lang {
+        Lang::En => en,
+        Lang::Hu => hu,
+    }
+}
+
+/// `Konténer::név`, konténer nélkül `__top__::név` (mint a `--depth` kimenet hívó-sorai).
+fn qualified(container: Option<&str>, name: &str) -> String {
+    format!("{}::{name}", container.unwrap_or("__top__"))
+}
+
+/// A definíció fajtája: a metódus `kind`-ja (`fn`, `method`, `assoc`…), különben a `static` jelzőből.
+fn kind_of(method: &Method) -> &str {
+    match method.kind.as_deref() {
+        Some(kind) if !kind.is_empty() => kind,
+        _ if method.is_static => "static",
+        _ if method.container.is_some() => "method",
+        _ => "function",
+    }
+}
+
+/// Egy hívó fejsora: `  fájl  Konténer::név()  L10-20`, a `tail` a sor vége (`  ← cél`).
+fn caller_line(view: &View<'_>, row: &CallerRow, tail: &str) -> String {
+    let (start, end) = (view.range)(&row.file, row.container.as_deref(), &row.caller)
+        .unwrap_or((row.line, row.line));
+    format!(
+        "  {}  {}()  L{start}-{end}{tail}\n",
+        relative(view.root, &row.file),
+        qualified(row.container.as_deref(), &row.caller)
+    )
+}
+
+/// Egy hívás sora: `    L25 │ kód` (hivatkozásnál `(ref)`, rokon típuson át `via Típus`).
+fn site_line(view: &View<'_>, row: &CallerRow) -> String {
+    let code = view.source.get(&row.file, row.line);
+    format!(
+        "    {}\n",
+        snippet::sites_line_ref(
+            view.lang,
+            &[row.line],
+            row.reference,
+            row.via.as_deref(),
+            code.as_deref()
+        )
+    )
+}
+
+/// Hívónként egy fejsor, alatta a hívás-sorok (legfeljebb `MAX_PER_METHOD`, a többi egy `… +N` sorban).
+fn grouped(view: &View<'_>, rows: &[&CallerRow], out: &mut String) {
+    let mut groups: Vec<Vec<&CallerRow>> = Vec::new();
+    for &row in rows {
+        match groups.iter_mut().find(|group| {
+            group.first().is_some_and(|first| {
+                first.file == row.file
+                    && first.container == row.container
+                    && first.caller == row.caller
+            })
+        }) {
+            Some(group) => group.push(row),
+            None => groups.push(vec![row]),
+        }
+    }
+    for group in groups {
+        let Some(first) = group.first() else {
+            continue;
+        };
+        out.push_str(&caller_line(view, first, ""));
+        for row in group.iter().take(snippet::MAX_PER_METHOD) {
+            out.push_str(&site_line(view, row));
+        }
+        if group.len() > snippet::MAX_PER_METHOD {
+            let rest: Vec<u32> = group[snippet::MAX_PER_METHOD..]
+                .iter()
+                .map(|row| row.line)
+                .collect();
+            writeln!(out, "    {}", snippet::more(view.lang, &rest)).unwrap();
+        }
+    }
+}
+
+/// Egy definíció kimenete: a definíció sora, a biztos hívók szintenként, a bizonytalanok külön szakaszban.
+fn render(view: &View<'_>) -> String {
+    let method = view.method;
+    let label = qualified(method.container.as_deref(), &method.name);
+    let mut out = String::new();
+    let container_kind = method.container.as_deref().and_then(|name| {
+        view.graph
+            .containers
+            .iter()
+            .find(|container| container.name == name)
+            .map(|container| format!("{} {name}", container.kind))
+    });
+    let mut facts = vec![kind_of(method).to_owned()];
+    if let Some(kind) = container_kind {
+        facts.push(kind);
+    }
+    if let Some(language) = view.language {
+        facts.push(language.to_owned());
+    }
+    writeln!(
+        out,
+        "{}  {label}()  L{}-{}  [{}]",
+        relative(view.root, view.file),
+        method.line,
+        method.end_line.unwrap_or(method.line),
+        facts.join(" · ")
+    )
+    .unwrap();
+    for level in 1..=view.depth {
+        let mut rows: Vec<&CallerRow> = view
+            .found
+            .certain
+            .iter()
+            .filter(|row| row.level == level)
+            .collect();
+        let lang = view.lang;
+        let what = if level == 1 {
+            tfl!(
+                lang,
+                "directly calls: {label}()",
+                "közvetlenül hívja: {label}()"
+            )
+        } else {
+            pick(lang, "calls the previous level", "az előző szintet hívja").to_owned()
+        };
+        out.push_str(&tfl!(
+            lang,
+            "== level {level} — {what}\n",
+            "== {level}. szint — {what}\n"
+        ));
+        if rows.is_empty() {
+            out.push_str(if level == 1 {
+                pick(lang, "  (no certain caller)\n", "  (nincs biztos hívó)\n")
+            } else {
+                pick(lang, "  (no more callers)\n", "  (nincs további hívó)\n")
+            });
+            break;
+        }
+        if level == 1 {
+            grouped(view, &rows, &mut out);
+            continue;
+        }
+        // a 2. szinttől hívónként és célonként egy sor: az első (legkisebb sorú) hívás, `← cél` jelöléssel
+        rows.sort_by(|a, b| {
+            (&a.file, &a.container, &a.caller, a.line).cmp(&(
+                &b.file,
+                &b.container,
+                &b.caller,
+                b.line,
+            ))
+        });
+        let mut listed = std::collections::HashSet::new();
+        rows.retain(|row| {
+            listed.insert((
+                row.file.as_str(),
+                row.container.as_deref(),
+                row.caller.as_str(),
+                row.target.as_str(),
+            ))
+        });
+        for row in rows {
+            out.push_str(&caller_line(view, row, &format!("  ← {}", row.target)));
+            out.push_str(&site_line(view, row));
+        }
+    }
+    if !view.found.uncertain.is_empty() {
+        out.push_str(pick(
+            view.lang,
+            "== uncertain (?) — name-only match, the receiver type is unknown (may be wrong)\n",
+            "== bizonytalan (?) — csak név szerinti egyezés, a fogadó típusa ismeretlen (lehet hamis)\n",
+        ));
+        let rows: Vec<&CallerRow> = view.found.uncertain.iter().collect();
+        grouped(view, &rows, &mut out);
+    }
+    let max = crate::query::OutputLimit::from_env(false).limit;
+    let total = out.lines().count();
+    if total > max {
+        out = out.lines().take(max).collect::<Vec<_>>().join("\n");
+        out.push('\n');
+        out.push_str(&tfl!(
+            view.lang,
+            "⚠ … truncated at {max} of {total} lines — use a smaller --depth, or callgraph <dir> --grep <pattern> on a subfolder\n",
+            "⚠ … levágva {max} sornál, összesen {total} — kisebb --depth, vagy callgraph <mappa> --grep <minta> egy almappán\n"
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::index::CallerIndex;
+    use crate::lang::rs::RustBackend;
+
+    fn graph_of(path: &str, text: &str) -> FileGraph {
+        RustBackend::with_defaults()
+            .analyze_source(path, text.as_bytes())
+            .graph
+    }
+
+    const RANK: &str = "pub struct Role;\n\nimpl Role {\n    pub fn rank(&self) -> u8 {\n        1\n    }\n}\n\npub fn rank(files: Vec<u8>) -> Vec<u8> {\n    files\n}\n\npub fn run(files: Vec<u8>) -> Vec<u8> {\n    rank(files)\n}\n";
+    const USERS: &str = "pub fn order(x: &Unknown) -> u8 {\n    x.role.rank()\n}\n\npub fn start() -> u8 {\n    let _ = crate::rank::run(Vec::new());\n    0\n}\n";
+
+    fn output(method_at: usize, depth: usize) -> String {
+        let rank = graph_of("/p/src/rank.rs", RANK);
+        let users = graph_of("/p/src/users.rs", USERS);
+        let index = CallerIndex::build([("/p/src/rank.rs", &rank), ("/p/src/users.rs", &users)]);
+        let method = &rank.methods[method_at];
+        let found = index
+            .definition_callers("/p/src/rank.rs", &rank, method, depth)
+            .unwrap();
+        let range = |_: &str, _: Option<&str>, _: &str| -> Option<(u32, u32)> { None };
+        render(&View {
+            root: Path::new("/p"),
+            file: "/p/src/rank.rs",
+            graph: &rank,
+            method,
+            language: Some("rust"),
+            depth,
+            found: &found,
+            range: &range,
+            source: &SourceLines::default(),
+            lang: Lang::En,
+        })
+    }
+
+    fn method_named(container: &str) -> usize {
+        graph_of("/p/src/rank.rs", RANK)
+            .methods
+            .iter()
+            .position(|m| m.name == "rank" && m.container.as_deref() == Some(container))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_free_function_lists_path_calls_and_no_dot_calls() {
+        let out = output(method_named("rank"), 1);
+        assert!(
+            out.starts_with("src/rank.rs  rank::rank()  L9-11  [fn · module rank · rust]\n"),
+            "{out}"
+        );
+        assert!(out.contains("== level 1 — "), "{out}");
+        assert!(
+            out.contains("  src/rank.rs  rank::run()  L14-14\n    L14"),
+            "{out}"
+        );
+        // `x.role.rank()` tag-hívás: szabad függvényt nem hívhat, a bizonytalanok között sincs
+        assert!(!out.contains("users.rs"), "{out}");
+        assert!(!out.contains("uncertain"), "{out}");
+    }
+
+    #[test]
+    fn a_method_lists_the_unknown_receiver_call_in_the_uncertain_section() {
+        let out = output(method_named("Role"), 1);
+        assert!(
+            out.starts_with("src/rank.rs  Role::rank()  L4-6  [method · struct Role · rust]\n"),
+            "{out}"
+        );
+        let (certain, uncertain) = out.split_once("== uncertain (?)").expect(&out);
+        assert!(certain.contains("  (no certain caller)\n"), "{certain}");
+        assert!(
+            uncertain.contains("  src/users.rs  users::order()  L2-2\n    L2"),
+            "{uncertain}"
+        );
+        // a puszta `rank(files)` hívás a szabad függvényé: a metódusnál nem szerepel
+        assert!(!out.contains("rank::run()"), "{out}");
+    }
+
+    #[test]
+    fn deeper_levels_follow_the_certain_callers() {
+        let out = output(method_named("rank"), 2);
+        let expected =
+            "== level 2 — calls the previous level\n  src/users.rs  users::start()  L6-6  ← ";
+        assert!(out.contains(expected), "{out}");
+    }
+
+    #[test]
+    fn definitions_are_selected_by_name_or_container() {
+        let rank = graph_of("/p/src/rank.rs", RANK);
+        let of = |method: &str| {
+            CallersOfCommand::new("x.rs".into(), method.into(), 1, None)
+                .definitions(&rank)
+                .iter()
+                .map(|m| m.container.clone().unwrap_or_default())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of("rank"), ["Role", "rank"]);
+        assert_eq!(of("Role::rank"), ["Role"]);
+        assert_eq!(of("run"), ["rank"]);
+        assert!(of("missing").is_empty());
+    }
+}

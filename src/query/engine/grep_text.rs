@@ -51,7 +51,16 @@ impl QueryEngine {
                 hint::empty_grep(lang, pattern, &self.take_scope_catalog())
             } else {
                 let layers = self.layers.as_ref().filter(|scope| scope.by_layer());
-                grep_flat(rows, &source, lang, full, limit, layers, &marks)
+                grep_flat(
+                    rows,
+                    &source,
+                    lang,
+                    full,
+                    limit,
+                    layers,
+                    &marks,
+                    self.compact,
+                )
             };
             // `Típus::metódus` mintánál a név szerinti (feloldatlan fogadójú) hívók is szóba jönnek
             let wanted = crate::index::pattern_name(pattern);

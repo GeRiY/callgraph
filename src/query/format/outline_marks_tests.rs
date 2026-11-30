@@ -167,3 +167,141 @@ fn go_resolved_targets_are_shown_short_in_the_outline() {
     assert!(text.contains("external_call Other::Name\n"), "{text}");
     assert!(!text.contains("cobra\\"), "{text}");
 }
+
+#[test]
+fn std_calls_are_hidden_by_default_and_restored_on_request() {
+    let mut rows = [view(vec![
+        call("method_call", "store.load", "internal_helper", 5, None),
+        call("method_call", "items.map", "native_swift", 6, None),
+        call("method_call", "items.filter", "native_swift", 7, None),
+        call("method_call", "items.map", "native_swift", 8, None),
+    ])];
+    // alapból: a projekt hívásai megmaradnak, a beépítettek helyett egy záró sor (az egyedi célok számával)
+    let text = plain(&rows);
+    assert!(text.contains("    internal_helper store.load\n"), "{text}");
+    assert!(!text.contains("native_swift"), "{text}");
+    assert!(text.ends_with("(+2 std calls, --full)\n"), "{text}");
+    let hu = Outline.format(&rows, Lang::Hu);
+    assert!(hu.ends_with("(+2 std hívás, --full)\n"), "{hu}");
+    assert_eq!(text.lines().count(), hu.lines().count(), "{text}\n{hu}");
+    // a `--grep` nézetben (a találat maga is lehet beépített hívás) semmi sem marad el
+    let found = grep(&rows);
+    assert!(
+        found.contains("    native_swift items.filter, items.map\n"),
+        "{found}"
+    );
+    assert!(!found.contains("std calls"), "{found}");
+    // `--full` (a sor `std_calls` jelzője): a régi kimenet, záró sor nélkül
+    rows[0].std_calls = true;
+    let full = plain(&rows);
+    assert!(
+        full.contains("    native_swift items.filter, items.map\n"),
+        "{full}"
+    );
+    assert!(full.contains("    internal_helper store.load\n"), "{full}");
+    assert!(!full.contains("std calls"), "{full}");
+    assert_eq!(full.lines().count(), text.lines().count(), "{full}\n{text}");
+}
+
+#[test]
+fn an_outline_without_std_calls_has_no_summary_line() {
+    let rows = [view(vec![call(
+        "method_call",
+        "store.load",
+        "internal_helper",
+        5,
+        None,
+    )])];
+    let text = plain(&rows);
+    assert!(text.ends_with("    internal_helper store.load\n"), "{text}");
+}
+
+#[test]
+fn repeated_import_modules_are_grouped() {
+    let rows = [view(vec![
+        call(
+            "method_call",
+            "@/components/ui/dialog::DialogContent",
+            "component_use",
+            5,
+            None,
+        ),
+        call(
+            "method_call",
+            "@/components/ui/dialog::Dialog",
+            "component_use",
+            5,
+            None,
+        ),
+        call(
+            "method_call",
+            "@/components/ui/button::Button",
+            "component_use",
+            6,
+            None,
+        ),
+        call(
+            "method_call",
+            "lucide-vue-next::Trash2",
+            "component_use",
+            7,
+            None,
+        ),
+        call(
+            "method_call",
+            "@inertiajs/vue3::useForm",
+            "inertia",
+            8,
+            None,
+        ),
+        call("method_call", "vue::ref", "vue_api", 9, None),
+        call("method_call", "vue::computed", "vue_api", 9, None),
+        // hivatkozás-jelöléssel nem csoportosítható
+        call("reference", "./api::load", "package_use", 10, None),
+        call("method_call", "./api::save", "package_use", 11, None),
+    ])];
+    let text = plain(&rows);
+    assert!(
+        text.contains(
+            "    component_use @/components/ui/button::Button, @/components/ui/dialog::{Dialog, DialogContent}, lucide-vue-next::Trash2\n"
+        ),
+        "{text}"
+    );
+    // egyetlen tag, nem import-specifikáció (`vue`), vagy jelölt elem: változatlan
+    assert!(
+        text.contains("    inertia @inertiajs/vue3::useForm\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("    vue_api vue::computed, vue::ref\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("    package_use ./api::load (ref), ./api::save\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_compact_cap_keeps_a_grouped_module_whole() {
+    let mut calls = vec![
+        call("method_call", "@/m::A", "package_use", 5, None),
+        call("method_call", "@/m::B", "package_use", 5, None),
+    ];
+    for n in 1..=11 {
+        calls.push(call(
+            "method_call",
+            &format!("pkg{n:02}"),
+            "package_use",
+            6,
+            None,
+        ));
+    }
+    let text = super::outline::compact_outline(&[view(calls)], Lang::En);
+    assert!(
+        text.contains(
+            "    package_use @/m::{A, B}, pkg01, pkg02, pkg03, pkg04, pkg05, pkg06, pkg07, … +4\n"
+        ),
+        "{text}"
+    );
+}

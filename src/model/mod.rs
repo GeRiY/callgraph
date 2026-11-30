@@ -16,7 +16,7 @@ mod write;
 
 pub use builder::FileGraphBuilder;
 pub use call::{
-    Call, DYNAMIC_CALL, DYNAMIC_KIND, KNOWN_CATEGORIES, category_language, category_rank,
+    Call, CallForm, DYNAMIC_CALL, DYNAMIC_KIND, KNOWN_CATEGORIES, category_language, category_rank,
 };
 pub use comment::Comment;
 pub use constant::Constant;

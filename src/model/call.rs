@@ -78,6 +78,32 @@ pub fn category_rank(category: &str) -> u8 {
     u8::from(category == DYNAMIC_CALL)
 }
 
+/// A hívás szintaktikai alakja (a `Call.kind`-ból): a név szerinti (feloldatlan fogadójú) illesztés ezzel szűr —
+/// a tag-hívás (`x.m()`) nem szabad függvényt hív, a puszta hívás (`m()`) nem példány-metódust.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CallForm {
+    /// Tag-hívás egy értéken: `x.m()`, `$x->m()`, `$x?->m()`.
+    Dot,
+    /// Függvényhívás: `m()`, `module::m()`.
+    Func,
+    /// Típuson át: `Type::m()` — UFCS-ként (`Type::m(x)`) példány-metódust is hívhat.
+    Static,
+    /// Más fajta (makró, `new`, konstans, bekötés…) vagy ismeretlen: nincs szűrés.
+    Unknown,
+}
+
+impl CallForm {
+    /// A hívás-fajta (`Call.kind`) alakja.
+    pub fn of_kind(kind: &str) -> Self {
+        match kind {
+            "method_call" | "nullsafe_method_call" => Self::Dot,
+            "func_call" => Self::Func,
+            "static_call" => Self::Static,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 /// Egy hívás a `caller` metódusban (`__top__` = osztály-szint).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Call {
@@ -176,6 +202,11 @@ impl Call {
         self
     }
 
+    /// A hívás szintaktikai alakja (`x.m()` / `m()` / `Type::m()`), a `kind`-ból.
+    pub fn form(&self) -> CallForm {
+        CallForm::of_kind(&self.kind)
+    }
+
     /// Hivatkozás-e a hívás (nem hívás): `handler == Some(true)` (JS template, Swift, Rust) vagy `kind == "reference"` (Kotlin).
     pub fn is_reference(&self) -> bool {
         self.handler == Some(true) || self.kind == "reference"
@@ -234,6 +265,17 @@ mod tests {
         // a többbájtos karakter nem vágódik félbe
         let accents = "é".repeat(80);
         assert_eq!(Call::dynamic_target(&accents).chars().count(), 60);
+    }
+
+    #[test]
+    fn call_form_follows_the_kind() {
+        let of = |kind: &str| Call::new(kind, "m", "external_call").form();
+        assert_eq!(of("method_call"), CallForm::Dot);
+        assert_eq!(of("nullsafe_method_call"), CallForm::Dot);
+        assert_eq!(of("func_call"), CallForm::Func);
+        assert_eq!(of("static_call"), CallForm::Static);
+        assert_eq!(of("macro"), CallForm::Unknown);
+        assert_eq!(of("wire"), CallForm::Unknown);
     }
 
     #[test]
