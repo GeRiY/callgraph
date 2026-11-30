@@ -118,16 +118,20 @@ fn compatible(family: Family, form: CallForm, shape: DefShape) -> bool {
 }
 
 struct Def {
-    /// `Névtér\Konténer::név` (mint a hívó-index kulcsai).
+    /// `Névtér\Konténer::név` (mint a hívó-index kulcsai), a név egyedivé tevő `@L<sor>` jelölése nélkül.
     key: String,
     family: Family,
     shape: DefShape,
+    /// A definíció fájljának sorszáma (`DefShapes::files`).
+    file: u32,
 }
 
-/// A hatókör definícióinak alakja név szerint (kisbetűsítve).
+/// A hatókör definícióinak alakja név szerint (kisbetűsítve; az `@L<sor>` jelölés nélkül).
 #[derive(Default)]
 pub(crate) struct DefShapes {
     by_name: HashMap<String, Vec<Def>>,
+    /// A definíciókat adó fájlok sorszáma (út → sorszám).
+    files: HashMap<String, u32>,
 }
 
 impl DefShapes {
@@ -137,31 +141,49 @@ impl DefShapes {
         only: Option<&str>,
     ) -> Self {
         let mut by_name: HashMap<String, Vec<Def>> = HashMap::new();
+        let mut files: HashMap<String, u32> = HashMap::new();
         for (path, graph) in graphs {
             let family = family(path);
             if family == Family::Other {
                 continue;
             }
+            let next = files.len() as u32;
+            let file = *files.entry(path.to_owned()).or_insert(next);
             let namespace = graph.namespace.as_deref().unwrap_or("");
             for method in &graph.methods {
-                if only.is_some_and(|name| !name.eq_ignore_ascii_case(&method.name)) {
+                // az egyedivé tett név (`save@L5`: a fájl második `save` definíciója) a hívásokban `save`
+                let name = super::anchor::plain_name(&method.name);
+                if only.is_some_and(|wanted| !wanted.eq_ignore_ascii_case(name)) {
                     continue;
                 }
                 by_name
-                    .entry(method.name.to_ascii_lowercase())
+                    .entry(name.to_ascii_lowercase())
                     .or_default()
                     .push(Def {
-                        key: super::query::symbol_key(
-                            namespace,
-                            method.container.as_deref(),
-                            &method.name,
-                        ),
+                        key: super::query::symbol_key(namespace, method.container.as_deref(), name),
                         family,
                         shape: DefShape::of(path, graph, method),
+                        file,
                     });
             }
         }
-        Self { by_name }
+        Self { by_name, files }
+    }
+
+    /// A `key` kulcsú (`Konténer::név`), `name` nevű definíciót adó fájlok száma, és hogy a `file` köztük van-e.
+    /// A modulhoz kötött (nem egyedi nevű: `tests::helper`) definíció hívóinak szétválasztásához.
+    pub(crate) fn definers(&self, key: &str, name: &str, file: &str) -> (usize, bool) {
+        let Some(defs) = self.by_name.get(&name.to_ascii_lowercase()) else {
+            return (0, false);
+        };
+        let mut seen: Vec<u32> = Vec::new();
+        for def in defs.iter().filter(|def| def.key == key) {
+            if !seen.contains(&def.file) {
+                seen.push(def.file);
+            }
+        }
+        let own = self.files.get(file).is_some_and(|at| seen.contains(at));
+        (seen.len(), own)
     }
 
     /// Illeszkedhet-e név szerint a `file` fájl `form` alakú, `name` nevű hívása a `pattern` mintára: a mintára

@@ -469,3 +469,53 @@ fn trace_takes_a_project_class_as_the_target() {
     assert_eq!(unknown.lines().count(), 1, "{unknown}");
     assert!(unknown.contains("unknown target"), "{unknown}");
 }
+
+/// `callers <fájl>::<metódus>`: a generált Wayfinder-fájl a PHP-akció tükre, nem hívója; a generált függvényt hívó
+/// komponens (az index kötése) és a route igen. A konténer névtérrel (`Ns\Osztály::metódus`) is megadható.
+#[test]
+fn callers_of_an_action_skip_the_generated_files() {
+    for alias in [false, true] {
+        let project = desk(alias);
+        let out = project
+            .run(&[
+                "callers",
+                "app/Http/Controllers/ClientController.php::store",
+            ])
+            .replace('\\', "/");
+        assert!(out.contains(DIALOG), "alias={alias}: {out}");
+        assert!(out.contains("routes/web.php"), "alias={alias}: {out}");
+        assert!(
+            !out.contains("resources/js/actions/"),
+            "alias={alias}: {out}"
+        );
+        assert!(
+            !out.contains("resources/js/routes/"),
+            "alias={alias}: {out}"
+        );
+        let namespaced = project
+            .run(&[
+                "callers",
+                "app/Http/Controllers/ClientController.php::App\\Http\\Controllers\\ClientController::store",
+            ])
+            .replace('\\', "/");
+        assert_eq!(namespaced, out, "alias={alias}");
+    }
+}
+
+/// `show <mappa> --grep … --depth 2`: az index által kötött 1. szintű hívó (a generált függvényt hívó komponens) csak
+/// akkor jelenik meg, ha a lekérdezett hatókörben áll — az `app` mappára szűkített keresésben nem.
+#[test]
+fn linked_callers_stay_inside_the_queried_scope() {
+    let project = desk(false);
+    let grep = ["--grep", "ClientController::store$", "--depth", "2"];
+    let whole = project
+        .run(&[["show", "."].as_slice(), grep.as_slice()].concat())
+        .replace('\\', "/");
+    assert!(whole.contains(DIALOG), "{whole}");
+    for flags in [grep.as_slice(), &grep[..2]] {
+        let scoped = project
+            .run(&[["show", "app"].as_slice(), flags].concat())
+            .replace('\\', "/");
+        assert!(!scoped.contains("resources/js/"), "{flags:?}: {scoped}");
+    }
+}

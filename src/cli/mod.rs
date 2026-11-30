@@ -58,9 +58,10 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             method,
             depth,
             project,
-        } => Ok(Box::new(commands::CallersOfCommand::new(
-            file, method, depth, project,
-        ))),
+            full,
+        } => Ok(Box::new(
+            commands::CallersOfCommand::new(file, method, depth, project).full(full),
+        )),
         CliArgs::Show {
             paths,
             project,

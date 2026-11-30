@@ -3,7 +3,7 @@
 use super::callers::{CallerCounts, Callers};
 use super::matcher::{Hit, Kind, Matcher, Symbol};
 use super::rank::{FileMatch, rank, score};
-use super::reasons::{group, pick};
+use super::reasons::{Budget, group, pick};
 use super::terms::{Term, TermKind, drop_stopwords, same_word, split_member, words};
 use crate::model::{Call, Container, FileGraph, Method, Property, StringLit};
 
@@ -214,6 +214,7 @@ fn matcher_finds_every_kind_of_match() {
         Some(Callers {
             count: 1,
             sample: vec!["RefundController::store".into()],
+            tests: 0,
             guessed: 0,
         })
     );
@@ -277,6 +278,7 @@ fn hit(term: usize, kind: Kind) -> Hit {
         symbol: Symbol::Str {
             value: format!("v{term}"),
             line: 1,
+            caller: None,
         },
     }
 }
@@ -375,6 +377,7 @@ fn reasons_merge_lines_and_prefer_new_terms() {
         symbol: Symbol::Str {
             value: "payment_status".into(),
             line,
+            caller: None,
         },
     };
     let mut hits = vec![same(57), same(33)];
@@ -390,7 +393,12 @@ fn reasons_merge_lines_and_prefer_new_terms() {
     hits.push(hit(1, Kind::Call));
     let reasons = group(&hits);
     assert_eq!(reasons[0].lines, [33, 57]);
-    let picked = pick(reasons, 3);
+    let budget = Budget {
+        rows: 3,
+        fill: true,
+        top: false,
+    };
+    let picked = pick(reasons, budget);
     assert_eq!(picked.len(), 3);
     assert!(picked.iter().any(|r| r.terms.contains(&1)), "{picked:?}");
 }
@@ -733,7 +741,7 @@ fn a_property_reason_reads_like_a_constant() {
     ];
     let lines: Vec<String> = group(&hits)
         .iter()
-        .map(|reason| describe(reason, &terms))
+        .map(|reason| describe(reason, &terms, 2))
         .collect();
     // a címke a kimenet nyelvén (a teszt a környezet nyelvétől függetlenül)
     let exact = crate::t!("exact property", "pontos property");
@@ -871,7 +879,7 @@ fn package_term_gives_a_uses_package_reason_in_the_calling_file() {
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert_eq!(hits[0].kind, Kind::NamePart);
     let reasons = group(&hits);
-    let text = super::reasons::describe(&reasons[0], &terms);
+    let text = super::reasons::describe(&reasons[0], &terms, 2);
     assert!(text.starts_with("pkg guzzle  L42  ← \"guzzle\""), "{text}");
     // a csomagtérkép nélküli matcher nem ad ilyen egyezést
     let mut none = Vec::new();
@@ -939,7 +947,7 @@ fn page_term_gives_a_page_reason_at_the_render_site() {
         .find(|hit| matches!(hit.symbol, Symbol::Page { .. }))
         .unwrap_or_else(|| panic!("{hits:?}"));
     let reasons = group(std::slice::from_ref(page));
-    let text = super::reasons::describe(&reasons[0], &terms);
+    let text = super::reasons::describe(&reasons[0], &terms, 2);
     assert!(
         text.starts_with("page ← BoardController::show  L23  ← \"Board\""),
         "{text}"
@@ -1064,7 +1072,7 @@ fn the_locate_line_shows_name_only_callers_marked() {
     let hits = matcher.file_hits("app/Http/Controllers/PostController.php", &post, true);
     let lines: Vec<String> = group(&hits)
         .iter()
-        .map(|reason| super::reasons::describe(reason, &terms))
+        .map(|reason| super::reasons::describe(reason, &terms, 2))
         .collect();
     let expected = crate::t!("callers: 0 · +1? by name", "hívók: 0 · +1? csak névegyezés");
     assert!(
@@ -1260,7 +1268,7 @@ fn consecutive_terms_forming_an_identifier_are_a_whole_match() {
     // a címke a pontos tárolóé (a fájlnévé „fájlnév”)
     let labels: Vec<String> = group(&ranked[0].hits)
         .iter()
-        .map(|reason| super::reasons::describe(reason, &terms))
+        .map(|reason| super::reasons::describe(reason, &terms, 2))
         .collect();
     let exact_class = crate::t!("(exact class)", "(pontos class)");
     assert!(
@@ -1388,4 +1396,405 @@ fn wayfinder_generated_paths_are_recognised() {
     assert!(is_wayfinder_generated("resources/js/wayfinder/index.ts"));
     assert!(!is_wayfinder_generated("resources/js/pages/Clients.vue"));
     assert!(!is_wayfinder_generated("routes/web.php"));
+}
+
+/// Egy pontos metódus-definíció egyezése (a hívók nélkül).
+fn method_hit(term: usize, container: &str, name: &str, line: u32) -> Hit {
+    Hit {
+        term,
+        kind: Kind::Definition,
+        symbol: Symbol::Method {
+            container: Some(container.into()),
+            name: name.into(),
+            line,
+            end: line + 5,
+            callable: true,
+            callers: Callers::default(),
+            sep: ".",
+        },
+    }
+}
+
+/// Egy hívás egyezése: a `caller` függvény a `line` soron hívja a `target` célt.
+fn call_hit(term: usize, caller: &str, target: &str, line: u32) -> Hit {
+    Hit {
+        term,
+        kind: Kind::Call,
+        symbol: Symbol::Call {
+            caller: Some(caller.into()),
+            target: target.into(),
+            line,
+        },
+    }
+}
+
+/// A string-sor megnevezi a tartalmazó függvényt; modulszinten (`__module__`) nincs függvény.
+#[test]
+fn a_string_row_names_its_enclosing_function() {
+    let mut checks = graph("sklearn/utils/estimator_checks.py");
+    let mut inside = string(96, "SimpleImputer");
+    inside.caller = Some("_yield_non_meta_checks".into());
+    let mut top = string(448, "PAPERLESS_TASK_WORKERS");
+    top.caller = Some("__module__".into());
+    checks.strings.push(inside);
+    checks.strings.push(top);
+    let terms = Term::parse_all(&["SimpleImputer", "PAPERLESS_TASK_WORKERS"]);
+    let callers = CallerCounts::build([&checks]);
+    let matcher = Matcher::new(&terms, &callers);
+    let hits = matcher.file_hits("sklearn/utils/estimator_checks.py", &checks, true);
+    let lines: Vec<String> = group(&hits)
+        .iter()
+        .map(|reason| super::reasons::describe(reason, &terms, 2))
+        .collect();
+    let within = crate::t!(
+        "L96 in _yield_non_meta_checks()",
+        "L96 itt: _yield_non_meta_checks()"
+    );
+    assert_eq!(
+        lines,
+        [
+            format!("'SimpleImputer'  {within}  ← \"SimpleImputer\" (string)"),
+            "'PAPERLESS_TASK_WORKERS'  L448  ← \"PAPERLESS_TASK_WORKERS\" (string)".to_owned(),
+        ]
+    );
+}
+
+/// Ugyanaz a string több függvényben: függvényenként a sorai, a modulszintű sor a végén.
+#[test]
+fn a_string_in_several_functions_lists_each_function() {
+    let at = |line: u32, caller: Option<&str>| Hit {
+        term: 0,
+        kind: Kind::StringLit,
+        symbol: Symbol::Str {
+            value: "status".into(),
+            line,
+            caller: caller.map(Into::into),
+        },
+    };
+    let hits = [
+        at(2, None),
+        at(5, Some("load")),
+        at(9, Some("save")),
+        at(7, Some("load")),
+        at(12, Some("save")),
+    ];
+    let terms = Term::parse_all(&["status"]);
+    let reasons = group(&hits);
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert_eq!(reasons[0].lines, [2, 5, 7, 9, 12]);
+    let text = super::reasons::describe(&reasons[0], &terms, 2);
+    let expected = crate::t!(
+        "'status'  L5, L7 in load(), L2 +2  ←",
+        "'status'  L5, L7 itt: load(), L2 +2  ←"
+    );
+    assert!(text.starts_with(expected), "{text}");
+}
+
+/// A sorkeret a rang szerint: az első fájl 8 sor és minden pontos definíció, a ★★ csak az új kifejezést lefedő
+/// sorok, a ★ egy sor.
+#[test]
+fn the_row_budget_follows_the_rank() {
+    // 10 pontos definíció + 4 hívás ugyanarra a kifejezésre, és egy string a másikra
+    let mut hits: Vec<Hit> = (0..10)
+        .map(|i| method_hit(0, &format!("Index{i}"), &format!("get_loc{i}"), 10 + i))
+        .collect();
+    hits.extend((0..4).map(|i| call_hit(0, &format!("caller{i}"), "get_loc0", 100 + i)));
+    hits.push(hit(1, Kind::StringLit));
+    let top = pick(group(&hits), Budget::of(true, "★★★"));
+    let exact = top
+        .iter()
+        .filter(|reason| matches!(reason.symbol, Symbol::Method { .. }))
+        .count();
+    assert_eq!(exact, 10, "{top:?}");
+    assert!(top.iter().any(|reason| reason.terms == [1]), "{top:?}");
+    assert_eq!(top.len(), 11, "{top:?}");
+    // a többi ★★★ fájl: 3 sor, feltöltve
+    assert_eq!(pick(group(&hits), Budget::of(false, "★★★")).len(), 3);
+    // ★★: csak az új kifejezést lefedő sorok (kifejezésenként egy)
+    let mid = pick(group(&hits), Budget::of(false, "★★"));
+    assert_eq!(mid.len(), 2, "{mid:?}");
+    assert!(mid.iter().any(|reason| reason.terms == [1]), "{mid:?}");
+    // ★: egyetlen sor
+    assert_eq!(pick(group(&hits), Budget::of(false, "★")).len(), 1);
+    // kevés sornál az első fájl kerete feltöltődik a gyengébb sorokkal
+    let few = [
+        method_hit(0, "Index", "get_loc", 10),
+        call_hit(0, "a", "get_loc", 20),
+        call_hit(0, "b", "get_loc", 30),
+    ];
+    assert_eq!(pick(group(&few), Budget::of(true, "★★★")).len(), 3);
+    assert_eq!(pick(group(&few), Budget::of(false, "★★")).len(), 1);
+}
+
+/// A hátrébb álló fájlban az azonos nevű pontos definíciók egy sorba vonódnak (`also in:`); az első fájlban nem.
+#[test]
+fn same_named_definitions_collapse_outside_the_top_file() {
+    let hits = [
+        method_hit(0, "RackGroup", "clean", 68),
+        method_hit(0, "Rack", "clean", 204),
+        method_hit(0, "Device", "clean", 300),
+        method_hit(0, "Cable", "clean", 400),
+    ];
+    let terms = Term::parse_all(&["clean"]);
+    let low = pick(group(&hits), Budget::of(false, "★"));
+    assert_eq!(low.len(), 1, "{low:?}");
+    assert_eq!(low[0].also, ["Rack", "Device", "Cable"]);
+    let text = super::reasons::describe(&low[0], &terms, 2);
+    let also = crate::t!(" · also in: Rack, Device +1", " · még itt: Rack, Device +1");
+    assert!(
+        text.starts_with("RackGroup.clean()  L68-73") && text.ends_with(also),
+        "{text}"
+    );
+    let top = pick(group(&hits), Budget::of(true, "★★★"));
+    assert_eq!(top.len(), 4, "{top:?}");
+    assert!(top.iter().all(|reason| reason.also.is_empty()), "{top:?}");
+}
+
+/// A hívás-sor hívó függvényenként külön sor (nem a cél szerint összevonva); ami a keretből kiszorul, `+N callers`.
+#[test]
+fn call_rows_are_per_calling_function() {
+    let hits = [
+        call_hit(0, "cohen_kappa_score", "confusion_matrix", 353),
+        call_hit(0, "matthews_corrcoef", "confusion_matrix", 535),
+        call_hit(0, "matthews_corrcoef", "confusion_matrix", 540),
+        call_hit(0, "balanced_accuracy_score", "confusion_matrix", 1433),
+    ];
+    let terms = Term::parse_all(&["confusion_matrix"]);
+    let reasons = group(&hits);
+    assert_eq!(reasons.len(), 3, "{reasons:?}");
+    assert_eq!(reasons[1].lines, [535, 540]);
+    let lines: Vec<String> = reasons
+        .iter()
+        .map(|reason| super::reasons::describe(reason, &terms, 2))
+        .collect();
+    let calls = crate::t!("calls confusion_matrix", "hívja: confusion_matrix");
+    assert!(
+        lines[0].starts_with(&format!("cohen_kappa_score()  L353  {calls}")),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1].starts_with(&format!("matthews_corrcoef()  L535, L540  {calls}")),
+        "{lines:?}"
+    );
+    assert!(
+        lines[2].starts_with(&format!("balanced_accuracy_score()  L1433  {calls}")),
+        "{lines:?}"
+    );
+    // két sor fér: a harmadik hívó a második soron `+1 callers`
+    let budget = Budget {
+        rows: 2,
+        fill: true,
+        top: false,
+    };
+    let picked = pick(reasons, budget);
+    assert_eq!(picked.len(), 2, "{picked:?}");
+    assert_eq!(picked[0].more_callers, 0);
+    assert_eq!(picked[1].more_callers, 1);
+    let text = super::reasons::describe(&picked[1], &terms, 2);
+    let more = crate::t!("  +1 callers  ←", "  +1 hívó  ←");
+    assert!(text.contains(more), "{text}");
+}
+
+/// A `classification.py` a `confusion_matrix` definíciójával, saját hívás nélkül.
+fn metrics_module() -> FileGraph {
+    let mut lib = graph("sklearn/metrics/classification.py");
+    lib.methods.push(method(
+        Some("classification.py"),
+        "confusion_matrix",
+        10,
+        20,
+    ));
+    lib
+}
+
+/// A hívók mintája: elöl a definíció fájljának hívói (a modul nevű tároló nélkül), utána a többi fájléi; a
+/// tesztből hívók csak megszámolva.
+#[test]
+fn the_caller_sample_puts_the_own_file_first_and_counts_tests() {
+    let mut lib = metrics_module();
+    lib.calls.push(call(
+        "classification.py",
+        "cohen_kappa_score",
+        30,
+        "confusion_matrix",
+    ));
+    let mut test = graph("sklearn/metrics/tests/test_classification.py");
+    test.calls.push(call(
+        "test_classification.py",
+        "test_cm",
+        5,
+        "confusion_matrix",
+    ));
+    let mut example = graph("examples/plot.py");
+    example
+        .calls
+        .push(call("plot.py", "main", 3, "confusion_matrix"));
+    let counts = CallerCounts::build([&test, &example, &lib]);
+    let found = counts.of(Some("classification.py"), "confusion_matrix", &lib.file);
+    assert_eq!(
+        found,
+        Callers {
+            count: 3,
+            sample: vec!["cohen_kappa_score".into(), "plot.py::main".into()],
+            tests: 1,
+            guessed: 0,
+        }
+    );
+    let terms = Term::parse_all(&["confusion_matrix"]);
+    let matcher = Matcher::new(&terms, &counts);
+    let hits = matcher.file_hits("sklearn/metrics/classification.py", &lib, true);
+    let lines = |names: usize| -> Vec<String> {
+        group(&hits)
+            .iter()
+            .map(|reason| super::reasons::describe(reason, &terms, names))
+            .collect()
+    };
+    let all = crate::t!(
+        "callers: 3 (cohen_kappa_score, plot.py::main +1 tests)",
+        "hívók: 3 (cohen_kappa_score, plot.py::main +1 teszt)"
+    );
+    let five = lines(5);
+    assert!(five.iter().any(|line| line.contains(all)), "{five:?}");
+    let one = crate::t!(
+        "callers: 3 (cohen_kappa_score, … +1 tests)",
+        "hívók: 3 (cohen_kappa_score, … +1 teszt)"
+    );
+    let single = lines(1);
+    assert!(single.iter().any(|line| line.contains(one)), "{single:?}");
+    // csak tesztből hívott definíció: nincs név a mintában (a sorban `tests`)
+    let bare = metrics_module();
+    let only = CallerCounts::build([&test, &bare]);
+    let found = only.of(Some("classification.py"), "confusion_matrix", &bare.file);
+    assert_eq!((found.count, found.tests), (1, 1), "{found:?}");
+    assert!(found.sample.is_empty(), "{found:?}");
+    let matcher = Matcher::new(&terms, &only);
+    let hits = matcher.file_hits("sklearn/metrics/classification.py", &bare, true);
+    let rows: Vec<String> = group(&hits)
+        .iter()
+        .map(|reason| super::reasons::describe(reason, &terms, 2))
+        .collect();
+    let tests_only = crate::t!("callers: 1 (tests)", "hívók: 1 (tesztek)");
+    assert!(
+        rows.iter().any(|line| line.contains(tests_only)),
+        "{rows:?}"
+    );
+}
+
+/// A túl általános kifejezés (`clean`: 41 fájl definiálja) csak ott számít, ahol a fájl a pontosabb kifejezésre
+/// (`DynamicGroup`) is illik: a csak `clean`-t definiáló fájlok a lista végére kerülnek, a pontos szintről is.
+#[test]
+fn an_over_general_term_counts_only_next_to_a_specific_one() {
+    let mut files = vec![
+        FileMatch::new(
+            "nautobot/extras/models/groups.py".into(),
+            vec![
+                symbol_hit(0, Kind::Definition, "DynamicGroup"),
+                method_hit(1, "DynamicGroup", "clean", 622),
+            ],
+        )
+        .unwrap(),
+        FileMatch::new(
+            "nautobot/docs/guide.py".into(),
+            vec![hit(0, Kind::StringLit)],
+        )
+        .unwrap(),
+    ];
+    for n in 0..40 {
+        files.push(
+            FileMatch::new(
+                format!("nautobot/dcim/models/m{n}.py"),
+                vec![method_hit(1, "Model", "clean", 10)],
+            )
+            .unwrap(),
+        );
+    }
+    let ranked = rank(files, super::rank::is_test_path);
+    assert_eq!(ranked[0].path, "nautobot/extras/models/groups.py");
+    assert_eq!(ranked[1].path, "nautobot/docs/guide.py", "{ranked:?}");
+    assert!(!ranked[0].demoted && !ranked[1].demoted, "{ranked:?}");
+    assert!(ranked[2..].iter().all(|file| file.demoted), "{ranked:?}");
+    assert!(ranked[2].score < ranked[1].score, "{ranked:?}");
+
+    // csupa általános kifejezésnél (nincs pontosabb) nincs visszasorolás
+    let files: Vec<FileMatch> = (0..40)
+        .map(|n| {
+            FileMatch::new(
+                format!("app/models/m{n}.py"),
+                vec![method_hit(0, "Model", "clean", 10)],
+            )
+            .unwrap()
+        })
+        .collect();
+    let ranked = rank(files, super::rank::is_test_path);
+    assert!(ranked.iter().all(|file| !file.demoted), "{ranked:?}");
+
+    // a sok fájlban említett, de kevés fájlban definiált kifejezés pontosnak számít
+    let mut files = vec![
+        FileMatch::new(
+            "pandas/core/indexes/multi.py".into(),
+            vec![symbol_hit(0, Kind::Definition, "MultiIndex")],
+        )
+        .unwrap(),
+    ];
+    for n in 0..40 {
+        files.push(
+            FileMatch::new(
+                format!("pandas/core/f{n}.py"),
+                vec![hit(0, Kind::StringLit)],
+            )
+            .unwrap(),
+        );
+    }
+    let ranked = rank(files, super::rank::is_test_path);
+    assert_eq!(ranked[0].path, "pandas/core/indexes/multi.py");
+    assert!(ranked.iter().all(|file| !file.demoted), "{ranked:?}");
+}
+
+/// Az út egy mappájának neve gyengébb fájlnév-egyezés (`path`): kódfájlnál, ha a fájlnév maga nem illik.
+#[test]
+fn a_directory_name_is_a_weaker_file_name_match() {
+    let rel = "serverless/apis/recommend/opensearch/article_analyze.py";
+    let file = graph(rel);
+    let terms = Term::parse_all(&["OpenSearch", "article", "recommendation", "api"]);
+    let callers = CallerCounts::build([&file]);
+    let matcher = Matcher::new(&terms, &callers);
+    let hits = matcher.file_hits(rel, &file, true);
+    assert_eq!(kinds_of(&hits, 0), [Kind::PathPart], "{hits:?}");
+    // a fájlnévre illő kifejezés nem kap mappa-egyezést; a `recommendation` nem a `recommend` mappa
+    assert_eq!(kinds_of(&hits, 1), [Kind::NamePart], "{hits:?}");
+    assert!(kinds_of(&hits, 2).is_empty(), "{hits:?}");
+    // többes szám tűréssel (`api` ~ `apis`)
+    assert_eq!(kinds_of(&hits, 3), [Kind::PathPart], "{hits:?}");
+    let dir = hits.iter().find(|hit| hit.term == 0).unwrap();
+    assert_eq!(
+        dir.symbol,
+        Symbol::Dir {
+            name: "opensearch".into()
+        }
+    );
+    let reasons = group(std::slice::from_ref(dir));
+    let text = super::reasons::describe(&reasons[0], &terms, 2);
+    let expected = format!(
+        "{}  ← \"OpenSearch\" ({})",
+        crate::t!("dir opensearch/", "mappa opensearch/"),
+        crate::t!("path", "útvonal")
+    );
+    assert_eq!(text, expected);
+    // dokumentumnál nincs mappa-egyezés
+    let doc = matcher.file_hits("docs/opensearch/setup.md", &file, false);
+    assert!(doc.is_empty(), "{doc:?}");
+    // a mappa-egyezés gyengébb a fájlnévnél, és nem emel a pontos szintre
+    let by_dir = FileMatch::new("a/opensearch/x.py".into(), vec![dir.clone()]).unwrap();
+    let by_name = FileMatch::new(
+        "b/opensearch.py".into(),
+        vec![Hit {
+            term: 0,
+            kind: Kind::FileName,
+            symbol: Symbol::File,
+        }],
+    )
+    .unwrap();
+    assert!(by_dir.score < by_name.score);
+    let ranked = rank(vec![by_dir, by_name], super::rank::is_test_path);
+    assert_eq!(ranked[0].path, "b/opensearch.py");
 }

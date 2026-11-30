@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{Hit, Site, files_under, find_word, line_of, rel_path};
+use super::{Hit, Owner, Site, files_under, find_word, line_of, name_owner, rel_path};
 use crate::core::srcscan::{self, Dialect};
 use crate::packages::frameworks::laravel::{plural, rule_sources, snake};
 
@@ -63,10 +63,39 @@ pub(super) fn camel(name: &str) -> String {
     })
 }
 
-/// A fájl a modellhez tartozik-e: a neve tartalmazza a modell nevét (`StoreClientRequest`), vagy a szövege egész
-/// szóként hivatkozik rá (`Client::`, `use App\Models\Client;`).
-fn related(model: &str, stem: &str, text: &str) -> bool {
-    stem.contains(model) || find_word(text, model, 0).is_some()
+/// A fájl a modellhez tartozik-e, és ha igen, bizonytalanul-e (`Some(true)`: `?`). Biztos, ha a neve szó-határon
+/// tartalmazza a modell nevét (`StoreClientRequest`); bizonytalan, ha a név csak részszövegként, vagy csak a szöveg
+/// hivatkozik rá egész szóként (`Client::`, `use App\Models\Client;`); egy hosszabb nevű ismert modell fájlja
+/// (`ClientCarRequest`) nem ezé a modellé (`None`).
+fn relation(model: &str, models: &[String], stem: &str, text: &str) -> Option<bool> {
+    match name_owner(stem, model, models) {
+        Owner::Mine => Some(false),
+        Owner::Loose => Some(true),
+        Owner::Other => None,
+        Owner::Absent => find_word(text, model, 0).is_some().then_some(true),
+    }
+}
+
+/// Az ismert modellnevek: az `app/Models` (almappákkal) és a modell saját mappájának (csak közvetlen) PHP-fájlnevei
+/// — a névegyezés szó-határához: a `PhotoAlbum` elfedi a `Photo`-t. A saját mappa nem rekurzív: az `app/Client.php`
+/// modellnél az `app/` almappái (`Http/Requests/StoreClientRequest.php`) nem modellek.
+pub(super) fn model_names(root: &Path, model_file: &str) -> Vec<String> {
+    let mut names: Vec<String> = files_under(&root.join("app/Models"), &["php"])
+        .iter()
+        .map(|path| stem_of(path).to_owned())
+        .collect();
+    let own = root.join(model_file);
+    if let Some(entries) = own.parent().and_then(|dir| std::fs::read_dir(dir).ok()) {
+        for path in entries.flatten().map(|entry| entry.path()) {
+            if path.extension().and_then(|ext| ext.to_str()) == Some("php") {
+                names.push(stem_of(&path).to_owned());
+            }
+        }
+    }
+    names.retain(|name| !name.is_empty());
+    names.sort();
+    names.dedup();
+    names
 }
 
 fn stem_of(path: &Path) -> &str {
@@ -210,10 +239,56 @@ pub(super) fn model(root: &Path, model: &str, field: &str) -> Option<ModelInfo> 
     })
 }
 
+/// A név nélküli oszlop-hívás (`$table->id()`, `timestamps()`, `foreignIdFor(Client::class)`, `morphs('owner')`)
+/// létrehozza-e a `field` oszlopot. A `típus('mező')` alakot nem ez, hanem a név szerinti keresés találja meg.
+fn implicit_column(method: &str, args: &str, field: &str) -> bool {
+    static QUOTED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"['"](\w+)['"]"#).expect("valid regex"));
+    static CLASS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"([A-Za-z_]\w*)::class").expect("valid regex"));
+    let first = QUOTED
+        .captures(args)
+        .and_then(|found| found.get(1))
+        .map(|name| name.as_str());
+    match method {
+        "id" => first.is_none() && field == "id",
+        "timestamps" | "timestampsTz" | "nullableTimestamps" | "nullableTimestampsTz" => {
+            matches!(field, "created_at" | "updated_at")
+        }
+        "softDeletes" | "softDeletesTz" => first.is_none() && field == "deleted_at",
+        "rememberToken" => field == "remember_token",
+        "uuid" | "ulid" => first.is_none() && field == method,
+        // `foreignIdFor(Client::class)` → `client_id`; a megadott oszlopnév (`foreignIdFor(X::class, 'owner_id')`) nyer
+        "foreignIdFor" => match first {
+            Some(name) => name == field,
+            None => CLASS
+                .captures(args)
+                .is_some_and(|found| format!("{}_id", snake(&found[1])) == field),
+        },
+        "morphs"
+        | "nullableMorphs"
+        | "uuidMorphs"
+        | "nullableUuidMorphs"
+        | "ulidMorphs"
+        | "nullableUlidMorphs"
+        | "numericMorphs"
+        | "nullableNumericMorphs" => first.is_some_and(|name| {
+            field
+                .strip_prefix(name)
+                .is_some_and(|rest| matches!(rest, "_id" | "_type"))
+        }),
+        _ => false,
+    }
+}
+
 /// A mező oszlopa a `table` tábla migrációiban (`Schema::create` / `Schema::table` törzsében a
-/// `$table->típus('mező', ..)` hívás): fájlonként egy találat, a címke az oszlop típusa (`string(50) nullable`). A
-/// `drop…` hívások kimaradnak (jellemzően a `down()` párja).
+/// `$table->típus('mező', ..)` hívás, vagy a név nélküli `id()` / `timestamps()` / `softDeletes()` /
+/// `foreignIdFor(..)` / `morphs(..)`): fájlonként egy találat, a címke az oszlop típusa (`string(50) nullable`,
+/// `timestamps()`). A `drop…` hívások kimaradnak (jellemzően a `down()` párja).
 pub(super) fn migrations(root: &Path, table: &str, field: &str) -> Vec<Hit> {
+    // bármely `$table->metódus(..)` hívás: a név nélküli oszlopokhoz (`implicit_column`)
+    static CALL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\$table\s*->\s*(\w+)\(\s*([^)]*)\)").expect("valid regex"));
     static SCHEMA: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"Schema::(?:connection\([^)]*\)->)?(?:create|table)\s*(\()\s*['"]([^'"]+)['"]"#,
@@ -231,7 +306,8 @@ pub(super) fn migrations(root: &Path, table: &str, field: &str) -> Vec<Hit> {
         let Ok(text) = crate::io::read_source_lossy(&path) else {
             continue;
         };
-        if !text.contains(field) || !text.contains(table) {
+        // a mező neve nem feltétel: a név nélküli oszlop-hívásban (`timestamps()`) nem szerepel
+        if !text.contains(table) {
             continue;
         }
         let clean = srcscan::strip_comments(&text, Dialect::Php);
@@ -248,18 +324,26 @@ pub(super) fn migrations(root: &Path, table: &str, field: &str) -> Vec<Hit> {
                 continue;
             };
             let body = &clean[open..close];
-            for found in column.captures_iter(body) {
+            let named = column.captures_iter(body).map(|found| (found, true));
+            let unnamed = CALL.captures_iter(body).map(|found| (found, false));
+            for (found, by_name) in named.chain(unnamed) {
                 let (Some(all), Some(method)) = (found.get(0), found.get(1)) else {
                     continue;
                 };
-                if method.as_str().starts_with("drop") {
-                    continue;
-                }
-                let mut label = method.as_str().to_owned();
                 let args = found.get(2).map_or("", |args| args.as_str().trim());
-                if !args.is_empty() {
-                    let short: String = args.chars().take(MAX_ARGS).collect();
+                let short: String = args.chars().take(MAX_ARGS).collect();
+                let mut label = method.as_str().to_owned();
+                if by_name {
+                    if method.as_str().starts_with("drop") {
+                        continue;
+                    }
+                    if !args.is_empty() {
+                        let _ = write!(label, "({short})");
+                    }
+                } else if implicit_column(method.as_str(), args, field) {
                     let _ = write!(label, "({short})");
+                } else {
+                    continue;
                 }
                 // a lánc vége a `;`-ig: a `->nullable()` módosító a típus mellé kerül
                 let tail = body[all.end()..].split(';').next().unwrap_or("");
@@ -273,6 +357,7 @@ pub(super) fn migrations(root: &Path, table: &str, field: &str) -> Vec<Hit> {
                 });
             }
         }
+        sites.sort_by_key(|site| site.line);
         if !sites.is_empty() {
             hits.push(Hit {
                 file: rel_path(root, &path),
@@ -319,9 +404,10 @@ fn rule_sites(text: &str, field: &str, unsure: bool) -> Vec<Site> {
     sites
 }
 
-/// Az `app/` PHP-fájljai közül a modellhez tartozók (`related`) szabályai és Resource-kulcsai. Ha a fájl csak a
-/// szövegében hivatkozik a modellre (a neve másé), a találat bizonytalan (`?`).
-pub(super) fn app_hits(root: &Path, model: &str, field: &str) -> AppHits {
+/// Az `app/` PHP-fájljai közül a modellhez tartozók (`relation`) szabályai és Resource-kulcsai. Ha a fájl csak a
+/// szövegében hivatkozik a modellre (a neve másé), a találat bizonytalan (`?`); egy hosszabb nevű ismert modell
+/// (`models`) fájlja kimarad.
+pub(super) fn app_hits(root: &Path, model: &str, models: &[String], field: &str) -> AppHits {
     let key = key(field);
     let resource_name = format!("{model}Resource");
     let mut out = AppHits {
@@ -334,10 +420,9 @@ pub(super) fn app_hits(root: &Path, model: &str, field: &str) -> AppHits {
         let Ok(text) = crate::io::read_source_lossy(&path) else {
             continue;
         };
-        if !related(model, stem, &text) {
+        let Some(unsure) = relation(model, models, stem, &text) else {
             continue;
-        }
-        let unsure = !stem.contains(model);
+        };
         let rel = rel_path(root, &path);
         let rules = if text.contains(field) {
             rule_sites(&text, field, unsure)
@@ -379,9 +464,10 @@ pub(super) struct DataHits {
     pub factory_gap: Option<String>,
 }
 
-/// A modell factory-jának (a fájlnév tartalmazza a modell nevét) és a modellre hivatkozó seedereknek a `'mező' =>`
-/// kulcsai; a más nevű seeder találata bizonytalan (`?`).
-pub(super) fn database_hits(root: &Path, model: &str, field: &str) -> DataHits {
+/// A modell factory-jának (a fájlnév szó-határon tartalmazza a modell nevét; egy hosszabb nevű ismert modellé —
+/// `models` — nem) és a modellre hivatkozó seedereknek a `'mező' =>` kulcsai; a más nevű seeder és a modell nevét
+/// csak részszövegként viselő fájl találata bizonytalan (`?`).
+pub(super) fn database_hits(root: &Path, model: &str, models: &[String], field: &str) -> DataHits {
     let key = key(field);
     let factory_name = format!("{model}Factory");
     let mut out = DataHits {
@@ -392,23 +478,27 @@ pub(super) fn database_hits(root: &Path, model: &str, field: &str) -> DataHits {
     for (dir, seeder) in [("database/factories", false), ("database/seeders", true)] {
         for path in files_under(&root.join(dir), &["php"]) {
             let stem = stem_of(&path);
-            let named = stem.contains(model);
-            if !seeder && !named {
+            let owner = name_owner(stem, model, models);
+            if owner == Owner::Other || (owner == Owner::Absent && !seeder) {
                 continue;
             }
             let Ok(text) = crate::io::read_source_lossy(&path) else {
                 continue;
             };
-            if !related(model, stem, &text) {
-                continue;
-            }
+            let unsure = match owner {
+                Owner::Mine => false,
+                Owner::Loose => true,
+                // a más nevű seeder: csak ha a szövege egész szóként hivatkozik a modellre
+                Owner::Absent if find_word(&text, model, 0).is_some() => true,
+                Owner::Absent | Owner::Other => continue,
+            };
             let clean = srcscan::strip_comments(&text, Dialect::Php);
             let sites: Vec<Site> = key
                 .find_iter(&clean)
                 .map(|at| Site {
                     line: line_of(&clean, at.start()),
                     label: String::new(),
-                    unsure: !named,
+                    unsure,
                 })
                 .collect();
             let rel = rel_path(root, &path);
@@ -463,6 +553,63 @@ mod tests {
                 (4, "Attribute dueDate()".to_owned())
             ]
         );
+    }
+
+    #[test]
+    fn unnamed_column_calls_create_their_conventional_columns() {
+        for (method, args, field) in [
+            ("id", "", "id"),
+            ("timestamps", "", "created_at"),
+            ("timestamps", "0", "updated_at"),
+            ("timestampsTz", "", "created_at"),
+            ("nullableTimestamps", "", "updated_at"),
+            ("softDeletes", "", "deleted_at"),
+            ("rememberToken", "", "remember_token"),
+            ("uuid", "", "uuid"),
+            ("ulid", "", "ulid"),
+            ("foreignIdFor", "Client::class", "client_id"),
+            (
+                "foreignIdFor",
+                "\\App\\Models\\WorkOrder::class",
+                "work_order_id",
+            ),
+            ("foreignIdFor", "User::class, 'owner_id'", "owner_id"),
+            ("morphs", "'taggable'", "taggable_id"),
+            ("nullableMorphs", "'taggable'", "taggable_type"),
+        ] {
+            assert!(
+                implicit_column(method, args, field),
+                "{method}({args}) → {field}"
+            );
+        }
+        for (method, args, field) in [
+            // a megnevezett oszlopot a név szerinti keresés adja
+            ("id", "'key'", "id"),
+            ("uuid", "'public_id'", "uuid"),
+            ("softDeletes", "'removed_at'", "deleted_at"),
+            ("morphs", "'taggable'", "taggable"),
+            ("foreignIdFor", "User::class, 'owner_id'", "user_id"),
+            ("timestamps", "", "deleted_at"),
+            ("string", "'name'", "id"),
+            ("dropTimestamps", "", "created_at"),
+        ] {
+            assert!(
+                !implicit_column(method, args, field),
+                "{method}({args}) → {field}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_relates_to_the_model_by_name_or_by_text() {
+        let models = ["Photo".to_owned(), "PhotoAlbum".to_owned()];
+        let of = |stem: &str, text: &str| relation("Photo", &models, stem, text);
+        assert_eq!(of("StorePhotoRequest", ""), Some(false));
+        // a hosszabb nevű modell fájlja akkor sem ezé, ha a szövege hivatkozik rá
+        assert_eq!(of("PhotoAlbumRequest", "use App\\Models\\Photo;"), None);
+        assert_eq!(of("PhotographyRequest", ""), Some(true));
+        assert_eq!(of("GalleryRequest", "Photo::query()"), Some(true));
+        assert_eq!(of("GalleryRequest", "PhotoAlbum::query()"), None);
     }
 
     #[test]

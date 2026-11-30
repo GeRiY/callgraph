@@ -88,7 +88,11 @@ impl Locator {
                         crate::query::format::parse_issue(&self.root, file.path, file.graph)
                     })
                     .collect();
-                let callers = CallerCounts::build(files.iter().map(|file| file.graph));
+                // a hívók tesztfájl-jelzése a gyökérhez relatív úton dönt
+                let callers = CallerCounts::build_in(
+                    &self.root.to_string_lossy(),
+                    files.iter().map(|file| file.graph),
+                );
                 let mut match_all = |terms: &[Term]| -> Vec<FileMatch> {
                     let matcher = Matcher::new(terms, &callers).with_packages(packages);
                     // fájlonként párhuzamosan: az eredmény a bejárás sorrendjében gyűlik össze (a rangsor bemenete

@@ -146,7 +146,8 @@ impl TypeHierarchy {
                         .methods
                         .iter()
                         .filter(|m| m.container.as_deref() == Some(container.name.as_str()))
-                        .map(|m| m.name.to_ascii_lowercase()),
+                        // az egyedivé tett név (`save@L5`) a hívásokban a puszta név
+                        .map(|m| super::anchor::plain_name(&m.name).to_ascii_lowercase()),
                 );
             }
         }

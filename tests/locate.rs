@@ -307,3 +307,162 @@ fn ui_text_only_results_say_there_is_no_code_match() {
     let out = project.run(&["ResetPasswordMail", "levelet"], true);
     assert!(!out.contains("no code match"), "{out}");
 }
+
+/// Egy fájl indoklás-sorai a kimenetben (a fájl-sor utáni, behúzott sorok), behúzás nélkül.
+fn rows_of(out: &str, path: &str) -> Vec<String> {
+    let marker = format!(". {path}  ");
+    out.lines()
+        .skip_while(|line| !line.replace('\\', "/").contains(&marker))
+        .skip(1)
+        .take_while(|line| line.starts_with("   "))
+        .map(|line| line.trim().to_owned())
+        .collect()
+}
+
+/// Egy kis Python-projekt: a `confusion_matrix` definíciója három hívó függvénnyel ugyanabban a fájlban, egy
+/// példával és egy teszttel.
+fn metrics() -> Project {
+    let project = Project::empty();
+    project.write(
+        "metrics/classification.py",
+        "def confusion_matrix(y):\n    return y\n\n\ndef cohen_kappa_score(y):\n    return confusion_matrix(y)\n\n\ndef matthews_corrcoef(y):\n    c = confusion_matrix(y)\n    return confusion_matrix(c)\n\n\ndef balanced_accuracy_score(y):\n    names = ['SimpleScorer']\n    return confusion_matrix(y)\n",
+    );
+    project.write(
+        "metrics/tests/test_classification.py",
+        "from metrics.classification import confusion_matrix\n\n\ndef test_confusion_matrix_binary():\n    assert confusion_matrix(1)\n",
+    );
+    project.write(
+        "examples/plot.py",
+        "from metrics.classification import confusion_matrix\n\nLABEL = 'SimpleScorer'\n\n\ndef main():\n    return confusion_matrix(2)\n",
+    );
+    project
+}
+
+#[test]
+fn string_rows_name_the_enclosing_function() {
+    let project = metrics();
+    let out = project.run(&["confusion_matrix", "SimpleScorer", "--all"], true);
+    // függvényen belül: a függvény neve; modulszinten: csak a sor
+    assert!(
+        out.contains(
+            "'SimpleScorer'  L15 in balanced_accuracy_score()  ← \"SimpleScorer\" (string)"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("'SimpleScorer'  L3  ← \"SimpleScorer\" (string)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn call_rows_are_split_by_the_calling_function() {
+    let project = metrics();
+    let out = project.run(&["confusion_matrix", "SimpleScorer", "--all"], true);
+    let top = rows_of(&out, "metrics/classification.py");
+    for row in [
+        "cohen_kappa_score()  L6  calls confusion_matrix  ← \"confusion_matrix\" (call)",
+        "matthews_corrcoef()  L10, L11  calls confusion_matrix  ← \"confusion_matrix\" (call)",
+        "balanced_accuracy_score()  L16  calls confusion_matrix  ← \"confusion_matrix\" (call)",
+    ] {
+        assert!(top.iter().any(|line| line == row), "{row}: {out}");
+    }
+    // a régi, cél szerint összevont sor (más függvények sorai az első hívó neve alatt) nincs többé
+    assert!(!out.contains("L6, L10"), "{out}");
+}
+
+#[test]
+fn caller_samples_start_with_the_own_file_and_count_tests() {
+    let project = metrics();
+    let out = project.run(&["confusion_matrix", "SimpleScorer", "--all"], true);
+    assert!(
+        out.contains(
+            "confusion_matrix()  L1-2  callers: 5 (cohen_kappa_score, matthews_corrcoef, balanced_accuracy_score, plot.py::main +1 tests)"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_top_file_gets_the_most_rows_and_a_weak_file_one() {
+    let project = metrics();
+    let out = project.run(&["confusion_matrix", "SimpleScorer", "--all"], true);
+    assert_eq!(
+        ranked(&out).first().map(String::as_str),
+        Some("metrics/classification.py"),
+        "{out}"
+    );
+    // az első fájl: definíció, string és a három hívó függvény sora
+    assert_eq!(rows_of(&out, "metrics/classification.py").len(), 5, "{out}");
+    // a ★★ fájl: kifejezésenként egy sor
+    assert_eq!(rows_of(&out, "examples/plot.py").len(), 2, "{out}");
+    // a ★ fájl: egyetlen sor
+    let test = rows_of(&out, "metrics/tests/test_classification.py");
+    assert_eq!(test.len(), 1, "{out}");
+}
+
+#[test]
+fn a_directory_name_counts_as_a_weaker_file_name() {
+    let project = Project::empty();
+    project.write(
+        "serverless/apis/recommend/opensearch/article_analyze.py",
+        "def handler():\n    return 1\n",
+    );
+    project.write(
+        "serverless/crawler/store.py",
+        "def put():\n    return 'opensearch client'\n",
+    );
+    project.write(
+        "serverless/crawler/opensearch.py",
+        "def connect():\n    return 2\n",
+    );
+    let out = project.run(&["OpenSearch", "--all"], true);
+    // a fájlnév a legerősebb, utána a mappanév, végül a string
+    assert_eq!(
+        ranked(&out),
+        [
+            "serverless/crawler/opensearch.py",
+            "serverless/apis/recommend/opensearch/article_analyze.py",
+            "serverless/crawler/store.py",
+        ],
+        "{out}"
+    );
+    assert!(
+        out.contains("dir opensearch/  ← \"OpenSearch\" (path)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn an_over_general_term_counts_only_next_to_a_specific_one() {
+    let project = Project::empty();
+    project.write(
+        "extras/groups.py",
+        "class DynamicGroup:\n    def clean(self):\n        return 1\n",
+    );
+    project.write(
+        "guides/notes.py",
+        "def describe():\n    return 'DynamicGroup overview'\n",
+    );
+    for i in 0..34 {
+        project.write(
+            &format!("forms/form{i}.py"),
+            &format!("class Form{i}:\n    def clean(self):\n        return {i}\n"),
+        );
+    }
+    let out = project.run(&["DynamicGroup", "clean"], true);
+    let files = ranked(&out);
+    // a `clean`-t csak definiáló 34 űrlap nem előzi meg a pontosabb kifejezést említő fájlt
+    assert_eq!(
+        files.iter().take(2).collect::<Vec<_>>(),
+        ["extras/groups.py", "guides/notes.py"],
+        "{out}"
+    );
+    assert!(out.contains("(exact class)"), "{out}");
+    assert!(out.contains("DynamicGroup.clean()  L2-3"), "{out}");
+    assert!(out.contains("too general"), "{out}");
+    assert!(out.contains("more: --all (36 files)"), "{out}");
+    // pontosabb kifejezés nélkül az általános kifejezés a régi módon rangsorol
+    let alone = project.run(&["clean"], true);
+    assert_eq!(ranked(&alone).len(), 5, "{alone}");
+}

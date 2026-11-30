@@ -84,8 +84,8 @@ fn outline_shows_swiftui_component() {
     let text = show(&project.0.join("ContentView.swift"), "outline");
     for expected in [
         "component ContentView implements View  L4-40",
-        "@State String $newTitle",
-        "@EnvironmentObject AppSettings $settings",
+        "@State newTitle: String",
+        "@EnvironmentObject settings: AppSettings",
         "  body()  L11-32",
         "    swiftui_view Button, HStack, List, NavigationStack, TextField, VStack",
         "    component_use TodoRow",

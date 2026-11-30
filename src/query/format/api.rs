@@ -132,12 +132,13 @@ fn write_container(
             "  public properties ({n}):\n",
             "  publikus property-k ({n}):\n"
         ));
+        // a név és a típus a fájl nyelvének alakjában (PHP: `típus $név`, Python: `név: típus`)
+        let style = super::outline_members::PropStyle::of(&row.graph.file);
         for property in properties {
             writeln!(
                 out,
-                "    {} ${}{}",
-                property.type_hint.as_deref().unwrap_or("mixed"),
-                property.name,
+                "    {}{}",
+                super::outline_members::typed_name(style, property),
                 if property.readonly { " [readonly]" } else { "" }
             )
             .unwrap();

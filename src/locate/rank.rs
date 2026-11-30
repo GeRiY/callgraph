@@ -16,9 +16,15 @@
 //! A property / mező pontos neve definíció-súlyú, de a pontos szintre csak akkor emel, ha legfeljebb
 //! `PROPERTY_EXACT_MAX_FILES` fájlban definiált: a sok modellben ismétlődő mező (`$fillable`, `status`) ne kerüljön a
 //! pontos osztály- / függvény-találatok elé (a pontszámban a ritkaság-súlyozás úgyis kevesebbet ad neki).
+//!
+//! A túl általános kifejezés (több mint `TOO_GENERAL` fájlban, vagy az egyező fájlok több mint felében illik —
+//! `clean`, `filter`) csak ott számít, ahol a fájl egy pontosabb kifejezésre is illik: ha a kérdésben van pontosabb
+//! kifejezés (nem általános, vagy legfeljebb `ANCHOR_MAX_FILES` fájl definiálja / viseli a nevében pontosan), a csak
+//! általános kifejezésre illő fájl a lista végére kerül (`demoted`), akkor is, ha pontos definíciója van rá.
 
 use std::collections::{HashMap, HashSet};
 
+use super::format::TOO_GENERAL;
 use super::matcher::{Hit, Kind, Symbol};
 
 /// Az ismétlés és a hívószám előnyének felső korlátja (a fajták súlykülönbsége alatt marad).
@@ -35,6 +41,14 @@ const MULTI_TERM_WEIGHT: u64 = 1500;
 const DECLARATION_DEFINITION_WEIGHT: u64 = 400;
 /// Egy kifejezés pontos property-definíciója legfeljebb ennyi fájlban emeli a fájlt a pontos szintre.
 const PROPERTY_EXACT_MAX_FILES: usize = 3;
+/// Az „egyező fájlok több mint fele” szabály legalább ennyi egyező fájltól él (kevés fájlnál a fele még nem sok).
+const GENERAL_MIN_FILES: usize = 10;
+/// Egy (akár sok fájlban előforduló) kifejezés pontos, ha legfeljebb ennyi fájl definiálja pontos névvel vagy
+/// viseli a fájlnevében: a `MultiIndex` osztályt száz fájl említi, de egy definiálja.
+const ANCHOR_MAX_FILES: usize = 3;
+/// A csak túl általános kifejezésre illő fájl pontszámának szorzója (ezrelékben): a sorrendjük megmarad, de minden
+/// pontosabb kifejezésre is illő fájl mögé kerülnek.
+const DEMOTED_FACTOR_PERMILLE: u64 = 50;
 
 /// Egy fájl a rangsorban: az út (a kimenet alakjában), az egyezések, a pontszám, és hogy a fájl egy azonosítója
 /// legfeljebb hány (független) kifejezést egyesít.
@@ -44,6 +58,8 @@ pub(crate) struct FileMatch {
     pub hits: Vec<Hit>,
     pub score: u64,
     pub multi: usize,
+    /// A fájl csak túl általános kifejezésre illik, miközben a kérdésben pontosabb is van (`rank` állítja).
+    pub demoted: bool,
 }
 
 impl FileMatch {
@@ -58,6 +74,7 @@ impl FileMatch {
             hits,
             score,
             multi: 0,
+            demoted: false,
         })
     }
 
@@ -84,6 +101,7 @@ fn weight(kind: Kind) -> u64 {
         Kind::Whole => 1500,
         Kind::Definition => 1000,
         Kind::FileName => 800,
+        Kind::PathPart => 400,
         Kind::NamePart => 300,
         Kind::StringLit => 300,
         Kind::Call => 200,
@@ -243,6 +261,14 @@ pub(crate) fn rank(mut files: Vec<FileMatch>, is_test: impl Fn(&str) -> bool) ->
     }
     let rare_property =
         |term: usize| property_df.get(&term).copied().unwrap_or(0) <= PROPERTY_EXACT_MAX_FILES;
+    let general = general_terms(&files, &df);
+    if !general.is_empty() {
+        for file in &mut files {
+            // a több kifejezést egyesítő azonosító maga is pontos jel
+            file.demoted =
+                file.multi < 2 && file.hits.iter().all(|hit| general.contains(&hit.term));
+        }
+    }
     let idf_permille = |term: usize| -> u64 {
         let matched = df.get(&term).copied().unwrap_or(1).max(1) as f64;
         ((1.0 + (total / matched).ln()) * 1000.0).round() as u64
@@ -264,6 +290,9 @@ pub(crate) fn rank(mut files: Vec<FileMatch>, is_test: impl Fn(&str) -> bool) ->
         if is_translation_path(&file.path) {
             score = score * TRANSLATION_FACTOR_PERMILLE / 1000;
         }
+        if file.demoted {
+            score = score * DEMOTED_FACTOR_PERMILLE / 1000;
+        }
         file.score = score;
     }
     files.sort_by(|a, b| {
@@ -275,12 +304,48 @@ pub(crate) fn rank(mut files: Vec<FileMatch>, is_test: impl Fn(&str) -> bool) ->
     files
 }
 
+/// A túl általános kifejezések, amelyek csak pontosabb kifejezés mellett számítanak: több mint `TOO_GENERAL`
+/// fájlban (vagy — legalább `GENERAL_MIN_FILES` egyező fájlnál — a fájlok több mint felében) illenek, és több mint
+/// `ANCHOR_MAX_FILES` fájl definiálja őket pontosan (vagy egy sem). Üres, ha a kérdésben nincs pontosabb, találatot
+/// adó kifejezés: csupa általános kifejezésnél a rangsor a régi.
+fn general_terms(files: &[FileMatch], df: &HashMap<usize, usize>) -> HashSet<usize> {
+    let total = files.len();
+    // kifejezésenként: hány fájlban erős (összefűzött / pontos definíció, fájlnév) az egyezés
+    let mut strong: HashMap<usize, usize> = HashMap::new();
+    for file in files {
+        let terms: HashSet<usize> = file
+            .hits
+            .iter()
+            .filter(|hit| hit.kind <= Kind::FileName)
+            .map(|hit| hit.term)
+            .collect();
+        for term in terms {
+            *strong.entry(term).or_default() += 1;
+        }
+    }
+    let general: HashSet<usize> = df
+        .iter()
+        .filter(|&(term, &matched)| {
+            let wide = matched > TOO_GENERAL || (total >= GENERAL_MIN_FILES && matched * 2 > total);
+            let defined = strong.get(term).copied().unwrap_or(0);
+            wide && !(1..=ANCHOR_MAX_FILES).contains(&defined)
+        })
+        .map(|(term, _)| *term)
+        .collect();
+    // van-e pontosabb kifejezés találattal (a `df` csak találatot adó kifejezést tartalmaz)
+    if general.len() < df.len() {
+        general
+    } else {
+        HashSet::new()
+    }
+}
+
 /// A pontos szinten van-e a fájl: egy definíció neve (osztály, komponens, függvény, konstans, útvonal-definíció,
 /// ritka property) vagy a fájl neve / törzse maga egy kifejezés, vagy egy azonosítója legalább két kifejezést
 /// egyesít. A típusdeklarációs fájl definíciója és többkifejezéses neve ehhez nem elég (a fájlneve igen), ahogy a
 /// sok fájlban definiált property sem (`rare_property`: a kifejezés property-definíciója ritka-e).
 fn exact(file: &FileMatch, rare_property: &dyn Fn(usize) -> bool) -> bool {
-    if is_translation_path(&file.path) {
+    if is_translation_path(&file.path) || file.demoted {
         return false;
     }
     let declaration = is_declaration_path(&file.path);

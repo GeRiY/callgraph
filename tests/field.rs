@@ -192,6 +192,129 @@ const form = useForm({ phone: '' });
 </template>
 "#;
 
+/// A `Photo` modellnek nincs `title` mezője; a hosszabb nevű `PhotoAlbum`-nak van.
+const PHOTO_MODEL: &str = r"<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class Photo extends Model
+{
+    protected $fillable = ['path'];
+}
+";
+
+const ALBUM_MODEL: &str = r"<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class PhotoAlbum extends Model
+{
+    protected $fillable = ['title'];
+}
+";
+
+const ALBUM_REQUEST: &str = r"<?php
+
+namespace App\Http\Requests;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class PhotoAlbumRequest extends FormRequest
+{
+    public function rules(): array
+    {
+        return [
+            'title' => ['required', 'string'],
+        ];
+    }
+}
+";
+
+const ALBUM_RESOURCE: &str = r"<?php
+
+namespace App\Http\Resources;
+
+use Illuminate\Http\Resources\Json\JsonResource;
+
+class ManagePhotoAlbumListResource extends JsonResource
+{
+    public function toArray($request): array
+    {
+        return [
+            'title' => $this->title,
+        ];
+    }
+}
+";
+
+const ALBUM_FACTORY: &str = r"<?php
+
+namespace Database\Factories;
+
+use Illuminate\Database\Eloquent\Factories\Factory;
+
+class PhotoAlbumFactory extends Factory
+{
+    public function definition(): array
+    {
+        return [
+            'title' => fake()->sentence(),
+        ];
+    }
+}
+";
+
+const ALBUM_TYPE: &str = "export type ManagePhotoAlbumListItem = {
+    title: string;
+};
+";
+
+/// Az album űrlapja: a `Photo` nevét csak a `PhotoAlbum` részeként tartalmazza, és az album route-jára küld.
+const ALBUM_PAGE: &str = r#"<script setup lang="ts">
+import { useForm } from '@inertiajs/vue3';
+import type { ManagePhotoAlbumListItem } from '@/types/gallery';
+
+const form = useForm({
+    title: '',
+});
+const save = () => form.post('/photo-albums');
+</script>
+
+<template>
+    <input v-model="form.title" />
+</template>
+"#;
+
+/// A `Client` típusa az `Address`-ből örökli a `born_on` mezőt (másik fájlból).
+const TS_TYPE_EXTENDS: &str = "import type { Address } from './address';
+
+export interface Client extends Address {
+    id: number;
+    name: string;
+    phone: string | null;
+}
+";
+
+const TS_ADDRESS: &str = "/** Fields shared by Client and Site. */
+export interface Address {
+    born_on: string | null;
+}
+";
+
+/// Más modell listája: a `status` csak szöveg szerint egyezik, a `client` szó miatt mégis átnézett fájl.
+const ORDERS_PAGE: &str = r#"<script setup lang="ts">
+const props = defineProps<{ rows: Array<{ status: string; client: string }> }>();
+</script>
+
+<template>
+    <td v-for="row in props.rows" :key="row.client">{{ row.status }}</td>
+</template>
+"#;
+
 /// Ideiglenes mintaprojekt (a cache a másolatba kerül, a repóba soha).
 struct Fixture(PathBuf);
 
@@ -216,7 +339,18 @@ impl Fixture {
     }
 
     fn laravel() -> Self {
-        Self::files(&[
+        Self::laravel_with(&[])
+    }
+
+    /// Az alap Laravel-minta és a további (vagy felülíró) fájlok.
+    fn laravel_with(extra: &[(&str, &str)]) -> Self {
+        let mut files: Vec<(&str, &str)> = Self::base().to_vec();
+        files.extend_from_slice(extra);
+        Self::files(&files)
+    }
+
+    fn base() -> [(&'static str, &'static str); 11] {
+        [
             ("composer.json", COMPOSER),
             (
                 "database/migrations/2026_01_01_000000_create_clients_table.php",
@@ -231,7 +365,7 @@ impl Fixture {
             ("resources/js/types/client.ts", TS_TYPE),
             ("resources/js/pages/Clients/Edit.vue", PAGE),
             ("resources/js/pages/Signup.vue", OTHER_PAGE),
-        ])
+        ]
     }
 
     fn output(&self, args: &[&str]) -> Output {
@@ -359,4 +493,104 @@ fn field_rejects_a_target_without_a_field() {
     assert_eq!(out.status.code(), Some(2));
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("callgraph field <Model>.<field>"), "{err}");
+}
+
+#[test]
+fn field_does_not_take_a_longer_named_models_files() {
+    let fixture = Fixture::laravel_with(&[
+        ("app/Models/Photo.php", PHOTO_MODEL),
+        ("app/Models/PhotoAlbum.php", ALBUM_MODEL),
+        ("app/Http/Requests/PhotoAlbumRequest.php", ALBUM_REQUEST),
+        (
+            "app/Http/Resources/ManagePhotoAlbumListResource.php",
+            ALBUM_RESOURCE,
+        ),
+        ("database/factories/PhotoAlbumFactory.php", ALBUM_FACTORY),
+        ("resources/js/types/gallery.ts", ALBUM_TYPE),
+        ("resources/js/pages/Gallery/Edit.vue", ALBUM_PAGE),
+    ]);
+    // a `Photo`-nak nincs `title` mezője: a `PhotoAlbum…` fájlok és típusok nem az övéi, az album űrlapja csak
+    // szöveg-egyezés — egy sor, nem egy lista
+    assert_eq!(
+        fixture.run(&["field", "Photo.title"]),
+        "Photo.title: no touchpoint found (table photos, model app/Models/Photo.php)\nfillable: path\n"
+    );
+    // a `PhotoAlbum`-nál ugyanezek biztos érintési pontok (az űrlap a `/photo-albums` route miatt)
+    let out = fixture.run(&["field", "PhotoAlbum.title"]);
+    let lines: Vec<&str> = out.lines().collect();
+    for expected in [
+        "PhotoAlbum.title · table photo_albums",
+        "model     app/Models/PhotoAlbum.php:9 fillable",
+        "rule      app/Http/Requests/PhotoAlbumRequest.php:12 required|string",
+        "resource  app/Http/Resources/ManagePhotoAlbumListResource.php:12",
+        "factory   database/factories/PhotoAlbumFactory.php:12",
+        "frontend  resources/js/pages/Gallery/Edit.vue:6 useForm · :12 v-model form.title",
+        "frontend  resources/js/types/gallery.ts:2 type ManagePhotoAlbumListItem",
+    ] {
+        assert!(lines.contains(&expected), "missing `{expected}` in:\n{out}");
+    }
+}
+
+#[test]
+fn field_follows_ts_type_inheritance_across_files() {
+    let fixture = Fixture::laravel_with(&[
+        ("resources/js/types/client.ts", TS_TYPE_EXTENDS),
+        ("resources/js/types/address.ts", TS_ADDRESS),
+    ]);
+    let out = fixture.run(&["field", "Client.born_on"]);
+    // az örökölt típus tulajdonsága a modellé: biztos találat, és a `Client` típus nem hiányos
+    assert!(
+        out.contains("frontend  resources/js/types/address.ts:3 type Address\n"),
+        "{out}"
+    );
+    assert_eq!(
+        out.lines().last().unwrap(),
+        "missing: migration column (table clients), validation rule, Resource key (app/Http/Resources/ClientResource.php), factory key (database/factories/ClientFactory.php)",
+        "{out}"
+    );
+}
+
+#[test]
+fn field_recognises_unnamed_migration_columns() {
+    let fixture = Fixture::laravel();
+    // `$table->id()`: megvan az oszlop, és az `id`-hoz nem vár fillable / szabály / factory-kulcs elemet
+    let id = fixture.run(&["field", "Client.id"]);
+    for expected in [
+        "migration database/migrations/2026_01_01_000000_create_clients_table.php:11 id()\n",
+        "resource  app/Http/Resources/ClientResource.php:12\n",
+        "frontend  resources/js/pages/Clients/Edit.vue:14 props.client.id\n",
+        "frontend  resources/js/types/client.ts:2 type Client\n",
+    ] {
+        assert!(id.contains(expected), "missing `{expected}` in:\n{id}");
+    }
+    assert!(!id.contains("missing:"), "{id}");
+    // `$table->timestamps()`: `created_at` / `updated_at`
+    let created = fixture.run(&["field", "Client.created_at"]);
+    assert!(
+        created.contains(
+            "migration database/migrations/2026_01_01_000000_create_clients_table.php:14 timestamps()\n"
+        ),
+        "{created}"
+    );
+    assert_eq!(
+        created.lines().last().unwrap(),
+        "missing: Resource key (app/Http/Resources/ClientResource.php), TS type Client (resources/js/types/client.ts:1)",
+        "{created}"
+    );
+    // a `signups` tábla nem a modellé, a `deleted_at` oszlop pedig nincs: egy sor
+    assert!(
+        fixture
+            .run(&["field", "Client.deleted_at"])
+            .starts_with("Client.deleted_at: no touchpoint found (table clients,"),
+    );
+}
+
+#[test]
+fn field_with_only_text_matches_is_reported_as_not_found() {
+    let fixture = Fixture::laravel_with(&[("resources/js/pages/Orders/Index.vue", ORDERS_PAGE)]);
+    // a `row.status` más modell mezője (`?`): biztos érintési pont nélkül nincs lista és nincs csupa-hiány sor
+    assert_eq!(
+        fixture.run(&["field", "Client.status"]),
+        "Client.status: no touchpoint found (table clients, model app/Models/Client.php)\nfillable: name, phone, born_on\n"
+    );
 }

@@ -15,6 +15,10 @@ struct Site {
     caller: Arc<str>,
     /// A hívó fájl nyelvcsaládja (`family`): csak azonos családú definíciót hívhat. Fájlonként egyszer készül.
     family: Arc<str>,
+    /// A hívó fájl (a gráf `file` mezője): a definíció saját fájljából jövő hívó kerül a minta elejére.
+    file: Arc<str>,
+    /// Tesztfájlból jön-e a hívás (a mintában a tesztek csak megszámolva szerepelnek).
+    test: bool,
 }
 
 /// A fájl nyelvcsaládja a kiterjesztésből: a JS / TS / Vue / HTML együtt, a `kt` / `kts` együtt, a PHP külön, más a saját kiterjesztése.
@@ -49,18 +53,35 @@ pub(crate) struct CallerCounts {
     defined_in: HashMap<String, HashSet<String>>,
 }
 
-/// Egy definíció hívói: a biztos hívó metódusok száma és az első kettő neve, valamint a csak névegyezés alapján
-/// sejtett hívók száma (`guessed`: ismeretlen fogadó, és más típus is definiálja ugyanezt a nevet).
+/// A hívók mintájának hossza (a kiírás ebből vesz: az első fájlnál ötöt, a többinél kettőt).
+pub(crate) const SAMPLE_MAX: usize = 5;
+
+/// Egy definíció hívói: a biztos hívó metódusok száma (`count`, a tesztekkel együtt), a nem tesztből hívók közül
+/// az első néhány neve (`sample`: elöl a definíció saját fájljának hívói — a modul nevű tároló nélkül —, utána a
+/// többi fájléi), a tesztfájlból hívók száma (`tests`), valamint a csak névegyezés alapján sejtett hívók száma
+/// (`guessed`: ismeretlen fogadó, és más típus is definiálja ugyanezt a nevet).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Callers {
     pub count: usize,
     pub sample: Vec<String>,
+    pub tests: usize,
     pub guessed: usize,
 }
 
 impl CallerCounts {
-    /// A fájlok gráfjaiból (a bejárás sorrendjében — a minta-nevek is ebben a sorrendben jönnek).
+    /// A fájlok gráfjaiból (a bejárás sorrendjében — a minta-nevek is ebben a sorrendben jönnek); a tesztfájlt a
+    /// gráf útja dönti el.
+    #[cfg(test)]
     pub(crate) fn build<'a>(graphs: impl IntoIterator<Item = &'a FileGraph>) -> Self {
+        Self::build_in("", graphs)
+    }
+
+    /// Mint a `build`, de a tesztfájl-felismerés a `root` gyökérhez relatív úton dönt (a gyökér útja maga — pl. egy
+    /// `tests/` alatti munkamásolat — ne számítson).
+    pub(crate) fn build_in<'a>(
+        root: &str,
+        graphs: impl IntoIterator<Item = &'a FileGraph>,
+    ) -> Self {
         let mut by_name: HashMap<String, Vec<Site>> = HashMap::new();
         let mut types = HashSet::new();
         let mut defined_in: HashMap<String, HashSet<String>> = HashMap::new();
@@ -68,6 +89,13 @@ impl CallerCounts {
         let mut lower = String::new();
         for graph in graphs {
             let lang: Arc<str> = Arc::from(family(&graph.file));
+            let file: Arc<str> = Arc::from(graph.file.as_str());
+            let relative = graph
+                .file
+                .strip_prefix(root)
+                .unwrap_or(&graph.file)
+                .trim_start_matches(['/', '\\']);
+            let test = super::rank::is_test_path(relative);
             for method in &graph.methods {
                 let Some(container) = &method.container else {
                     continue;
@@ -145,6 +173,8 @@ impl CallerCounts {
                     owner,
                     caller,
                     family: Arc::clone(&lang),
+                    file: Arc::clone(&file),
+                    test,
                 };
                 match by_name.get_mut(name) {
                     Some(sites) => sites.push(site),
@@ -182,7 +212,8 @@ impl CallerCounts {
                     .iter()
                     .any(|host| owner.as_ref().is_none_or(|own| host != own))
             });
-        let mut sure: Vec<&str> = Vec::new();
+        // a biztos hívók: (név, a definíció fájljából jön-e, tesztfájlból jön-e)
+        let mut sure: Vec<(&str, bool, bool)> = Vec::new();
         let mut guessed: Vec<&str> = Vec::new();
         for site in sites.iter().filter(|site| *site.family == *own_family) {
             let caller: &str = &site.caller;
@@ -193,15 +224,41 @@ impl CallerCounts {
                 // ismeretlen fogadó: csak akkor biztos, ha más típus nem definiálja ugyanezt a nevet
                 _ => !others,
             };
-            let list = if is_sure { &mut sure } else { &mut guessed };
-            if !list.contains(&caller) {
-                list.push(caller);
+            if is_sure {
+                if !sure.iter().any(|(known, _, _)| *known == caller) {
+                    sure.push((caller, *site.file == *file, site.test));
+                }
+            } else if !guessed.contains(&caller) {
+                guessed.push(caller);
             }
         }
-        guessed.retain(|caller| !sure.contains(caller));
+        guessed.retain(|caller| !sure.iter().any(|(known, _, _)| known == caller));
+        let tests = sure.iter().filter(|(_, _, test)| *test).count();
+        // a minta: előbb a definíció fájljának (nem teszt) hívói, utána a többi fájléi; a saját fájl modul nevű
+        // tárolója (`classification.py::fbeta_score`) nem kell a név elé
+        let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
+        let module = format!("{base}::");
+        let mut sample: Vec<String> = Vec::new();
+        for local in [true, false] {
+            for &(caller, same, test) in &sure {
+                if sample.len() >= SAMPLE_MAX {
+                    break;
+                }
+                if test || same != local {
+                    continue;
+                }
+                let shown = if same {
+                    caller.strip_prefix(module.as_str()).unwrap_or(caller)
+                } else {
+                    caller
+                };
+                sample.push(shown.to_owned());
+            }
+        }
         Callers {
             count: sure.len(),
-            sample: sure.iter().take(2).map(|s| (*s).to_owned()).collect(),
+            sample,
+            tests,
             guessed: guessed.len(),
         }
     }

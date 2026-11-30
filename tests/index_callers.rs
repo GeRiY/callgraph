@@ -165,3 +165,109 @@ fn callers_of_a_definition_lists_certain_then_uncertain() {
     assert!(!text.contains("page::label()"), "{text}");
     assert!(!text.contains("(?)"), "{text}");
 }
+
+/// `callers <fájl>::<metódus>` szöveges kimenete a projekt egy fájljára; az utak `/`-rel (Windowson is).
+fn callers_at(project: &TempDir, file: &str, method: &str) -> String {
+    let target = format!("{}::{method}", project.0.join(file).display());
+    let args = CliArgs::parse([
+        "callers".into(),
+        target,
+        "--project".into(),
+        project.0.to_string_lossy().into_owned(),
+    ])
+    .unwrap();
+    assert!(matches!(args, CliArgs::CallersOf { .. }), "{args:?}");
+    let command = build_command(args).unwrap();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    assert_eq!(command.run(&mut out, &mut err).unwrap(), 0, "{err:?}");
+    String::from_utf8(out).unwrap().replace('\\', "/")
+}
+
+/// A biztos hívók szakasza (a `(?)` bizonytalan szakasz előtt).
+fn certain_part(out: &str) -> &str {
+    out.split_once("(?)").map_or(out, |(certain, _)| certain)
+}
+
+const MOD_RS: &str = "pub fn top() -> u8 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    fn helper() -> u8 {\n        1\n    }\n\n    #[test]\n    fn check() {\n        let value = helper();\n        assert_eq!(value, 1);\n    }\n}\n";
+
+/// Rust: az azonos nevű modul (`mod tests`) azonos nevű függvénye minden fájlban más definíció — a másik fájl
+/// `tests::helper` hívása nem ennek a fájlnak a hívója.
+#[test]
+fn callers_of_a_module_function_stay_in_its_own_file() {
+    let project = TempDir::new();
+    fs::create_dir_all(project.0.join("src")).unwrap();
+    fs::write(project.0.join("src").join("a.rs"), MOD_RS).unwrap();
+    fs::write(project.0.join("src").join("b.rs"), MOD_RS).unwrap();
+    let out = callers_at(&project, "src/a.rs", "helper");
+    assert!(
+        out.starts_with("src/a.rs  tests::helper()  L7-9  ["),
+        "{out}"
+    );
+    assert!(out.contains("  src/a.rs  tests::check()  L"), "{out}");
+    assert!(!out.contains("src/b.rs"), "{out}");
+}
+
+const TWO_PHP: &str = "<?php\nclass A { public function save() { return 1; } }\nclass B { public function save() { return 2; } public function run() { return $this->save(); } }\nfunction free($x) { $x->save(); }\n";
+const TWO_PY: &str = "class A:\n    def save(self):\n        return 1\n\nclass B:\n    def save(self):\n        return 2\n    def run(self):\n        return self.save()\n\ndef free(x):\n    return x.save()\n";
+
+/// PHP / Python: a saját példányon át hívott `$this->save()` / `self.save()` a hívó osztályának metódusát hívja —
+/// más osztály azonos nevű metódusánál a bizonytalanok között sincs; és más nyelv azonos nevű osztálya nem hívó.
+#[test]
+fn an_own_instance_call_is_not_a_caller_of_another_class() {
+    let project = TempDir::new();
+    fs::write(project.0.join("a.php"), TWO_PHP).unwrap();
+    fs::write(project.0.join("a.py"), TWO_PY).unwrap();
+    for file in ["a.php", "a.py"] {
+        let other = callers_at(&project, file, "A::save");
+        assert!(other.contains("A::save()  L2-"), "{file}: {other}");
+        assert!(!other.contains("B::run()"), "{file}: {other}");
+        // a változó-fogadójú hívás (`$x->save()`, `x.save()`) név szerint illik
+        assert!(other.contains("(?)"), "{file}: {other}");
+        let own = callers_at(&project, file, "B::save");
+        let certain = certain_part(&own);
+        assert!(
+            certain.contains(&format!("  {file}  B::run()  L")),
+            "{file}: {own}"
+        );
+        // a másik nyelv `B::run` hívója nem ennek a definíciónak a hívója
+        let foreign = if file == "a.php" { "a.py" } else { "a.php" };
+        assert!(!own.contains(&format!("  {foreign}  ")), "{file}: {own}");
+    }
+}
+
+const TWO_TS: &str = "export class A {\n  save() { return 1 }\n}\nexport class B {\n  save() { return 2 }\n  run() { return this.save() }\n}\nexport function free(x) { return x.save() }\nexport function save() { return 0 }\nexport function g() { return save() }\n";
+
+/// JS / TS: a fájl további azonos nevű definíciói `név@L<sor>` néven állnak a gráfban — a konténerrel
+/// (`B::save`, `B.save`) vagy a sorral (`save@L5`) megszólíthatók, a puszta név a jelölteket listázza.
+#[test]
+fn a_line_marked_js_definition_is_addressed_by_container_or_line() {
+    let project = TempDir::new();
+    fs::write(project.0.join("a.ts"), TWO_TS).unwrap();
+    // puszta név, három konténerben: a jelöltek listája, nem az első definíció
+    let listing = callers_at(&project, "a.ts", "save");
+    assert!(listing.contains("\n  A::save  L2-2  ["), "{listing}");
+    assert!(listing.contains("\n  B::save  L5-5  ["), "{listing}");
+    assert!(listing.contains("\n  a::save  L9-9  ["), "{listing}");
+    assert!(!listing.contains("== "), "{listing}");
+    // a `B::save` biztos hívója a `this.save()`; a modul `save()` hívása nem
+    let by_container = callers_at(&project, "a.ts", "B::save");
+    assert!(
+        by_container.starts_with("a.ts  B::save()  L5-5  [method · class B"),
+        "{by_container}"
+    );
+    let certain = certain_part(&by_container);
+    assert!(
+        certain.contains("  a.ts  B::run()  L6-6\n"),
+        "{by_container}"
+    );
+    assert!(!by_container.contains("::g()"), "{by_container}");
+    assert_eq!(callers_at(&project, "a.ts", "B.save"), by_container);
+    assert_eq!(callers_at(&project, "a.ts", "save@L5"), by_container);
+    // a modul függvénye: a puszta `save()` hívás a biztos hívója, a `this.save()` nem
+    let module = callers_at(&project, "a.ts", "a::save");
+    assert!(module.starts_with("a.ts  a::save()  L9-9  ["), "{module}");
+    let certain = certain_part(&module);
+    assert!(certain.contains("  a.ts  a::g()  L10-10\n"), "{module}");
+    assert!(!certain.contains("B::run()"), "{module}");
+}

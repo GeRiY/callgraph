@@ -23,6 +23,9 @@ pub(crate) enum Kind {
     Definition,
     /// A fájl neve a kifejezés (kiterjesztéssel vagy anélkül), vagy az út vége (`pages/checkout.vue`).
     FileName,
+    /// Az út egy mappájának neve a kifejezés (`opensearch` ~ `apis/recommend/opensearch/article_analyze.py`): a
+    /// fájlnévnél gyengébb jel, a fájl témáját adja.
+    PathPart,
     /// A kifejezés szavai egy név szavai között (`refund` ~ `RefundJob`, `refunds_table`).
     NamePart,
     /// Egy string-literál tartalmazza a kifejezést (útvonal, fordítási kulcs, oszlopnév).
@@ -35,6 +38,10 @@ pub(crate) enum Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Symbol {
     File,
+    /// Az út egy mappája (`name`: ahogy az útban áll).
+    Dir {
+        name: String,
+    },
     Container {
         kind: String,
         name: String,
@@ -70,6 +77,8 @@ pub(crate) enum Symbol {
     Str {
         value: String,
         line: u32,
+        /// A stringet tartalmazó függvény / metódus; modul- vagy osztályszinten `None`.
+        caller: Option<String>,
     },
     Call {
         caller: Option<String>,
@@ -363,12 +372,26 @@ impl<'a> Matcher<'a> {
                 Self::push(hits, i, Kind::Whole, Symbol::File);
             } else if code && term.matches_words(&stem_words) {
                 Self::push(hits, i, Kind::NamePart, Symbol::File);
+            } else if code
+                && !t.contains('/')
+                && let Some(dir) = dir_match(rel, term)
+            {
+                Self::push(hits, i, Kind::PathPart, Symbol::Dir { name: dir });
             }
         }
     }
 
     fn definitions(&self, graph: &FileGraph, hits: &mut Vec<Hit>) {
+        // a fájlról elnevezett modul-tároló (`module stride_tricks.py`) ugyanazt mondaná, mint a fájlnév-egyezés:
+        // kimarad, hogy ne vigyen el egy indoklás-sort
+        let base = graph.file.rsplit(['/', '\\']).next().unwrap_or("");
+        let stem = base.rsplit_once('.').map_or(base, |(stem, _)| stem);
         for c in &graph.containers {
+            if c.kind == "module"
+                && (c.name.eq_ignore_ascii_case(base) || c.name.eq_ignore_ascii_case(stem))
+            {
+                continue;
+            }
             let symbol = || Symbol::Container {
                 kind: c.kind.clone(),
                 name: c.name.clone(),
@@ -552,6 +575,7 @@ impl<'a> Matcher<'a> {
                     let symbol = Symbol::Str {
                         value: s.value.clone(),
                         line: s.line,
+                        caller: enclosing(s.caller.as_deref()),
                     };
                     Self::push(hits, i, kind, symbol);
                 }
@@ -607,7 +631,7 @@ impl<'a> Matcher<'a> {
                     TermKind::Route(_) => {
                         if lower == term.lower {
                             let symbol = Symbol::Call {
-                                caller: call.caller.clone(),
+                                caller: enclosing(call.caller.as_deref()),
                                 target: short.to_owned(),
                                 line: call.line,
                             };
@@ -622,7 +646,7 @@ impl<'a> Matcher<'a> {
                     || term.is_member(owner_lower, bare_lower);
                 if exact || term.matches_words(bare_words.get_or_insert_with(|| words(bare))) {
                     let symbol = Symbol::Call {
-                        caller: call.caller.clone(),
+                        caller: enclosing(call.caller.as_deref()),
                         target: short.to_owned(),
                         line: call.line,
                     };
@@ -646,6 +670,7 @@ fn identifier_hit(hit: &Hit) -> bool {
         | Symbol::Method { .. }
         | Symbol::Constant { .. } => true,
         Symbol::Property { .. }
+        | Symbol::Dir { .. }
         | Symbol::Key { .. }
         | Symbol::Str { .. }
         | Symbol::Call { .. }
@@ -653,6 +678,29 @@ fn identifier_hit(hit: &Hit) -> bool {
         | Symbol::Page { .. } => false,
     };
     kind && symbol
+}
+
+/// A stringet / hívást tartalmazó függvény neve a kiíráshoz; a modul- / osztályszintű pszeudo-hívó (`__module__`,
+/// `__top__`) és a Vue `setup` blokk nem függvény: `None`.
+pub(crate) fn enclosing(caller: Option<&str>) -> Option<String> {
+    caller
+        .filter(|name| !name.is_empty() && !matches!(*name, "__module__" | "__top__" | "setup"))
+        .map(str::to_owned)
+}
+
+/// Az út (`rel`) mappái közül a fájlhoz legközelebbi, amelyiknek a neve a kifejezés (kis- / nagybetűtől
+/// függetlenül), vagy a szavai között a kifejezés minden szava megvan (`open_search` ~ `OpenSearch`); legalább 3
+/// betűs kifejezésre. A találat a mappa neve, ahogy az útban áll.
+fn dir_match(rel: &str, term: &Term) -> Option<String> {
+    if term.lower.chars().count() < 3 {
+        return None;
+    }
+    let mut segments = rel.rsplit(['/', '\\']);
+    // az utolsó tag a fájl neve
+    segments.next();
+    segments
+        .find(|dir| dir.to_lowercase() == term.lower || term.matches_words(&words(dir)))
+        .map(str::to_owned)
 }
 
 /// A `needle` (kisbetűs) szóhatáron kezdődik-e a stringben (`lower`: a string kisbetűsítve, `original`: ahogy a

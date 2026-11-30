@@ -305,9 +305,10 @@ impl QueryEngine {
                 }
                 continue;
             }
+            // `Osztály.metódus` / `Osztály::metódus` → a metódus neve, ha az adott tárolóban van ilyen; a fájl más
+            // tárolóinak azonos nevű metódusai ilyenkor kimaradnak a sorból (a gráf saját példányából)
+            let methods = methods.map(|names| qualified_selection(&mut graph, &names));
             let methods = methods.map(|names| {
-                // `Osztály.metódus` / `Osztály::metódus` → a metódus neve, ha az adott tárolóban van ilyen
-                let names: Vec<String> = names.iter().map(|n| qualified_to_method(&graph, n)).collect();
                 // névegyezés: egy név több metódusra is illeszkedhet (Rust: több impl, PHP/Swift: túlterhelés),
                 // ezért a hiányt név szerint nézzük, nem darabszámra
                 // pontos név; ha nincs ilyen, a pont nélküli név az objektum-literál metódusára is illeszkedik
@@ -602,33 +603,110 @@ pub(crate) fn strip_verbatim(path: &str) -> &str {
     }
 }
 
-/// `Osztály.metódus` / `Osztály::metódus` választó: ha nincs ilyen nevű metódus, de a `metódus` az `Osztály`
-/// tárolóban megvan, a sima metódusnév (különben változatlan, a szokásos hibaág dönt).
-fn qualified_to_method(graph: &crate::model::FileGraph, name: &str) -> String {
-    if graph.methods.iter().any(|m| m.name == name) {
-        return name.to_owned();
+/// A `<fájl>::<választó>` nevei a kijelöléshez. Az `Osztály.metódus` / `Osztály::metódus` választó — ha ilyen teljes
+/// nevű metódus nincs, de a `metódus` az `Osztály` tárolóban megvan — a sima metódusnévre szűkül, és a fájl más
+/// tárolóinak azonos nevű metódusai (a hívásaikkal, elágazásaikkal, stringjeikkel együtt) kikerülnek a sorból: a
+/// `groups.py::DynamicGroup.clean` csak a `DynamicGroup` `clean`-jét adja. Ha ugyanaz a név tároló nélkül is
+/// szerepel a kijelölésben (`a.py::clean,A.clean`), nincs szűkítés. A gráfból csak szűkítéskor lesz saját példány.
+fn qualified_selection(graph: &mut Cow<'_, FileGraph>, names: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(names.len());
+    // (metódusnév, a kért tároló) párok
+    let mut narrowed: Vec<(&str, &str)> = Vec::new();
+    {
+        let view: &FileGraph = graph;
+        for name in names {
+            match qualified_to_method(view, name) {
+                Some((class, method)) => {
+                    narrowed.push((method, class));
+                    out.push(method.to_owned());
+                }
+                None => out.push(name.clone()),
+            }
+        }
     }
-    let Some((class, method)) = name.rsplit_once("::").or_else(|| name.rsplit_once('.')) else {
-        return name.to_owned();
+    // a tároló nélkül is kért név minden tárolóban marad
+    narrowed.retain(|(method, _)| !names.iter().any(|name| name.as_str() == *method));
+    if narrowed.is_empty() {
+        return out;
+    }
+    // kívül esik-e a (tároló, metódus) a kijelölésen: a neve szűkített, de egyik kért tárolója sem ez
+    let dropped = |container: Option<&str>, method: &str| -> bool {
+        let mut named = false;
+        for (name, class) in &narrowed {
+            if method_is(method, name) {
+                if container_is(container, class) {
+                    return false;
+                }
+                named = true;
+            }
+        }
+        named
     };
-    let class_last = class.rsplit(['.', ':', '\\']).next().unwrap_or(class);
-    let hit = graph.methods.iter().any(|m| {
-        (m.name == method
-            || m.name
-                .rsplit_once('.')
-                .is_some_and(|(_, last)| last == method))
-            && m.container.as_deref().is_some_and(|c| {
-                c == class
-                    || c.rsplit(['.', ':', '\\'])
-                        .next()
-                        .is_some_and(|last| last == class_last)
-            })
-    });
-    if hit {
-        method.to_owned()
-    } else {
-        name.to_owned()
+    let other = graph
+        .methods
+        .iter()
+        .any(|m| dropped(m.container.as_deref(), &m.name));
+    if !other {
+        return out;
     }
+    let own = graph.to_mut();
+    own.methods
+        .retain(|m| !dropped(m.container.as_deref(), &m.name));
+    own.calls.retain(|c| {
+        c.caller
+            .as_deref()
+            .is_none_or(|caller| !dropped(c.container.as_deref(), caller))
+    });
+    own.control_flow.retain(|c| {
+        c.caller
+            .as_deref()
+            .is_none_or(|caller| !dropped(c.container.as_deref(), caller))
+    });
+    own.strings.retain(|s| {
+        s.caller
+            .as_deref()
+            .is_none_or(|caller| !dropped(s.container.as_deref(), caller))
+    });
+    own.comments.retain(|c| {
+        c.caller
+            .as_deref()
+            .is_none_or(|caller| !dropped(c.container.as_deref(), caller))
+    });
+    own.writes
+        .retain(|w| !dropped(w.container.as_deref(), &w.caller));
+    out
+}
+
+/// A metódus neve a kért név-e: pontosan, vagy az objektum-literál metódusának utolsó tagja (`store.update`).
+fn method_is(name: &str, wanted: &str) -> bool {
+    name == wanted
+        || name
+            .rsplit_once('.')
+            .is_some_and(|(_, last)| last == wanted)
+}
+
+/// A tároló a kért osztály-e: a teljes neve, vagy a rövid (névtér / külső osztály nélküli) nevük egyezik.
+fn container_is(container: Option<&str>, class: &str) -> bool {
+    container.is_some_and(|c| c == class || last_segment(c) == last_segment(class))
+}
+
+/// Egy típusnév utolsó tagja (a névtér / a külső osztály nélkül): `App\Models\User` → `User`.
+fn last_segment(name: &str) -> &str {
+    name.rsplit(['.', ':', '\\']).next().unwrap_or(name)
+}
+
+/// `Osztály.metódus` / `Osztály::metódus` választó: ha nincs ilyen nevű metódus, de a `metódus` az `Osztály`
+/// tárolóban megvan, az (osztály, metódus) pár; különben `None` (a név változatlan, a szokásos hibaág dönt).
+fn qualified_to_method<'n>(graph: &FileGraph, name: &'n str) -> Option<(&'n str, &'n str)> {
+    if graph.methods.iter().any(|m| m.name == name) {
+        return None;
+    }
+    let (class, method) = name.rsplit_once("::").or_else(|| name.rsplit_once('.'))?;
+    graph
+        .methods
+        .iter()
+        .any(|m| method_is(&m.name, method) && container_is(m.container.as_deref(), class))
+        .then_some((class, method))
 }
 
 #[cfg(test)]

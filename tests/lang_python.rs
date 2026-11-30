@@ -243,3 +243,60 @@ fn qualified_and_comma_selectors_resolve() {
         "{both}"
     );
 }
+
+/// Az `Osztály.metódus` / `Osztály::metódus` választó csak a megnevezett osztály metódusát adja, a fájl többi
+/// osztályának azonos nevű metódusát nem; a sima név továbbra is mindet.
+#[test]
+fn a_qualified_selector_keeps_only_the_named_class() {
+    let project = Project::new();
+    project.write(
+        "groups.py",
+        "class Group:\n    def clean(self):\n        return 'group'\n\n\nclass Membership:\n    def clean(self):\n        return 'membership'\n\n\nclass Other:\n    def save(self):\n        return 'other'\n",
+    );
+    for selector in ["groups.py::Group.clean", "groups.py::Group::clean"] {
+        let body = project.run(&["show", selector, "--body"]);
+        assert!(body.contains("return 'group'"), "{selector}: {body}");
+        assert!(!body.contains("return 'membership'"), "{selector}: {body}");
+        assert_eq!(body.matches("== ").count(), 1, "{selector}: {body}");
+        let outline = project.run(&["show", selector]);
+        assert_eq!(
+            outline.matches("clean()").count(),
+            1,
+            "{selector}: {outline}"
+        );
+    }
+    let second = project.run(&["show", "groups.py::Membership.clean", "--body"]);
+    assert!(
+        second.contains("return 'membership'") && !second.contains("return 'group'"),
+        "{second}"
+    );
+    // a sima név mindkét osztályét adja; két minősített választó a sajátjait
+    let bare = project.run(&["show", "groups.py::clean", "--body"]);
+    assert_eq!(bare.matches("== ").count(), 2, "{bare}");
+    let pair = project.run(&["show", "groups.py::Group.clean,Other.save", "--body"]);
+    assert!(
+        pair.contains("return 'group'")
+            && pair.contains("return 'other'")
+            && !pair.contains("return 'membership'"),
+        "{pair}"
+    );
+}
+
+#[test]
+fn outline_lists_properties_in_python_style() {
+    let project = Project::new();
+    project.write(
+        "user.py",
+        "from dataclasses import dataclass\n\n\n@dataclass\nclass User:\n    name: str\n    age: int = 3\n    tags = []\n    email: str = \"\"\n    active: bool = True\n",
+    );
+    let outline = project.run(&["show", "user.py"]);
+    // `név: típus` egy tördelt sorban — nem a PHP `típus $név` alakja
+    assert!(
+        outline.contains(
+            "  properties (5): name: str, age: int, tags: list, email: str, active: bool\n"
+        ),
+        "{outline}"
+    );
+    assert!(!outline.contains('$'), "{outline}");
+    assert!(!outline.contains("mixed"), "{outline}");
+}

@@ -130,9 +130,9 @@ pub(crate) struct FindCallersParams {
     /// file that defines it.
     #[serde(default)]
     pub path: Option<String>,
-    /// Instead of `pattern`: the callers of the method / function `method` (or `Type::method`) defined in the file
-    /// `path` — certain callers by level, then name-only (`?`) ones that can call it (`x.m()` never matches a free
-    /// function). Only `depth` applies.
+    /// Instead of `pattern`: the callers of the method / function `method` (or `Type::method`, `Ns\Type::method`,
+    /// `name@L<line>`) defined in the file `path` — certain callers by level, then name-only (`?`) ones that can
+    /// call it (`x.m()` never matches a free function). Only `depth` and `full` apply.
     #[serde(default)]
     pub method: Option<String>,
     /// Registered project alias; default: the server's working directory.

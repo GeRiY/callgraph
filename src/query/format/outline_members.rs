@@ -202,19 +202,89 @@ pub(super) fn is_react_hook(g: &FileGraph, m: &Method) -> bool {
         })
 }
 
-/// Egy tulajdonság sora (behúzás nélkül):`típus $név = alapérték [readonly] [static]`; ha a sor `LONG_LINE`-nál
-/// hosszabb, az alapérték rövidítve (`…`).
-fn property_text(p: &Property) -> String {
+/// A tulajdonság-sor nyelvi alakja (a fájl kiterjesztéséből).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PropStyle {
+    /// `típus $név` (PHP, Blade és minden ismeretlen kiterjesztés).
+    Php,
+    /// `név típus` (Go).
+    Go,
+    /// `név: típus`, típus nélkül csak a név (Python, Rust, Swift, Kotlin, JS / TS / Vue).
+    Typed,
+}
+
+impl PropStyle {
+    pub(super) fn of(file: &str) -> Self {
+        let ext = std::path::Path::new(file)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        match ext.as_str() {
+            "go" => Self::Go,
+            "py" | "pyi" | "rs" | "swift" | "kt" | "kts" | "js" | "mjs" | "cjs" | "jsx" | "ts"
+            | "mts" | "cts" | "tsx" | "vue" => Self::Typed,
+            _ => Self::Php,
+        }
+    }
+}
+
+/// A tulajdonság neve és típusa a nyelv alakjában: PHP `típus $név` (típus nélkül `mixed`), Go `név típus`, a többi
+/// `név: típus` (típus nélkül csak a név). A Swift property wrapper elöl marad: `@State név: Típus`.
+pub(super) fn typed_name(style: PropStyle, p: &Property) -> String {
+    let name = p.name.trim_start_matches('$');
+    let hint = p.type_hint.as_deref().map_or("", str::trim);
+    if style == PropStyle::Php {
+        let hint = if hint.is_empty() { "mixed" } else { hint };
+        return format!("{hint} ${name}");
+    }
+    if hint.is_empty() {
+        return name.to_owned();
+    }
+    if style == PropStyle::Go {
+        return format!("{name} {hint}");
+    }
+    // a Swift property wrapperei (`@State String`, `@AppStorage("a b") Bool`) a név elé kerülnek
+    let wrappers = wrapper_len(hint);
+    let (wrapper, ty) = (hint[..wrappers].trim_end(), &hint[wrappers..]);
+    match (wrapper.is_empty(), ty.is_empty()) {
+        (true, _) => format!("{name}: {ty}"),
+        (false, true) => format!("{wrapper} {name}"),
+        (false, false) => format!("{wrapper} {name}: {ty}"),
+    }
+}
+
+/// A típus elején álló `@Wrapper` / `@Wrapper(..)` szavak bájt-hossza (a követő szóközzel); nincs wrapper: 0.
+fn wrapper_len(hint: &str) -> usize {
+    let mut len = 0;
+    while hint[len..].starts_with('@') {
+        let mut depth = 0_usize;
+        let mut end = hint.len();
+        for (at, c) in hint[len..].char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                ' ' if depth == 0 => {
+                    end = len + at + 1;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        len = end;
+    }
+    len
+}
+
+/// Egy tulajdonság sora (behúzás nélkül): a név és a típus a nyelv alakjában (`typed_name`), utána
+/// `= alapérték [readonly] [static]`; ha a sor `LONG_LINE`-nál hosszabb, az alapérték rövidítve (`…`).
+fn property_text(style: PropStyle, p: &Property) -> String {
     let flags = format!(
         "{}{}",
         if p.readonly { " [readonly]" } else { "" },
         if p.is_static { " [static]" } else { "" }
     );
-    let base = format!(
-        "{} ${}",
-        p.type_hint.clone().unwrap_or_else(|| "mixed".to_owned()),
-        p.name.trim_start_matches('$')
-    );
+    let base = typed_name(style, p);
     let Some(default) = p.default.as_deref() else {
         return format!("{base}{flags}");
     };
@@ -231,24 +301,89 @@ fn property_text(p: &Property) -> String {
     format!("{base} = {cut}…{flags}")
 }
 
-/// A konténer tulajdonságai (`compact`: tördelt egy-két sorban).
+/// A konténer tulajdonságai a fájl nyelvének alakjában (`compact`, vagy nem PHP nyelv: 4 fölött tördelt sorban).
 pub(super) fn properties(s: &mut String, g: &FileGraph, c: &Container, compact: bool) {
+    let style = PropStyle::of(&g.file);
     let items: Vec<String> = g
         .properties
         .iter()
         .filter(|p| g.owns(c, p.container.as_deref(), p.line))
-        .map(property_text)
+        .map(|p| property_text(style, p))
         .collect();
     if items.is_empty() {
         return;
     }
     let head = format!("  properties ({}):", items.len());
-    if compact && items.len() > 4 {
+    // a nem PHP nyelvek rövid `név: típus` elemei mindig tördelt sorba kerülnek (egy dataclass 10+ mezője 1-2 sor)
+    if (compact || style != PropStyle::Php) && items.len() > 4 {
         wrapped(s, &format!("{head} "), &items);
     } else {
         writeln!(s, "{head}").unwrap();
         for item in items {
             writeln!(s, "    {item}").unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn prop(name: &str, type_hint: Option<&str>) -> Property {
+        Property {
+            container: Some("User".to_owned()),
+            name: name.to_owned(),
+            line: 1,
+            type_hint: type_hint.map(str::to_owned),
+            visibility: "public".to_owned(),
+            is_static: false,
+            readonly: false,
+            doc: None,
+            default: None,
+            js: false,
+        }
+    }
+
+    #[test]
+    fn the_property_style_follows_the_file_extension() {
+        assert_eq!(PropStyle::of("app/Models/User.php"), PropStyle::Php);
+        assert_eq!(PropStyle::of("resources/views/a.blade.php"), PropStyle::Php);
+        assert_eq!(PropStyle::of("models/user.py"), PropStyle::Typed);
+        assert_eq!(PropStyle::of("src/User.TS"), PropStyle::Typed);
+        assert_eq!(PropStyle::of("pkg/user.go"), PropStyle::Go);
+        assert_eq!(PropStyle::of("noext"), PropStyle::Php);
+    }
+
+    #[test]
+    fn properties_are_written_in_the_language_style() {
+        let typed = prop("name", Some("str"));
+        let bare = prop("tags", None);
+        assert_eq!(property_text(PropStyle::Php, &typed), "str $name");
+        assert_eq!(property_text(PropStyle::Php, &bare), "mixed $tags");
+        assert_eq!(property_text(PropStyle::Typed, &typed), "name: str");
+        assert_eq!(property_text(PropStyle::Typed, &bare), "tags");
+        assert_eq!(property_text(PropStyle::Go, &typed), "name str");
+        // a Swift property wrapper elöl marad
+        let state = prop("newTitle", Some("@State String"));
+        assert_eq!(
+            property_text(PropStyle::Typed, &state),
+            "@State newTitle: String"
+        );
+        let stored = prop("counts", Some("@AppStorage(\"a b\") @Lazy [String: Int]"));
+        assert_eq!(
+            property_text(PropStyle::Typed, &stored),
+            "@AppStorage(\"a b\") @Lazy counts: [String: Int]"
+        );
+        assert_eq!(
+            property_text(PropStyle::Typed, &prop("env", Some("@Environment"))),
+            "@Environment env"
+        );
+        let mut flagged = prop("size", Some("number"));
+        flagged.default = Some("3".to_owned());
+        flagged.readonly = true;
+        assert_eq!(
+            property_text(PropStyle::Typed, &flagged),
+            "size: number = 3 [readonly]"
+        );
     }
 }

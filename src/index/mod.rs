@@ -13,7 +13,7 @@ mod wiring;
 
 pub(crate) use hierarchy::{TypeHierarchy, ViaMatcher};
 // a projekt-profil (`crate::profile`) a típusnevek és hívás-célok összevetéséhez
-pub(crate) use anchor::DefinitionCallers;
+pub(crate) use anchor::{DefinitionCallers, plain_name};
 pub(crate) use forms::DefShapes;
 pub(crate) use hierarchy::normalize as normalize_type;
 pub(crate) use query::CallerIndex;

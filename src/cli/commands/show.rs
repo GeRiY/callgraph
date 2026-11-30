@@ -139,8 +139,14 @@ impl Command for ShowCommand {
         }
         if let Some(pattern) = self.grep.as_deref() {
             let scope = engine.depth_scope();
-            let mut text = match engine.grep_text(
-                &rows, &scope, pattern, self.depth, self.guess, self.full, self.limit,
+            // a lekérdezett fájlok / mappák: az index által kötött 1. szintű hívók is csak ezekből
+            let queried: Vec<PathBuf> = selectors
+                .items
+                .iter()
+                .map(|selector| selector.file.clone())
+                .collect();
+            let mut text = match engine.grep_text_within(
+                &rows, &scope, &queried, pattern, self.depth, self.guess, self.full, self.limit,
             ) {
                 Ok(value) => value,
                 Err(error) => return Self::report(_err, error),

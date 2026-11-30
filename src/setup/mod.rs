@@ -37,7 +37,7 @@ pub const BLOCK_END: &str = "<!-- callgraph:end -->";
 pub const OWNED_MARK: &str = "<!-- callgraph:setup -->";
 const SERVER: &str = "callgraph";
 
-const RULE_TEXT: &str = "Navigate code with the callgraph MCP tools, not with Grep / Read: `locate` with all names from the task, then `outline` of the top files; `method_body` only for the one or two methods you must read. Grep only for exact text; Read only for a known line range.";
+const RULE_TEXT: &str = "Navigate code with the callgraph MCP tools, not with Grep / Read: `locate` with all names from the task, then `outline` of the top files; `method_body` only for the one or two methods you must read. Grep only for exact text; Read only for a known line range. Name a function / method for every file you report (open the file's `outline` if `locate` showed none) and check `find_callers` of the found function when the fix may be in its callers.";
 
 /// A supported AI coding client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

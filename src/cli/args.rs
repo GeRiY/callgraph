@@ -34,8 +34,8 @@ fn prune_usage() -> &'static str {
 
 fn callers_usage() -> &'static str {
     crate::t!(
-        "callgraph callers <file>::<method> [--depth N] [--project <dir>]  (the callers of that definition: certain ones, then name-only \"?\") | callgraph callers <pattern> [--depth N] [--project <dir>] [--by-layer]  (JSON lines)",
-        "callgraph callers <fájl>::<metódus> [--depth N] [--project <mappa>]  (a definíció hívói: a biztosak, utána a csak név szerintiek \"?\") | callgraph callers <minta> [--depth N] [--project <mappa>] [--by-layer]  (JSON-sorok)"
+        "callgraph callers <file>::<method> [--depth N] [--project <dir>] [--full]  (the callers of that definition: certain ones, then name-only \"?\"; <method> may be Type::method or name@L<line>) | callgraph callers <pattern> [--depth N] [--project <dir>] [--by-layer]  (JSON lines)",
+        "callgraph callers <fájl>::<metódus> [--depth N] [--project <mappa>] [--full]  (a definíció hívói: a biztosak, utána a csak név szerintiek \"?\"; a <metódus> Típus::metódus vagy név@L<sor> is lehet) | callgraph callers <minta> [--depth N] [--project <mappa>] [--by-layer]  (JSON-sorok)"
     )
 }
 
@@ -175,10 +175,12 @@ pub enum CliArgs {
     /// Definícióhoz horgonyzott hívó-keresés: `callers <fájl>::<metódus>` (a fájl létezik).
     CallersOf {
         file: PathBuf,
-        /// A metódus neve, vagy `Konténer::név`.
+        /// A metódus neve, vagy `Konténer::név` / `Ns\Konténer::név` / `név@L<sor>`.
         method: String,
         depth: usize,
         project: Option<PathBuf>,
+        /// `--full`: a kimeneti korlát nélkül.
+        full: bool,
     },
     /// Egy vagy több fájl gráfjának lekérdezése.
     Show {
@@ -855,11 +857,16 @@ impl CliArgs {
         let mut project = None;
         let mut by_layer = false;
         let mut definition = false;
+        let mut full = false;
         let mut i = 0;
         while i < args.len() {
             match args[i].as_str() {
                 "--by-layer" => {
                     by_layer = true;
+                    i += 1;
+                }
+                "--full" => {
+                    full = true;
                     i += 1;
                 }
                 "--def" => {
@@ -906,6 +913,7 @@ impl CliArgs {
                 method,
                 depth,
                 project,
+                full,
             }),
             None if definition => Err(CallgraphError::Usage(crate::tf!(
                 "No such file in '{pattern}' — expected <file>::<method>",
@@ -1440,6 +1448,19 @@ mod tests {
                 method: "main".into(),
                 depth: 2,
                 project: None,
+                full: false,
+            }
+        );
+        // `--full`: a kimeneti korlát nélkül; a névteres konténer (`Ns\Típus::metódus`) egyben marad
+        let namespaced = format!("{}::App\\Services\\Mailer::send", file.display());
+        assert_eq!(
+            parse(&["callers", "--full", namespaced.as_str()]).unwrap(),
+            CliArgs::CallersOf {
+                file: file.clone(),
+                method: "App\\Services\\Mailer::send".into(),
+                depth: 1,
+                project: None,
+                full: true,
             }
         );
         // projekt-relatív út, a cél a kapcsolók után áll; a metódus `Konténer::név` is lehet
@@ -1458,6 +1479,7 @@ mod tests {
                 method: "Type::run".into(),
                 depth: 1,
                 project: Some(src.clone()),
+                full: false,
             }
         );
         // nem létező fájl: minta-keresés (JSON-sorok); `--def`-fel hiba

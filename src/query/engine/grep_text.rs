@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 impl QueryEngine {
-    // a ShowCommand kapcsolói egy az egyben (egyetlen hívóhely)
+    // a ShowCommand kapcsolói egy az egyben
     #[allow(clippy::too_many_arguments)]
     pub fn grep_text(
         &self,
@@ -31,7 +31,32 @@ impl QueryEngine {
         full: bool,
         limit: Option<usize>,
     ) -> Result<String> {
+        self.grep_text_within(rows, scope, &[], pattern, depth, guess, full, limit)
+    }
+
+    /// A `grep_text` a lekérdezett hatókörrel: a `queried` a kért fájlok / mappák (a gyökérhez képest, mint a
+    /// szelektorokban). Az index által kötött 1. szintű hívók (route → akció, Wayfinder-hívás → akció, fájlok közötti
+    /// lánc) közül csak a hatókörbeliek maradnak — ugyanaz a szűrés, mint a közvetlen találatoknál (a `--layer`
+    /// szűrővel együtt); a 2. szinttől a keresés a teljes projekté. Üres `queried`: nincs hatókör-szűrés.
+    #[allow(clippy::too_many_arguments)]
+    pub fn grep_text_within(
+        &self,
+        rows: &[QueryResult],
+        scope: &[PathBuf],
+        queried: &[PathBuf],
+        pattern: &str,
+        depth: usize,
+        guess: bool,
+        full: bool,
+        limit: Option<usize>,
+    ) -> Result<String> {
         let lang = crate::i18n::lang();
+        let queried = scope_roots(self.root(), queried);
+        let in_scope = |row: &CallerRow| {
+            let file = Path::new(&row.file);
+            let relative = file.strip_prefix(self.root()).unwrap_or(file);
+            within(&queried, file) && self.keeps_layer(relative)
+        };
         // jegyzet-jelölők (`  📝 N`): egyszer betöltve; jegyzetfájl nélkül üres
         let marks = NoteMarks::load(self.root());
         let shared = self.project_graph();
@@ -84,7 +109,12 @@ impl QueryEngine {
                 }
                 let direct = direct_rows(rows);
                 let mut wired = graph.caller_index().wire_invokers(&direct);
-                wired.extend(rewritten_rows(graph.caller_index(), pattern, &direct));
+                wired.extend(rewritten_rows(
+                    graph.caller_index(),
+                    pattern,
+                    &direct,
+                    &in_scope,
+                ));
                 for caller in &wired {
                     if let Some(snippets) = graph.snippets(&caller.file) {
                         source.remember(&caller.file, snippets);
@@ -122,7 +152,7 @@ impl QueryEngine {
                         CallerIndex::build(all.iter().map(|(path, graph)| (path.as_str(), graph)));
                     let direct = direct_rows(rows);
                     let mut wired = index.wire_invokers(&direct);
-                    wired.extend(rewritten_rows(&index, pattern, &direct));
+                    wired.extend(rewritten_rows(&index, pattern, &direct, &in_scope));
                     base = with_wired(base, rows.is_empty(), &wired, &all, &source, lang, &marks);
                     (index.name_only_callers(name), all)
                 }
@@ -166,7 +196,7 @@ impl QueryEngine {
             }
             // az index által kötött hívók (route → akció, event → figyelő, job, observer, fájlok közötti lánc) is
             // 1. szintű hívók: a gráf közvetlen hívásai között nincsenek, de a 2. szint tőlük is indul
-            let linked = rewritten_rows(graph.caller_index(), pattern, &direct);
+            let linked = rewritten_rows(graph.caller_index(), pattern, &direct, &in_scope);
             direct.extend(linked.iter().cloned());
             let (mut callers, skipped) = graph
                 .caller_index()
@@ -212,7 +242,7 @@ impl QueryEngine {
             self.note_parse_issue(Path::new(path), graph);
         }
         let index = CallerIndex::build(all.iter().map(|(path, graph)| (path.as_str(), graph)));
-        let linked = rewritten_rows(&index, pattern, &direct);
+        let linked = rewritten_rows(&index, pattern, &direct, &in_scope);
         direct.extend(linked.iter().cloned());
         let (mut callers, skipped) = index.parents_of_with_skips(&direct, depth, guess);
         callers.extend(linked);
@@ -242,18 +272,46 @@ impl QueryEngine {
     }
 }
 
-/// Az index által átírt célú (fájlok közötti lánc / trait / útvonal) hívók, amelyek a grep-sorok között még nincsenek.
-fn rewritten_rows(index: &CallerIndex, pattern: &str, direct: &[CallerRow]) -> Vec<CallerRow> {
+/// A lekérdezett hatókör (`queried`: fájlok / mappák a gyökérhez képest) abszolút útjai: a gyökérhez fűzve, és ha
+/// eltér, a feloldott (`..`, szimbolikus link nélküli) alak is. Üres bemenet: üres (nincs szűrés).
+fn scope_roots(root: &Path, queried: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for path in queried {
+        let joined = root.join(path);
+        if let Ok(real) = joined.canonicalize()
+            && real != joined
+        {
+            out.push(real);
+        }
+        out.push(joined);
+    }
+    out
+}
+
+/// A fájl a hatókör valamelyik útja alatt áll-e (vagy maga az); üres hatókör: mindig.
+fn within(roots: &[PathBuf], file: &Path) -> bool {
+    roots.is_empty() || roots.iter().any(|root| file.starts_with(root))
+}
+
+/// Az index által átírt célú (fájlok közötti lánc / trait / útvonal) hívók, amelyek a grep-sorok között még nincsenek,
+/// és a lekérdezett hatókörben állnak (`keep`: ugyanaz a szűrés, mint a közvetlen találatoknál).
+fn rewritten_rows(
+    index: &CallerIndex,
+    pattern: &str,
+    direct: &[CallerRow],
+    keep: &dyn Fn(&CallerRow) -> bool,
+) -> Vec<CallerRow> {
     index
         .rewritten(pattern)
         .into_iter()
         .filter(|row| {
-            !direct.iter().any(|d| {
-                d.file == row.file
-                    && d.container == row.container
-                    && d.caller == row.caller
-                    && d.line == row.line
-            })
+            keep(row)
+                && !direct.iter().any(|d| {
+                    d.file == row.file
+                        && d.container == row.container
+                        && d.caller == row.caller
+                        && d.line == row.line
+                })
         })
         .collect()
 }
@@ -582,4 +640,30 @@ fn render_single(view: SingleView<'_>) -> String {
     }
     let add = if guessed.is_empty() { footer } else { guessed };
     format!("{base}{add}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_queried_scope_keeps_only_the_files_under_it() {
+        let root = Path::new("/p");
+        let roots = scope_roots(
+            root,
+            &[PathBuf::from("app"), PathBuf::from("routes/web.php")],
+        );
+        assert!(within(
+            &roots,
+            Path::new("/p/app/Http/ClientController.php")
+        ));
+        assert!(within(&roots, Path::new("/p/routes/web.php")));
+        assert!(!within(&roots, Path::new("/p/resources/js/Dialog.vue")));
+        // a mappa neve szegmensre illik, nem előtagra
+        assert!(!within(&roots, Path::new("/p/application/x.php")));
+        // a gyökér maga (`.`) és az üres hatókör: nincs szűrés
+        let whole = scope_roots(root, &[PathBuf::from(".")]);
+        assert!(within(&whole, Path::new("/p/resources/js/Dialog.vue")));
+        assert!(within(&[], Path::new("/p/resources/js/Dialog.vue")));
+    }
 }

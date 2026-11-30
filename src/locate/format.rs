@@ -1,18 +1,17 @@
 //! A locate szöveges kimenete: fejléc (`locate: N terms · M matches in K files · start here ↓`), a rangsor első
-//! fájljai (alapból 5, `--all`-lal mind) fájlonként legfeljebb 3 indoklással, végül a találat nélküli és a túl
-//! általános kifejezések, és hogy van-e még fájl.
+//! fájljai (alapból 5, `--all`-lal mind) a rangjuk szerinti sorkerettel (`reasons::Budget`: az első fájl 8 sor és
+//! minden pontos definíciója, a ★★★ / ★★ 3, a ★ 1), végül a találat nélküli és a túl általános kifejezések, és hogy
+//! van-e még fájl.
 
 use std::collections::HashMap;
 
 use super::matcher::Kind;
 use super::rank::{FileMatch, is_translation_path, stars};
-use super::reasons::{describe, group, pick};
+use super::reasons::{Budget, describe, group, pick};
 use super::terms::{Term, TermKind};
 
 /// Alapból ennyi fájl jelenik meg.
 pub(crate) const DEFAULT_FILES: usize = 5;
-/// Fájlonként legfeljebb ennyi indoklás-sor.
-const REASONS_PER_FILE: usize = 3;
 /// Ennyi fájlnál több találat: a kifejezés túl általános.
 pub(crate) const TOO_GENERAL: usize = 30;
 
@@ -71,11 +70,12 @@ impl Report<'_> {
         let top = self.ranked.first().map_or(0, |file| file.score);
         for (rank, file) in self.ranked.iter().take(shown).enumerate() {
             let notes = self.notes.get(&file.path).copied().unwrap_or(0);
+            let level = stars(file.score, top);
             out.push_str(&format!(
                 "{}. {}  {}{}{}\n",
                 rank + 1,
                 file.path,
-                stars(file.score, top),
+                level,
                 crate::notes::mark(notes),
                 if crate::io::is_protected(&self.root.join(&file.path)) {
                     crate::io::PROTECT_MARK
@@ -83,8 +83,12 @@ impl Report<'_> {
                     ""
                 }
             ));
-            for reason in pick(group(&file.hits), REASONS_PER_FILE) {
-                out.push_str(&format!("   {}\n", describe(&reason, self.terms)));
+            let budget = Budget::of(rank == 0, level);
+            for reason in pick(group(&file.hits), budget) {
+                out.push_str(&format!(
+                    "   {}\n",
+                    describe(&reason, self.terms, budget.caller_names())
+                ));
             }
         }
         self.footer(&mut out, shown);

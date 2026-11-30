@@ -6,8 +6,11 @@
 //!
 //! Nem épít projekt-gráfot: a Laravel konvenció szerinti mappákat olvassa (`app/`, `database/`, `resources/js/`), ezért
 //! gyors hideg indulásnál is. A PHP-oldal szerkezeti (a tömb, amiben a kulcs áll, ismert), a frontend szó-határos
-//! szöveg-keresés a modellre hivatkozó fájlokban; ami csak szöveg szerint egyezik, `?` jelet kap. Az utolsó
-//! (`missing:`) sor csak akkor jelenik meg, ha valami várt hiányzik. Csak Laravel-projektre.
+//! szöveg-keresés a modellre hivatkozó fájlokban; ami csak szöveg szerint egyezik, `?` jelet kap. Egy fájl vagy
+//! típus neve akkor a modellé, ha a modell neve egész StudlyCase szó-sorozatként áll benne, és nem egy hosszabb nevű
+//! ismert modell része (`Photo`: `StorePhotoRequest` igen, `PhotoAlbumRequest` nem). Az utolsó (`missing:`) sor csak
+//! akkor jelenik meg, ha valami várt hiányzik; ha egyetlen biztos érintési pont sincs, a válasz egy sor. Csak
+//! Laravel-projektre.
 
 mod front;
 mod php;
@@ -28,6 +31,14 @@ const MAX_FILES: usize = 4000;
 const MAX_KNOWN: usize = 12;
 /// Ezekbe a mappákba a bejárás nem megy be.
 const SKIP_DIRS: [&str; 4] = ["node_modules", "vendor", "storage", "dist"];
+/// A keretrendszer kezelte oszlopok: ezekhez nem vár `$fillable` elemet, validációs szabályt és factory-kulcsot.
+const AUTO_COLUMNS: [&str; 5] = [
+    "id",
+    "created_at",
+    "updated_at",
+    "deleted_at",
+    "remember_token",
+];
 
 /// A parancs használata (a CLI és a hibaüzenet közös szövege).
 pub(crate) fn usage() -> &'static str {
@@ -127,6 +138,68 @@ fn find_word(text: &str, word: &str, from: usize) -> Option<usize> {
         at = end;
     }
     None
+}
+
+/// Egy név (fájlnév-tő, TS-típusnév, controller-név) viszonya a modellhez.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    /// A modell neve egész StudlyCase szó-sorozatként áll benne (`StorePhotoRequest`, `PhotosController`).
+    Mine,
+    /// Csak részszövegként áll benne (`Photography`): bizonytalan.
+    Loose,
+    /// Csak egy hosszabb nevű ismert modell részeként áll benne (`PhotoAlbumRequest`): másik modellé.
+    Other,
+    /// Nincs benne.
+    Absent,
+}
+
+/// A `word` (és többes száma) előfordulásai a `name`-ben: `(kezdet, vég, StudlyCase szó-határon áll-e)`. Szó-határ:
+/// előtte nem nagybetű, utána nem kisbetű áll (`StorePhotoRequest`-ben a `Photo` igen, `Photography`-ban nem).
+fn word_spans(name: &str, word: &str) -> Vec<(usize, usize, bool)> {
+    let mut spans = Vec::new();
+    if word.is_empty() {
+        return spans;
+    }
+    let bytes = name.as_bytes();
+    let plural = crate::packages::frameworks::laravel::plural(word);
+    // a megszámlálhatatlan szó többes száma önmaga: egyszer keressük
+    let forms = if plural == word { 1 } else { 2 };
+    for form in [word, plural.as_str()].into_iter().take(forms) {
+        for (start, _) in name.match_indices(form) {
+            let end = start + form.len();
+            let before = start == 0 || !bytes[start - 1].is_ascii_uppercase();
+            let after = end >= bytes.len() || !bytes[end].is_ascii_lowercase();
+            spans.push((start, end, before && after));
+        }
+    }
+    spans
+}
+
+/// A `name` viszonya a `model`-hez; `models`: az ismert modellnevek (a hosszabb nevű modell szó-határos előfordulása
+/// elfedi a benne álló rövidebbet: `PhotoAlbumFactory` a `PhotoAlbum`-é, nem a `Photo`-é).
+fn name_owner(name: &str, model: &str, models: &[String]) -> Owner {
+    let spans = word_spans(name, model);
+    if spans.is_empty() {
+        return Owner::Absent;
+    }
+    let longer: Vec<(usize, usize)> = models
+        .iter()
+        .filter(|other| other.len() > model.len())
+        .flat_map(|other| word_spans(name, other))
+        .filter(|(_, _, bounded)| *bounded)
+        .map(|(start, end, _)| (start, end))
+        .collect();
+    let mut loose = false;
+    for (start, end, bounded) in spans {
+        if longer.iter().any(|(from, to)| *from <= start && end <= *to) {
+            continue;
+        }
+        if bounded {
+            return Owner::Mine;
+        }
+        loose = true;
+    }
+    if loose { Owner::Loose } else { Owner::Other }
 }
 
 /// A `dir` alatti fájlok a megadott kiterjesztésekkel (rekurzívan, út szerint rendezve); a rejtett és a függőség- /
@@ -229,18 +302,25 @@ fn report(root: &Path, target: &Target) -> String {
         );
     };
     let table = info.table.as_str();
+    let models = php::model_names(root, &info.file);
     let migrations = php::migrations(root, table, field);
-    let app = php::app_hits(root, model, field);
-    let data = php::database_hits(root, model, field);
-    let front = front::scan(root, model, field);
+    let app = php::app_hits(root, model, &models, field);
+    let data = php::database_hits(root, model, &models, field);
+    let front = front::scan(root, model, &models, field);
 
+    // ha egyetlen biztos érintési pont sincs (csak más modellek azonos nevű mezőinek szöveg-egyezései), a mező ennél
+    // a modellnél nem létezik: egy sor, nem egy csupa-hiány lista
+    let sure = |hits: &[Hit]| {
+        hits.iter()
+            .any(|hit| hit.sites.iter().any(|site| !site.unsure))
+    };
     let nothing = info.sites.is_empty()
         && migrations.is_empty()
-        && app.rules.is_empty()
-        && app.resources.is_empty()
-        && data.factories.is_empty()
-        && data.seeders.is_empty()
-        && front.hits.is_empty();
+        && !sure(&app.rules)
+        && !sure(&app.resources)
+        && !sure(&data.factories)
+        && !sure(&data.seeders)
+        && !sure(&front.hits);
     if nothing {
         let mut text = crate::tf!(
             "{model}.{field}: no touchpoint found (table {table}, model {})\n",
@@ -279,7 +359,9 @@ fn report(root: &Path, target: &Target) -> String {
     push(&mut lines, "seeder", &data.seeders, 1);
     push(&mut lines, "frontend", &front.hits, MAX_FRONT);
 
-    // az ellenőrzőlista: ami egy testvér-mezőnél várható volna, de ennél nincs meg
+    // az ellenőrzőlista: ami egy testvér-mezőnél várható volna, de ennél nincs meg (a keretrendszer kezelte
+    // oszlopnál — `id`, időbélyegek — nincs fillable / szabály / factory-kulcs elvárás)
+    let auto = AUTO_COLUMNS.contains(&field.as_str());
     let mut missing: Vec<String> = Vec::new();
     if migrations.is_empty() {
         missing.push(crate::tf!(
@@ -287,10 +369,10 @@ fn report(root: &Path, target: &Target) -> String {
             "migrációs oszlop (tábla: {table})"
         ));
     }
-    if info.fillable.is_some() && !info.listed {
+    if info.fillable.is_some() && !info.listed && !auto {
         missing.push("$fillable".to_owned());
     }
-    if app.rules.is_empty() {
+    if app.rules.is_empty() && !auto {
         missing.push(crate::t!("validation rule", "validációs szabály").to_owned());
     }
     if let Some(file) = &app.resource_gap {
@@ -299,7 +381,7 @@ fn report(root: &Path, target: &Target) -> String {
             "Resource-kulcs ({file})"
         ));
     }
-    if let Some(file) = &data.factory_gap {
+    if let Some(file) = data.factory_gap.as_ref().filter(|_| !auto) {
         missing.push(crate::tf!("factory key ({file})", "factory-kulcs ({file})"));
     }
     for gap in front.type_gaps.iter().take(MAX_PER_KIND) {
@@ -389,6 +471,60 @@ mod tests {
             "{lines:?}"
         );
         assert!(lines[1].ends_with(" · +1 files"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_name_belongs_to_the_model_only_on_studly_word_boundaries() {
+        let models = [
+            "Photo".to_owned(),
+            "PhotoAlbum".to_owned(),
+            "Member".to_owned(),
+            "MemberCar".to_owned(),
+            "MembershipApplication".to_owned(),
+            "Car".to_owned(),
+        ];
+        let owner = |name: &str, model: &str| name_owner(name, model, &models);
+        for mine in [
+            "Photo",
+            "PhotoRequest",
+            "StorePhotoRequest",
+            "PhotoResource",
+            "PhotosController",
+            "ManagePhotoListItem",
+            "Photo2Factory",
+        ] {
+            assert_eq!(owner(mine, "Photo"), Owner::Mine, "{mine}");
+        }
+        // a hosszabb nevű ismert modell része: másik modellé
+        for other in [
+            "PhotoAlbumRequest",
+            "ManagePhotoAlbumListResource",
+            "PhotoAlbumFactory",
+            "PhotoAlbumsController",
+        ] {
+            assert_eq!(owner(other, "Photo"), Owner::Other, "{other}");
+        }
+        assert_eq!(owner("MemberCarRequest", "Member"), Owner::Other);
+        assert_eq!(owner("MemberCarFactory", "Car"), Owner::Other);
+        assert_eq!(
+            owner("MembershipApplicationFactory", "Member"),
+            Owner::Other
+        );
+        assert_eq!(owner("MemberCarRequest", "MemberCar"), Owner::Mine);
+        // a saját és a hosszabb modell együtt: a saját előfordulás számít
+        assert_eq!(owner("PhotoAlbumPhotoResource", "Photo"), Owner::Mine);
+        // részszöveg szó-határ nélkül, ismert hosszabb modell nélkül: bizonytalan
+        assert_eq!(owner("PhotographyRequest", "Photo"), Owner::Loose);
+        assert_eq!(owner("MembershipPage", "Member"), Owner::Loose);
+        assert_eq!(owner("XMLPhotoRequest", "Photo"), Owner::Loose);
+        assert_eq!(owner("SignupRequest", "Photo"), Owner::Absent);
+        // ismert modellek nélkül csak a szó-határ dönt
+        assert_eq!(name_owner("PhotoAlbumRequest", "Photo", &[]), Owner::Mine);
+        // a többes szám a szabálytalan végződéssel is
+        assert_eq!(
+            name_owner("CategoriesController", "Category", &[]),
+            Owner::Mine
+        );
     }
 
     #[test]

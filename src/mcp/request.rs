@@ -132,9 +132,11 @@ impl ShowQuery {
                 )
                 .into());
             };
-            let mut query = Self::new(p.project, path, false);
+            // a `Self::new` a `full`-ból `--full` kapcsolót ad: a `callers` is érti (a kimeneti korlát nélkül)
+            let mut query = Self::new(p.project, path, p.full);
             query.command = Subcommand::Callers;
-            query.flags = vec!["--def".into(), "--depth".into(), depth.to_string()];
+            query.flags.push("--def".into());
+            let mut query = query.flag("--depth", depth.to_string());
             query.methods.push(method);
             return Ok(query);
         }
@@ -459,6 +461,33 @@ mod tests {
             crate::cli::CliArgs::parse(args).unwrap(),
             crate::cli::CliArgs::CallersOf { depth: 2, .. }
         ));
+        // `full`: a `--full` kapcsoló; a névteres konténer (`Ns\Típus::metódus`) egyben marad a szelektorban
+        let full = ShowQuery::find_callers(FindCallersParams {
+            path: Some("Cargo.toml".into()),
+            method: Some("App\\Services\\Mailer::send".into()),
+            full: true,
+            ..FindCallersParams::default()
+        })
+        .unwrap();
+        assert_eq!(
+            full.to_args(&root).unwrap(),
+            s(&[
+                "--full",
+                "--def",
+                "--depth",
+                "1",
+                "Cargo.toml::App\\Services\\Mailer::send"
+            ])
+        );
+        let mut args = full.head(&root);
+        args.extend(full.to_args(&root).unwrap());
+        match crate::cli::CliArgs::parse(args).unwrap() {
+            crate::cli::CliArgs::CallersOf { method, full, .. } => {
+                assert_eq!(method, "App\\Services\\Mailer::send");
+                assert!(full);
+            }
+            other => panic!("{other:?}"),
+        }
         // `method` fájl nélkül: hiba; üres `method`: a minta kell
         let no_path = FindCallersParams {
             method: Some("run".into()),

@@ -12,7 +12,7 @@ use crate::cli::Command;
 use crate::error::{CallgraphError, Result};
 use crate::graph::ProjectGraph;
 use crate::i18n::Lang;
-use crate::index::{CallerRow, DefinitionCallers};
+use crate::index::{CallerRow, DefinitionCallers, normalize_type, plain_name};
 use crate::io::FileWalker;
 use crate::model::{FileGraph, Method};
 use crate::project::{Project, ProjectLocator, ProjectStore};
@@ -22,10 +22,71 @@ use crate::{tf, tfl};
 /// Egy definíció (`<fájl>::<metódus>`) hívóit írja ki szövegként.
 pub struct CallersOfCommand {
     file: PathBuf,
-    /// A metódus neve, vagy `Konténer::név` (több azonos nevű definíció szétválasztásához).
+    /// A metódus neve, vagy `Konténer::név` / `Konténer.név` / `Ns\Konténer::név` / `név@L<sor>` (több azonos
+    /// nevű definíció szétválasztásához).
     method: String,
     depth: usize,
     project: Option<PathBuf>,
+    /// `--full`: a kimeneti korlát nélkül.
+    full: bool,
+}
+
+/// A kért definíció a `<metódus>` szelektorból: név, opcionális konténer és sor.
+#[derive(Debug, PartialEq, Eq)]
+struct Wanted<'s> {
+    /// `Konténer`, `Ns\Konténer` (a `::` vagy az utolsó `.` előtti rész).
+    container: Option<&'s str>,
+    name: &'s str,
+    /// `név@L<sor>`: a definíció első sora.
+    line: Option<u32>,
+}
+
+impl<'s> Wanted<'s> {
+    fn parse(selector: &'s str) -> Self {
+        let (rest, line) = match selector.rsplit_once("@L") {
+            Some((head, digits)) if !head.is_empty() => match digits.parse::<u32>() {
+                Ok(line) => (head, Some(line)),
+                Err(_) => (selector, None),
+            },
+            _ => (selector, None),
+        };
+        let split = rest.rsplit_once("::").or_else(|| rest.rsplit_once('.'));
+        match split {
+            Some((container, name)) if !container.is_empty() && !name.is_empty() => Self {
+                container: Some(container),
+                name,
+                line,
+            },
+            _ => Self {
+                container: None,
+                name: rest,
+                line,
+            },
+        }
+    }
+
+    /// Erre a definícióra illik-e: a név az egyedivé tevő `@L<sor>` nélkül, a konténer rövid vagy teljes
+    /// (névteres) néven, a sor a definíció első sora.
+    fn matches(&self, graph: &FileGraph, method: &Method) -> bool {
+        if plain_name(&method.name) != self.name {
+            return false;
+        }
+        let line = self.line.is_none_or(|line| {
+            method.line == line || method.name == format!("{}@L{line}", self.name)
+        });
+        let container = self.container.is_none_or(|wanted| {
+            method.container.as_deref().is_some_and(|own| {
+                let own = plain_name(own);
+                let full = match graph.namespace.as_deref() {
+                    Some(namespace) if !namespace.is_empty() => format!("{namespace}\\{own}"),
+                    _ => own.to_owned(),
+                };
+                let wanted = normalize_type(wanted);
+                wanted == normalize_type(own) || wanted == normalize_type(&full)
+            })
+        });
+        line && container
+    }
 }
 
 /// Egy hívó metódus sortartománya (fájl, konténer, név), ha a gráf ismeri.
@@ -54,7 +115,14 @@ impl CallersOfCommand {
             method,
             depth,
             project,
+            full: false,
         }
+    }
+
+    /// `--full`: a kimeneti korlát (alapból 400 sor, `CALLGRAPH_OUT_LIMIT`) nélkül.
+    pub fn full(mut self, full: bool) -> Self {
+        self.full = full;
+        self
     }
 
     /// A projekt-gyökér: a megadott mappából, különben a fájltól felfelé (mint az elemzésnél).
@@ -79,30 +147,18 @@ impl CallersOfCommand {
         joined.unwrap_or(real).to_string_lossy().into_owned()
     }
 
-    /// A kért definíciók a fájl gráfjában: pontos név, vagy `Konténer::név`; azonos (konténer, név) egyszer.
+    /// A kért definíciók a fájl gráfjában: név, `Konténer::név`, `Konténer.név`, `Ns\Konténer::név` vagy
+    /// `név@L<sor>`; a név az egyedivé tevő `@L<sor>` jelölés nélkül is illik (`save` ~ `save@L5`). Azonos
+    /// (konténer, név) egyszer. Ha a felbontott szelektorra nincs találat, a teljes szöveg mint pontos név számít.
     fn definitions<'g>(&self, graph: &'g FileGraph) -> Vec<&'g Method> {
-        let exact = |name: &str, container: Option<&str>| -> Vec<&'g Method> {
-            let mut found: Vec<&'g Method> = Vec::new();
-            for method in &graph.methods {
-                let wanted = method.name == name
-                    && container.is_none_or(|c| method.container.as_deref() == Some(c));
-                let listed = found
-                    .iter()
-                    .any(|seen| seen.container == method.container && seen.name == method.name);
-                if wanted && !listed {
-                    found.push(method);
-                }
-            }
-            found
-        };
-        let found = exact(&self.method, None);
+        let wanted = Wanted::parse(&self.method);
+        let found = matching(graph, |method| wanted.matches(graph, method));
         if !found.is_empty() {
             return found;
         }
-        match self.method.rsplit_once("::") {
-            Some((container, name)) => exact(name, Some(container)),
-            None => found,
-        }
+        matching(graph, |method| {
+            method.name == self.method || plain_name(&method.name) == self.method
+        })
     }
 
     /// A kimenet szövege (a projekt-gráf frissítése után).
@@ -150,6 +206,11 @@ impl CallersOfCommand {
             .registry()
             .for_path(Path::new(&key))
             .map(|language| language.id());
+        let lang = crate::i18n::lang();
+        // puszta név több konténerben: a jelöltek listája (nem egy önkényesen választott definíció)
+        if let Some(listing) = self.candidates(root, &key, file_graph, &definitions, lang) {
+            return Ok(listing);
+        }
         let range = |file: &str, container: Option<&str>, name: &str| {
             graph.method_range(file, container, name)
         };
@@ -175,11 +236,116 @@ impl CallersOfCommand {
                 found: &found,
                 range: &range,
                 source: &source,
-                lang: crate::i18n::lang(),
+                lang,
             }));
         }
-        Ok(text)
+        let limit = crate::query::OutputLimit::from_env(self.full);
+        Ok(capped(text, limit.limit, limit.full, lang))
     }
+
+    /// Ha a szelektor puszta név (konténer és sor nélkül) és a fájlban több konténer definiál ilyet: a jelöltek
+    /// listája a pontos szelektorukkal. Egyértelmű kérésnél `None`.
+    fn candidates(
+        &self,
+        root: &Path,
+        key: &str,
+        graph: &FileGraph,
+        definitions: &[&Method],
+        lang: Lang,
+    ) -> Option<String> {
+        let wanted = Wanted::parse(&self.method);
+        let first = definitions.first()?;
+        let several = definitions
+            .iter()
+            .any(|method| method.container != first.container);
+        if wanted.container.is_some() || wanted.line.is_some() || !several {
+            return None;
+        }
+        let count = definitions.len();
+        let file = relative(root, key);
+        let name = wanted.name;
+        let mut out = tfl!(
+            lang,
+            "⚠ {count} definitions named {name} in {file} — pick one: callers <file>::<selector>\n",
+            "⚠ {count} {name} nevű definíció van itt: {file} — válassz: callers <fájl>::<szelektor>\n"
+        );
+        for method in definitions {
+            let plain = plain_name(&method.name);
+            // azonos konténerben több ilyen nevű: a sor választ
+            let twins = definitions
+                .iter()
+                .filter(|other| {
+                    other.container == method.container && plain_name(&other.name) == plain
+                })
+                .count();
+            let selector = match method.container.as_deref() {
+                Some(container) if twins > 1 => {
+                    format!("{}::{plain}@L{}", plain_name(container), method.line)
+                }
+                Some(container) => format!("{}::{plain}", plain_name(container)),
+                None => format!("{plain}@L{}", method.line),
+            };
+            writeln!(
+                out,
+                "  {selector}  L{}-{}  [{}]",
+                method.line,
+                method.end_line.unwrap_or(method.line),
+                facts(graph, method, None)
+            )
+            .unwrap();
+        }
+        Some(out)
+    }
+}
+
+/// A gráf `wanted` szerinti metódusai a definíciók sorrendjében; azonos (konténer, név) egyszer.
+fn matching<'g>(graph: &'g FileGraph, wanted: impl Fn(&Method) -> bool) -> Vec<&'g Method> {
+    let mut found: Vec<&'g Method> = Vec::new();
+    for method in &graph.methods {
+        let listed = found
+            .iter()
+            .any(|seen| seen.container == method.container && seen.name == method.name);
+        if !listed && wanted(method) {
+            found.push(method);
+        }
+    }
+    found
+}
+
+/// A teljes kimenet a kimeneti korláttal (`OutputLimit`: alapból 400 sor, `CALLGRAPH_OUT_LIMIT`; `--full`: nincs
+/// korlát): a korlát fölött az első `max` sor és a szokásos levágás-sor.
+fn capped(mut text: String, max: usize, full: bool, lang: Lang) -> String {
+    let total = text.lines().count();
+    if full || total <= max {
+        return text;
+    }
+    text = text.lines().take(max).collect::<Vec<_>>().join("\n");
+    text.push('\n');
+    text.push_str(&tfl!(
+        lang,
+        "⚠ … truncated at {max} of {total} lines — narrow it down (a smaller --depth, <Container>::<method>) or --full\n",
+        "⚠ … levágva {max} sornál, összesen {total} — szűkíts (kisebb --depth, <Konténer>::<metódus>) vagy --full\n"
+    ));
+    text
+}
+
+/// A definíció tényei a fejsorhoz: fajta · konténer-fajta és -név · nyelv.
+fn facts(graph: &FileGraph, method: &Method, language: Option<&str>) -> String {
+    let mut facts = vec![kind_of(method).to_owned()];
+    let container_kind = method.container.as_deref().and_then(|name| {
+        graph
+            .containers
+            .iter()
+            .find(|container| container.name == name)
+            .map(|container| format!("{} {name}", container.kind))
+    });
+    if let Some(kind) = container_kind {
+        facts.push(kind);
+    }
+    if let Some(language) = language {
+        facts.push(language.to_owned());
+    }
+    facts.join(" · ")
 }
 
 impl Command for CallersOfCommand {
@@ -284,29 +450,16 @@ fn grouped(view: &View<'_>, rows: &[&CallerRow], out: &mut String) {
 /// Egy definíció kimenete: a definíció sora, a biztos hívók szintenként, a bizonytalanok külön szakaszban.
 fn render(view: &View<'_>) -> String {
     let method = view.method;
-    let label = qualified(method.container.as_deref(), &method.name);
+    // az egyedivé tevő `@L<sor>` jelölés nélkül: a sortartomány úgyis ott áll
+    let label = qualified(method.container.as_deref(), plain_name(&method.name));
     let mut out = String::new();
-    let container_kind = method.container.as_deref().and_then(|name| {
-        view.graph
-            .containers
-            .iter()
-            .find(|container| container.name == name)
-            .map(|container| format!("{} {name}", container.kind))
-    });
-    let mut facts = vec![kind_of(method).to_owned()];
-    if let Some(kind) = container_kind {
-        facts.push(kind);
-    }
-    if let Some(language) = view.language {
-        facts.push(language.to_owned());
-    }
     writeln!(
         out,
         "{}  {label}()  L{}-{}  [{}]",
         relative(view.root, view.file),
         method.line,
         method.end_line.unwrap_or(method.line),
-        facts.join(" · ")
+        facts(view.graph, method, view.language)
     )
     .unwrap();
     for level in 1..=view.depth {
@@ -374,17 +527,6 @@ fn render(view: &View<'_>) -> String {
         ));
         let rows: Vec<&CallerRow> = view.found.uncertain.iter().collect();
         grouped(view, &rows, &mut out);
-    }
-    let max = crate::query::OutputLimit::from_env(false).limit;
-    let total = out.lines().count();
-    if total > max {
-        out = out.lines().take(max).collect::<Vec<_>>().join("\n");
-        out.push('\n');
-        out.push_str(&tfl!(
-            view.lang,
-            "⚠ … truncated at {max} of {total} lines — use a smaller --depth, or callgraph <dir> --grep <pattern> on a subfolder\n",
-            "⚠ … levágva {max} sornál, összesen {total} — kisebb --depth, vagy callgraph <mappa> --grep <minta> egy almappán\n"
-        ));
     }
     out
 }
@@ -491,5 +633,139 @@ mod tests {
         assert_eq!(of("Role::rank"), ["Role"]);
         assert_eq!(of("run"), ["rank"]);
         assert!(of("missing").is_empty());
+    }
+
+    #[test]
+    fn the_selector_splits_into_container_name_and_line() {
+        let parsed = |selector: &'static str| {
+            let wanted = Wanted::parse(selector);
+            (wanted.container, wanted.name, wanted.line)
+        };
+        assert_eq!(parsed("save"), (None, "save", None));
+        assert_eq!(parsed("B::save"), (Some("B"), "save", None));
+        assert_eq!(parsed("B.save"), (Some("B"), "save", None));
+        assert_eq!(parsed("save@L5"), (None, "save", Some(5)));
+        assert_eq!(parsed("B::save@L5"), (Some("B"), "save", Some(5)));
+        assert_eq!(
+            parsed("App\\Services\\Mailer::send"),
+            (Some("App\\Services\\Mailer"), "send", None)
+        );
+        assert_eq!(parsed("a.py::free"), (Some("a.py"), "free", None));
+        assert_eq!(parsed("mail@Lists"), (None, "mail@Lists", None));
+    }
+
+    /// Egy fájl gráfja a megadott (konténer, név, sor) metódusokkal, a konténerek osztályok.
+    fn graph_with(namespace: Option<&str>, methods: &[(&str, &str, u32)]) -> FileGraph {
+        let mut builder = crate::model::FileGraphBuilder::new("/p/a.ts");
+        builder.namespace_if_unset(namespace.map(str::to_owned));
+        for (container, name, line) in methods {
+            builder.method(Method {
+                container: Some((*container).to_owned()),
+                name: (*name).to_owned(),
+                line: *line,
+                end_line: Some(*line),
+                visibility: None,
+                is_static: false,
+                is_abstract: false,
+                kind: None,
+                params: Vec::new(),
+                return_type: None,
+                doc_types: None,
+                doc: None,
+                body: None,
+            });
+        }
+        builder.build()
+    }
+
+    fn selected(graph: &FileGraph, method: &str) -> Vec<String> {
+        CallersOfCommand::new("a.ts".into(), method.into(), 1, None)
+            .definitions(graph)
+            .iter()
+            .map(|m| format!("{}::{}", m.container.as_deref().unwrap_or(""), m.name))
+            .collect()
+    }
+
+    #[test]
+    fn a_line_marked_definition_is_selected_by_name_container_or_line() {
+        // JS / TS: a fájl második és harmadik `save` definíciója `save@L<sor>` néven áll a gráfban
+        let graph = graph_with(
+            None,
+            &[
+                ("A", "save", 2),
+                ("B", "save@L5", 5),
+                ("B", "run", 6),
+                ("a", "save@L9", 9),
+            ],
+        );
+        assert_eq!(
+            selected(&graph, "save"),
+            ["A::save", "B::save@L5", "a::save@L9"]
+        );
+        assert_eq!(selected(&graph, "B::save"), ["B::save@L5"]);
+        assert_eq!(selected(&graph, "B.save"), ["B::save@L5"]);
+        assert_eq!(selected(&graph, "save@L5"), ["B::save@L5"]);
+        assert_eq!(selected(&graph, "save@L2"), ["A::save"]);
+        assert_eq!(selected(&graph, "a::save"), ["a::save@L9"]);
+        assert!(selected(&graph, "C::save").is_empty());
+        assert!(selected(&graph, "save@L7").is_empty());
+    }
+
+    #[test]
+    fn a_bare_name_in_several_containers_lists_the_candidates() {
+        let graph = graph_with(
+            None,
+            &[("A", "save", 2), ("B", "save@L5", 5), ("B", "run", 6)],
+        );
+        let listing = |method: &str| {
+            let command = CallersOfCommand::new("a.ts".into(), method.into(), 1, None);
+            let definitions = command.definitions(&graph);
+            command.candidates(Path::new("/p"), "/p/a.ts", &graph, &definitions, Lang::En)
+        };
+        let out = listing("save").expect("two containers define save");
+        assert!(
+            out.starts_with("⚠ 2 definitions named save in a.ts"),
+            "{out}"
+        );
+        assert!(out.contains("\n  A::save  L2-2  [method]\n"), "{out}");
+        assert!(out.contains("\n  B::save  L5-5  [method]\n"), "{out}");
+        // egyértelmű kérés: nincs lista
+        assert_eq!(listing("B::save"), None);
+        assert_eq!(listing("save@L5"), None);
+        assert_eq!(listing("run"), None);
+    }
+
+    #[test]
+    fn a_namespaced_container_selects_the_definition() {
+        let graph = graph_with(
+            Some("App\\Services"),
+            &[("ClientService", "delete", 10), ("Other", "delete", 20)],
+        );
+        let wanted = ["ClientService::delete"];
+        assert_eq!(selected(&graph, "ClientService::delete"), wanted);
+        assert_eq!(
+            selected(&graph, "App\\Services\\ClientService::delete"),
+            wanted
+        );
+        assert_eq!(
+            selected(&graph, "\\App\\Services\\ClientService::delete"),
+            wanted
+        );
+        assert!(selected(&graph, "App\\Models\\ClientService::delete").is_empty());
+    }
+
+    #[test]
+    fn the_whole_output_is_capped_unless_full() {
+        let text: String = (1..=10).map(|n| format!("line {n}\n")).collect();
+        let cut = capped(text.clone(), 4, false, Lang::En);
+        assert!(
+            cut.starts_with("line 1\nline 2\nline 3\nline 4\n⚠ … truncated at 4 of 10 lines"),
+            "{cut}"
+        );
+        assert_eq!(cut.lines().count(), 5, "{cut}");
+        assert!(cut.contains("--full"), "{cut}");
+        // `--full` és a korláton belüli kimenet: változatlan
+        assert_eq!(capped(text.clone(), 4, true, Lang::En), text);
+        assert_eq!(capped(text.clone(), 10, false, Lang::En), text);
     }
 }
