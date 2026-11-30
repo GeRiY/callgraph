@@ -36,7 +36,7 @@ jobs:
       - name: fmt
         run: cargo fmt --check
       - name: clippy
-        run: cargo clippy --all-targets --target "$TARGET" -- -D warnings
+        run: cargo clippy --keep-going --all-targets --target "$TARGET" -- -D warnings
       - name: test
         run: cargo test --no-fail-fast --target "$TARGET"
       - name: build (release, static)

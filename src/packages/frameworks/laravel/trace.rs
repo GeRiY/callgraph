@@ -1057,7 +1057,7 @@ mod tests {
     fn a_class_target_traces_its_entry_methods_and_callers() {
         let calls = app_calls();
         let (laravel, files) = laravel_with_route();
-        let expected = vec![
+        let expected = [
             "class CancelRegistration  app/Actions/CancelRegistration.php:5",
             "entry handle  app/Actions/CancelRegistration.php:9 → notifies RegistrationChanged",
             "calls NotifyOrganizers::send  app/Actions/NotifyOrganizers.php:7 → dispatches PingJob",
