@@ -81,8 +81,20 @@ impl<'s> Wanted<'s> {
                     Some(namespace) if !namespace.is_empty() => format!("{namespace}\\{own}"),
                     _ => own.to_owned(),
                 };
-                let wanted = normalize_type(wanted);
-                wanted == normalize_type(own) || wanted == normalize_type(&full)
+                // csak a PHP osztálynevei kisbetű-érzéketlenek; JS / TS / Rust / Python alatt `a` ≠ `A`
+                if graph.file.to_ascii_lowercase().ends_with(".php") {
+                    let wanted = normalize_type(wanted);
+                    wanted == normalize_type(own) || wanted == normalize_type(&full)
+                } else {
+                    let exact = |name: &str| {
+                        name.trim_start_matches('\\')
+                            .replace(['\\', '.'], "::")
+                            .trim_start_matches("::")
+                            .to_owned()
+                    };
+                    let wanted = exact(wanted);
+                    wanted == exact(own) || wanted == exact(&full)
+                }
             })
         });
         line && container

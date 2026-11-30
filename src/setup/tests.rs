@@ -177,7 +177,11 @@ fn the_rule_asks_for_a_function_per_file_and_a_callers_check() {
     assert_eq!(md_rule().lines().count(), 2);
     assert!(md_rule().len() < 520, "{}", md_rule().len());
     // a skill telepítője (`install.sh --rules`) sablonja ugyanezt kéri a CLI-alakkal
-    let template = include_str!("../../skill/extras/rules/callgraph.md");
+    // a sablon tördelt: a szóközök (sortörés is) egységesítve vetjük össze
+    let template = include_str!("../../skill/extras/rules/callgraph.md")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     assert!(
         template.contains("Name a function / method for every file you report"),
         "{template}"
