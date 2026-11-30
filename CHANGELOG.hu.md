@@ -54,6 +54,28 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   és kilistázza a belépő metódusait és azok hívóit.
 - **Könnyebb mély hívókeresés:** a `--depth 2` és mélyebb nagy projekteken sokkal gyorsabb és sokkal kevesebb memóriát
   használ, az első indexelés is kevesebbet kér. A kimenet változatlan.
+- **A `locate` sorai könnyebben használhatók:** a szövegtalálat megnevezi a függvényt, amelyben van (`'SimpleImputer'
+  L96 in _yield_non_meta_checks()`), a hívássor pedig hívó függvényenként jelenik meg, nem vonja össze több függvény
+  sorait. A legjobb helyezésű fájl több sort mutat, és sosem hagyja el a pontos definíciót, az alacsonyabb helyezésűek
+  kevesebbet. A hívó-minták előbb az azonos fájlbeli és a nem teszt hívókat listázzák (`+N tests`). A szinte mindenhol
+  egyező keresőszavak kevesebbet számítanak, ha van konkrétabb szó, a könyvtárnév pedig (gyengébb) találatnak számít.
+- **A `<file>::Class.method --body` (és a `Class::method`) csak az adott osztály metódusát mutatja,** nem a fájl
+  összes azonos nevű metódusát.
+- **A `callers <file>::<method>` pontosabb:** egy sok fájlban használt modulnévben (pl. `tests`) lévő Rust függvény
+  csak a saját fájlja hívóit kapja. Egy másik osztályon belüli `$this->m()` / `self.m()` már nem szerepel. A JS/TS
+  osztálymetódusok megadhatók `Class::method`, `Class.method` vagy `name@L<sor>` alakban, a többértelmű puszta nevet
+  pedig a jelöltek listája követi. A generált Wayfinder-fájlok és más nyelvű fájlok nem hívók, a teljesen minősített
+  osztálynevek elfogadottak, a kimenet pedig a többi nézethez hasonlóan korlátozott (`--full` mindent mutat).
+- **A mély keresés a lekérdezett mappában marad:** a `--depth` mellett a linkelt hívók (útvonalak, események, …) a
+  lekérdezett mappán belül maradnak.
+- **A `field` pontosabb:** egy modell már nem sajátítja ki a hosszabb nevű modell fájljait (`Photo` és `PhotoAlbum…`),
+  az `extends` / `&` útján örökölt TypeScript típusok számítanak, és felismeri az `id()`, `timestamps()`,
+  `softDeletes()`, `foreignIdFor()`, `morphs()` … által létrehozott oszlopokat. Az a mező, amelynek csak bizonytalan
+  szövegtalálata van, nem találtként jelenik meg, az űrlapok pedig csak a modell saját oldalain számítanak biztosnak.
+- **A vázlatok az adott nyelv tulajdonságstílusát használják:** `name: type` Pythonban, TypeScriptben, Rustban,
+  Swiftben és Kotlinban, `name type` Go-ban, PHP-stílus helyett.
+- **A szabályfájl gondosabb munkát kér:** a `callgraph setup` / `install.sh --rules` által írt fájl azt is kéri az
+  agenttől, hogy minden jelentett fájlhoz nevezzen meg egy függvényt, és ellenőrizze a talált függvény hívóit.
 
 ## [1.4.1] — 2026-11-27
 

@@ -48,6 +48,28 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   lists its entry methods and who calls them.
 - **Deep caller search is lighter:** `--depth 2` and deeper is much faster and uses much less memory on large
   projects, and first-time indexing needs less memory. The output is unchanged.
+- **`locate` rows are easier to act on:** a string match names the function it is in (`'SimpleImputer' L96 in
+  _yield_non_meta_checks()`), and a call row is shown per calling function instead of merging several functions into
+  one row. The top-ranked file shows more rows and never drops an exact definition, lower-ranked files fewer. Caller
+  samples list same-file and non-test callers first (`+N tests`). Search terms that match almost everywhere count less
+  when a more specific term is present, and a directory name counts as a (weaker) match.
+- **`<file>::Class.method --body` (and `Class::method`) shows only that class's method,** not every same-named method
+  in the file.
+- **`callers <file>::<method>` is more precise:** a Rust function in a module name used in many files (e.g. `tests`)
+  gets only its own file's callers. `$this->m()` / `self.m()` inside another class is no longer listed. JS/TS class
+  methods can be addressed as `Class::method`, `Class.method` or `name@L<line>`, and an ambiguous bare name lists the
+  candidates. Generated Wayfinder files and other-language files are not callers, fully qualified class names are
+  accepted, and the output is capped like other views (`--full` shows all).
+- **Deep search stays in your folder:** with `--depth`, linked callers (routes, events, …) stay inside the folder you
+  queried.
+- **`field` is more exact:** a model no longer claims files of a longer-named model (`Photo` vs `PhotoAlbum…`),
+  TypeScript types inherited via `extends` / `&` count, and columns created by `id()`, `timestamps()`,
+  `softDeletes()`, `foreignIdFor()`, `morphs()` … are recognised. A field with only uncertain text matches is reported
+  as not found, and forms count as certain only in the model's own pages.
+- **Outlines use each language's own property style:** `name: type` in Python, TypeScript, Rust, Swift and Kotlin,
+  `name type` in Go, instead of PHP style.
+- **The rules file asks for more care:** the file written by `callgraph setup` / `install.sh --rules` also asks the
+  agent to name a function for every file it reports and to check the callers of the found function.
 
 ## [1.4.1] — 2026-11-27
 
