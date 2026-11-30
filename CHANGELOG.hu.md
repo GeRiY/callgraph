@@ -6,6 +6,12 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+### Új
+
+- **`callgraph callers <file>::<method> [--depth N]`:** egy metódus hívóit keresi a definícióhoz kötve, regex nélkül.
+  Előbb a biztos hívók jönnek, a bizonytalanok (`?`) külön szakaszban. Az MCP `find_callers` eszköz ugyanehhez a
+  `path` + `method` paramétereket fogadja.
+
 ### Változás
 
 - **Gyorsabb lekérdezések kisebb memóriával:** a lekérdezés már nem másolja le a teljes projektgráfot, a `locate`
@@ -14,6 +20,26 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   egyszer olvas be. A kimenet változatlan.
 - **Egyenletesebb futásidők Linuxon:** az allokátor már nem kér transzparens nagy memórialapokat (transparent huge
   pages), amelyek alkalmanként lassú futást okoztak.
+- **A `locate` felismeri a szavakra bontott azonosítókat:** ha egymást követő keresőszavak együtt azonosítót adnak
+  (`work order` megtalálja a `WorkOrder`-t, `cancel event registration` a `CancelEventRegistration`-t), az az osztály
+  vagy fájl kerül az élre. A szövegtalálat csak szó elején számít, a CSS-osztálylista-szövegeket pedig figyelmen
+  kívül hagyja.
+- **Kevesebb téves hívó:** a hívókeresés figyelembe veszi a hívás szintaxisát. Az `x.rank()` metódushívás már nem
+  szerepel a szabad `rank()` függvény hívójaként (és fordítva; a `Type::m(x)` továbbra is egyezik) Rustban, PHP-ban
+  és JS/TS-ben. Az `impact` elhagyja a bizonytalan (`?`) hívókat, ha van biztos.
+- **A `--depth 2` és mélyebb tartalmazza az útvonalakat, eseményeket, jobokat és observereket:** az útvonal,
+  esemény-listener, job és observer kapcsolatok 1. szintű hívóként jelennek meg, és onnan megy tovább a felfelé
+  bejárás. Korábban csak `--depth` nélkül látszottak.
+- **A Laravel controller-csoport útvonalak hívónak számítanak:** a `Route::controller(X::class)->group(...)`
+  belüli útvonalak a controller-akció hívói.
+- **A `--format validation` mezőnként egy sort ad:** a mező a szabályaival (`title: required|string|max:255`),
+  csak valódi validációs forrásból (FormRequest `rules()`, `validate()`, `Validator::make`, Livewire).
+- **A `--format events` zaj nélkül:** csak a dispatch, listen, listener és observer kapcsolatok maradnak.
+- **A `--compact` `--depth` nélkül is működik:** találatonként egy sor, a hívó fájlja és metódusa csak egyszer
+  szerepel.
+- **Rövidebb vázlatok:** a standard könyvtár hívásai (`native_*`) rejtve vannak, egy `(+N std calls, --full)`
+  sorral; a `--full` megmutatja őket. Az ismétlődő import-előtagok csoportosítva jelennek meg
+  (`@/components/ui/dialog::{Dialog, DialogContent}`).
 
 ## [1.4.1] — 2026-11-27
 

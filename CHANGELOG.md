@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+### Added
+
+- **`callgraph callers <file>::<method> [--depth N]`:** finds the callers of a method anchored on its definition, with
+  no regex. Certain callers come first, uncertain (`?`) ones in a separate section. The MCP tool `find_callers`
+  accepts `path` + `method` for the same.
+
 ### Changed
 
 - **Faster queries with less memory:** a query no longer copies the whole project graph, `locate` scores files in
@@ -12,6 +18,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   system calls, and indexing reads each source file only once. The output is unchanged.
 - **Steadier timings on Linux:** the allocator no longer asks for transparent huge pages, which caused occasional
   slow runs.
+- **`locate` recognises identifiers spelled as words:** when consecutive search terms spell out an identifier
+  (`work order` finds `WorkOrder`, `cancel event registration` finds `CancelEventRegistration`), that class or file
+  ranks at the top. String matches count only at a word start, and CSS class-list strings are ignored.
+- **Fewer false callers:** caller search respects call syntax. A method call `x.rank()` is no longer listed as a caller
+  of a free function `rank()` (and the other way round; `Type::m(x)` still matches), in Rust, PHP and JS/TS. `impact`
+  drops uncertain (`?`) callers when a certain one exists.
+- **`--depth 2` and deeper include routes, events, jobs and observers:** route, event-to-listener, job and observer
+  links are listed as level-1 callers and walked upward from there. Before, they appeared only without `--depth`.
+- **Laravel controller-group routes count as callers:** routes inside `Route::controller(X::class)->group(...)` are
+  callers of the controller action.
+- **`--format validation` shows one line per field:** the field with its rules (`title: required|string|max:255`),
+  taken only from real validation sources (FormRequest `rules()`, `validate()`, `Validator::make`, Livewire).
+- **`--format events` without noise:** only dispatch, listen, listener and observer relations are kept.
+- **`--compact` works without `--depth`:** one line per hit, with the caller's file and method printed once.
+- **Shorter outlines:** standard-library calls (`native_*`) are hidden, with a `(+N std calls, --full)` line;
+  `--full` shows them. Repeated import prefixes are grouped (`@/components/ui/dialog::{Dialog, DialogContent}`).
 
 ## [1.4.1] — 2026-11-27
 
