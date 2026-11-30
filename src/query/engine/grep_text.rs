@@ -147,7 +147,7 @@ impl QueryEngine {
                 marks: &marks,
             }));
         }
-        let direct = direct_rows(rows);
+        let mut direct = direct_rows(rows);
         let whole_project = scope == self.depth_scope().as_slice();
         if let Some(graph) = project.as_deref_mut().filter(|_| whole_project) {
             // a 2. szinttől a teljes projektben keresünk: minden fájl bélyege ellenőrizve (csak a változottak
@@ -164,16 +164,21 @@ impl QueryEngine {
                     self.note_parse_issue(file, stored);
                 }
             }
-            let (callers, skipped) = graph
+            // az index által kötött hívók (route → akció, event → figyelő, job, observer, fájlok közötti lánc) is
+            // 1. szintű hívók: a gráf közvetlen hívásai között nincsenek, de a 2. szint tőlük is indul
+            let linked = rewritten_rows(graph.caller_index(), pattern, &direct);
+            direct.extend(linked.iter().cloned());
+            let (mut callers, skipped) = graph
                 .caller_index()
                 .parents_of_with_skips(&direct, depth, guess);
+            callers.extend(linked);
             for caller in &callers {
                 if let Some(snippets) = graph.snippets(&caller.file) {
                     source.remember(&caller.file, snippets);
                 }
             }
             // az 1. szinten nincs hívó: létezik-e a cél (a teljes projekt gráfjából)
-            let no_caller = if rows.is_empty() {
+            let no_caller = if rows.is_empty() && !callers.iter().any(|row| row.level == 1) {
                 let catalog = Catalog::from_graphs(
                     files
                         .iter()
@@ -207,8 +212,11 @@ impl QueryEngine {
             self.note_parse_issue(Path::new(path), graph);
         }
         let index = CallerIndex::build(all.iter().map(|(path, graph)| (path.as_str(), graph)));
-        let (callers, skipped) = index.parents_of_with_skips(&direct, depth, guess);
-        let no_caller = if rows.is_empty() {
+        let linked = rewritten_rows(&index, pattern, &direct);
+        direct.extend(linked.iter().cloned());
+        let (mut callers, skipped) = index.parents_of_with_skips(&direct, depth, guess);
+        callers.extend(linked);
+        let no_caller = if rows.is_empty() && !callers.iter().any(|row| row.level == 1) {
             let catalog = Catalog::from_graphs(all.iter().map(|(_, graph)| graph));
             no_caller_hint(lang, pattern, &catalog)
         } else {

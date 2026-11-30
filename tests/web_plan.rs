@@ -386,24 +386,40 @@ class ReaderSeeder
     );
 }
 
+/// Az index által kötött hívó (route → controller-metódus, event → figyelő) az 1. szinten: a hívó sora `← cél`-lal
+/// és a hívás sora; nem „semmi sem hívja”.
+fn assert_linked_caller(out: &str, caller: &str, target: &str, line: &str) {
+    assert!(!out.contains("nothing calls it"), "{out}");
+    assert!(
+        out.lines()
+            .any(|l| l.contains(caller) && l.contains("  ← ") && l.contains(target)),
+        "nincs kötött hívó ({caller} ← {target}):\n{out}"
+    );
+    assert!(
+        out.lines().any(|l| l.trim_start().starts_with(line)),
+        "nincs hívás-sor ({line}):\n{out}"
+    );
+}
+
 /// A controller-csoport route-ja (`Route::controller(X::class)->group(..)` + `Route::post('/', 'store')`) hívó: a
-/// `--depth` a route-fájlt mutatja, nem „semmi sem hívja”-t.
+/// `--depth 2` 1. szintjén (és az egyszintű nézet „fájlok között feloldva” szakaszában) a route-fájl áll.
 #[test]
 fn controller_group_route_is_a_caller_in_depth() {
-    let out = Fixture::laravel().run(&[
-        "show",
-        ".",
-        "--grep",
-        "ReaderCardController::store",
-        "--depth",
-        "2",
-    ]);
-    assert!(!out.contains("nothing calls it"), "{out}");
     let route = sep("routes/web.php");
-    assert!(
-        out.lines().any(|l| l.contains(&route) && l.contains("22")),
-        "nincs route-hívó:\n{out}"
-    );
+    for depth in ["2", "1"] {
+        let out = Fixture::laravel().run(&[
+            "show",
+            ".",
+            "--grep",
+            "ReaderCardController::store",
+            "--depth",
+            depth,
+        ]);
+        assert_linked_caller(&out, &route, "ReaderCardController::store", "L22 ");
+        if depth == "2" {
+            assert!(out.starts_with("== level 1 "), "{out}");
+        }
+    }
     // a tömb-alakú route (`[ShelfController::class, 'store']`) továbbra is egyszer szerepel
     let array = Fixture::laravel().run(&[
         "show",
@@ -418,6 +434,27 @@ fn controller_group_route_is_a_caller_in_depth() {
         .filter(|l| l.trim_start().starts_with("L10 "))
         .count();
     assert_eq!(hits, 1, "{array}");
+}
+
+/// Az event → figyelő kötés a `--depth 2` 1. szintjén is hívó (a kiváltó hely), és a 2. szint tőle indul tovább.
+#[test]
+fn event_listener_link_is_a_level_one_caller_in_depth() {
+    for depth in ["2", "1"] {
+        let out = Fixture::laravel().run(&[
+            "show",
+            ".",
+            "--grep",
+            "SendLoanReceipt::handle",
+            "--depth",
+            depth,
+        ]);
+        assert_linked_caller(
+            &out,
+            "LoanDesk::checkout()",
+            "SendLoanReceipt::handle",
+            "L15 ",
+        );
+    }
 }
 
 #[test]

@@ -187,8 +187,10 @@ pub(super) fn render_compact(view: &DepthView<'_>) -> String {
                     });
                 }
             }
-            entries.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
-        } else {
+        }
+        // level 1: only the callers bound by the index (route → action, event → listener …), the direct calls came
+        // from `rows` above; level 2+: the callers of the previous level
+        {
             let mut callers = view
                 .callers
                 .iter()
@@ -209,7 +211,7 @@ pub(super) fn render_compact(view: &DepthView<'_>) -> String {
                     && a.caller == b.caller
                     && (a.caller != "__top__" || a.line == b.line)
             });
-            if !view.full && callers.iter().any(|row| !is_test_or_story(&row.file)) {
+            if !view.full && level > 1 && callers.iter().any(|row| !is_test_or_story(&row.file)) {
                 let (tests, rest): (Vec<&CallerRow>, Vec<&CallerRow>) = callers
                     .into_iter()
                     .partition(|row| is_test_or_story(&row.file));
@@ -265,6 +267,9 @@ pub(super) fn render_compact(view: &DepthView<'_>) -> String {
                     dynamic += 1;
                 }
             }
+        }
+        if level == 1 {
+            entries.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
         }
         write_level(&mut output, &entries);
         if !hidden.is_empty() {

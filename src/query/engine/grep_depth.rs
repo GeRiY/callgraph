@@ -219,9 +219,11 @@ pub(super) fn render_depth(view: DepthView<'_>) -> String {
                 }
             }
         }
+        // az 1. szinten a `callers` csak az index által kötött hívókat hordozza (route → akció, event → figyelő …):
+        // a gráf közvetlen hívásai fent, a `rows`-ból íródtak ki
         let mut level_callers = callers
             .iter()
-            .filter(|row| row.level == level && level > 1)
+            .filter(|row| row.level == level)
             .collect::<Vec<_>>();
         // Régi sorrend: fájl, konténer, metódus; hívónként az első (legkisebb sorú) hívás a `←` cél.
         level_callers.sort_by(|a, b| {
@@ -281,15 +283,11 @@ pub(super) fn render_depth(view: DepthView<'_>) -> String {
                     caller.container.as_deref(),
                     Some(caller.caller.as_str())
                 ),
-                if level > 1 {
-                    format!(
-                        "  ← {}{}",
-                        caller.target,
-                        if caller.guessed { "  ?" } else { "" }
-                    )
-                } else {
-                    String::new()
-                }
+                format!(
+                    "  ← {}{}",
+                    caller.target,
+                    if caller.guessed { "  ?" } else { "" }
+                )
             )
             .unwrap();
             let code = source.get(&caller.file, caller.line);
@@ -316,7 +314,7 @@ pub(super) fn render_depth(view: DepthView<'_>) -> String {
                 files.len()
             ));
         }
-        if (level == 1 && direct.is_empty() && !has_top)
+        if (level == 1 && direct.is_empty() && !has_top && level_callers.is_empty())
             || (level > 1 && !callers.iter().any(|row| row.level == level))
         {
             if level == 1 && !no_caller.is_empty() {
