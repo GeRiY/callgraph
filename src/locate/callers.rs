@@ -3,16 +3,18 @@
 //! ismeretlen (változó, `$this`, `?`), vagy éppen a definíció típusa. Közelítő szám, nem a `find_callers` helyett.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
-use super::terms::{short_name, split_member};
+use super::terms::{lower_into, short_name, split_member};
 use crate::model::FileGraph;
 
 /// Egy hívás helye: a fogadó rövid neve (kisbetűvel; `None` = sima függvényhívás) és a hívó (`Osztály::metódus`).
 struct Site {
     owner: Option<String>,
-    caller: String,
-    /// A hívó fájl nyelvcsaládja (`family`): csak azonos családú definíciót hívhat.
-    family: String,
+    /// Az egy metódusból jövő, egymást követő hívások ugyanazt a nevet osztják meg (nincs hívásonkénti foglalás).
+    caller: Arc<str>,
+    /// A hívó fájl nyelvcsaládja (`family`): csak azonos családú definíciót hívhat. Fájlonként egyszer készül.
+    family: Arc<str>,
 }
 
 /// A fájl nyelvcsaládja a kiterjesztésből: a JS / TS / Vue / HTML együtt, a `kt` / `kts` együtt, a PHP külön, más a saját kiterjesztése.
@@ -62,19 +64,22 @@ impl CallerCounts {
         let mut by_name: HashMap<String, Vec<Site>> = HashMap::new();
         let mut types = HashSet::new();
         let mut defined_in: HashMap<String, HashSet<String>> = HashMap::new();
+        // a kisbetűsítés közös puffere: metódusonként / hívásonként nincs új foglalás
+        let mut lower = String::new();
         for graph in graphs {
+            let lang: Arc<str> = Arc::from(family(&graph.file));
             for method in &graph.methods {
                 let Some(container) = &method.container else {
                     continue;
                 };
-                let name = method.name.to_lowercase();
-                let (inner, bare) = split_member(&name);
+                lower_into(&mut lower, &method.name);
+                let (inner, bare) = split_member(&lower);
                 let owner = inner.map_or_else(
                     || short_name(&container.to_lowercase()).to_owned(),
                     |o| short_name(o).to_owned(),
                 );
                 defined_in
-                    .entry(defined_key(&family(&graph.file), bare))
+                    .entry(defined_key(&lang, bare))
                     .or_default()
                     .insert(owner);
             }
@@ -84,13 +89,13 @@ impl CallerCounts {
                     .iter()
                     .map(|c| short_name(&c.name.to_lowercase()).to_owned()),
             );
+            // az előző hívás hívója (tároló, metódus) és a kész neve: az egymást követő hívások jellemzően ugyanabból
+            // a metódusból jönnek
+            let mut last: Option<(&Option<String>, &Option<String>, Arc<str>)> = None;
             for call in graph.calls.iter().filter(|call| !call.is_dynamic()) {
-                let target = call
-                    .resolved
-                    .as_deref()
-                    .unwrap_or(&call.target)
-                    .to_lowercase();
-                let (owner, name) = split_member(&target);
+                let target = call.resolved.as_deref().unwrap_or(&call.target);
+                lower_into(&mut lower, target);
+                let (owner, name) = split_member(&lower);
                 if name.is_empty() {
                     continue;
                 }
@@ -111,22 +116,42 @@ impl CallerCounts {
                     Some(o) => Some(short_name(o).to_owned()),
                     None => own_type(),
                 };
-                let caller = match (&call.container, &call.caller) {
-                    (Some(container), Some(caller)) => format!("{container}::{caller}"),
-                    (None, Some(caller)) => caller.clone(),
-                    (Some(container), None) => container.clone(),
-                    (None, None) => graph
-                        .file
-                        .rsplit(['/', '\\'])
-                        .next()
-                        .unwrap_or("")
-                        .to_owned(),
+                let same = last
+                    .as_ref()
+                    .filter(|(container, caller, _)| {
+                        **container == call.container && **caller == call.caller
+                    })
+                    .map(|(_, _, shown)| Arc::clone(shown));
+                let caller = match same {
+                    Some(shown) => shown,
+                    None => {
+                        let shown: String = match (&call.container, &call.caller) {
+                            (Some(container), Some(caller)) => format!("{container}::{caller}"),
+                            (None, Some(caller)) => caller.clone(),
+                            (Some(container), None) => container.clone(),
+                            (None, None) => graph
+                                .file
+                                .rsplit(['/', '\\'])
+                                .next()
+                                .unwrap_or("")
+                                .to_owned(),
+                        };
+                        let shown: Arc<str> = Arc::from(shown);
+                        last = Some((&call.container, &call.caller, Arc::clone(&shown)));
+                        shown
+                    }
                 };
-                by_name.entry(name.to_owned()).or_default().push(Site {
+                let site = Site {
                     owner,
                     caller,
-                    family: family(&graph.file),
-                });
+                    family: Arc::clone(&lang),
+                };
+                match by_name.get_mut(name) {
+                    Some(sites) => sites.push(site),
+                    None => {
+                        by_name.insert(name.to_owned(), vec![site]);
+                    }
+                }
             }
         }
         Self {
@@ -159,8 +184,8 @@ impl CallerCounts {
             });
         let mut sure: Vec<&str> = Vec::new();
         let mut guessed: Vec<&str> = Vec::new();
-        for site in sites.iter().filter(|site| site.family == own_family) {
-            let caller = site.caller.as_str();
+        for site in sites.iter().filter(|site| *site.family == *own_family) {
+            let caller: &str = &site.caller;
             let is_sure = match (&site.owner, &owner) {
                 (_, None) => true,
                 (Some(called), Some(own)) if called == own => true,

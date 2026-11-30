@@ -285,9 +285,11 @@ impl ProjectGraph {
         let results: Vec<Result<Analyzed>> = work
             .par_iter()
             .map(|&(path, stamp)| {
-                let graph = analyzer.analyze_path(path)?.graph;
-                let snippets =
-                    snippet::call_snippets(path, graph.calls.iter().map(|call| call.line));
+                // a hívás-sorok az elemzett szövegből jönnek (a fájl nem olvasódik be másodszor)
+                let (analysis, source) = analyzer.analyze_with_source(path)?;
+                let graph = analysis.graph;
+                let lines = graph.calls.iter().map(|call| call.line);
+                let snippets = snippet::call_snippets_in(&source.text, lines);
                 let key = path.to_string_lossy().into_owned();
                 let facts = FileFacts { graph, snippets };
                 let frame = codec::encode_record(&key, stamp, &facts)?;

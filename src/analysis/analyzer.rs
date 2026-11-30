@@ -30,6 +30,13 @@ impl Analyzer {
     /// (`filetype::looks_minified`) üres, `binary` jelölésű gráf (a lekérdezések kihagyják, a közvetlenül megadott
     /// fájlnál hibát adnak: `filetype::skipped_content_error`).
     pub fn analyze_path(&self, path: &Path) -> Result<Analysis> {
+        let (analysis, _) = self.analyze_with_source(path)?;
+        Ok(analysis)
+    }
+
+    /// Mint az `analyze_path`, a beolvasott forrással együtt (`SourceFile::text`: az elemzett, UTF-8-ra dekódolt
+    /// bájtok): a projekt-gráf a hívás-sorokat ugyanebből a szövegből veszi, a fájl újraolvasása nélkül.
+    pub(crate) fn analyze_with_source(&self, path: &Path) -> Result<(Analysis, SourceFile)> {
         let language = self
             .registry
             .for_path(path)
@@ -43,15 +50,19 @@ impl Analyzer {
         {
             let mut builder = crate::model::FileGraphBuilder::new(source.path_string());
             builder.binary(true);
-            return Ok(Analysis {
+            let analysis = Analysis {
                 graph: builder.build(),
                 warnings: Vec::new(),
-            });
+            };
+            return Ok((analysis, source));
         }
         // egy nyelvi elemző hibája (pánik) egyetlen fájlt érintsen: a projekt-szintű nézetek a többi fájllal mennek
         // tovább (a fájl kimarad), a közvetlenül kért fájl hibát ad — a teljes parancs nem omlik össze
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| language.analyze(&source)))
-            .unwrap_or_else(|_| Err(CallgraphError::Unsupported(path.to_path_buf())))
+        let run = std::panic::AssertUnwindSafe(|| language.analyze(&source));
+        let Ok(result) = std::panic::catch_unwind(run) else {
+            return Err(CallgraphError::Unsupported(path.to_path_buf()));
+        };
+        Ok((result?, source))
     }
 }
 

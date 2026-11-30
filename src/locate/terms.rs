@@ -130,10 +130,10 @@ impl Term {
         self.kind == TermKind::Name
     }
 
-    /// Pontosan ez a név-e (kis-/nagybetűtől függetlenül; névtérrel adott névnél a rövid név is számít).
-    pub(crate) fn is_name(&self, name: &str) -> bool {
-        let name = name.to_lowercase();
-        name == self.lower || short_name(&name) == self.lower
+    /// Pontosan ez a név-e (névtérrel adott névnél a rövid név is számít). A `lower` a név már kisbetűsítve: a
+    /// hívó egyszer kisbetűsít, nem kifejezésenként.
+    pub(crate) fn is_name(&self, lower: &str) -> bool {
+        lower == self.lower || short_name(lower) == self.lower
     }
 
     /// `Típus::név` alakú kifejezésnél: a típus és a név is egyezik-e (kisbetűs bemenettel).
@@ -234,6 +234,18 @@ pub(crate) fn words(text: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// A `text` kisbetűsítve a `buf`-ba (az előző tartalma helyére): pontosan a `to_lowercase` eredménye, de a puffer
+/// újrahasznosításával — ASCII szövegnél (ahol a kettő bájtra azonos) foglalás nélkül.
+pub(crate) fn lower_into(buf: &mut String, text: &str) {
+    buf.clear();
+    if text.is_ascii() {
+        buf.push_str(text);
+        buf.make_ascii_lowercase();
+    } else {
+        buf.push_str(&text.to_lowercase());
+    }
 }
 
 /// Két kisbetűs szó azonos-e, egyes / többes szám tűréssel (`+s`, `+es`, `y` → `ies`).

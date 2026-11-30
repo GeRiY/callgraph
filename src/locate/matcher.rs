@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use super::callers::{CallerCounts, Callers};
-use super::terms::{Term, TermKind, same_word, short_name, split_member, words};
+use super::terms::{Term, TermKind, lower_into, same_word, short_name, split_member, words};
 use crate::model::FileGraph;
 use crate::packages::{Inertia, Packages};
 
@@ -99,6 +99,10 @@ pub(crate) struct Matcher<'a> {
     callers: &'a CallerCounts,
     /// A projekt csomagjai (a „használja a csomagot” egyezéshez); manifest nélkül `None`.
     packages: Option<&'a Packages>,
+    /// A kifejezések kisbetűs alakja `/` elválasztóval (a fájlnév- és út-egyezéshez), kifejezésenként egyszer.
+    slashed: Vec<String>,
+    /// Van-e `Típus::név` alakú kifejezés: enélkül a definíciók tulajdonosát nem kell kisbetűsíteni.
+    has_member: bool,
 }
 
 impl<'a> Matcher<'a> {
@@ -107,6 +111,11 @@ impl<'a> Matcher<'a> {
             terms,
             callers,
             packages: None,
+            slashed: terms
+                .iter()
+                .map(|term| term.lower.replace('\\', "/"))
+                .collect(),
+            has_member: terms.iter().any(|term| term.member.is_some()),
         }
     }
 
@@ -294,10 +303,10 @@ impl<'a> Matcher<'a> {
             if !term.is_plain() {
                 continue;
             }
-            let t = term.lower.replace('\\', "/");
-            let exact = name == t
-                || stem == t
-                || (t.contains('/') && (path == t || path.ends_with(&format!("/{t}"))));
+            let t = self.slashed[i].as_str();
+            // az út vége `/t` (a minta összefűzése nélkül)
+            let tail = || path.strip_suffix(t).is_some_and(|rest| rest.ends_with('/'));
+            let exact = name == t || stem == t || (t.contains('/') && (path == t || tail()));
             if exact {
                 Self::push(hits, i, Kind::FileName, Symbol::File);
             } else if code && term.matches_words(&stem_words) {
@@ -359,13 +368,12 @@ impl<'a> Matcher<'a> {
                 continue;
             }
             let lower = bare.to_lowercase();
-            let owner = p.container.as_deref().map(str::to_lowercase);
-            // a kiírt név: PHP-ban `$`-jellel, ahogy a forrásban áll
-            let shown = if php {
-                format!("${bare}")
-            } else {
-                p.name.clone()
-            };
+            // a tulajdonos csak a `Típus::név` alakú kifejezéshez kell
+            let owner = p
+                .container
+                .as_deref()
+                .filter(|_| self.has_member)
+                .map(str::to_lowercase);
             let mut name_words: Option<Vec<String>> = None;
             for (i, term) in self.terms.iter().enumerate() {
                 if !term.is_plain() {
@@ -384,9 +392,15 @@ impl<'a> Matcher<'a> {
                 } else {
                     continue;
                 };
+                // a kiírt név: PHP-ban `$`-jellel, ahogy a forrásban áll
+                let name = if php {
+                    format!("${bare}")
+                } else {
+                    p.name.clone()
+                };
                 let symbol = Symbol::Property {
                     container: p.container.clone(),
-                    name: shown.clone(),
+                    name,
                     line: p.line,
                 };
                 Self::push(hits, i, kind, symbol);
@@ -403,7 +417,8 @@ impl<'a> Matcher<'a> {
         hits: &mut Vec<Hit>,
     ) {
         let lower = name.to_lowercase();
-        let owner = owner.map(str::to_lowercase);
+        // a tulajdonos csak a `Típus::név` alakú kifejezéshez kell
+        let owner = owner.filter(|_| self.has_member).map(str::to_lowercase);
         // a JS objektum-literál metódusa (`api.refund`) a saját „típusát” a nevében hordja
         let (inner_owner, bare) = split_member(&lower);
         let mut name_words: Option<Vec<String>> = None;
@@ -411,7 +426,7 @@ impl<'a> Matcher<'a> {
             if !term.is_plain() {
                 continue;
             }
-            let exact = term.is_name(name)
+            let exact = term.is_name(&lower)
                 || term.is_member(owner.as_deref(), &lower)
                 || term.is_member(inner_owner, bare);
             if exact {
@@ -430,8 +445,10 @@ impl<'a> Matcher<'a> {
         } else {
             Kind::StringLit
         };
+        // a kisbetűsítés közös puffere: string-literálonként nincs új foglalás
+        let mut value = String::new();
         for s in &graph.strings {
-            let value = s.value.to_lowercase();
+            lower_into(&mut value, &s.value);
             let mut flat: Option<String> = None;
             for (i, term) in self.terms.iter().enumerate() {
                 let kind = match &term.kind {
@@ -457,6 +474,10 @@ impl<'a> Matcher<'a> {
     }
 
     fn calls(&self, graph: &FileGraph, hits: &mut Vec<Hit>) {
+        // a kisbetűsítés közös pufferei: hívásonként nincs új foglalás
+        let mut lower = String::new();
+        let mut short_buf = String::new();
+        let mut bare_buf = String::new();
         for call in graph.calls.iter().filter(|call| !call.is_dynamic()) {
             let target = call.resolved.as_deref().unwrap_or(&call.target);
             // a névtér nélkül: `App\Services\RefundService::processRefund` → `RefundService::processRefund`
@@ -465,10 +486,31 @@ impl<'a> Matcher<'a> {
             if bare.is_empty() {
                 continue;
             }
-            let lower = target.to_lowercase();
-            let short_lower = short.to_lowercase();
-            let bare_lower = bare.to_lowercase();
-            let owner_lower = owner.map(str::to_lowercase);
+            lower_into(&mut lower, target);
+            // ASCII célnál a kisbetűs alak bájtra ugyanott tagolódik: a rövid név, a név és a tulajdonos a `lower`
+            // szeletei (a `short` a cél vége, a `bare` a `short` vége, az `owner` a `short` eleje); különben
+            // részenként kisbetűsítve, mint eddig
+            let ascii = target.is_ascii();
+            if !ascii {
+                lower_into(&mut short_buf, short);
+                lower_into(&mut bare_buf, bare);
+            }
+            let owner_buf = owner.filter(|_| !ascii).map(str::to_lowercase);
+            let short_lower = if ascii {
+                &lower[lower.len() - short.len()..]
+            } else {
+                short_buf.as_str()
+            };
+            let bare_lower = if ascii {
+                &short_lower[short_lower.len() - bare.len()..]
+            } else {
+                bare_buf.as_str()
+            };
+            let owner_lower = if ascii {
+                owner.map(|o| &short_lower[..o.len()])
+            } else {
+                owner_buf.as_deref()
+            };
             // a szavak az eredeti írásmódból (`processRefund` → `process`, `refund`)
             let mut bare_words: Option<Vec<String>> = None;
             for (i, term) in self.terms.iter().enumerate() {
@@ -491,7 +533,7 @@ impl<'a> Matcher<'a> {
                 let exact = bare_lower == term.lower
                     || short_lower == term.lower
                     || lower == term.lower
-                    || term.is_member(owner_lower.as_deref(), &bare_lower);
+                    || term.is_member(owner_lower, bare_lower);
                 if exact || term.matches_words(bare_words.get_or_insert_with(|| words(bare))) {
                     let symbol = Symbol::Call {
                         caller: call.caller.clone(),

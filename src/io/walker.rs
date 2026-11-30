@@ -45,7 +45,8 @@ impl FileWalker {
         self.matches_in(path, &excluded)
     }
 
-    /// Mint a `matches`, a mappára érvényes kizárt kiterjesztésekkel (a bejárás mappánként egyszer olvassa be).
+    /// Mint a `matches`, a mappára érvényes kizárt kiterjesztésekkel (a bejárás mappánként egyszer kéri le, az
+    /// `IgnoreTree` gyorsítótárából).
     fn matches_in(&self, path: &Path, excluded: &[String]) -> bool {
         let Some(ext) = crate::lang::filetype::extension_lower(path) else {
             return false;
@@ -133,15 +134,13 @@ impl FileWalker {
         rules: &mut IgnoreTree,
         warn: &mut dyn FnMut(String),
     ) {
-        let Ok(real_dir) = std::fs::canonicalize(dir) else {
-            return;
-        };
-        if !visited.insert(real_dir.clone()) {
+        // a `dir` kanonikus út: a bemenet és a symlink célja kanonizálva érkezik, egy kanonikus mappa nem-symlink
+        // bejegyzésének útja pedig maga is az — mappánként nem kell újra feloldani
+        if !visited.insert(dir.to_path_buf()) {
             return;
         }
-        let dir = real_dir.as_path();
-        let skipped = self.skip_names_for(dir);
-        let excluded = excluded_extensions(dir);
+        // a felmenők `.callgraphignore`-ja a bejárás gyorsítótárából (mappánként nem járja újra a szülőket)
+        let excluded = rules.excluded_extensions(dir);
         let entries = match std::fs::read_dir(dir) {
             Ok(e) => e,
             Err(e) => {
@@ -152,19 +151,23 @@ impl FileWalker {
                 ));
             }
         };
-        let paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-        for path in paths {
+        // a bejegyzés típusa a mappa-olvasásból jön (linket nem követ, mint az `lstat`, de külön rendszerhívás
+        // nélkül); a lista előre összegyűjtve, hogy a rekurzió alatt a mappa ne maradjon nyitva
+        let paths: Vec<(PathBuf, Option<std::fs::FileType>)> = entries
+            .filter_map(|e| e.ok().map(|e| (e.path(), e.file_type().ok())))
+            .collect();
+        for (path, file_type) in paths {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if skipped.iter().any(|skipped| skipped == name) {
+            if self.skips(dir, name) {
                 continue;
             }
-            let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            let Some(file_type) = file_type else {
                 continue;
             };
             // PHP is_dir follows links; canonical path tracking prevents cycles and duplicates.
-            if metadata.file_type().is_symlink() {
+            if file_type.is_symlink() {
                 let Ok(target) = std::fs::canonicalize(&path) else {
                     continue;
                 };
@@ -177,7 +180,7 @@ impl FileWalker {
                 } else if target.is_file() && self.matches(&target) {
                     files.push(target);
                 }
-            } else if metadata.is_dir() {
+            } else if file_type.is_dir() {
                 if !rules.ignored(dir, &path, true) {
                     self.walk_dir(&path, files, visited, rules, warn);
                 }
@@ -219,11 +222,7 @@ impl FileWalker {
             let Some(name) = name.to_str() else {
                 return false;
             };
-            if self
-                .skip_names_for(&at)
-                .iter()
-                .any(|skipped| skipped == name)
-            {
+            if self.skips(&at, name) {
                 return false;
             }
             let child = at.join(name);
@@ -235,15 +234,13 @@ impl FileWalker {
         true
     }
 
-    /// A mappa név szerint kihagyott bejegyzései: a beépített nevek, és Cargo-csomagban a `target/`.
-    fn skip_names_for(&self, dir: &Path) -> Vec<String> {
-        let mut skipped = self.skip_dirs.clone();
+    /// Név szerint kihagyott-e a `dir` mappa `name` bejegyzése: a beépített nevek, és Cargo-csomagban a `target/`.
+    fn skips(&self, dir: &Path, name: &str) -> bool {
         // Cargo-csomag: a `target/` build-kimenet (generált .rs fájlokkal). Csak Cargo.toml mellett,
-        // hogy a PHP / JS projektek `target` nevű mappáit ne érintse.
-        if dir.join("Cargo.toml").is_file() {
-            skipped.push("target".to_owned());
-        }
-        skipped
+        // hogy a PHP / JS projektek `target` nevű mappáit ne érintse (a Cargo.toml-t csak `target` nevű
+        // bejegyzésnél kell megnézni).
+        self.skip_dirs.iter().any(|skipped| skipped == name)
+            || (name == "target" && dir.join("Cargo.toml").is_file())
     }
 }
 

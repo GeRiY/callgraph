@@ -18,7 +18,12 @@ use crate::index::{TypeHierarchy, ViaMatcher};
 use crate::io::FileWalker;
 use crate::model::{Call, FileGraph};
 use crate::tf;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+
+/// A `query` egy sora a `QueryResult` előtt: a fájl gráfja (a projekt-gráfból kölcsönvéve vagy saját példány) és a
+/// kiválasztott metódusok.
+type QueryRow<'g> = (Cow<'g, FileGraph>, Option<Vec<String>>);
 
 pub struct QueryResult {
     pub graph: FileGraph,
@@ -215,8 +220,21 @@ impl QueryEngine {
         vec![self.root.clone()]
     }
     pub fn query(&self, selectors: &SelectorSet) -> Result<Vec<QueryResult>> {
+        self.with_rows(selectors, |rows| {
+            Ok(rows
+                .into_iter()
+                .map(|(graph, methods)| QueryResult::new(graph.into_owned(), methods))
+                .collect())
+        })
+    }
+    /// A `query` sorai kölcsönvéve: a projekt-gráfból jövő fájl gráfja nem másolódik (a tároló zárja a `visit`
+    /// végéig él), saját példány csak abból lesz, amit a lekérdezés módosít (JSON kulcs-szakasz) vagy most elemzett.
+    fn with_rows<R>(
+        &self,
+        selectors: &SelectorSet,
+        visit: impl FnOnce(Vec<QueryRow<'_>>) -> Result<R>,
+    ) -> Result<R> {
         let files = self.files(selectors)?;
-        let mut out = Vec::new();
         // a projekt-gráfból: a kiválasztott fájlok bélyege ellenőrizve (csak a változottak elemződnek), utána a
         // szűkített tényeik (`facts.bin`) vagy a teljes rekordjaik (`graph.pack`), egyetlen fájl-olvasással
         let shared = self.project_graph();
@@ -234,29 +252,29 @@ impl QueryEngine {
                 let _ = graph.save();
             }
         }
+        let project = project.as_deref();
+        let mut out = Vec::new();
         for (file, methods) in files {
             let abs = self.root.join(&file);
             if !abs.is_file() {
                 return Err(self.not_found(&abs));
             }
-            let stored = project
-                .as_deref()
-                .and_then(|graph| {
-                    let key = abs.to_string_lossy();
-                    if self.slim {
-                        graph.slim_graph(&key)
-                    } else {
-                        graph.graph(&key)
-                    }
-                })
-                .cloned();
+            let stored = project.and_then(|graph| {
+                let key = abs.to_string_lossy();
+                if self.slim {
+                    graph.slim_graph(&key)
+                } else {
+                    graph.graph(&key)
+                }
+            });
             let mut graph = match stored {
-                Some(graph) => graph,
-                None => self.analyze(&abs)?,
+                Some(graph) => Cow::Borrowed(graph),
+                None => Cow::Owned(self.analyze(&abs)?),
             };
-            // JSON: a kért kulcs-út (`package.json::scripts`) szakasz lesz, a forrás-soraival
+            // JSON: a kért kulcs-út (`package.json::scripts`) szakasz lesz, a forrás-soraival (a tárolt gráf nem
+            // változik: itt lesz belőle saját példány)
             if let Some(names) = &methods {
-                json_keys::add_key_sections(&abs, &mut graph, names);
+                json_keys::add_key_sections(&abs, graph.to_mut(), names);
             }
             self.note_parse_issue(&abs, &graph);
             if graph.binary {
@@ -355,9 +373,9 @@ impl QueryEngine {
                 }
                 Ok(found)
             }).transpose()?;
-            out.push(QueryResult::new(graph, methods));
+            out.push((graph, methods));
         }
-        Ok(out)
+        visit(out)
     }
     pub fn query_filtered(
         &self,
@@ -365,10 +383,20 @@ impl QueryEngine {
         pattern: Option<&str>,
         categories: Option<&[String]>,
     ) -> Result<Vec<QueryResult>> {
-        let rows = self.query(selectors)?;
         if pattern.is_none() && categories.is_none() {
-            return Ok(rows);
+            return self.query(selectors);
         }
+        // szűrésnél a sorok csak olvasva kellenek (a szűrő új gráfot épít): a tárolt gráfok másolás nélkül
+        self.with_rows(selectors, |rows| {
+            self.filter_rows(&rows, pattern, categories)
+        })
+    }
+    fn filter_rows(
+        &self,
+        rows: &[QueryRow<'_>],
+        pattern: Option<&str>,
+        categories: Option<&[String]>,
+    ) -> Result<Vec<QueryResult>> {
         let invalid =
             |e: regex::Error| super::filter::invalid_pattern(&e, pattern.unwrap_or_default());
         // Interfészen át: a hatókör típus-hierarchiájából (a mintára nem illeszkedő, de rokon típuson át hívott metódus).
@@ -376,7 +404,7 @@ impl QueryEngine {
             // csak `Típus::metódus` alakú mintára van értelme (lásd `ViaMatcher::new`)
             Some(pattern) if pattern.contains("::") => {
                 let regex = pattern_regex(pattern).map_err(invalid)?;
-                let hierarchy = TypeHierarchy::from_graphs(rows.iter().map(|row| &row.graph));
+                let hierarchy = TypeHierarchy::from_graphs(rows.iter().map(|row| &*row.0));
                 ViaMatcher::new(&hierarchy, pattern, &regex).map(|via| (regex, via))
             }
             _ => None,
@@ -384,20 +412,12 @@ impl QueryEngine {
         let chain = FilterChain::new(pattern, categories, via.as_ref().map(|(_, v)| v.clone()))
             .map_err(invalid)?;
         let mut kept_rows = Vec::new();
-        for row in &rows {
-            let Some(graph) = chain.apply(&row.graph) else {
+        for (row, _) in rows {
+            let Some(graph) = chain.apply(row) else {
                 continue;
             };
+            // a `query` sorain a jegyzetek és a csomag-kötések még üresek (`QueryResult::new`): nincs mit átvenni
             let mut kept = QueryResult::new(graph, None);
-            kept.notes.clone_from(&row.notes);
-            kept.packages.clone_from(&row.packages);
-            kept.inertia.clone_from(&row.inertia);
-            kept.laravel.clone_from(&row.laravel);
-            kept.crossref.clone_from(&row.crossref);
-            kept.web_routes.clone_from(&row.web_routes);
-            kept.vue_contract.clone_from(&row.vue_contract);
-            kept.livewire.clone_from(&row.livewire);
-            kept.filament.clone_from(&row.filament);
             if let Some((regex, matcher)) = &via {
                 kept.via = kept
                     .graph
@@ -424,7 +444,7 @@ impl QueryEngine {
         }
         // nulla találat: a hatókör nevei a „erre gondoltál” javaslathoz (a szűrés előtti gráfokból)
         if kept_rows.is_empty() && pattern.is_some() {
-            let catalog = Catalog::from_graphs(rows.iter().map(|row| &row.graph));
+            let catalog = Catalog::from_graphs(rows.iter().map(|row| &*row.0));
             *self.scope_catalog.lock().unwrap_or_else(|e| e.into_inner()) = Some(catalog);
         }
         Ok(kept_rows)

@@ -211,6 +211,11 @@ type Layers = Rc<Vec<Rc<Gitignore>>>;
 pub(crate) struct IgnoreTree {
     gitignore: bool,
     layers: HashMap<PathBuf, Layers>,
+    /// A mappák `.callgraphignore`-ja (`None`: nincs / nem olvasható), mappánként egyszer beolvasva: az útminták
+    /// (`own`) és a kiterjesztés-szabályok (`excluded_extensions`) közös forrása.
+    ignore_files: HashMap<PathBuf, Option<Rc<str>>>,
+    /// A mappára érvényes kizárt kiterjesztések, a szülőére építve.
+    extensions: HashMap<PathBuf, Rc<Vec<String>>>,
 }
 
 impl IgnoreTree {
@@ -219,7 +224,39 @@ impl IgnoreTree {
         Self {
             gitignore,
             layers: HashMap::new(),
+            ignore_files: HashMap::new(),
+            extensions: HashMap::new(),
         }
+    }
+
+    /// A `dir`-re érvényes kizárt kiterjesztések — ugyanaz, mint a szabad `excluded_extensions` (a mappától
+    /// felfelé a legközelebbi olvasható `.callgraphignore`, a projekt-gyökér fölött is), de a felmenők eredménye
+    /// megmarad: egy bejárásban mappánként egy olvasás, nem a teljes felmenő-lánc.
+    pub(crate) fn excluded_extensions(&mut self, dir: &Path) -> Rc<Vec<String>> {
+        if let Some(found) = self.extensions.get(dir) {
+            return found.clone();
+        }
+        let found = match self.ignore_file(dir) {
+            Some(contents) => Rc::new(parse_ignore(&contents)),
+            None => match dir.parent() {
+                Some(parent) => self.excluded_extensions(parent),
+                None => Rc::new(Vec::new()),
+            },
+        };
+        self.extensions.insert(dir.to_path_buf(), found.clone());
+        found
+    }
+
+    /// A mappa `.callgraphignore`-jának tartalma, ha olvasható (bejárásonként egyszer olvasva).
+    fn ignore_file(&mut self, dir: &Path) -> Option<Rc<str>> {
+        if let Some(found) = self.ignore_files.get(dir) {
+            return found.clone();
+        }
+        let found: Option<Rc<str>> = std::fs::read_to_string(dir.join(IGNORE_FILE))
+            .ok()
+            .map(Rc::from);
+        self.ignore_files.insert(dir.to_path_buf(), found.clone());
+        found
     }
 
     /// Kizárja-e a `dir` mappa egy bejegyzését (`path`: a `dir` alatti teljes út, ugyanabban az alakban) a mappára
@@ -247,7 +284,8 @@ impl IgnoreTree {
             Some(parent) if !top => self.layers_for(parent),
             _ => Rc::new(Vec::new()),
         };
-        let layers = match self.own(dir) {
+        let ignore = self.ignore_file(dir);
+        let layers = match self.own(dir, ignore.as_deref()) {
             Some(own) => {
                 let mut all = parent.to_vec();
                 all.push(Rc::new(own));
@@ -260,8 +298,8 @@ impl IgnoreTree {
     }
 
     /// A mappa saját mintái: a `.gitignore` (ha be van kapcsolva), utána a `.callgraphignore` útmintái. Hibás
-    /// minta kimarad (a git is figyelmen kívül hagyja).
-    fn own(&self, dir: &Path) -> Option<Gitignore> {
+    /// minta kimarad (a git is figyelmen kívül hagyja). `ignore`: a mappa `.callgraphignore`-ja (`ignore_file`).
+    fn own(&self, dir: &Path, ignore: Option<&str>) -> Option<Gitignore> {
         let mut builder = GitignoreBuilder::new(dir);
         let mut lines = 0usize;
         if self.gitignore {
@@ -276,8 +314,8 @@ impl IgnoreTree {
             }
         }
         let file = dir.join(IGNORE_FILE);
-        if let Ok(contents) = std::fs::read_to_string(&file) {
-            for line in path_patterns(&contents) {
+        if let Some(contents) = ignore {
+            for line in path_patterns(contents) {
                 if builder.add_line(Some(file.clone()), line).is_ok() {
                     lines += 1;
                 }

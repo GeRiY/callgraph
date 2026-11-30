@@ -7,8 +7,8 @@ use super::parser::{PythonParser, TreeSitterPython};
 use super::visitor::PythonVisitor;
 use crate::core::SourceFile;
 use crate::error::Result;
-use crate::lang::{Analysis, Language, LanguageFrontend, LanguageRole};
-use crate::model::{FileGraphBuilder, MAX_PARSE_ERRORS, ParseError};
+use crate::lang::{Analysis, Language, LanguageFrontend, LanguageRole, treesitter};
+use crate::model::FileGraphBuilder;
 
 /// Python forrásokat a közös fájlgráfba fordító frontend.
 pub struct PythonFrontend {
@@ -46,40 +46,17 @@ impl Language for PythonFrontend {
 
     fn analyze(&self, file: &SourceFile) -> Result<Analysis> {
         let text = String::from_utf8_lossy(&file.text);
-        let mut builder = FileGraphBuilder::new(file.path_string());
-        let mut warnings = Vec::new();
-        let Some(parsed) = self.parser.parse(&text) else {
-            warnings.push(crate::tf!(
-                "{}: Python parser produced no tree",
-                "{}: a Python-parser nem adott szintaxisfát",
-                file.path.display()
-            ));
-            return Ok(Analysis {
-                graph: builder.build(),
-                warnings,
-            });
-        };
-        if let Some(line) = parsed.first_error_line() {
-            warnings.push(crate::tf!(
-                "{}: Python syntax error near line {line}",
-                "{}: Python szintaktikai hiba a(z) {line}. sor körül",
-                file.path.display()
-            ));
-        }
-        // a tree-sitter hibatűrő: a gráf a hibák mellett is elkészül, a hibák a gráfba is bekerülnek
-        for (line, message) in parsed.errors(MAX_PARSE_ERRORS) {
-            builder.parse_error(ParseError::new(line, &message));
-        }
-        let stem = file
-            .path
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        PythonVisitor::new(&parsed, &self.categorizer, &stem).run(&mut builder);
-        Ok(Analysis {
-            graph: builder.build(),
-            warnings,
-        })
+        let builder = FileGraphBuilder::new(file.path_string());
+        let parsed = self.parser.parse(&text);
+        Ok(treesitter::analyze(
+            file,
+            "Python",
+            builder,
+            parsed,
+            |parsed, stem, builder| {
+                PythonVisitor::new(parsed, &self.categorizer, stem).run(builder);
+            },
+        ))
     }
 }
 

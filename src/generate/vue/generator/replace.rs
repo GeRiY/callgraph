@@ -96,6 +96,7 @@ impl VueGenerator<'_> {
             return Ok(Output {
                 lines: report::replace_preview(header, &old, block, mode.diff()),
                 unresolved: Vec::new(),
+                warnings: Vec::new(),
             });
         }
         let summary = report::replaced(&rel, (from + 1, to), new, &label);
@@ -108,6 +109,7 @@ impl VueGenerator<'_> {
         Ok(Output {
             lines: vec![line],
             unresolved: Vec::new(),
+            warnings: Vec::new(),
         })
     }
 
@@ -181,6 +183,7 @@ impl VueGenerator<'_> {
             return Ok(Output {
                 lines: report::replace_preview(header, &old, block, mode.diff()),
                 unresolved: rendered.unresolved,
+                warnings: Vec::new(),
             });
         }
         let summary = report::replaced(&rel, (from + 1, to), new, &label);
@@ -193,6 +196,7 @@ impl VueGenerator<'_> {
         Ok(Output {
             lines: vec![line],
             unresolved: rendered.unresolved,
+            warnings: Vec::new(),
         })
     }
 

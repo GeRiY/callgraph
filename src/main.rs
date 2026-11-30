@@ -7,6 +7,9 @@ use callgraph::cli::{self, CliArgs};
 use callgraph::stats::{CliProbe, Meter};
 
 // a musl beépített allokátora sok szálon (rayon) zár-versengésbe fut: mimalloc minden platformon
+// a transparent huge page kérése fordítási időben van kikapcsolva (Cargo.toml: `no_thp`): futásidőben, a `main`
+// elején már késő volna (az első foglalás — és vele az aréna `madvise`-a — a `main` előtt megtörténhet), a
+// mimalloc opció-API-ja pedig csak az `extended` feature-rel érhető el, ami új crate-et (`cty`) hozna
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

@@ -1871,8 +1871,9 @@ fn an_ambiguous_short_name_is_not_imported_and_warns_with_the_candidates() {
     let text = out.lines.join("\n");
     assert!(!text.contains("use "), "{text}");
     assert!(text.contains("function f(): Response"), "{text}");
+    assert!(out.unresolved.is_empty(), "{:?}", out.unresolved);
     assert_eq!(
-        out.unresolved,
+        out.warnings,
         [
             "⚠ Response: 3 classes with this name — not imported. Write the full name (\\Illuminate\\Http\\Response) or one of: Illuminate\\Http\\Response · Inertia\\Response · Symfony\\Component\\HttpFoundation\\Response"
         ]
@@ -1886,7 +1887,7 @@ fn an_ambiguous_short_name_is_not_imported_and_warns_with_the_candidates() {
         &request("+f():Response", true, Target::Preview),
     )
     .unwrap();
-    assert_eq!(preview.unresolved.len(), 1);
+    assert_eq!(preview.warnings.len(), 1);
 }
 
 #[test]

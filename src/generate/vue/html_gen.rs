@@ -63,6 +63,7 @@ fn with_warnings(mut lines: Vec<String>, text: &str, fresh: &str) -> Output {
     Output {
         lines,
         unresolved: Vec::new(),
+        warnings: Vec::new(),
     }
 }
 

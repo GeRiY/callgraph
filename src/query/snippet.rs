@@ -113,18 +113,17 @@ pub(crate) fn compact(text: &str) -> Option<String> {
 }
 
 /// A fájl hívás-sorai tömörítve (`(sor, kód)`, soronként egyszer, növekvő sorrendben) — a projekt-gráf ezt tárolja,
-/// hogy a hívó-találatok kiírásához ne kelljen a fájlt újraolvasni. A nem olvasható fájlra / üres sorra nincs elem.
-pub(crate) fn call_snippets(
-    path: &std::path::Path,
+/// hogy a hívó-találatok kiírásához ne kelljen a fájlt újraolvasni. Az üres sorra nincs elem. A `source` a fájl már
+/// beolvasott tartalma (az elemző `SourceFile::text`-je): a hívás-sorok és az elemzés így ugyanazt a szöveget
+/// látják, és az indexelés nem olvassa be kétszer a fájlt.
+pub(crate) fn call_snippets_in(
+    source: &[u8],
     lines: impl IntoIterator<Item = u32>,
 ) -> Vec<(u32, String)> {
     let mut wanted: Vec<u32> = lines.into_iter().collect();
     wanted.sort_unstable();
     wanted.dedup();
-    let Ok(bytes) = std::fs::read(path) else {
-        return Vec::new();
-    };
-    let text = crate::io::decode_source(&bytes);
+    let text = crate::io::decode_source(source);
     let source: Vec<&str> = text.lines().collect();
     wanted
         .into_iter()
@@ -133,6 +132,18 @@ pub(crate) fn call_snippets(
             Some((line, compact(source.get(at)?)?))
         })
         .collect()
+}
+
+/// Mint a `call_snippets_in`, a fájlt a lemezről olvasva (a nem olvasható fájlra nincs elem) — csak a tesztekhez.
+#[cfg(test)]
+pub(crate) fn call_snippets(
+    path: &std::path::Path,
+    lines: impl IntoIterator<Item = u32>,
+) -> Vec<(u32, String)> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    call_snippets_in(&bytes, lines)
 }
 
 /// Egy kiírandó (összevont) hívás-sor: a sorszámok az előfordulás sorrendjében, a közös kulcs (pl. a `via`) és a kód.

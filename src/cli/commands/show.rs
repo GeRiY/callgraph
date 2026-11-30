@@ -257,7 +257,7 @@ impl Command for ShowCommand {
             text
         };
         // A gépi formátumok (json, mermaid, dot) útjai abszolútak maradnak; a szövegesekben a gyökér egyszer áll.
-        let machine = matches!(self.format.as_str(), "json" | "jsonl" | "mermaid" | "dot")
+        let machine = crate::query::format::is_machine_format(&self.format)
             && !self.body
             && self.lines.is_none()
             && self.strings.is_none()

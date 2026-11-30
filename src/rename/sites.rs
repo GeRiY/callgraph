@@ -330,6 +330,7 @@ pub(crate) fn finish(env: Env<'_>, what: &str, plan: Plan, dry: bool) -> GenResu
     Ok(Output {
         lines,
         unresolved: Vec::new(),
+        warnings: Vec::new(),
     })
 }
 

@@ -15,7 +15,9 @@ path = "src/main.rs"
 
 [dependencies]
 # gyors, szálbiztos allokátor: a musl beépített malloc-ja párhuzamos (rayon) terhelésnél szűk keresztmetszet
-mimalloc = { version = "=0.1.52", default-features = false }
+# `no_thp`: Linuxon a mimalloc ne kérjen transparent huge page-et (`madvise(MADV_HUGEPAGE)` az 1 GiB-os arénára) —
+# a kernel tömörítése (compaction) miatt a rövid futások ideje két módusú volt; fordítási kapcsoló, új crate nélkül
+mimalloc = { version = "=0.1.52", default-features = false, features = ["no_thp"] }
 mago-syntax = "=1.59.0"
 mago-allocator = "=1.59.0"
 mago-database = "=1.59.0"

@@ -133,8 +133,11 @@ pub struct GenRequest {
     pub target: Target,
 }
 
-/// A figyelmeztetés előtagja az `Output::unresolved`-ban (a többi elem feloldatlan rövid név).
+/// A figyelmeztetés előtagja az `Output::warnings` elemeiben (a kimenetben is így jelenik meg).
 pub const WARNING_MARK: &str = "⚠ ";
+
+/// Az importok: (FQCN, alias) párok.
+type Imports = Vec<(String, Option<String>)>;
 
 /// A nem egyértelmű név figyelmeztetése: nem importáljuk, a jelöltek felsorolva, és hogyan lehet választani.
 fn ambiguity_warning(name: &str, found: &[String]) -> String {
@@ -152,12 +155,13 @@ fn ambiguity_warning(name: &str, found: &[String]) -> String {
     )
 }
 
-/// A parancs kimenete: az egy-egy soros jelentés (`--dry`-nál a kód), a feloldatlan nevek és a figyelmeztetések
-/// (`WARNING_MARK`-kal kezdődő elemek az `unresolved`-ban).
+/// A parancs kimenete: az egy-egy soros jelentés (`--dry`-nál a kód), a feloldatlan rövid nevek és a
+/// figyelmeztetések (`WARNING_MARK`-kal kezdődő, kész sorok).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Output {
     pub lines: Vec<String>,
     pub unresolved: Vec<String>,
+    pub warnings: Vec<String>,
 }
 
 impl Output {
@@ -165,15 +169,10 @@ impl Output {
     pub fn render(&self) -> String {
         let mut text = self.lines.join("\n");
         text.push('\n');
-        let (warnings, names): (Vec<&String>, Vec<&String>) = self
-            .unresolved
-            .iter()
-            .partition(|u| u.starts_with(WARNING_MARK));
-        if !names.is_empty() {
-            let names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
-            text.push_str(&format!("unresolved: {}\n", names.join(", ")));
+        if !self.unresolved.is_empty() {
+            text.push_str(&format!("unresolved: {}\n", self.unresolved.join(", ")));
         }
-        for warning in warnings {
+        for warning in &self.warnings {
             text.push_str(warning);
             text.push('\n');
         }
@@ -196,6 +195,7 @@ pub fn undo(env: Env<'_>, file: Option<&str>) -> GenResult<Output> {
     Ok(Output {
         lines: vec![line],
         unresolved: Vec::new(),
+        warnings: Vec::new(),
     })
 }
 
@@ -284,16 +284,18 @@ impl<'a, E: Emitter> Generator<'a, E> {
         };
         match &request.target {
             Target::Preview => {
-                let (_, unresolved) = self.resolve_names(&names, program, None, &[], &psr4, &scan);
+                let (_, unresolved, warnings) =
+                    self.resolve_names(&names, program, None, &[], &psr4, &scan);
                 Ok(Output {
                     lines: block,
                     unresolved,
+                    warnings,
                 })
             }
             Target::Write { file } => {
                 let rel = self.rel(file)?;
                 self.check_extension(&rel)?;
-                let (imports, unresolved) =
+                let (imports, unresolved, warnings) =
                     self.resolve_names(&names, program, None, &[], &psr4, &scan);
                 let mut lines: Vec<String> = Vec::new();
                 if raw.php {
@@ -310,12 +312,14 @@ impl<'a, E: Emitter> Generator<'a, E> {
                     return Ok(Output {
                         lines: text.lines().map(str::to_owned).collect(),
                         unresolved,
+                        warnings,
                     });
                 }
                 let line = WriteNew { rel, text }.execute(self.env)?;
                 Ok(Output {
                     lines: vec![line],
                     unresolved,
+                    warnings,
                 })
             }
             Target::Into { file, place, .. } => {
@@ -326,7 +330,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
                     eol,
                     graph,
                 } = self.load(&rel)?;
-                let (imports, unresolved) = self.resolve_names(
+                let (imports, unresolved, warnings) = self.resolve_names(
                     &names,
                     program,
                     graph.namespace.as_deref(),
@@ -389,6 +393,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
                     return Ok(Output {
                         lines: report::with_header(report::insert_header(&rel, start), block),
                         unresolved,
+                        warnings,
                     });
                 }
                 let summary = report::inserted_lines(block.len(), &rel, start, end);
@@ -396,6 +401,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
                 Ok(Output {
                     lines: vec![line],
                     unresolved,
+                    warnings,
                 })
             }
             Target::Replace { file, at, expect } => {
@@ -424,7 +430,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
                 }
                 target::check_expect(&lines, &rel, from, to, expect.as_deref())?;
                 let block = indented(&block, lines.get(from - 1), raw.php);
-                let (imports, unresolved) = self.resolve_names(
+                let (imports, unresolved, warnings) = self.resolve_names(
                     &names,
                     program,
                     graph.namespace.as_deref(),
@@ -447,6 +453,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
                     return Ok(Output {
                         lines: report::replace_preview(header, &old, block, request.mode.diff()),
                         unresolved,
+                        warnings,
                     });
                 }
                 let summary = report::replaced(&rel, (from, to), (new_from, new_to), "");
@@ -454,6 +461,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
                 Ok(Output {
                     lines: vec![line],
                     unresolved,
+                    warnings,
                 })
             }
         }
@@ -500,7 +508,8 @@ impl<'a, E: Emitter> Generator<'a, E> {
         })
     }
 
-    /// A rövid nevek feloldása (Chain of Responsibility): az importálandók és a feloldatlan nevek.
+    /// A rövid nevek feloldása (Chain of Responsibility): az importálandók, a feloldatlan nevek és a
+    /// figyelmeztetések (nem egyértelmű név).
     fn resolve_names(
         &self,
         names: &BTreeSet<String>,
@@ -509,7 +518,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
         existing: &[(String, String)],
         psr4: &Psr4,
         scan: &PhpScan<'_>,
-    ) -> (Vec<(String, Option<String>)>, Vec<String>) {
+    ) -> (Imports, Vec<String>, Vec<String>) {
         let alias_of = |fqcn: &str, alias: &Option<String>| {
             alias
                 .clone()
@@ -534,6 +543,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
             })
             .collect();
         let mut unresolved = Vec::new();
+        let mut warnings = Vec::new();
         let home = namespace.unwrap_or("");
         for name in names {
             if explicit.iter().any(|(alias, _)| alias == name) {
@@ -546,11 +556,11 @@ impl<'a, E: Emitter> Generator<'a, E> {
                         imports.push((fqcn, None));
                     }
                 }
-                Resolution::Ambiguous(found) => unresolved.push(ambiguity_warning(name, &found)),
+                Resolution::Ambiguous(found) => warnings.push(ambiguity_warning(name, &found)),
                 Resolution::Unknown => unresolved.push(name.clone()),
             }
         }
-        (imports, unresolved)
+        (imports, unresolved, warnings)
     }
 
     /// Csupa deklarációs kifejezés teljes fájllá; `rel`: a cél (névtér a PSR-4-ből).
@@ -558,7 +568,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
         &self,
         program: &Program,
         rel: Option<&str>,
-    ) -> GenResult<(String, Vec<String>)> {
+    ) -> GenResult<(String, Vec<String>, Vec<String>)> {
         let psr4 = Psr4::load(self.env.fs, self.env.root);
         let namespace = program
             .namespace
@@ -566,7 +576,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
             .or_else(|| rel.and_then(|r| psr4.namespace_of(r)));
         let names = self.emitter.referenced_names(&program.decls, &[]);
         let scan = PhpScan::new(self.env.fs, self.env.root, &psr4);
-        let (imports, unresolved) =
+        let (imports, unresolved, warnings) =
             self.resolve_names(&names, program, namespace.as_deref(), &[], &psr4, &scan);
         let strict_types = detect_strict_types(&scan);
         let spec = FileSpec {
@@ -574,16 +584,21 @@ impl<'a, E: Emitter> Generator<'a, E> {
             imports: &imports,
             strict_types,
         };
-        Ok((self.emitter.file(&spec, &program.decls), unresolved))
+        Ok((
+            self.emitter.file(&spec, &program.decls),
+            unresolved,
+            warnings,
+        ))
     }
 
     fn preview(&self, program: &Program) -> GenResult<Output> {
         if !program.decls.is_empty() {
-            let (text, unresolved) = self.render_file(program, None)?;
+            let (text, unresolved, warnings) = self.render_file(program, None)?;
             self.validate("preview", &text)?;
             return Ok(Output {
                 lines: text.lines().map(str::to_owned).collect(),
                 unresolved,
+                warnings,
             });
         }
         let block: Vec<String> = self
@@ -605,10 +620,12 @@ impl<'a, E: Emitter> Generator<'a, E> {
         let names = self.emitter.referenced_names(&[], &program.loose);
         let psr4 = Psr4::load(self.env.fs, self.env.root);
         let scan = PhpScan::new(self.env.fs, self.env.root, &psr4);
-        let (_, unresolved) = self.resolve_names(&names, program, None, &[], &psr4, &scan);
+        let (_, unresolved, warnings) =
+            self.resolve_names(&names, program, None, &[], &psr4, &scan);
         Ok(Output {
             lines: block,
             unresolved,
+            warnings,
         })
     }
 
@@ -624,18 +641,20 @@ impl<'a, E: Emitter> Generator<'a, E> {
         }
         let rel = self.rel(file)?;
         self.check_extension(&rel)?;
-        let (text, unresolved) = self.render_file(program, Some(&rel))?;
+        let (text, unresolved, warnings) = self.render_file(program, Some(&rel))?;
         self.validate(&rel, &text)?;
         if mode.dry() {
             return Ok(Output {
                 lines: text.lines().map(str::to_owned).collect(),
                 unresolved,
+                warnings,
             });
         }
         let line = WriteNew { rel, text }.execute(self.env)?;
         Ok(Output {
             lines: vec![line],
             unresolved,
+            warnings,
         })
     }
 
@@ -705,7 +724,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
         let names = self.emitter.referenced_names(&[], members);
         let psr4 = Psr4::load(self.env.fs, self.env.root);
         let scan = PhpScan::new(self.env.fs, self.env.root, &psr4);
-        let (imports, unresolved) = self.resolve_names(
+        let (imports, unresolved, warnings) = self.resolve_names(
             &names,
             program,
             graph.namespace.as_deref(),
@@ -765,6 +784,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
             return Ok(Output {
                 lines: report::with_header(report::insert_header(&label, start), block),
                 unresolved,
+                warnings,
             });
         }
         let summary = report::inserted_members(members.len(), &label, start, end);
@@ -772,6 +792,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
         Ok(Output {
             lines: vec![line],
             unresolved,
+            warnings,
         })
     }
 
@@ -832,7 +853,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
             .referenced_names(&program.decls, &program.loose);
         let psr4 = Psr4::load(self.env.fs, self.env.root);
         let scan = PhpScan::new(self.env.fs, self.env.root, &psr4);
-        let (imports, unresolved) = self.resolve_names(
+        let (imports, unresolved, warnings) = self.resolve_names(
             &names,
             program,
             graph.namespace.as_deref(),
@@ -856,6 +877,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
             return Ok(Output {
                 lines: report::replace_preview(header, &old, block, mode.diff()),
                 unresolved,
+                warnings,
             });
         }
         let summary = report::replaced(&rel, (from, to), (new_from, new_to), label);
@@ -863,6 +885,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
         Ok(Output {
             lines: vec![line],
             unresolved,
+            warnings,
         })
     }
 }

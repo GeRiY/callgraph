@@ -21,6 +21,8 @@ mod tests;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use rayon::prelude::*;
+
 use crate::analysis::Analyzer;
 use crate::error::{CallgraphError, Result};
 use crate::packages::Inertia;
@@ -86,8 +88,10 @@ impl Locator {
                 let callers = CallerCounts::build(files.iter().map(|file| file.graph));
                 let mut match_all = |terms: &[Term]| -> Vec<FileMatch> {
                     let matcher = Matcher::new(terms, &callers).with_packages(packages);
-                    let matched: Vec<FileMatch> = files
-                        .iter()
+                    // fájlonként párhuzamosan: az eredmény a bejárás sorrendjében gyűlik össze (a rangsor bemenete
+                    // ugyanaz, mint sorban), a jegyzet-számok utána, egy szálon kerülnek a térképbe
+                    let scored: Vec<(FileMatch, Option<(String, usize)>)> = files
+                        .par_iter()
                         .filter_map(|file| {
                             let rel = self.relative(file.path);
                             let mut hits = matcher.file_hits(&rel, file.graph, file.code);
@@ -97,6 +101,7 @@ impl Locator {
                                     matcher.page_hits(&rel, inertia, &mut hits);
                                 }
                             }
+                            let mut note = None;
                             if !hits.is_empty() && !marks.is_empty() {
                                 // az árva (a fájlban már nem létező metódusra szóló) jegyzetek nem számítanak
                                 let methods = file.graph.methods.iter();
@@ -105,14 +110,20 @@ impl Locator {
                                     methods.map(|m| (m.container.as_deref(), m.name.as_str())),
                                 );
                                 if n > 0 {
-                                    notes.insert(rel.clone(), n);
+                                    note = Some((rel.clone(), n));
                                 }
                             }
                             // a több kifejezést egyesítő azonosító (erős jel a rangsorban)
                             let multi = matcher.multi_terms(&hits);
-                            FileMatch::new(rel, hits).map(|file| file.with_multi(multi))
+                            let found = FileMatch::new(rel, hits)?.with_multi(multi);
+                            Some((found, note))
                         })
                         .collect();
+                    let mut matched: Vec<FileMatch> = Vec::with_capacity(scored.len());
+                    for (found, note) in scored {
+                        notes.extend(note);
+                        matched.push(found);
+                    }
                     // a teszt-felismerés a gyökérhez relatív úton (a gyökér útja maga ne számítson)
                     rank(matched, rank::is_test_path)
                 };

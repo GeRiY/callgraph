@@ -296,6 +296,7 @@ impl VueGenerator<'_> {
             return Ok(Output {
                 lines: text.lines().map(str::to_owned).collect(),
                 unresolved: Vec::new(),
+                warnings: Vec::new(),
             });
         }
         let name = Self::react_name(program, "preview")?;
@@ -317,6 +318,7 @@ impl VueGenerator<'_> {
         Ok(Output {
             lines: text.lines().map(str::to_owned).collect(),
             unresolved,
+            warnings: Vec::new(),
         })
     }
 
@@ -350,12 +352,14 @@ impl VueGenerator<'_> {
             return Ok(Output {
                 lines: text.lines().map(str::to_owned).collect(),
                 unresolved,
+                warnings: Vec::new(),
             });
         }
         let line = WriteNew { rel, text }.execute(self.env)?;
         Ok(Output {
             lines: vec![line],
             unresolved,
+            warnings: Vec::new(),
         })
     }
 

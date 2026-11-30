@@ -55,6 +55,15 @@ pub trait Formatter: Send + Sync {
 /// A callgraph hibaüzenetében felsorolt formátumok (paritás miatt fix szöveg).
 const KNOWN: &str = "outline|api|stats|mermaid|dot|json|hotspots|flow|summary|coverage|events|routes|middleware|validation|jobs|providers|magic|di|views|inertia|ziggy|forms|models|i18n|classes|props|livewire|filament";
 
+/// A gépi formátumok (a kimenetüket program olvassa): nincs szöveges kiegészítés, javaslat-sor, és az
+/// útjaik abszolútak maradnak.
+pub const MACHINE_FORMATS: &[&str] = &["json", "jsonl", "mermaid", "dot"];
+
+/// Gépi formátum-e a név (lásd [`MACHINE_FORMATS`]).
+pub fn is_machine_format(format: &str) -> bool {
+    MACHINE_FORMATS.contains(&format)
+}
+
 pub struct FormatterRegistry {
     formatters: Vec<(&'static str, Box<dyn Formatter>)>,
     lang: Lang,

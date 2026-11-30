@@ -4,9 +4,6 @@
 
 use crate::stats::CommandKind;
 
-/// A gépi formátumok: ezekhez soha nincs javaslat-sor.
-const MACHINE_FORMATS: [&str; 4] = ["json", "jsonl", "mermaid", "dot"];
-
 /// A szabályok bemenete: melyik parancs, milyen kapcsolókkal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Invocation {
@@ -36,7 +33,7 @@ impl ShowCall {
     pub(crate) fn machine(&self) -> bool {
         self.format
             .as_deref()
-            .is_some_and(|f| MACHINE_FORMATS.contains(&f))
+            .is_some_and(crate::query::format::is_machine_format)
     }
 
     /// Az alap szöveges nézet-e (outline vagy formátum nélkül).

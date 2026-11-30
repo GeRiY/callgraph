@@ -151,6 +151,7 @@ impl VueGenerator<'_> {
             return Ok(Output {
                 lines: report::with_header(report::sections_header(&rel, &places), block),
                 unresolved,
+                warnings: Vec::new(),
             });
         }
         let summary = report::inserted_sections(&rel, &places);
@@ -158,6 +159,7 @@ impl VueGenerator<'_> {
         Ok(Output {
             lines: vec![line],
             unresolved,
+            warnings: Vec::new(),
         })
     }
 

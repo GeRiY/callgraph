@@ -137,6 +137,7 @@ impl<'a> PresetGenerator<'a> {
         Ok(Output {
             lines,
             unresolved: Vec::new(),
+            warnings: Vec::new(),
         })
     }
 }

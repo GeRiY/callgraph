@@ -7,8 +7,8 @@ use super::parser::{KotlinParser, TreeSitterKotlin};
 use super::visitor::KotlinVisitor;
 use crate::core::SourceFile;
 use crate::error::Result;
-use crate::lang::{Analysis, Language, LanguageFrontend, LanguageRole};
-use crate::model::{FileGraphBuilder, MAX_PARSE_ERRORS, ParseError};
+use crate::lang::{Analysis, Language, LanguageFrontend, LanguageRole, treesitter};
+use crate::model::FileGraphBuilder;
 
 /// Kotlin (Android / Jetpack Compose) forrásokat a közös fájlgráfba fordító frontend.
 pub struct KotlinFrontend {
@@ -48,41 +48,18 @@ impl Language for KotlinFrontend {
         let text = String::from_utf8_lossy(&file.text);
         let mut builder = FileGraphBuilder::new(file.path_string());
         builder.framework(Some("kotlin".to_string()));
-        let mut warnings = Vec::new();
-        let Some(parsed) = self.parser.parse(&text) else {
-            warnings.push(crate::tf!(
-                "{}: Kotlin parser produced no tree",
-                "{}: a Kotlin-parser nem adott szintaxisfát",
-                file.path.display()
-            ));
-            return Ok(Analysis {
-                graph: builder.build(),
-                warnings,
-            });
-        };
-        if let Some(line) = parsed.first_error_line() {
-            warnings.push(crate::tf!(
-                "{}: Kotlin syntax error near line {line}",
-                "{}: Kotlin szintaktikai hiba a(z) {line}. sor körül",
-                file.path.display()
-            ));
-        }
-        // a tree-sitter hibatűrő: a gráf a hibák mellett is elkészül, a hibák a gráfba is bekerülnek
-        for (line, message) in parsed.errors(MAX_PARSE_ERRORS) {
-            builder.parse_error(ParseError::new(line, &message));
-        }
-        let stem = file
-            .path
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        // a `*.gradle.kts` build-szkript: ugyanúgy elemezzük, de `gradle` jelölést kap (nem alkalmazás-kód)
-        let gradle = stem.to_ascii_lowercase().ends_with(".gradle.kts");
-        KotlinVisitor::new(&parsed, &self.categorizer, &stem, gradle).run(&mut builder);
-        Ok(Analysis {
-            graph: builder.build(),
-            warnings,
-        })
+        let parsed = self.parser.parse(&text);
+        Ok(treesitter::analyze(
+            file,
+            "Kotlin",
+            builder,
+            parsed,
+            |parsed, stem, builder| {
+                // a `*.gradle.kts` build-szkript: ugyanúgy elemezzük, de `gradle` jelölést kap (nem alkalmazás-kód)
+                let gradle = stem.to_ascii_lowercase().ends_with(".gradle.kts");
+                KotlinVisitor::new(parsed, &self.categorizer, stem, gradle).run(builder);
+            },
+        ))
     }
 }
 
