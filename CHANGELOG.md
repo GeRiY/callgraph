@@ -11,6 +11,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   no regex. Certain callers come first, uncertain (`?`) ones in a separate section. The MCP tool `find_callers`
   accepts `path` + `method` for the same.
 
+- **`callgraph field <Model>.<field>` (MCP tool `field`, Laravel):** every place a model field lives, in one short
+  list: migration column, model `$fillable`/casts/accessors, validation rules, API Resource key, factory/seeder, and
+  frontend uses (TS type, `useForm`, `v-model`, prop reads; text-only matches are marked `?`). A `missing:` line lists
+  where a sibling field would still need to be added.
+- **Laravel Wayfinder links:** calls to the generated `@/actions/…` / `@/routes/…` functions are linked to the
+  controller action. `--format forms` resolves the route of `form.post(x().url)` and similar, `--format ziggy` counts
+  them as JS references, and `--depth` / `impact` reach the Vue component that posts to an action. The generated
+  `resources/js/actions`, `routes` and `wayfinder` directories are left out of `locate` and the profile.
+
 ### Changed
 
 - **Faster queries with less memory:** a query no longer copies the whole project graph, `locate` scores files in
@@ -34,6 +43,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **`--compact` works without `--depth`:** one line per hit, with the caller's file and method printed once.
 - **Shorter outlines:** standard-library calls (`native_*`) are hidden, with a `(+N std calls, --full)` line;
   `--full` shows them. Repeated import prefixes are grouped (`@/components/ui/dialog::{Dialog, DialogContent}`).
+- **`trace` follows calls into your own classes:** one or two levels deep (actions, services, …), showing what they
+  touch (models, notifications, events, jobs, mail). It also accepts a class (`trace CancelEventRegistration`) and
+  lists its entry methods and who calls them.
+- **Deep caller search is lighter:** `--depth 2` and deeper is much faster and uses much less memory on large
+  projects, and first-time indexing needs less memory. The output is unchanged.
 
 ## [1.4.1] — 2026-11-27
 

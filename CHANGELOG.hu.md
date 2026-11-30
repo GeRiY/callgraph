@@ -12,6 +12,15 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   Előbb a biztos hívók jönnek, a bizonytalanok (`?`) külön szakaszban. Az MCP `find_callers` eszköz ugyanehhez a
   `path` + `method` paramétereket fogadja.
 
+- **`callgraph field <Model>.<field>` (MCP `field` eszköz, Laravel):** egy modellmező minden előfordulása egy rövid
+  listában: migrációs oszlop, modell `$fillable`/cast/accessor, validációs szabályok, API Resource kulcs,
+  factory/seeder és frontend használat (TS típus, `useForm`, `v-model`, prop-olvasás; a csak szövegként talált
+  egyezések `?` jelölést kapnak). A `missing:` sor megmutatja, hol kellene még felvenni egy testvérmezőt.
+- **Laravel Wayfinder-linkek:** a generált `@/actions/…` / `@/routes/…` függvények hívásai a controller akcióhoz
+  kapcsolódnak. A `--format forms` feloldja a `form.post(x().url)` és hasonlók route-ját, a `--format ziggy` JS
+  hivatkozásként számolja őket, a `--depth` / `impact` pedig eljut az akciót hívó Vue komponensig. A generált
+  `resources/js/actions`, `routes` és `wayfinder` könyvtárak kimaradnak a `locate`-ből és a profilból.
+
 ### Változás
 
 - **Gyorsabb lekérdezések kisebb memóriával:** a lekérdezés már nem másolja le a teljes projektgráfot, a `locate`
@@ -40,6 +49,11 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **Rövidebb vázlatok:** a standard könyvtár hívásai (`native_*`) rejtve vannak, egy `(+N std calls, --full)`
   sorral; a `--full` megmutatja őket. Az ismétlődő import-előtagok csoportosítva jelennek meg
   (`@/components/ui/dialog::{Dialog, DialogContent}`).
+- **A `trace` követi a hívásokat a saját osztályaidba:** egy-két szintig (akciók, service-ek, …), és megmutatja, mihez
+  nyúlnak (modellek, értesítések, események, jobok, levelek). Osztályt is elfogad (`trace CancelEventRegistration`),
+  és kilistázza a belépő metódusait és azok hívóit.
+- **Könnyebb mély hívókeresés:** a `--depth 2` és mélyebb nagy projekteken sokkal gyorsabb és sokkal kevesebb memóriát
+  használ, az első indexelés is kevesebbet kér. A kimenet változatlan.
 
 ## [1.4.1] — 2026-11-27
 
