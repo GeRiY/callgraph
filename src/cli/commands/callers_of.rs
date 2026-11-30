@@ -60,7 +60,9 @@ impl CallersOfCommand {
     /// A projekt-gyökér: a megadott mappából, különben a fájltól felfelé (mint az elemzésnél).
     fn root(&self) -> Project {
         let start = self.project.as_deref().unwrap_or(self.file.as_path());
-        ProjectLocator::default().locate(start)
+        // relatív útból (`src/a.rs`) felfelé lépve a bejárás nem éri el a munkamappát: abszolút útból indul
+        let start = std::path::absolute(start).unwrap_or_else(|_| start.to_path_buf());
+        ProjectLocator::default().locate(&start)
     }
 
     /// A fájl kulcsa a projekt-gráfban: a gyökérhez fűzött relatív út (a bejárás ilyen alakban tárolja).
