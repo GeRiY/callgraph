@@ -128,7 +128,8 @@ fn compact_lines(
                 }
                 None => format!("{file}{note}: "),
             };
-            for site in &sites {
+            // egy hívónál a `fájl: Osztály::metódus()` fej csak az első sorban, a többi behúzva (ne ismétlődjön)
+            for (nth, site) in sites.iter().enumerate() {
                 if max.is_some_and(|max| shown >= max) {
                     let max = max.unwrap_or(shown);
                     out.push_str(&tf!(
@@ -143,9 +144,10 @@ fn compact_lines(
                 } else {
                     format!("  ← {target}")
                 };
+                let lead = if nth == 0 { head.as_str() } else { "  " };
                 let _ = writeln!(
                     out,
-                    "{head}{}{arrow}{}{}",
+                    "{lead}{}{arrow}{}{}",
                     snippet::line_list(&site.lines),
                     if reference { snippet::REF_MARK } else { "" },
                     snippet::marks(lang, via, site.code.as_deref())

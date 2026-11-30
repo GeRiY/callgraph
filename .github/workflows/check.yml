@@ -38,7 +38,7 @@ jobs:
       - name: clippy
         run: cargo clippy --all-targets --target "$TARGET" -- -D warnings
       - name: test
-        run: cargo test --target "$TARGET"
+        run: cargo test --no-fail-fast --target "$TARGET"
       - name: build (release, static)
         run: |
           base="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"

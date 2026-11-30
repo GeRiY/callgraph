@@ -307,10 +307,10 @@ fn compact_without_depth_prints_one_line_per_hit() {
     let expected = format!(
         "← App\\Services\\Repo::find\n\
          {file}: Many::run()  L10, L12 │ $this->repo->find($id);\n\
-         {file}: Many::run()  L11 │ $this->repo->find(1);\n\
-         {file}: Many::run()  L13 │ $this->repo->find(2);\n\
-         {file}: Many::run()  L14 │ $this->repo->find(3);\n\
-         {file}: Many::run()  L15 │ $this->repo->find(4);\n"
+         \x20 L11 │ $this->repo->find(1);\n\
+         \x20 L13 │ $this->repo->find(2);\n\
+         \x20 L14 │ $this->repo->find(3);\n\
+         \x20 L15 │ $this->repo->find(4);\n"
     );
     assert!(out.contains(&expected), "{out}");
     assert!(!out.contains("FILE  "), "{out}");
