@@ -255,7 +255,8 @@ impl Fixture {
             "{args:?}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        String::from_utf8(out.stdout).unwrap()
+        // Windowson `\` az út-elválasztó: az elvárt sorok `/`-rel vannak írva
+        String::from_utf8(out.stdout).unwrap().replace('\\', "/")
     }
 }
 

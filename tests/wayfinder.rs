@@ -381,6 +381,8 @@ fn depth_reaches_the_posting_component_from_the_service() {
             "--depth",
             "2",
         ]);
+        // Windowson `\` az út-elválasztó: az összevetés `/`-rel megy
+        let out = out.replace('\\', "/");
         assert!(
             out.contains("app/Http/Controllers/ClientController.php"),
             "alias={alias}: {out}"
@@ -402,14 +404,16 @@ fn depth_reaches_the_posting_component_from_the_service() {
 #[test]
 fn generated_dirs_stay_out_of_locate_and_the_profile() {
     let project = desk(false);
-    let located = project.run(&["locate", "ClientController", "store", "--all"]);
+    let located = project
+        .run(&["locate", "ClientController", "store", "--all"])
+        .replace('\\', "/");
     assert!(
         located.contains("app/Http/Controllers/ClientController.php"),
         "{located}"
     );
     assert!(!located.contains("resources/js/actions/"), "{located}");
     assert!(!located.contains("resources/js/routes/"), "{located}");
-    let profile = project.run(&["profile"]);
+    let profile = project.run(&["profile"]).replace('\\', "/");
     assert!(profile.contains("generated: 3 files skipped"), "{profile}");
     assert!(profile.contains("resources/js/actions"), "{profile}");
 }
