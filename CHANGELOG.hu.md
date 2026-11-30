@@ -6,6 +6,15 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+### Változás
+
+- **Gyorsabb lekérdezések kisebb memóriával:** a lekérdezés már nem másolja le a teljes projektgráfot, a `locate`
+  párhuzamosan pontozza a fájlokat hívásonkénti memóriafoglalás nélkül, a könyvtárbejárás gyorsítótárazza a
+  `.callgraphignore`-keresést és kihagyja a felesleges rendszerhívásokat, az indexelés pedig minden forrásfájlt csak
+  egyszer olvas be. A kimenet változatlan.
+- **Egyenletesebb futásidők Linuxon:** az allokátor már nem kér transzparens nagy memórialapokat (transparent huge
+  pages), amelyek alkalmanként lassú futást okoztak.
+
 ## [1.4.1] — 2026-11-27
 
 ### Új

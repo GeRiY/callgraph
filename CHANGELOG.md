@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+### Changed
+
+- **Faster queries with less memory:** a query no longer copies the whole project graph, `locate` scores files in
+  parallel without per-call allocations, the directory walk caches `.callgraphignore` lookups and skips needless
+  system calls, and indexing reads each source file only once. The output is unchanged.
+- **Steadier timings on Linux:** the allocator no longer asks for transparent huge pages, which caused occasional
+  slow runs.
+
 ## [1.4.1] — 2026-11-27
 
 ### Added
