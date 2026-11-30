@@ -127,3 +127,120 @@ fn top_level_caller_keeps_one_row_per_referenced_target() {
         ]
     );
 }
+
+/// A diamond (`go` → `left` / `right` → `run`), two call sites in one caller, a recursive call and a
+/// name-only (unresolved) caller: the traversal order of both depth walks is pinned row by row.
+fn diamond() -> Vec<(&'static str, FileGraph)> {
+    let own = |target: &str, line: u32, container: &str, caller: &str| {
+        call(target, target, line, Some(container), caller)
+    };
+    vec![
+        (
+            "/p/mid.ts",
+            graph(
+                "/p/mid.ts",
+                "",
+                vec![
+                    own("Leaf::run", 10, "Mid", "left"),
+                    own("Leaf::run", 11, "Mid", "left"),
+                    own("Leaf::run", 20, "Mid", "right"),
+                ],
+            ),
+        ),
+        (
+            "/p/top.ts",
+            graph(
+                "/p/top.ts",
+                "",
+                vec![
+                    own("Mid::left", 5, "Top", "go"),
+                    own("Mid::right", 6, "Top", "go"),
+                    own("Top::go", 7, "Top", "go"),
+                ],
+            ),
+        ),
+        (
+            "/p/main.ts",
+            graph("/p/main.ts", "", vec![own("Top::go", 3, "Main", "boot")]),
+        ),
+        (
+            "/p/loose.ts",
+            graph(
+                "/p/loose.ts",
+                "",
+                vec![
+                    Call::new("function_call", "go", "external_call")
+                        .at(9)
+                        .within(Some("Loose".to_owned()), Some("poke".to_owned())),
+                ],
+            ),
+        ),
+    ]
+}
+
+fn shape(rows: &[super::CallerRow]) -> Vec<(usize, &str, &str, u32)> {
+    rows.iter()
+        .map(|row| (row.level, row.file.as_str(), row.caller.as_str(), row.line))
+        .collect()
+}
+
+#[test]
+fn diamond_with_recursion_keeps_the_level_walk_order() {
+    let graphs = diamond();
+    let index = CallerIndex::build(graphs.iter().map(|(path, graph)| (*path, graph)));
+    let rows = index.callers("Leaf::run", 5).unwrap();
+    assert_eq!(
+        shape(&rows),
+        vec![
+            (1, "/p/mid.ts", "left", 10),
+            (1, "/p/mid.ts", "left", 11),
+            (1, "/p/mid.ts", "right", 20),
+            (2, "/p/top.ts", "go", 5),
+            (2, "/p/top.ts", "go", 6),
+            (3, "/p/main.ts", "boot", 3),
+            (3, "/p/top.ts", "go", 7),
+        ]
+    );
+    // a shallower walk is a prefix of the deeper one
+    let two = index.callers("Leaf::run", 2).unwrap();
+    assert_eq!(shape(&two), shape(&rows)[..5].to_vec());
+}
+
+#[test]
+fn diamond_with_recursion_keeps_the_parent_walk_order() {
+    let graphs = diamond();
+    let index = CallerIndex::build(graphs.iter().map(|(path, graph)| (*path, graph)));
+    let first = index.callers("Leaf::run", 1).unwrap();
+    assert_eq!(first.len(), 3);
+    // without --guess: the name-only caller of `go` is only counted
+    let (rows, skipped) = index.parents_of_with_skips(&first, 4, false);
+    assert_eq!(
+        shape(&rows),
+        vec![
+            (2, "/p/top.ts", "go", 5),
+            (2, "/p/top.ts", "go", 6),
+            (3, "/p/main.ts", "boot", 3),
+        ]
+    );
+    let targets: Vec<&str> = rows.iter().map(|row| row.target.as_str()).collect();
+    assert_eq!(targets, vec!["Mid::left", "Mid::right", "Top::go"]);
+    assert_eq!(skipped, vec![0, 1, 0]);
+    // with --guess: it becomes a row (sorted by file among its level), marked as guessed
+    let (rows, skipped) = index.parents_of_with_skips(&first, 4, true);
+    assert_eq!(
+        shape(&rows),
+        vec![
+            (2, "/p/top.ts", "go", 5),
+            (2, "/p/top.ts", "go", 6),
+            (3, "/p/loose.ts", "poke", 9),
+            (3, "/p/main.ts", "boot", 3),
+        ]
+    );
+    let guessed: Vec<bool> = rows.iter().map(|row| row.guessed).collect();
+    assert_eq!(guessed, vec![false, false, true, false]);
+    assert!(skipped.is_empty());
+    // the same rows twice in the front do not change the walk
+    let doubled: Vec<_> = first.iter().chain(&first).cloned().collect();
+    let (again, _) = index.parents_of_with_skips(&doubled, 4, false);
+    assert_eq!(again.len(), 3);
+}

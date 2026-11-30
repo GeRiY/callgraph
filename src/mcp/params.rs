@@ -204,6 +204,16 @@ pub(crate) struct TraceParams {
     pub project: Option<String>,
 }
 
+// `field`: egy Laravel modell-mező érintési pontjai.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+pub(crate) struct FieldParams {
+    /// `<Model>.<field>`, e.g. `Client.phone`.
+    pub target: String,
+    /// Registered project alias; default: the server's working directory.
+    #[serde(default)]
+    pub project: Option<String>,
+}
+
 // `impact`: a git diff módosult szimbólumai a hívóikkal.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct ImpactParams {
@@ -563,6 +573,24 @@ mod tests {
         assert!(calls.calls);
         assert_eq!(calls.project.as_deref(), Some("shop"));
         assert!(serde_json::from_value::<PackageUsageParams>(serde_json::json!({})).is_err());
+    }
+
+    #[test]
+    fn field_params_need_a_target_and_keep_the_schema_short() {
+        let field: FieldParams =
+            serde_json::from_value(serde_json::json!({"target": "Client.phone"})).unwrap();
+        assert_eq!(field.target, "Client.phone");
+        assert!(field.project.is_none());
+        let aliased: FieldParams = serde_json::from_value(
+            serde_json::json!({"target": "Client.phone", "project": "shop"}),
+        )
+        .unwrap();
+        assert_eq!(aliased.project.as_deref(), Some("shop"));
+        assert!(serde_json::from_value::<FieldParams>(serde_json::json!({})).is_err());
+        // a `tools/list` alig nő: két rövid mező-leírás, magyar megjegyzés nélkül
+        let schema = serde_json::to_string(&schemars::schema_for!(FieldParams)).unwrap();
+        assert!(schema.contains("e.g. `Client.phone`."), "{schema}");
+        assert!(!schema.contains("érintési"), "{schema}");
     }
 
     #[test]

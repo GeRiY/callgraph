@@ -3,7 +3,9 @@
 //! action touches → Inertia page (+ the props the controller passes) → the page's child components. The target is a
 //! Laravel route name (`route::password.reset`), `route:GET:/events/{event}` or a URI, a controller action
 //! (`EventController::show`) or an Inertia page (`Pages/Events/Show.vue`); for a JS / TS project the server route
-//! (`GET /api/chats`) with the client calls that reach it.
+//! (`GET /api/chats`) with the client calls that reach it. Under the action the resolved calls into the project's own
+//! classes follow, one or two levels deep (`calls CancelEventRegistration::handle  file:line → models … · notifies …`);
+//! a project class is a target too (`CancelEventRegistration`, `X::handle`): its entry methods, their calls and callers.
 //!
 //! Nothing is parsed in a new way: the route table, the model catalogue, the render sites and the validation rules
 //! are the ones the `routes`, `models`, `inertia` and `forms` views use; this module only composes them.
@@ -11,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use super::laravel::{Action, Route, short_class};
+use super::laravel::{Action, AppCalls, Route, short_class};
 use super::{DiskProjectFiles, Inertia, Laravel};
 use crate::analysis::Analyzer;
 use crate::i18n::Lang;
@@ -37,6 +39,8 @@ pub(crate) fn run(root: &Path, target: &str, lang: Lang) -> String {
     let base = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut classes: HashMap<String, String> = HashMap::new();
     let mut components: HashMap<String, Vec<String>> = HashMap::new();
+    // a projekt-osztályok feloldott hívásai: az akció alatti `calls` sorokhoz és az osztály-célhoz
+    let mut calls = AppCalls::default();
     if laravel.is_some() || inertia.is_some() {
         let analyzer = Analyzer::with_defaults();
         // a failed project graph only leaves the tables empty (the hint then says so)
@@ -63,6 +67,7 @@ pub(crate) fn run(root: &Path, target: &str, lang: Lang) -> String {
                     continue;
                 };
                 if rel.ends_with(".php") {
+                    calls.add_file(&rel, file.graph);
                     if let Some(namespace) = file.graph.namespace.as_deref() {
                         for container in &file.graph.containers {
                             classes.insert(
@@ -99,6 +104,7 @@ pub(crate) fn run(root: &Path, target: &str, lang: Lang) -> String {
         inertia: inertia.as_ref(),
         classes,
         components,
+        calls,
         lang,
     };
     if let Some(lines) = chain.lines(target) {
@@ -130,6 +136,13 @@ pub(crate) fn run(root: &Path, target: &str, lang: Lang) -> String {
     let web = crate::packages::WebRoutes::open(root, &base, HashSet::new());
     let lines = web.trace_lines(target);
     if !lines.is_empty() {
+        return render(cap_lines(lines));
+    }
+    // egy projekt-osztály (`CancelEventRegistration`, `X::handle`): a belépő metódusai, a hívásaik és a hívóik
+    let class_lines = chain
+        .laravel
+        .and_then(|laravel| laravel.class_trace(&chain.calls, target, &DiskProjectFiles));
+    if let Some(lines) = class_lines {
         return render(cap_lines(lines));
     }
     let mut candidates = chain.candidates();
@@ -256,6 +269,8 @@ struct Chain<'a> {
     classes: HashMap<String, String>,
     /// Page file → the components it imports (`.vue`, or capitalised `.tsx` / `.jsx`).
     components: HashMap<String, Vec<String>>,
+    /// A projekt-osztályok feloldott hívásai (a `calls` sorokhoz).
+    calls: AppCalls,
     lang: Lang,
 }
 
@@ -401,6 +416,10 @@ impl Chain<'_> {
         }
         if !facts.models.is_empty() {
             lines.push(format!("models {}", capped(&facts.models, MAX_NAMES)));
+        }
+        // amit az akció a projekt saját osztályaiból hív (akció-osztály, service), egy-két szinten
+        if let Some(laravel) = self.laravel {
+            lines.extend(laravel.call_lines(&self.calls, class, method, &DiskProjectFiles));
         }
         let Some(inertia) = self.inertia else {
             return;

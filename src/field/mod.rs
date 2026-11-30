@@ -1,0 +1,400 @@
+//! `callgraph field <Modell>.<mező>`: egy Eloquent-mező minden érintési pontja egy rövid listában (legfeljebb ~15
+//! sor, érintési pontonként egy sor `fájl:sor`-ral) — egyben ellenőrzőlista egy testvér-mező felvételéhez / egy mező
+//! átnevezéséhez. Fajtánként: migrációs oszlop (típussal), modell (`$fillable` / `$guarded` / `$hidden` / casts /
+//! accessor), validációs szabály (a `validation` nézet forrás-olvasójával: `rule_sources`), API Resource kulcs,
+//! factory / seeder kulcs, frontend (TS típus, `useForm`, `v-model`, tulajdonság-olvasás).
+//!
+//! Nem épít projekt-gráfot: a Laravel konvenció szerinti mappákat olvassa (`app/`, `database/`, `resources/js/`), ezért
+//! gyors hideg indulásnál is. A PHP-oldal szerkezeti (a tömb, amiben a kulcs áll, ismert), a frontend szó-határos
+//! szöveg-keresés a modellre hivatkozó fájlokban; ami csak szöveg szerint egyezik, `?` jelet kap. Az utolsó
+//! (`missing:`) sor csak akkor jelenik meg, ha valami várt hiányzik. Csak Laravel-projektre.
+
+mod front;
+mod php;
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+/// Egy fájlban legfeljebb ennyi hely íródik ki (a többi `+N`).
+const MAX_SITES: usize = 4;
+/// Fajtánként legfeljebb ennyi fájl-sor (a többi `+N files` az utolsó sor végén).
+const MAX_MIGRATIONS: usize = 2;
+const MAX_RULES: usize = 3;
+const MAX_PER_KIND: usize = 2;
+const MAX_FRONT: usize = 5;
+/// Ennyi fájlnál a bejárás megáll (védőkorlát óriási mappákra).
+const MAX_FILES: usize = 4000;
+/// A „nincs találat” válaszban legfeljebb ennyi ismert (`$fillable`) mezőnév.
+const MAX_KNOWN: usize = 12;
+/// Ezekbe a mappákba a bejárás nem megy be.
+const SKIP_DIRS: [&str; 4] = ["node_modules", "vendor", "storage", "dist"];
+
+/// A parancs használata (a CLI és a hibaüzenet közös szövege).
+pub(crate) fn usage() -> &'static str {
+    crate::t!(
+        "callgraph field <Model>.<field> [--project <alias|dir>]  (every touchpoint of a Laravel model field, one line each: migration column, model fillable / casts / accessor, validation rules, API Resource, factory, TS types and Vue forms; ? = text-only match; last line: what is missing; e.g. field Client.phone)",
+        "callgraph field <Modell>.<mező> [--project <alias|mappa>]  (egy Laravel modell-mező minden érintési pontja, soronként egy: migrációs oszlop, modell fillable / casts / accessor, validációs szabályok, API Resource, factory, TS-típusok és Vue-űrlapok; ? = csak szöveg-egyezés; utolsó sor: mi hiányzik; pl. field Client.phone)"
+    )
+}
+
+/// A kért mező: a modell rövid osztályneve és a mező (oszlop) neve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Target {
+    model: String,
+    field: String,
+}
+
+impl Target {
+    /// `Client.phone`, `Client::phone` vagy `App\Models\Client.phone`; más alak `None`.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let (model, field) = text.rsplit_once("::").or_else(|| text.rsplit_once('.'))?;
+        let model = model.rsplit('\\').next().unwrap_or(model).trim();
+        let field = field.trim();
+        (is_identifier(model) && is_identifier(field)).then(|| Self {
+            model: model.to_owned(),
+            field: field.to_owned(),
+        })
+    }
+}
+
+/// Azonosító-e: betűk, számok, `_`, és nem számmal kezdődik.
+fn is_identifier(text: &str) -> bool {
+    !text.is_empty()
+        && text.bytes().all(is_ident_byte)
+        && !text.starts_with(|c: char| c.is_ascii_digit())
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// Egy érintési hely egy fájlon belül: a sor, egy rövid címke (típus, szabály, `useForm` …), és hogy csak szöveg
+/// szerinti egyezés-e (`?`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Site {
+    line: u32,
+    label: String,
+    unsure: bool,
+}
+
+/// Egy fájl érintési helyei (legalább egy).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Hit {
+    file: String,
+    sites: Vec<Site>,
+}
+
+impl Hit {
+    /// `fájl:sor címke · :sor címke +N` — a bizonytalan hely címkéje után `?`.
+    fn render(&self) -> String {
+        let mut out = String::new();
+        for (i, site) in self.sites.iter().take(MAX_SITES).enumerate() {
+            if i == 0 {
+                let _ = write!(out, "{}:{}", self.file, site.line);
+            } else {
+                let _ = write!(out, " · :{}", site.line);
+            }
+            if !site.label.is_empty() {
+                let _ = write!(out, " {}", site.label);
+            }
+            if site.unsure {
+                out.push('?');
+            }
+        }
+        if self.sites.len() > MAX_SITES {
+            let _ = write!(out, " +{}", self.sites.len() - MAX_SITES);
+        }
+        out
+    }
+}
+
+/// A `text` első egész szavas (`word`) előfordulása a `from` bájt-helytől: előtte és utána nem áll azonosító-karakter.
+fn find_word(text: &str, word: &str, from: usize) -> Option<usize> {
+    if word.is_empty() {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mut at = from;
+    while let Some(pos) = text.get(at..)?.find(word) {
+        let start = at + pos;
+        let end = start + word.len();
+        let before = start == 0 || !is_ident_byte(bytes[start - 1]);
+        let after = end >= bytes.len() || !is_ident_byte(bytes[end]);
+        if before && after {
+            return Some(start);
+        }
+        at = end;
+    }
+    None
+}
+
+/// A `dir` alatti fájlok a megadott kiterjesztésekkel (rekurzívan, út szerint rendezve); a rejtett és a függőség- /
+/// build-mappák nélkül. Nem létező mappára üres.
+fn files_under(dir: &Path, exts: &[&str]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let name: &str = &name;
+            if name.starts_with('.') || SKIP_DIRS.contains(&name) {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                stack.push(path);
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| exts.contains(&ext))
+            {
+                out.push(path);
+            }
+        }
+        if out.len() >= MAX_FILES {
+            break;
+        }
+    }
+    out.sort();
+    out.truncate(MAX_FILES);
+    out
+}
+
+/// A bájt-hely (1-től számolt) sora.
+fn line_of(text: &str, offset: usize) -> u32 {
+    let end = offset.min(text.len());
+    let breaks = text.as_bytes()[..end]
+        .iter()
+        .filter(|b| **b == b'\n')
+        .count();
+    u32::try_from(breaks + 1).unwrap_or(u32::MAX)
+}
+
+/// Az út a gyökérhez relatívan, `/` elválasztóval.
+fn rel_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// A `target` mező érintési pontjai a `root` projektben; mindig rövid szöveg (hibás célra, nem Laravel-projektre és
+/// ismeretlen modellre egy-egy sor).
+pub(crate) fn run(root: &Path, target: &str) -> String {
+    let Some(target) = Target::parse(target) else {
+        return format!("{}\n", usage());
+    };
+    if !crate::packages::open(root)
+        .frameworks()
+        .contains(&"laravel")
+    {
+        return format!(
+            "{}\n",
+            crate::t!(
+                "field view supports Laravel projects (no laravel/framework dependency found here)",
+                "a field nézet Laravel-projekteket támogat (itt nincs laravel/framework függőség)"
+            )
+        );
+    }
+    report(root, &target)
+}
+
+/// A fajta sorai: fájlonként egy, legfeljebb `max`; a kimaradt fájlok száma az utolsó sor végén.
+fn push(lines: &mut Vec<String>, kind: &str, hits: &[Hit], max: usize) {
+    for (i, hit) in hits.iter().take(max).enumerate() {
+        let mut line = format!("{kind:<10}{}", hit.render());
+        if i + 1 == max && hits.len() > max {
+            let _ = write!(line, " · +{} files", hits.len() - max);
+        }
+        lines.push(line);
+    }
+}
+
+/// A lista (Laravel-projektben): fejsor, fajtánként a sorok, a végén a hiányzó várt elemek.
+fn report(root: &Path, target: &Target) -> String {
+    let Target { model, field } = target;
+    let Some(info) = php::model(root, model, field) else {
+        return crate::tf!(
+            "model {model} not found under app/ (expected app/Models/{model}.php)\n",
+            "a(z) {model} modell nincs az app/ alatt (várt hely: app/Models/{model}.php)\n"
+        );
+    };
+    let table = info.table.as_str();
+    let migrations = php::migrations(root, table, field);
+    let app = php::app_hits(root, model, field);
+    let data = php::database_hits(root, model, field);
+    let front = front::scan(root, model, field);
+
+    let nothing = info.sites.is_empty()
+        && migrations.is_empty()
+        && app.rules.is_empty()
+        && app.resources.is_empty()
+        && data.factories.is_empty()
+        && data.seeders.is_empty()
+        && front.hits.is_empty();
+    if nothing {
+        let mut text = crate::tf!(
+            "{model}.{field}: no touchpoint found (table {table}, model {})\n",
+            "{model}.{field}: nincs érintési pont (tábla: {table}, modell: {})\n",
+            info.file
+        );
+        if let Some(known) = info.fillable.as_deref().filter(|known| !known.is_empty()) {
+            let list = known
+                .iter()
+                .take(MAX_KNOWN)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(text, "fillable: {list}");
+        }
+        return text;
+    }
+
+    let mut lines = vec![crate::tf!(
+        "{model}.{field} · table {table}",
+        "{model}.{field} · tábla: {table}"
+    )];
+    push(&mut lines, "migration", &migrations, MAX_MIGRATIONS);
+    if info.sites.is_empty() {
+        lines.push(format!("model     {}", info.file));
+    } else {
+        let hit = Hit {
+            file: info.file.clone(),
+            sites: info.sites.clone(),
+        };
+        push(&mut lines, "model", std::slice::from_ref(&hit), 1);
+    }
+    push(&mut lines, "rule", &app.rules, MAX_RULES);
+    push(&mut lines, "resource", &app.resources, MAX_PER_KIND);
+    push(&mut lines, "factory", &data.factories, MAX_PER_KIND);
+    push(&mut lines, "seeder", &data.seeders, 1);
+    push(&mut lines, "frontend", &front.hits, MAX_FRONT);
+
+    // az ellenőrzőlista: ami egy testvér-mezőnél várható volna, de ennél nincs meg
+    let mut missing: Vec<String> = Vec::new();
+    if migrations.is_empty() {
+        missing.push(crate::tf!(
+            "migration column (table {table})",
+            "migrációs oszlop (tábla: {table})"
+        ));
+    }
+    if info.fillable.is_some() && !info.listed {
+        missing.push("$fillable".to_owned());
+    }
+    if app.rules.is_empty() {
+        missing.push(crate::t!("validation rule", "validációs szabály").to_owned());
+    }
+    if let Some(file) = &app.resource_gap {
+        missing.push(crate::tf!(
+            "Resource key ({file})",
+            "Resource-kulcs ({file})"
+        ));
+    }
+    if let Some(file) = &data.factory_gap {
+        missing.push(crate::tf!("factory key ({file})", "factory-kulcs ({file})"));
+    }
+    for gap in front.type_gaps.iter().take(MAX_PER_KIND) {
+        missing.push(crate::tf!(
+            "TS type {model} ({gap})",
+            "TS-típus {model} ({gap})"
+        ));
+    }
+    if !missing.is_empty() {
+        lines.push(crate::tf!(
+            "missing: {}",
+            "hiányzik: {}",
+            missing.join(", ")
+        ));
+    }
+    lines.join("\n") + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_the_model_and_the_field() {
+        let target = |text: &str| Target::parse(text).map(|t| (t.model, t.field));
+        let client = Some(("Client".to_owned(), "phone".to_owned()));
+        assert_eq!(target("Client.phone"), client);
+        assert_eq!(target(" Client::phone "), client);
+        assert_eq!(target("App\\Models\\Client.phone"), client);
+        assert_eq!(
+            target("WorkOrder.due_date"),
+            Some(("WorkOrder".to_owned(), "due_date".to_owned()))
+        );
+        for bad in [
+            "",
+            "Client",
+            "Client.",
+            ".phone",
+            "Client.pho ne",
+            "Client.1x",
+            "a b.c",
+        ] {
+            assert_eq!(target(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn finds_whole_words_only() {
+        assert_eq!(
+            find_word("telephone phone_number phone", "phone", 0),
+            Some(23)
+        );
+        assert_eq!(find_word("form.phone ?? ''", "phone", 0), Some(5));
+        assert_eq!(find_word("'phone' => $x", "phone", 0), Some(1));
+        assert_eq!(find_word("phone, phone", "phone", 1), Some(7));
+        assert_eq!(find_word("telephone", "phone", 0), None);
+        assert_eq!(find_word("phone", "", 0), None);
+    }
+
+    #[test]
+    fn renders_sites_with_the_uncertain_mark_and_the_overflow() {
+        let site = |line: u32, label: &str, unsure: bool| Site {
+            line,
+            label: label.to_owned(),
+            unsure,
+        };
+        let hit = Hit {
+            file: "a/B.vue".to_owned(),
+            sites: vec![
+                site(3, "useForm", false),
+                site(9, "", false),
+                site(12, "item.phone", true),
+                site(14, "x", false),
+                site(15, "y", false),
+            ],
+        };
+        assert_eq!(
+            hit.render(),
+            "a/B.vue:3 useForm · :9 · :12 item.phone? · :14 x +1"
+        );
+        let mut lines = Vec::new();
+        let hits = vec![hit.clone(), hit.clone(), hit];
+        push(&mut lines, "frontend", &hits, 2);
+        assert_eq!(lines.len(), 2);
+        assert!(
+            lines[0].starts_with("frontend  a/B.vue:3 useForm"),
+            "{lines:?}"
+        );
+        assert!(lines[1].ends_with(" · +1 files"), "{lines:?}");
+    }
+
+    #[test]
+    fn counts_lines_from_one() {
+        assert_eq!(line_of("a\nb\nc", 0), 1);
+        assert_eq!(line_of("a\nb\nc", 2), 2);
+        assert_eq!(line_of("a\nb\nc", 99), 3);
+    }
+}

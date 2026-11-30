@@ -1,6 +1,7 @@
 //! A projekt-indexből készített fordított hívó-lekérdezés.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
 
 use regex::RegexBuilder;
 use serde::Serialize;
@@ -56,20 +57,95 @@ struct Edge {
     rewritten: bool,
     /// A hívás szintaktikai alakja (`x.m()` / `m()` / `Type::m()`): a név szerinti illesztés szűrője.
     form: CallForm,
+    /// A hívó sorszáma: az egymást követő, azonos hívójú (fájl, konténer, hívó, kulcs, típus) élek közös száma.
+    /// Azonos szám ⇒ azonos hívó, így a hívó szülő-élei (a `callbacks` kivételével) csak ettől függnek. Ugyanannak
+    /// a hívónak nem szomszédos élei kaphatnak más számot: az csak kevesebb megosztás, nem hiba.
+    group: u32,
 }
+
+/// Egy él a bejárásban: az index `edges` tömbjének eleme (másolat nélkül), a bejárás saját jelöléseivel.
+#[derive(Clone)]
+struct Hit {
+    at: u32,
+    /// A rokon típuson / bekötött closure-on át talált él jelölése (a sor `via` mezője).
+    via: Option<Arc<str>>,
+    /// Csak név szerint illeszkedő (`?`) 1. szintű találat.
+    guessed: bool,
+}
+
+impl Hit {
+    fn plain(at: u32) -> Self {
+        Self {
+            at,
+            via: None,
+            guessed: false,
+        }
+    }
+}
+
+/// Egy bekötött closure-t meghívó él: (az él indexe, a `via` jelölés: a tulajdonság neve).
+type Invoker = (u32, Arc<str>);
 
 /// A teljes projektből épített, memóriabeli fordított hívó-index.
 pub(crate) struct CallerIndex {
     edges: Vec<Edge>,
-    reverse: HashMap<String, Vec<Edge>>,
-    /// A `Típus::metódus` alakú (feloldott) hívások metódusnév (kisbetű) szerint: (a cél típusa, az él indexe).
-    by_method: HashMap<String, Vec<(String, usize)>>,
+    /// Cél-kulcs (`lookup`) → az oda hívó élek indexei, az `edges` sorrendjében (él-másolat nélkül).
+    reverse: HashMap<String, Vec<u32>>,
+    /// A `Típus::metódus` alakú (feloldott) hívások a metódusnév (kisbetű) és a cél típus utolsó szegmense szerint
+    /// (`method_bucket`): (a cél típusa, az él indexe), az `edges` sorrendjében. A `same_type` egyezéshez az utolsó
+    /// szegmens egyezése szükséges, így egy rokon típus jelöltjei mind a saját vödrében vannak.
+    by_method: HashMap<String, Vec<(String, u32)>>,
     hierarchy: TypeHierarchy,
     /// A bekötött closure hívásai (`edge_key`) → a tárolt closure-t meghívó metódusok hívás-élei (`via <property>`):
     /// a closure hívottjának a hívója a bekötő metódus mellett a valódi kiváltó is.
-    callbacks: HashMap<String, Vec<Edge>>,
+    callbacks: HashMap<String, Vec<Invoker>>,
     /// A projekt definícióinak alakja (példány-metódus / társított / szabad függvény) név szerint.
     shapes: DefShapes,
+    /// A csak név szerint hívó (`guessable`, feloldatlan) élek a cél puszta neve szerint, az `edges` sorrendjében —
+    /// a mély bejárás név szerinti szülő-jelöltjei. Az első `parents_of_with_skips` hívás építi.
+    by_bare: OnceLock<HashMap<String, Vec<u32>>>,
+}
+
+/// Az él indexe 32 biten (az élek száma a memória miatt messze ez alatt marad).
+fn index_of(at: usize) -> u32 {
+    at as u32
+}
+
+/// A `by_method` kulcsa: a metódus neve (kisbetű) és a típus utolsó `::` szegmense.
+fn method_bucket(method: &str, ty: &str) -> String {
+    let short = ty.rsplit("::").next().unwrap_or(ty);
+    format!("{method}\u{0}{short}")
+}
+
+/// Azonos hívó-e a két él (a `group` számozásához).
+fn same_caller(a: &Edge, b: &Edge) -> bool {
+    a.row.file == b.row.file
+        && a.row.container == b.row.container
+        && a.row.caller == b.row.caller
+        && a.caller_key == b.caller_key
+        && a.caller_type == b.caller_type
+}
+
+/// Egy hívási hely: fájl, konténer, hívó, sor.
+type Site<'a> = (&'a str, Option<&'a str>, &'a str, u32);
+
+fn site_of(row: &CallerRow) -> Site<'_> {
+    (
+        row.file.as_str(),
+        row.container.as_deref(),
+        row.caller.as_str(),
+        row.line,
+    )
+}
+
+/// A hívó azonosítója a mély bejárás szintjein: fájl, konténer (`__top__`, ha nincs), hívó.
+fn caller_id(row: &CallerRow) -> String {
+    format!(
+        "{}:{}:{}",
+        row.file,
+        row.container.as_deref().unwrap_or("__top__"),
+        row.caller
+    )
 }
 
 impl CallerIndex {
@@ -167,6 +243,7 @@ impl CallerIndex {
                     wire: (call.kind == "wire")
                         .then_some((call.line, call.end_line.unwrap_or(call.line))),
                     form: call.form(),
+                    group: 0,
                 });
             }
         }
@@ -199,18 +276,37 @@ impl CallerIndex {
                 wire: None,
                 rewritten: true,
                 form: CallForm::Unknown,
+                group: 0,
             });
         }
-        let mut reverse: HashMap<String, Vec<Edge>> = HashMap::new();
-        let mut by_method: HashMap<String, Vec<(String, usize)>> = HashMap::new();
+        // a hívók számozása: az előző éltől eltérő hívó új számot kap
+        let breaks: Vec<bool> = edges
+            .windows(2)
+            .map(|pair| !same_caller(&pair[0], &pair[1]))
+            .collect();
+        let mut group = 0u32;
+        for (edge, new_caller) in edges.iter_mut().skip(1).zip(breaks) {
+            if new_caller {
+                group += 1;
+            }
+            edge.group = group;
+        }
+        let mut reverse: HashMap<String, Vec<u32>> = HashMap::new();
+        let mut by_method: HashMap<String, Vec<(String, u32)>> = HashMap::new();
         for (at, edge) in edges.iter().enumerate() {
             if !edge.guessable || edge.row.target.contains('\\') || edge.row.target.contains("::") {
-                reverse
-                    .entry(edge.lookup.clone())
-                    .or_default()
-                    .push(edge.clone());
+                let at = index_of(at);
+                match reverse.get_mut(&edge.lookup) {
+                    Some(list) => list.push(at),
+                    None => {
+                        reverse.insert(edge.lookup.clone(), vec![at]);
+                    }
+                }
                 if let Some((ty, method)) = split_target(&edge.lookup) {
-                    by_method.entry(method).or_default().push((ty, at));
+                    by_method
+                        .entry(method_bucket(&method, &ty))
+                        .or_default()
+                        .push((ty, at));
                 }
             }
         }
@@ -222,20 +318,35 @@ impl CallerIndex {
             hierarchy,
             callbacks,
             shapes,
+            by_bare: OnceLock::new(),
         }
     }
 
-    /// Az él hívó metódusának hívói: a pontos kulcsra, és a hívó típusának rokon típusain (interfész, szülő,
-    /// trait, felül nem definiáló leszármazott) át hívott azonos nevű metódusra (`via` jelöléssel).
-    fn parent_edges(&self, edge: &Edge) -> Vec<Edge> {
-        let mut out: Vec<Edge> = self
-            .reverse
+    /// Az él hívó metódusának hívói a pontos kulcsra (`reverse`), az `edges` sorrendjében.
+    fn direct_parents(&self, edge: &Edge) -> &[u32] {
+        self.reverse
             .get(&edge.caller_key)
-            .cloned()
-            .unwrap_or_default();
-        if let Some(invokers) = self.callbacks.get(&edge_key(edge)) {
-            out.extend(invokers.iter().cloned());
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// Az él (hívási hely) bekötött closure-jét meghívó élek — ez a hívási helytől (sor) is függ.
+    fn callback_parents(&self, edge: &Edge) -> &[Invoker] {
+        if self.callbacks.is_empty() {
+            return &[];
         }
+        self.callbacks
+            .get(&edge_key(edge))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// Az él hívójának további hívói: a Vue-komponenst használók, és a hívó típusának rokon típusain (interfész,
+    /// szülő, trait, felül nem definiáló leszármazott) át hívott azonos nevű metódus hívói (`via` jelöléssel).
+    /// Csak a hívótól függ (`Edge::group`), a hívási helytől nem. Egy él szülő-éleinek teljes sorrendje:
+    /// `direct_parents`, `callback_parents`, majd ez.
+    fn related_parents(&self, edge: &Edge) -> Vec<Hit> {
+        let mut out: Vec<Hit> = Vec::new();
         // Vue-komponens: a következő szint a fájlt (a komponenst) a template-ben használók — a komponens-
         // használat éle a feloldott fájlútra kulcsol, a hívó kulcsa viszont `Komponens::template`;
         // az út minden utótagját megpróbáljuk (abszolút és projekt-relatív alak is illeszkedjen)
@@ -245,7 +356,7 @@ impl CallerIndex {
             let mut rest = file.trim_start_matches("./").trim_start_matches('/');
             loop {
                 if let Some(list) = self.reverse.get(rest) {
-                    out.extend(list.iter().cloned());
+                    out.extend(list.iter().map(|&at| Hit::plain(at)));
                 }
                 match rest.split_once('/') {
                     Some((_, tail)) => rest = tail,
@@ -257,17 +368,99 @@ impl CallerIndex {
             return out;
         };
         let method = edge.row.caller.to_ascii_lowercase();
-        let Some(candidates) = self.by_method.get(&method) else {
-            return out;
-        };
+        // rokon típusonként (a `related` sorrendjében) a típus vödrének jelöltjei él-sorrendben: ugyanaz a
+        // sorrend, mint a metódus összes jelöltjén végigmenve, mert a vödör az egyezők teljes részsorozata
         for (key, label) in self.hierarchy.related(caller_type, &method) {
+            let Some(candidates) = self.by_method.get(&method_bucket(&method, &key)) else {
+                continue;
+            };
+            let mut shared: Option<Arc<str>> = None;
             for (ty, at) in candidates {
-                let parent = &self.edges[*at];
-                if same_type(ty, &key) && parent.lookup != edge.caller_key {
-                    let mut parent = parent.clone();
-                    parent.row.via = Some(label.clone());
-                    out.push(parent);
+                if same_type(ty, &key) && self.edges[*at as usize].lookup != edge.caller_key {
+                    let via = shared
+                        .get_or_insert_with(|| Arc::from(label.as_str()))
+                        .clone();
+                    out.push(Hit {
+                        at: *at,
+                        via: Some(via),
+                        guessed: false,
+                    });
                 }
+            }
+        }
+        out
+    }
+
+    /// A bejárt él kimeneti sora a megadott szinten.
+    fn row_of(&self, hit: &Hit, level: usize) -> CallerRow {
+        let mut row = self.edges[hit.at as usize].row.clone();
+        row.level = level;
+        if let Some(via) = &hit.via {
+            row.via = Some(via.to_string());
+        }
+        row.guessed = hit.guessed;
+        row
+    }
+
+    /// A csak név szerint hívó élek a cél puszta neve szerint (lásd `by_bare`); a saját nevű hívó kimarad.
+    fn by_bare(&self) -> &HashMap<String, Vec<u32>> {
+        self.by_bare.get_or_init(|| {
+            let mut out: HashMap<String, Vec<u32>> = HashMap::new();
+            for (at, edge) in self.edges.iter().enumerate() {
+                let name = bare_name(&edge.row.target);
+                if edge.guessable && edge.row.target == edge.lookup && name != edge.row.caller {
+                    match out.get_mut(name) {
+                        Some(list) => list.push(index_of(at)),
+                        None => {
+                            out.insert(name.to_owned(), vec![index_of(at)]);
+                        }
+                    }
+                }
+            }
+            out
+        })
+    }
+
+    /// Az él hívójára csak név szerint illeszkedő (feloldatlan) hívások, az `edges` sorrendjében. Csak a hívótól
+    /// függ (`Edge::group`).
+    fn guess_parents(&self, edge: &Edge) -> Vec<u32> {
+        let name = edge
+            .row
+            .caller
+            .rsplit("::")
+            .next()
+            .unwrap_or(&edge.row.caller);
+        self.by_bare()
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&at| {
+                let parent = &self.edges[at as usize];
+                // a hívó definíciója ismert: a hívás alakja kizárhatja
+                self.shapes
+                    .allows_key(&edge.caller_key, &parent.row.file, name, parent.form)
+            })
+            .collect()
+    }
+
+    /// A megadott sorok hívási helyeinek élei: soronként (a sorok sorrendjében) az egyező fájlú, konténerű, hívójú
+    /// és sorú élek az `edges` sorrendjében. Egyetlen menet az éleken (nem soronként egy).
+    fn sites_of(&self, rows: &[CallerRow]) -> Vec<Hit> {
+        if rows.is_empty() {
+            return Vec::new();
+        }
+        let mut found: HashMap<Site<'_>, Vec<u32>> =
+            rows.iter().map(|row| (site_of(row), Vec::new())).collect();
+        for (at, edge) in self.edges.iter().enumerate() {
+            if let Some(list) = found.get_mut(&site_of(&edge.row)) {
+                list.push(index_of(at));
+            }
+        }
+        let mut out: Vec<Hit> = Vec::new();
+        for row in rows {
+            if let Some(list) = found.get(&site_of(row)) {
+                out.extend(list.iter().map(|&at| Hit::plain(at)));
             }
         }
         out
@@ -280,30 +473,15 @@ impl CallerIndex {
         if self.callbacks.is_empty() || front.is_empty() {
             return Vec::new();
         }
-        let wanted: HashSet<(&str, Option<&str>, &str, u32)> = front
-            .iter()
-            .map(|row| {
-                (
-                    row.file.as_str(),
-                    row.container.as_deref(),
-                    row.caller.as_str(),
-                    row.line,
-                )
-            })
-            .collect();
+        let wanted: HashSet<Site<'_>> = front.iter().map(site_of).collect();
         let mut out: Vec<CallerRow> = Vec::new();
         for edge in &self.edges {
-            let key = (
-                edge.row.file.as_str(),
-                edge.row.container.as_deref(),
-                edge.row.caller.as_str(),
-                edge.row.line,
-            );
-            if !wanted.contains(&key) {
+            if !wanted.contains(&site_of(&edge.row)) {
                 continue;
             }
-            for invoker in self.callbacks.get(&edge_key(edge)).into_iter().flatten() {
-                let mut row = invoker.row.clone();
+            for (at, via) in self.callback_parents(edge) {
+                let mut row = self.edges[*at as usize].row.clone();
+                row.via = Some(via.to_string());
                 row.level = 1;
                 row.target = edge.row.target.clone();
                 row.reference = false;
@@ -443,30 +621,33 @@ impl CallerIndex {
                     edge.form,
                 )
         };
-        let mut front: Vec<Edge> = self
+        let mut front: Vec<Hit> = self
             .edges
             .iter()
-            .filter(|edge| {
+            .enumerate()
+            .filter(|(_, edge)| {
                 (direct(edge) || uncertain_match(&matcher, &edge.row.target)) && shaped(edge)
             })
-            .cloned()
-            .map(|mut edge| {
-                edge.row.guessed |= is_uncertain(&edge.row.target);
-                edge
+            .map(|(at, edge)| Hit {
+                at: index_of(at),
+                via: None,
+                guessed: is_uncertain(&edge.row.target),
             })
             .collect();
-        let mut related: Vec<Edge> = Vec::new();
+        let mut related: Vec<Hit> = Vec::new();
         if let Some(via) = ViaMatcher::new(&self.hierarchy, pattern, &matcher) {
-            related.extend(self.edges.iter().filter_map(|edge| {
+            related.extend(self.edges.iter().enumerate().filter_map(|(at, edge)| {
                 if direct(edge) {
                     return None;
                 }
                 let label = via
                     .via(&edge.row.target)
                     .or_else(|| own_target(edge).and_then(|o| via.via(o)))?;
-                let mut edge = edge.clone();
-                edge.row.via = Some(label.to_owned());
-                Some(edge)
+                Some(Hit {
+                    at: index_of(at),
+                    via: Some(Arc::from(label)),
+                    guessed: false,
+                })
             }));
         }
         // a név szerinti egyezés pótlék: biztos hívó mellett (a rekurzív önhívás nem az) zaj
@@ -475,13 +656,14 @@ impl CallerIndex {
             Uncertain::Drop => true,
             Uncertain::UnlessCertain => {
                 !related.is_empty()
-                    || front
-                        .iter()
-                        .any(|edge| !edge.row.guessed && edge.caller_key != edge.lookup)
+                    || front.iter().any(|hit| {
+                        let edge = &self.edges[hit.at as usize];
+                        !hit.guessed && edge.caller_key != edge.lookup
+                    })
             }
         };
         if drop_uncertain {
-            front.retain(|edge| !edge.row.guessed);
+            front.retain(|hit| !hit.guessed);
         }
         front.extend(related);
         if guess {
@@ -493,31 +675,58 @@ impl CallerIndex {
             front.extend(
                 self.edges
                     .iter()
-                    .filter(|edge| {
+                    .enumerate()
+                    .filter(|(_, edge)| {
                         edge.row
                             .target
                             .rsplit("::")
                             .next()
                             .is_some_and(|name| names.contains(name))
                     })
-                    .cloned(),
+                    .map(|(at, _)| Hit::plain(index_of(at))),
             );
         }
-        let mut seen = HashSet::new();
+        // A sorrend azonos a régi (él-másolatos) bejáráséval: a szint élei sorban jönnek, egy hívási helyről
+        // (`edge_key`) az első marad, és csak az lép tovább. Két rövidítés, amely a kimenetet nem érinti:
+        // - `visited`: a már feldolgozott él (azonos index) kulcsa biztosan a `seen`-ben van, így újra eldobnánk;
+        // - `expanded`: egy hívó (`group`) `direct_parents` + `related_parents` listája minden hívási helyéről
+        //   ugyanaz; a második példány minden eleme egy korábban sorra kerülő, azonos indexű elem ismétlése
+        //   (ugyanebben vagy egy korábbi `next`-ben), ezért sosem lenne első. A `callback_parents` a hívási helytől
+        //   függ, az mindig bekerül.
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut visited = vec![false; self.edges.len()];
+        let mut expanded: HashSet<u32> = HashSet::new();
         for level in 1..=depth {
             if front.is_empty() {
                 break;
             }
-            let mut next = Vec::new();
-            for edge in front {
-                let key = format!("{}:{}:{}", edge.row.file, edge.caller_key, edge.row.line);
-                if !seen.insert(key) {
+            let mut next: Vec<Hit> = Vec::new();
+            for hit in front {
+                let at = hit.at as usize;
+                if std::mem::replace(&mut visited[at], true) {
                     continue;
                 }
-                let mut row = edge.row.clone();
-                row.level = level;
-                result.push(row);
-                next.extend(self.parent_edges(&edge));
+                let edge = &self.edges[at];
+                if !seen.insert(edge_key(edge)) {
+                    continue;
+                }
+                result.push(self.row_of(&hit, level));
+                // az utolsó szint szülei már nem kellenek
+                if level == depth {
+                    continue;
+                }
+                let first = expanded.insert(edge.group);
+                if first {
+                    next.extend(self.direct_parents(edge).iter().map(|&at| Hit::plain(at)));
+                }
+                next.extend(self.callback_parents(edge).iter().map(|(at, via)| Hit {
+                    at: *at,
+                    via: Some(via.clone()),
+                    guessed: false,
+                }));
+                if first {
+                    next.extend(self.related_parents(edge));
+                }
             }
             front = next;
         }
@@ -536,132 +745,118 @@ impl CallerIndex {
         depth: usize,
         guess: bool,
     ) -> (Vec<CallerRow>, Vec<usize>) {
-        let mut front: Vec<Edge> = front_rows
-            .iter()
-            .flat_map(|row| {
-                self.edges
-                    .iter()
-                    .filter(move |edge| {
-                        edge.row.file == row.file
-                            && edge.row.container == row.container
-                            && edge.row.caller == row.caller
-                            && edge.row.line == row.line
-                    })
-                    .cloned()
-            })
-            .collect();
+        let mut front: Vec<Hit> = self.sites_of(front_rows);
         let mut result = Vec::new();
         let mut skipped = Vec::new();
-        let mut seen = front_rows
-            .iter()
-            .map(|row| {
-                format!(
-                    "{}:{}:{}",
-                    row.file,
-                    row.container.as_deref().unwrap_or("__top__"),
-                    row.caller
-                )
-            })
-            .collect::<HashSet<_>>();
+        let mut seen = front_rows.iter().map(caller_id).collect::<HashSet<_>>();
         let initial_seen = seen.clone();
+        // A szülő-élek sorrendje azonos a régi (él-másolatos) bejáráséval: élenként `direct_parents`,
+        // `callback_parents`, `related_parents`, minden példány megmarad (a bizonytalan él ismétlése külön sor).
+        // A hívótól függő részek (`related_parents`, `guess_parents`) hívónként (`group`) egyszer számolódnak.
+        let mut related: HashMap<u32, Vec<Hit>> = HashMap::new();
+        let mut guesses: HashMap<u32, Vec<u32>> = HashMap::new();
         for level in 2..=depth {
-            let mut next = Vec::new();
-            let mut guessed = Vec::new();
-            for edge in front {
-                next.extend(self.parent_edges(&edge));
-                let name = edge
-                    .row
-                    .caller
-                    .rsplit("::")
-                    .next()
-                    .unwrap_or(&edge.row.caller);
-                guessed.extend(
-                    self.edges
+            let mut next: Vec<Hit> = Vec::new();
+            let mut guessed: Vec<u32> = Vec::new();
+            let mut guessed_from: HashSet<u32> = HashSet::new();
+            for hit in &front {
+                let edge = &self.edges[hit.at as usize];
+                next.extend(self.direct_parents(edge).iter().map(|&at| Hit::plain(at)));
+                next.extend(self.callback_parents(edge).iter().map(|(at, via)| Hit {
+                    at: *at,
+                    via: Some(via.clone()),
+                    guessed: false,
+                }));
+                next.extend(
+                    related
+                        .entry(edge.group)
+                        .or_insert_with(|| self.related_parents(edge))
                         .iter()
-                        .filter(|parent| {
-                            parent.guessable
-                                && bare_name(&parent.row.target) == name
-                                && parent.row.target == parent.lookup
-                                && bare_name(&parent.row.target) != parent.row.caller
-                                // a hívó definíciója ismert: a hívás alakja kizárhatja
-                                && self.shapes.allows_key(
-                                    &edge.caller_key,
-                                    &parent.row.file,
-                                    name,
-                                    parent.form,
-                                )
-                        })
                         .cloned(),
                 );
-            }
-            guessed.sort_by(|left, right| {
-                left.row
-                    .file
-                    .cmp(&right.row.file)
-                    .then_with(|| left.row.line.cmp(&right.row.line))
-            });
-            guessed.dedup_by(|left, right| {
-                left.row.file == right.row.file
-                    && left.row.container == right.row.container
-                    && left.row.caller == right.row.caller
-            });
-            let guessed_keys = guessed
-                .iter()
-                .map(|edge| {
-                    format!(
-                        "{}:{}:{}",
-                        edge.row.file,
-                        edge.row.container.as_deref().unwrap_or("__top__"),
-                        edge.row.caller
-                    )
-                })
-                .collect::<HashSet<_>>();
-            if guess {
-                for edge in guessed {
-                    let mut edge = edge;
-                    edge.row.guessed = true;
-                    next.push(edge);
+                // `--guess` nélkül csak a különböző hívók száma kell: egy hívó jelöltjei egyszer elegek
+                if guess || guessed_from.insert(edge.group) {
+                    guessed.extend(
+                        guesses
+                            .entry(edge.group)
+                            .or_insert_with(|| self.guess_parents(edge))
+                            .iter()
+                            .copied(),
+                    );
                 }
+            }
+            if guess {
+                guessed.sort_by(|&left, &right| {
+                    let (left, right) = (
+                        &self.edges[left as usize].row,
+                        &self.edges[right as usize].row,
+                    );
+                    left.file
+                        .cmp(&right.file)
+                        .then_with(|| left.line.cmp(&right.line))
+                });
+                guessed.dedup_by(|left, right| {
+                    let (left, right) = (
+                        &self.edges[*left as usize].row,
+                        &self.edges[*right as usize].row,
+                    );
+                    left.file == right.file
+                        && left.container == right.container
+                        && left.caller == right.caller
+                });
+                next.extend(guessed.iter().map(|&at| Hit::plain(at)));
             } else {
+                // a különböző hívók száma: a rendezés + szomszéd-szűrés csak azonos hívójú elemet dobna el, így a
+                // hívó-azonosítók halmaza a teljes jelölt-listán ugyanaz (hívónként, `group`, egy azonosító elég)
+                let mut counted: HashSet<u32> = HashSet::new();
+                let mut guessed_keys: HashSet<String> = HashSet::new();
+                for &at in &guessed {
+                    let parent = &self.edges[at as usize];
+                    if counted.insert(parent.group) {
+                        guessed_keys.insert(caller_id(&parent.row));
+                    }
+                }
                 skipped.push(guessed_keys.len());
-                next.retain(|edge| {
+                next.retain(|hit| {
+                    let edge = &self.edges[hit.at as usize];
                     !edge.guessable
                         || edge.row.target.contains('\\')
                         || edge.row.target.contains("::")
                 });
             }
             // Hívónként a legkisebb sorú hívás marad (a régi: fájlon belül hívás-sorrend).
-            next.sort_by(|a, b| (&a.row.file, a.row.line).cmp(&(&b.row.file, b.row.line)));
+            next.sort_by(|a, b| {
+                let (a, b) = (
+                    &self.edges[a.at as usize].row,
+                    &self.edges[b.at as usize].row,
+                );
+                (&a.file, a.line).cmp(&(&b.file, b.line))
+            });
             // A hívó egyszer lép tovább a következő szintre, de minden különböző célja sor marad (egy fájl
             // `__top__` hívójának több útvonal-hivatkozása — `Route::get(.., [A::class, 'x'])` — mind látszik).
-            let mut extra: Vec<Edge> = Vec::new();
+            let mut extra: Vec<Hit> = Vec::new();
             let mut row_targets: HashSet<(String, String)> = HashSet::new();
             let mut level_keys: HashSet<String> = HashSet::new();
             front = Vec::new();
-            for mut edge in next {
-                let key = format!(
-                    "{}:{}:{}",
-                    edge.row.file,
-                    edge.row.container.as_deref().unwrap_or("__top__"),
-                    edge.row.caller
-                );
+            for hit in next {
+                let edge = &self.edges[hit.at as usize];
+                let key = caller_id(&edge.row);
                 let first =
                     (edge.guessable && !initial_seen.contains(&key)) || seen.insert(key.clone());
-                edge.row.guessed = edge.guessable;
                 if first {
                     level_keys.insert(key.clone());
-                    row_targets.insert((key, target_at(&edge)));
-                    front.push(edge);
+                    row_targets.insert((key, target_at(edge)));
+                    front.push(hit);
                 } else if !edge.guessable
                     && level_keys.contains(&key)
-                    && row_targets.insert((key, target_at(&edge)))
+                    && row_targets.insert((key, target_at(edge)))
                 {
-                    extra.push(edge);
+                    extra.push(hit);
                 }
             }
-            for edge in front.iter().chain(&extra) {
-                let mut row = edge.row.clone();
-                row.level = level;
+            for hit in front.iter().chain(&extra) {
+                let mut row = self.row_of(hit, level);
+                row.guessed = self.edges[hit.at as usize].guessable;
                 result.push(row);
             }
         }
@@ -687,8 +882,8 @@ fn edge_key(edge: &Edge) -> String {
 /// (`RealtimeSocket::onFrame`) azonos vagy rokon (protokoll / implementáció) típuson, azonos nevű tulajdonságot
 /// hív egy metódus (`onFrame?(frame)`), az a closure hívásainak (a bekötés sortartományában lévő éleknek) is
 /// hívója — `via <tulajdonság>` jelöléssel. A `?::név` (ismeretlen fogadójú) bekötés bármely típusra illik.
-fn link_callbacks(edges: &[Edge], hierarchy: &TypeHierarchy) -> HashMap<String, Vec<Edge>> {
-    let mut out: HashMap<String, Vec<Edge>> = HashMap::new();
+fn link_callbacks(edges: &[Edge], hierarchy: &TypeHierarchy) -> HashMap<String, Vec<Invoker>> {
+    let mut out: HashMap<String, Vec<Invoker>> = HashMap::new();
     for wire in edges.iter().filter(|edge| edge.wire.is_some()) {
         let (Some((start, end)), Some((wired, name))) = (wire.wire, split_target(&wire.lookup))
         else {
@@ -699,22 +894,23 @@ fn link_callbacks(edges: &[Edge], hierarchy: &TypeHierarchy) -> HashMap<String, 
             .into_iter()
             .map(|(key, _)| key)
             .collect();
-        let property = wire
-            .row
-            .target
-            .rsplit('.')
-            .next()
-            .unwrap_or(&wire.row.target)
-            .to_owned();
-        let invokers: Vec<&Edge> = edges
+        let property: Arc<str> = Arc::from(
+            wire.row
+                .target
+                .rsplit('.')
+                .next()
+                .unwrap_or(&wire.row.target),
+        );
+        let invokers: Vec<u32> = edges
             .iter()
-            .filter(|edge| {
+            .enumerate()
+            .filter(|(_, edge)| {
                 edge.wire.is_none()
                     && !(edge.row.file == wire.row.file
                         && edge.row.container == wire.row.container
                         && edge.row.caller == wire.row.caller)
             })
-            .filter(|edge| {
+            .filter(|(_, edge)| {
                 split_target(&edge.lookup).is_some_and(|(ty, method)| {
                     method == name
                         && (wired == "?"
@@ -722,6 +918,7 @@ fn link_callbacks(edges: &[Edge], hierarchy: &TypeHierarchy) -> HashMap<String, 
                             || related.iter().any(|key| same_type(&ty, key)))
                 })
             })
+            .map(|(at, _)| index_of(at))
             .collect();
         if invokers.is_empty() {
             continue;
@@ -734,10 +931,8 @@ fn link_callbacks(edges: &[Edge], hierarchy: &TypeHierarchy) -> HashMap<String, 
                 && (start..=end).contains(&edge.row.line)
         }) {
             let parents = out.entry(edge_key(callee)).or_default();
-            for invoker in &invokers {
-                let mut parent = (*invoker).clone();
-                parent.row.via = Some(property.clone());
-                parents.push(parent);
+            for &invoker in &invokers {
+                parents.push((invoker, property.clone()));
             }
         }
     }

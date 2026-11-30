@@ -1,7 +1,8 @@
 //! Űrlap-szerződés: az Inertia `useForm({..})` mezői ↔ a küldés célja (route) ↔ a controller-akció validációja.
 //! A Vue / JS oldalon a `const form = useForm({..})` objektum-literáljának felső szintű kulcsai és a
 //! `form.post|put|patch|delete(<cél>)` küldések (a forrásból — a szűkített gráfban nincs argumentum); a cél
-//! `route('név')` vagy `'/uri'` literál. A PHP oldalon a controller-metódus FormRequest-paramétere és inline
+//! `route('név')`, `'/uri'` literál vagy a Wayfinder generált függvénye (`store().url`, `store.url()` — `wayfinder.rs`).
+//! A PHP oldalon a controller-metódus FormRequest-paramétere és inline
 //! validációi (`rules.rs`). Az összevetés: `unvalidated` (küldött, de nincs szabálya) és `missing_required`
 //! (kötelező szabály, amit az űrlap nem küld). Kimenetek: az outline `form:` sora a küldő függvény alatt és a
 //! controller-akció alatt, a json `form` mezője és a `forms` nézet.
@@ -16,11 +17,11 @@ use super::super::inertia::render::{literal, source_args_named};
 use super::cache::MethodInfo;
 use super::routes::{Action, Route, short_class, strip_comments};
 use super::rules::{self, Validation};
-use super::{Laravel, has_verb};
+use super::{Laravel, has_verb, wayfinder};
 use crate::core::diag::Diagnostics;
 use crate::core::srcscan::{self, Dialect};
 use crate::i18n::Lang;
-use crate::model::{Call, FileGraph};
+use crate::model::{Call, FileGraph, Imports};
 use std::path::Path;
 
 /// A JS-oldali szöveg zárójel-párja (a backtick is string).
@@ -35,6 +36,8 @@ fn split_top<'a>(text: &'a str, sep: &str) -> Vec<&'a str> {
 
 /// A `useForm` hívás feloldott neve a gráfban.
 pub(super) const USE_FORM: &str = "@inertiajs/vue3::useForm";
+/// A `form.submit(store())` küldés ige-jelölője: az igét a Wayfinder generált függvénye adja (a feloldáskor).
+pub(super) const SUBMIT: &str = "*";
 /// Egy csoportban legfeljebb ennyi név (a többi `+N`).
 const MAX_NAMES: usize = 5;
 /// A controller-akció `form:` sorában legfeljebb ennyi page-fájl (a többi `+N`).
@@ -206,16 +209,29 @@ pub(crate) struct Site {
     pub target: String,
     pub caller: Option<String>,
     pub container: Option<String>,
-    /// `POST` / `PUT` / `PATCH` / `DELETE`.
+    /// `POST` / `PUT` / `PATCH` / `DELETE`; `form.submit(..)`-nél a [`SUBMIT`] jelölő.
     pub verb: &'static str,
     pub fields: Vec<String>,
-    /// A küldés első argumentuma (a cél): `route('register')` / `'/register'` / bármi más.
+    /// A küldés első argumentuma (a cél): `route('register')` / `'/register'` / bármi más; a Wayfinder generált
+    /// függvényénél a normalizált alak (`wayfinder:actions/App/..::store`, lásd `wayfinder::Ref::to_arg`).
     pub arg: String,
 }
 
 /// A fájl `useForm` küldései. `text`: a fájl forrása; `calls`: a gráf hívásai (a `useForm` hívás a `resolved`-ből).
-/// Nem literál objektumú (`useForm(data)`, spread, számított kulcs) űrlap kimarad.
+/// Nem literál objektumú (`useForm(data)`, spread, számított kulcs) űrlap kimarad. Az importok nélkül a Wayfinder
+/// célok nyersen maradnak (lásd [`extract_in`]).
+#[cfg(test)]
 pub(super) fn extract(rel: &str, text: &str, calls: &[Call]) -> Vec<Site> {
+    extract_with(rel, text, calls, None)
+}
+
+/// A fájl `useForm` küldései a gráfjából; a Wayfinder generált függvényére mutató cél (`store().url`) a fájl
+/// importjai szerint normalizálva kerül az `arg`-ba.
+pub(super) fn extract_in(rel: &str, text: &str, graph: &FileGraph) -> Vec<Site> {
+    extract_with(rel, text, &graph.calls, Some(&graph.imports))
+}
+
+fn extract_with(rel: &str, text: &str, calls: &[Call], imports: Option<&Imports>) -> Vec<Site> {
     static DECL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?useForm\b")
             .expect("valid regex")
@@ -265,6 +281,8 @@ pub(super) fn extract(rel: &str, text: &str, calls: &[Call]) -> Vec<Site> {
             "put" => "PUT",
             "patch" => "PATCH",
             "delete" => "DELETE",
+            // `form.submit(store())`: csak Wayfinder céllal (lent), az ige a generált függvényé
+            "submit" => SUBMIT,
             _ => continue,
         };
         // a küldés a hozzá legközelebbi, előtte álló azonos nevű deklarációé; a script előtti template-ben az
@@ -286,6 +304,11 @@ pub(super) fn extract(rel: &str, text: &str, calls: &[Call]) -> Vec<Site> {
         .and_then(|args| args.into_iter().next()) else {
             continue;
         };
+        let generated = imports.and_then(|imports| wayfinder::arg_reference(&arg, imports));
+        if verb == SUBMIT && generated.is_none() {
+            continue;
+        }
+        let arg = generated.map_or(arg, |reference| reference.to_arg());
         if sites
             .iter()
             .any(|site| site.line == call.line && site.target == call.target)
@@ -579,7 +602,7 @@ impl Laravel {
                     .any(|call| call.resolved.as_deref() == Some(USE_FORM))
                 && let Some(text) = files.read(path)
             {
-                sites.extend(extract(&rel, &text, &graph.calls));
+                sites.extend(extract_in(&rel, &text, graph));
             }
         }
         self.resolve_forms(&classes, sites, files);
@@ -618,11 +641,30 @@ impl Laravel {
         let mut cache: HashMap<(String, String), Option<Validation>> = HashMap::new();
         let mut forms = Vec::new();
         let mut diagnostics = Diagnostics::default();
+        let root = self.root.clone();
+        let mut generated = wayfinder::Reader::new(&root, files);
         for site in sites {
-            let Some(route) = self.form_route(&site.arg, site.verb) else {
+            // a Wayfinder generált függvénye: a controller-akció, az URI és az igék a generált fájlból
+            let export = wayfinder::Ref::from_arg(&site.arg)
+                .and_then(|reference| generated.export(&reference));
+            let sent = (site.verb != SUBMIT).then_some(site.verb);
+            let verb = match (sent, &export) {
+                (Some(verb), _) => verb.to_owned(),
+                (None, Some(export)) => export.send_verb(),
+                // `submit` a generált fájl nélkül: nincs ige, a küldés kimarad
+                (None, None) => continue,
+            };
+            let route = match &export {
+                Some(export) => self.wayfinder_route(export, sent),
+                None => self.form_route(&site.arg, site.verb),
+            };
+            let Some(route) = route else {
                 // számított cél (`form.post(path.value)`): az űrlap megmarad, route nélkül (üres uri); a route-táblán
-                // kívüli literál cél (csomag-route, Fortify) szintén: a cél szövegével, hogy a nézet kimutassa
-                let uri = if is_dynamic_target(&site.arg) {
+                // kívüli literál cél (csomag-route, Fortify) szintén: a cél szövegével, hogy a nézet kimutassa — a
+                // generált függvénynél az URI a generált fájlból
+                let uri = if let Some(export) = &export {
+                    export.uri.clone()
+                } else if is_dynamic_target(&site.arg) {
                     String::new()
                 } else {
                     literal(&site.arg).unwrap_or_else(|| site.arg.trim().to_owned())
@@ -633,7 +675,7 @@ impl Laravel {
                     target: site.target,
                     caller: site.caller,
                     container: site.container,
-                    verb: site.verb.to_owned(),
+                    verb,
                     uri,
                     class: String::new(),
                     method: String::new(),
@@ -684,7 +726,7 @@ impl Laravel {
                 target: site.target,
                 caller: site.caller,
                 container: site.container,
-                verb: site.verb.to_owned(),
+                verb,
                 uri: route.uri.clone(),
                 class: class.clone(),
                 method: method.clone(),

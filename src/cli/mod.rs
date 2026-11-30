@@ -3,6 +3,7 @@
 mod args;
 mod command;
 pub mod commands;
+mod field_args;
 mod generate_args;
 mod impact_args;
 mod next_args;
@@ -137,6 +138,11 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             crate::skill::SkillHome::from_env(),
         ))),
         CliArgs::Trace { target, project } => Ok(Box::new(commands::TraceCommand::new(
+            target,
+            project,
+            crate::skill::SkillHome::from_env(),
+        ))),
+        CliArgs::Field { target, project } => Ok(Box::new(commands::FieldCommand::new(
             target,
             project,
             crate::skill::SkillHome::from_env(),

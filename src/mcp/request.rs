@@ -4,8 +4,8 @@
 
 use super::guard::ProjectRoot;
 use super::params::{
-    FindCallersParams, FrameworkViewParams, ImpactParams, LocateParams, MethodBodyParams,
-    NotesParams, OutlineParams, SearchKind, SearchParams, TraceParams,
+    FieldParams, FindCallersParams, FrameworkViewParams, ImpactParams, LocateParams,
+    MethodBodyParams, NotesParams, OutlineParams, SearchKind, SearchParams, TraceParams,
 };
 
 /// A `find_callers` megengedett mélysége.
@@ -20,6 +20,8 @@ enum Subcommand {
     Locate,
     /// `trace`: a cél egy route / controller-akció / oldal neve, nem út.
     Trace,
+    /// `field`: a cél egy `<Modell>.<mező>` pár, nem út.
+    Field,
     /// `impact`: a git diff módosult szimbólumai; nincs cél-út.
     Impact,
     /// `callers --def <fájl>::<metódus>`: definícióhoz horgonyzott hívó-keresés (a `find_callers` `method` módja).
@@ -217,6 +219,22 @@ impl ShowQuery {
         Ok(query)
     }
 
+    /// `field`: `<Modell>.<mező>`; a cél nem út, nem kell a gyökérre ellenőrizni.
+    pub(crate) fn field(p: FieldParams) -> Result<Self, String> {
+        let target = p.target.trim().to_owned();
+        if crate::field::Target::parse(&target).is_none() {
+            return Err(crate::t!(
+                "'target' needs <Model>.<field>, e.g. Client.phone.",
+                "A 'target' <Modell>.<mező> alakot vár, pl. Client.phone."
+            )
+            .into());
+        }
+        let mut query = Self::new(p.project, String::new(), false);
+        query.command = Subcommand::Field;
+        query.flags.push(target);
+        Ok(query)
+    }
+
     /// `impact`: `--staged` or `--diff <range>` (none = the working tree), `--depth <n>`; never reads stdin (`--diff -`
     /// is refused: the server's stdin is the protocol).
     pub(crate) fn impact(p: ImpactParams) -> Result<Self, String> {
@@ -289,6 +307,7 @@ impl ShowQuery {
                 Subcommand::Show => "show",
                 Subcommand::Locate => "locate",
                 Subcommand::Trace => "trace",
+                Subcommand::Field => "field",
                 Subcommand::Impact => "impact",
                 Subcommand::Callers => "callers",
             }
@@ -307,7 +326,7 @@ impl ShowQuery {
     pub(crate) fn to_args(&self, root: &ProjectRoot) -> Result<Vec<String>, String> {
         if matches!(
             self.command,
-            Subcommand::Locate | Subcommand::Trace | Subcommand::Impact
+            Subcommand::Locate | Subcommand::Trace | Subcommand::Field | Subcommand::Impact
         ) {
             return Ok(self.flags.clone());
         }
@@ -653,6 +672,27 @@ mod tests {
         })
         .unwrap();
         assert_eq!(locate.symbol(), None);
+    }
+
+    #[test]
+    fn field_maps_the_target_and_rejects_other_shapes() {
+        let query = ShowQuery::field(FieldParams {
+            target: " Client.phone ".into(),
+            project: Some("shop".into()),
+        })
+        .unwrap();
+        assert_eq!(query.head(&root())[0], "field");
+        assert!(!query.head(&root()).contains(&"--label".to_owned()));
+        assert_eq!(query.to_args(&root()).unwrap(), s(&["Client.phone"]));
+        assert_eq!(query.project.as_deref(), Some("shop"));
+        assert_eq!(query.symbol(), None);
+        for bad in ["", "Client", "--project", "Client.pho ne"] {
+            let q = ShowQuery::field(FieldParams {
+                target: bad.into(),
+                project: None,
+            });
+            assert!(q.is_err(), "{bad}");
+        }
     }
 
     #[test]

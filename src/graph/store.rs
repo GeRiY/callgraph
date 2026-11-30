@@ -35,6 +35,10 @@ const LEGACY_DIR: &str = "graph";
 /// A pack ennél kisebb méretnél nem tömörül (a holt terület ott nem számít); a tesztekben kicsi, hogy a tömörítés
 /// kis fájlokkal is kipróbálható legyen.
 const COMPACT_MIN: u64 = if cfg!(test) { 4096 } else { 1 << 20 };
+/// Ennél több fájl egyszerre elemzésekor (hideg indexelés) a teljes rekordok nem maradnak a memóriában: a packbe
+/// íródnak, a teljes hatókörű lekérdezésekhez a szűkített tények kellenek. Ha mégis kell egy teljes rekord, a
+/// `load_full` a packből olvassa. Kis kötegnél (egyfájlos nézet, szerkesztett fájl) a teljes rekord kéznél marad.
+const KEEP_FULL_MAX: usize = 64;
 
 /// Egy ismert fájl: a bélyeg és a teljes rekordja helye a packben (`len == 0`: nincs a packben).
 #[derive(Debug, Clone, Copy)]
@@ -54,8 +58,16 @@ struct FactEntry {
 /// Egy elemzendő fájl: az út és a frissítés előtti bélyeg.
 type Work<'a> = (&'a Path, FileStamp);
 
-/// Egy elemzés eredménye: kulcs, bélyeg, tények és a pack-keret.
-type Analyzed = (String, FileStamp, FileFacts, Vec<u8>);
+/// Egy elemzés eredménye: kulcs, bélyeg, a teljes tények (ha a memóriában maradnak), a pack-keret, és a szűkített
+/// tények a `facts.bin`-keretükkel — mind az elemző szálon készül, így a kiírás előtt nincs soros utómunka.
+struct Analyzed {
+    key: String,
+    stamp: FileStamp,
+    full: Option<FileFacts>,
+    frame: Vec<u8>,
+    slim: FileFacts,
+    slim_frame: Option<Vec<u8>>,
+}
 
 /// Egy `ProjectGraph::update` eredménye: hány fájl elemződött újra, hány került ki (törölt), hány volt naprakész.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +96,9 @@ pub(crate) struct ProjectGraph {
     loaded: HashMap<String, FileFacts>,
     /// A `facts.bin` tartalma, ha már kellett.
     facts: Option<HashMap<String, FactEntry>>,
+    /// A most elemzett fájlok szűkített tényei, amíg a `facts.bin` nincs betöltve (`facts == None`): a `load_facts`
+    /// innen veszi át őket, újra-szűkítés és újrakódolás nélkül.
+    fresh: HashMap<String, FactEntry>,
     callers: CallerIndex,
     callers_fresh: bool,
     manifest_dirty: bool,
@@ -102,6 +117,7 @@ impl ProjectGraph {
             order: Vec::new(),
             loaded: HashMap::new(),
             facts: None,
+            fresh: HashMap::new(),
             callers: CallerIndex::build(std::iter::empty()),
             callers_fresh: false,
             manifest_dirty: false,
@@ -170,7 +186,7 @@ impl ProjectGraph {
             })
             .map(|(file, stamp)| (file.as_path(), stamp))
             .collect();
-        self.analyze(&work, analyzer)?;
+        self.analyze(&work, analyzer, work.len() <= KEEP_FULL_MAX)?;
         if full {
             let order: Vec<String> = files
                 .iter()
@@ -229,6 +245,7 @@ impl ProjectGraph {
         self.tracked.retain(|path, _| !drop.contains(path.as_str()));
         let removed = before - self.tracked.len();
         self.loaded.retain(|path, _| !drop.contains(path.as_str()));
+        self.fresh.retain(|path, _| !drop.contains(path.as_str()));
         if let Some(facts) = self.facts.as_mut() {
             let before = facts.len();
             facts.retain(|path, _| !drop.contains(path.as_str()));
@@ -266,6 +283,7 @@ impl ProjectGraph {
             self.callers_fresh = false;
         }
         self.loaded.retain(|path, _| keep.contains(path.as_str()));
+        self.fresh.retain(|path, _| keep.contains(path.as_str()));
         if let Some(facts) = self.facts.as_mut() {
             let before = facts.len();
             facts.retain(|path, _| keep.contains(path.as_str()));
@@ -277,8 +295,10 @@ impl ProjectGraph {
     }
 
     /// Elemzés párhuzamosan; a rekordok egyetlen írással a packbe (üres manifestnél új pack). Hibánál a sorrendben
-    /// első hibás fájl hibája (mint a gráf nélküli úton).
-    fn analyze(&mut self, work: &[Work<'_>], analyzer: &Analyzer) -> Result<()> {
+    /// első hibás fájl hibája (mint a gráf nélküli úton). A szűkített tények és a `facts.bin`-keretük is az elemző
+    /// szálon készülnek. `keep_full`: a teljes rekordok a memóriában maradnak-e (`loaded`); ha nem, a szálon
+    /// felszabadulnak, amint a keretük elkészült — a hideg indexelés így nem tartja egyszerre minden fájl törzsét.
+    fn analyze(&mut self, work: &[Work<'_>], analyzer: &Analyzer, keep_full: bool) -> Result<()> {
         if work.is_empty() {
             return Ok(());
         }
@@ -293,16 +313,23 @@ impl ProjectGraph {
                 let key = path.to_string_lossy().into_owned();
                 let facts = FileFacts { graph, snippets };
                 let frame = codec::encode_record(&key, stamp, &facts)?;
-                Ok((key, stamp, facts, frame))
+                // ugyanaz a keret, amit a `save` kódolna (kulcs, bélyeg, szűkített tények)
+                let slim = facts.slim();
+                let slim_frame = codec::encode_record(&key, stamp, &slim).ok();
+                Ok(Analyzed {
+                    key,
+                    stamp,
+                    full: keep_full.then_some(facts),
+                    frame,
+                    slim,
+                    slim_frame,
+                })
             })
             .collect();
         let done = results.into_iter().collect::<Result<Vec<Analyzed>>>()?;
         self.stats.analyzed += done.len();
         let places = {
-            let frames: Vec<&[u8]> = done
-                .iter()
-                .map(|(_, _, _, frame)| frame.as_slice())
-                .collect();
+            let frames: Vec<&[u8]> = done.iter().map(|item| item.frame.as_slice()).collect();
             let pack = self.dir.join(PACK_FILE);
             // a kiírás hibája nem állítja meg a lekérdezést (a fájl legközelebb újraelemződik)
             if self.tracked.is_empty() {
@@ -311,7 +338,15 @@ impl ProjectGraph {
                 codec::append_pack(&pack, &frames).ok()
             }
         };
-        for (at, (key, stamp, facts, _)) in done.into_iter().enumerate() {
+        for (at, item) in done.into_iter().enumerate() {
+            let Analyzed {
+                key,
+                stamp,
+                full,
+                slim,
+                slim_frame,
+                ..
+            } = item;
             match places.as_ref().and_then(|places| places.get(at)) {
                 Some(&(offset, len)) => {
                     self.tracked
@@ -321,20 +356,32 @@ impl ProjectGraph {
                     self.tracked.remove(&key);
                 }
             }
-            if let Some(entries) = self.facts.as_mut() {
-                entries.insert(
-                    key.clone(),
-                    FactEntry {
-                        stamp,
-                        facts: facts.slim(),
-                        frame: None,
-                    },
-                );
-                self.facts_dirty = true;
+            let entry = FactEntry {
+                stamp,
+                facts: slim,
+                frame: slim_frame,
+            };
+            match self.facts.as_mut() {
+                Some(entries) => {
+                    entries.insert(key.clone(), entry);
+                    self.fresh.remove(&key);
+                    self.facts_dirty = true;
+                }
+                None => {
+                    self.fresh.insert(key.clone(), entry);
+                }
             }
             self.manifest_dirty = true;
             self.callers_fresh = false;
-            self.loaded.insert(key, facts);
+            match full {
+                Some(facts) => {
+                    self.loaded.insert(key, facts);
+                }
+                // a korábban betöltött (régi) teljes rekord sem maradhat
+                None => {
+                    self.loaded.remove(&key);
+                }
+            }
         }
         Ok(())
     }
@@ -393,7 +440,8 @@ impl ProjectGraph {
                 None => broken.push((path, FileStamp::of(path))),
             }
         }
-        self.analyze(&broken, analyzer)
+        // a hívó a teljes rekordokat kéri: ezek a memóriában maradnak
+        self.analyze(&broken, analyzer, true)
     }
 
     /// A megadott fájlok szűkített tényei naprakészen: a `facts.bin`-ből (egyetlen olvasás, párhuzamos dekódolás);
@@ -418,31 +466,47 @@ impl ProjectGraph {
         if stale.is_empty() {
             return Ok(());
         }
-        let borrowed: HashSet<String> = stale
+        // a most elemzett fájlok szűkített tényei készen vannak (`fresh`): csak a többihez kell a teljes rekord
+        let need: Vec<PathBuf> = stale
+            .iter()
+            .filter(|path| !self.fresh.contains_key(path.to_string_lossy().as_ref()))
+            .cloned()
+            .collect();
+        let borrowed: HashSet<String> = need
             .iter()
             .map(|path| path.to_string_lossy().into_owned())
             .filter(|key| !self.loaded.contains_key(key))
             .collect();
-        self.load_full(&stale, analyzer)?;
+        self.load_full(&need, analyzer)?;
         let mut entries = self.facts.take().unwrap_or_default();
         for path in &stale {
             let key = path.to_string_lossy().into_owned();
-            let Some(facts) = self.loaded.get(&key) else {
-                continue;
-            };
             let stamp = self
                 .tracked
                 .get(&key)
                 .map(|tracked| tracked.stamp)
                 .unwrap_or_default();
-            entries.insert(
-                key,
-                FactEntry {
-                    stamp,
-                    facts: facts.slim(),
-                    frame: None,
-                },
-            );
+            let entry = match self.fresh.remove(&key) {
+                Some(mut entry) => {
+                    // a keret a bélyeget is hordozza: eltérő bélyegnél (a pack-írás nem sikerült) újrakódolandó
+                    if entry.stamp != stamp {
+                        entry.stamp = stamp;
+                        entry.frame = None;
+                    }
+                    entry
+                }
+                None => {
+                    let Some(facts) = self.loaded.get(&key) else {
+                        continue;
+                    };
+                    FactEntry {
+                        stamp,
+                        facts: facts.slim(),
+                        frame: None,
+                    }
+                }
+            };
+            entries.insert(key, entry);
         }
         // a csak a tényekhez betöltött teljes rekordok nem maradnak a memóriában
         self.loaded.retain(|key, _| !borrowed.contains(key));
@@ -492,6 +556,8 @@ impl ProjectGraph {
         self.loaded
             .get(path)
             .or_else(|| self.facts.as_ref()?.get(path).map(|entry| &entry.facts))
+            // a most elemzett, a `facts.bin`-be még át nem vett fájl
+            .or_else(|| self.fresh.get(path).map(|entry| &entry.facts))
     }
 
     /// Van-e a metódusnak dinamikus (`dynamic_call`) hívása a tárolt tényekben.

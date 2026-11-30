@@ -2,8 +2,12 @@
 //! (route name, `GET:/uri`, a concrete URI, `Controller::method`), and what the controller action behind a route
 //! validates and touches. Everything comes from the tables the other views already build (route table, model
 //! catalogue) plus the controller's source text; nothing is parsed twice in a different way.
+//!
+//! A hívás-követés (`AppCalls`): a controller-akcióból (és bármely projekt-osztály belépő metódusából) feloldott
+//! projekt-osztály hívások egy-két szinten, tömören — `calls CancelEventRegistration::handle  fájl:sor → models … ·
+//! notifies …`. A bemenet a projekt-gráf szűkített hívásai (a feloldott cél), más nem.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -11,6 +15,426 @@ use regex::Regex;
 use super::super::files::ProjectFiles;
 use super::routes::{Action, Route, short_class, strip_comments};
 use super::{Laravel, has_verb, rules};
+use crate::model::{Call, FileGraph};
+
+/// Egy akció alatt legfeljebb ennyi `calls` sor (a többi egy `calls +N` sorban).
+const MAX_CALL_LINES: usize = 8;
+/// A hívás-követés mélysége (az akcióból hívott metódus, és amit az hív).
+const MAX_CALL_DEPTH: usize = 2;
+/// Egy metódusból legfeljebb ennyi hívott metódus követése szintenként.
+const MAX_FOLLOWED: usize = 6;
+/// Egy metódus hatásköréhez legfeljebb ennyi saját segédmetódus számít.
+const MAX_HELPERS: usize = 8;
+/// Egy listában (modellek, értesítések) legfeljebb ennyi név, a többi `+N`.
+const MAX_EFFECT_NAMES: usize = 4;
+/// Osztály-célnál legfeljebb ennyi belépő metódus és metódusonként ennyi hívó.
+const MAX_ENTRIES: usize = 4;
+const MAX_CALLERS: usize = 3;
+/// A szokásos belépő metódusok (akció-osztály, job, invokálható osztály).
+const ENTRY_METHODS: [&str; 6] = ["handle", "__invoke", "execute", "run", "process", "perform"];
+/// A névtér-szegmensek, amelyek osztálya nem követett hívás (adat, üzenet, kivétel): a hatásuk külön látszik.
+const PASSIVE_SEGMENTS: [&str; 9] = [
+    "Models",
+    "Notifications",
+    "Events",
+    "Mail",
+    "Jobs",
+    "Enums",
+    "Exceptions",
+    "Requests",
+    "Resources",
+];
+
+/// Egy metódus helye az osztályában.
+#[derive(Debug, Clone)]
+struct MethodAt {
+    name: String,
+    line: u32,
+    public: bool,
+}
+
+/// Egy hívás az osztály egyik metódusából: a cél osztálya (teljes név) és metódusa; `created`: `new X(..)`.
+#[derive(Debug, Clone)]
+struct Callee {
+    caller: String,
+    class: String,
+    method: String,
+    line: u32,
+    created: bool,
+}
+
+/// Egy projekt-osztály a hívás-követéshez.
+#[derive(Debug, Clone)]
+struct ClassCalls {
+    rel: String,
+    /// `class` / `interface` / `trait` / `enum`.
+    kind: String,
+    line: u32,
+    methods: Vec<MethodAt>,
+    calls: Vec<Callee>,
+}
+
+impl ClassCalls {
+    fn method(&self, name: &str) -> Option<&MethodAt> {
+        self.methods.iter().find(|method| method.name == name)
+    }
+
+    /// A belépő metódusok: a szokásos nevűek (`handle`, `__invoke` …), ha nincs ilyen, minden publikus metódus.
+    fn entry_methods(&self) -> Vec<&MethodAt> {
+        let named: Vec<&MethodAt> = self
+            .methods
+            .iter()
+            .filter(|method| method.public && ENTRY_METHODS.contains(&method.name.as_str()))
+            .collect();
+        if !named.is_empty() {
+            return named;
+        }
+        self.methods
+            .iter()
+            .filter(|method| method.public && !method.name.starts_with("__"))
+            .collect()
+    }
+}
+
+/// A projekt PHP-osztályainak feloldott hívásai (a `trace` hívás-követéséhez): a projekt-gráf fájljaiból töltve.
+#[derive(Debug, Default)]
+pub(crate) struct AppCalls {
+    classes: BTreeMap<String, ClassCalls>,
+    /// Interfész (teljes név) → a megvalósító projekt-osztályok.
+    implementers: HashMap<String, Vec<String>>,
+}
+
+/// A név teljes alakja a fájl névterében és `use`-aival.
+fn qualify_in(graph: &FileGraph, namespace: &str, raw: &str) -> String {
+    if let Some(full) = raw.strip_prefix('\\') {
+        return full.to_owned();
+    }
+    let (head, rest) = match raw.split_once('\\') {
+        Some((head, rest)) => (head, Some(rest)),
+        None => (raw, None),
+    };
+    match (graph.imports.get(head), rest) {
+        (Some(full), Some(rest)) => format!("{}\\{rest}", full.trim_start_matches('\\')),
+        (Some(full), None) => full.trim_start_matches('\\').to_owned(),
+        (None, _) if namespace.is_empty() => raw.to_owned(),
+        (None, _) => format!("{namespace}\\{raw}"),
+    }
+}
+
+/// A gráf egy hívása követhető alakban; ami nem osztály-metódus hívás vagy nem oldható fel: `None`.
+fn callee_of(graph: &FileGraph, namespace: &str, own: &str, call: &Call) -> Option<Callee> {
+    let caller = call.caller.clone()?;
+    let (class, method, created) = match call.kind.as_str() {
+        "new" => {
+            let class = match call.resolved.as_deref() {
+                Some(resolved) => resolved.trim_start_matches('\\').to_owned(),
+                None => qualify_in(graph, namespace, &call.target),
+            };
+            (class, String::new(), true)
+        }
+        "method_call" | "nullsafe_method_call" | "static_call" => {
+            if let Some((class, method)) = call
+                .resolved
+                .as_deref()
+                .and_then(|resolved| resolved.rsplit_once("::"))
+            {
+                (
+                    class.trim_start_matches('\\').to_owned(),
+                    method.to_owned(),
+                    false,
+                )
+            } else if call.kind == "static_call" {
+                let (class, method) = call.target.rsplit_once("::")?;
+                let class = match class {
+                    "self" | "static" => own.to_owned(),
+                    "parent" => return None,
+                    other => qualify_in(graph, namespace, other),
+                };
+                (class, method.to_owned(), false)
+            } else if call.category == "internal_helper" {
+                // `$this->segéd()`: a saját osztály metódusa
+                let method = call.target.rsplit(['>', '.', ':']).next()?;
+                (own.to_owned(), method.to_owned(), false)
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    Some(Callee {
+        caller,
+        class,
+        method,
+        line: call.line,
+        created,
+    })
+}
+
+/// A létrehozott / kiváltott osztály hatása a névtere szerint (`notifies`, `fires`, `dispatches`, `mails`).
+fn effect_label(class: &str) -> Option<&'static str> {
+    class.split('\\').find_map(|segment| match segment {
+        "Notifications" => Some("notifies"),
+        "Events" => Some("fires"),
+        "Jobs" => Some("dispatches"),
+        "Mail" => Some("mails"),
+        _ => None,
+    })
+}
+
+/// Legfeljebb `MAX_EFFECT_NAMES` név, a többi `, +N`.
+fn listed(names: &[String]) -> String {
+    let mut text = names
+        .iter()
+        .take(MAX_EFFECT_NAMES)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.len() > MAX_EFFECT_NAMES {
+        text.push_str(&format!(", +{}", names.len() - MAX_EFFECT_NAMES));
+    }
+    text
+}
+
+impl AppCalls {
+    /// Egy PHP-fájl (a gyökérhez relatív út és a gráfja) osztályai és hívásaik; névtér nélküli fájl és a `vendor/`
+    /// kimarad (csak a projekt saját osztályai követhetők).
+    pub(crate) fn add_file(&mut self, rel: &str, graph: &FileGraph) {
+        let Some(namespace) = graph.namespace.as_deref() else {
+            return;
+        };
+        if rel.starts_with("vendor/") {
+            return;
+        }
+        let namespace = namespace.trim_matches('\\');
+        for container in &graph.containers {
+            let name = container.name.as_str();
+            let full = format!("{namespace}\\{name}");
+            let methods = graph
+                .methods
+                .iter()
+                .filter(|method| method.container.as_deref() == Some(name))
+                .map(|method| MethodAt {
+                    name: method.name.clone(),
+                    line: method.line,
+                    public: method
+                        .visibility
+                        .as_deref()
+                        .is_none_or(|visibility| visibility == "public"),
+                })
+                .collect();
+            let calls = graph
+                .calls
+                .iter()
+                .filter(|call| call.container.as_deref() == Some(name))
+                .filter_map(|call| callee_of(graph, namespace, &full, call))
+                .collect();
+            for interface in container.implements.iter().flatten() {
+                // a gráf már teljes nevet ad; a puszta név a fájl névterében és `use`-aival értendő
+                let interface = if interface.contains('\\') {
+                    interface.trim_start_matches('\\').to_owned()
+                } else {
+                    qualify_in(graph, namespace, interface)
+                };
+                let list = self.implementers.entry(interface).or_default();
+                if !list.contains(&full) {
+                    list.push(full.clone());
+                }
+            }
+            self.classes.insert(
+                full,
+                ClassCalls {
+                    rel: rel.to_owned(),
+                    kind: container.kind.clone(),
+                    line: container.line,
+                    methods,
+                    calls,
+                },
+            );
+        }
+    }
+
+    /// A cél osztálya teljes névvel: a teljes név maga, vagy a rövid név, ha a projektben egyetlen ilyen osztály van.
+    fn find_class(&self, name: &str) -> Option<&str> {
+        let name = name.trim_start_matches('\\');
+        if let Some((full, _)) = self.classes.get_key_value(name) {
+            return Some(full.as_str());
+        }
+        if name.is_empty() || name.contains('\\') {
+            return None;
+        }
+        let mut hits = self.classes.keys().filter(|full| short_class(full) == name);
+        let first = hits.next()?;
+        hits.next().is_none().then_some(first.as_str())
+    }
+
+    /// Az interfész egyetlen megvalósítója (a konténer ezt adja be); más esetben maga az osztály.
+    fn concrete<'a>(&'a self, class: &'a str) -> &'a str {
+        let interface = self
+            .classes
+            .get(class)
+            .is_some_and(|info| info.kind == "interface");
+        match self.implementers.get(class).map(Vec::as_slice) {
+            Some([only]) if interface => only.as_str(),
+            _ => class,
+        }
+    }
+
+    /// A metódus hatásköre: maga és a belőle (tranzitívan) hívott saját segédmetódusok.
+    fn scope(&self, class: &str, method: &str) -> Vec<String> {
+        let mut out = vec![method.to_owned()];
+        let Some(info) = self.classes.get(class) else {
+            return out;
+        };
+        let mut at = 0;
+        while at < out.len() {
+            let current = out[at].clone();
+            for callee in &info.calls {
+                if out.len() < MAX_HELPERS
+                    && !callee.created
+                    && callee.caller == current
+                    && callee.class == class
+                    && info.method(&callee.method).is_some()
+                    && !out.contains(&callee.method)
+                {
+                    out.push(callee.method.clone());
+                }
+            }
+            at += 1;
+        }
+        out
+    }
+
+    /// A metódus hatásköréből hívott, követhető projekt-metódusok (osztály, metódus) a hívás sora szerint: más
+    /// projekt-osztály létező metódusa; a modellek, üzenet-osztályok, enumok és kivételek nem (`is_model`: a
+    /// modell-katalógus szerint modell-e).
+    fn followed(
+        &self,
+        class: &str,
+        method: &str,
+        is_model: &dyn Fn(&str) -> bool,
+    ) -> Vec<(String, String)> {
+        let Some(info) = self.classes.get(class) else {
+            return Vec::new();
+        };
+        let scope = self.scope(class, method);
+        let mut calls: Vec<&Callee> = info
+            .calls
+            .iter()
+            .filter(|callee| !callee.created && scope.contains(&callee.caller))
+            .collect();
+        calls.sort_by_key(|callee| callee.line);
+        let mut out: Vec<(String, String)> = Vec::new();
+        for callee in calls {
+            let target = self.concrete(&callee.class);
+            let passive = target
+                .split('\\')
+                .any(|segment| PASSIVE_SEGMENTS.contains(&segment));
+            if target == class || passive || is_model(target) {
+                continue;
+            }
+            let known = self.classes.get(target).is_some_and(|other| {
+                other.kind != "enum"
+                    && other.kind != "interface"
+                    && other.method(&callee.method).is_some()
+            });
+            let pair = (target.to_owned(), callee.method.clone());
+            if known && !out.contains(&pair) {
+                out.push(pair);
+            }
+        }
+        out.truncate(MAX_FOLLOWED);
+        out
+    }
+
+    /// A metódus hatásköréből létrehozott / kiváltott üzenet-osztályok hatásonként (`notifies X`), a hívás
+    /// sorrendjében.
+    fn effects(&self, class: &str, method: &str) -> Vec<String> {
+        let Some(info) = self.classes.get(class) else {
+            return Vec::new();
+        };
+        let scope = self.scope(class, method);
+        let mut groups: Vec<(&'static str, Vec<String>)> = Vec::new();
+        for callee in &info.calls {
+            let fired =
+                callee.created || callee.method.to_ascii_lowercase().starts_with("dispatch");
+            if !fired || !scope.contains(&callee.caller) {
+                continue;
+            }
+            let Some(label) = effect_label(&callee.class) else {
+                continue;
+            };
+            let name = short_class(&callee.class).to_owned();
+            match groups.iter().position(|(have, _)| *have == label) {
+                Some(at) => {
+                    if !groups[at].1.contains(&name) {
+                        groups[at].1.push(name);
+                    }
+                }
+                None => groups.push((label, vec![name])),
+            }
+        }
+        groups
+            .into_iter()
+            .map(|(label, names)| format!("{label} {}", listed(&names)))
+            .collect()
+    }
+
+    /// Akik a metódust hívják: (osztály, metódus) párok, osztálynév szerint; az interfészen át hívók is.
+    fn callers(&self, class: &str, method: &str) -> Vec<(&str, &str)> {
+        let mut out: Vec<(&str, &str)> = Vec::new();
+        for (other, info) in &self.classes {
+            if other == class {
+                continue;
+            }
+            for callee in &info.calls {
+                let pair = (other.as_str(), callee.caller.as_str());
+                if !callee.created
+                    && callee.method == method
+                    && self.concrete(&callee.class) == class
+                    && !out.contains(&pair)
+                {
+                    out.push(pair);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// A `calls` sorok gyűjtője egy akcióra (mélységi bejárás, a már látott metódus nem ismétlődik).
+struct Walk<'a> {
+    laravel: &'a Laravel,
+    calls: &'a AppCalls,
+    files: &'a dyn ProjectFiles,
+    seen: BTreeSet<(String, String)>,
+    lines: Vec<String>,
+}
+
+impl Walk<'_> {
+    fn visit(&mut self, class: &str, method: &str, depth: usize) {
+        let (laravel, calls) = (self.laravel, self.calls);
+        let is_model = |name: &str| laravel.is_model_class(name);
+        for (next_class, next_method) in calls.followed(class, method, &is_model) {
+            if !self.seen.insert((next_class.clone(), next_method.clone())) {
+                continue;
+            }
+            let Some(info) = calls.classes.get(&next_class) else {
+                continue;
+            };
+            let line = info.method(&next_method).map_or(info.line, |at| at.line);
+            let indent = "  ".repeat(depth.saturating_sub(1));
+            let effects = laravel.effect_text(calls, &next_class, &next_method, self.files);
+            self.lines.push(format!(
+                "{indent}calls {}::{next_method}  {}:{line}{effects}",
+                short_class(&next_class),
+                info.rel
+            ));
+            if depth < MAX_CALL_DEPTH {
+                self.visit(&next_class, &next_method, depth + 1);
+            }
+        }
+    }
+}
 
 /// What one controller action validates and touches.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -200,6 +624,133 @@ impl Laravel {
         Some(facts)
     }
 
+    /// Modell-e az osztály (teljes név) a modell-katalógus szerint.
+    fn is_model_class(&self, class: &str) -> bool {
+        self.models.data.as_ref().is_some_and(|data| {
+            data.models
+                .iter()
+                .any(|model| model.class.trim_start_matches('\\') == class)
+        })
+    }
+
+    /// A metódus hatásainak szövege a sor végére: ` → models Event(events) · notifies EventChanged`; hatás nélkül
+    /// üres. A modellek a metódus (és saját segédmetódusai) forrásszövegéből, a többi a hívásokból.
+    fn effect_text(
+        &self,
+        calls: &AppCalls,
+        class: &str,
+        method: &str,
+        files: &dyn ProjectFiles,
+    ) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(info) = calls.classes.get(class)
+            && let Some(text) = files.read(&self.root.join(&info.rel))
+        {
+            let clean = strip_comments(&text);
+            let source: String = calls
+                .scope(class, method)
+                .iter()
+                .filter_map(|name| rules::method_parts(&clean, name))
+                .map(|(params, body)| format!("{params} {body}\n"))
+                .collect();
+            let models = self.models_in(&source);
+            if !models.is_empty() {
+                parts.push(format!("models {}", listed(&models)));
+            }
+        }
+        parts.extend(calls.effects(class, method));
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!(" → {}", parts.join(" · "))
+        }
+    }
+
+    /// A controller-akcióból (vagy bármely projekt-metódusból) hívott projekt-metódusok sorai, legfeljebb két
+    /// szinten és `MAX_CALL_LINES` sorban: `calls X::handle  fájl:sor → models … · notifies …`, a második szint két
+    /// szóközzel beljebb. `class`: teljes vagy (egyértelmű) rövid név; ismeretlen osztálynál üres.
+    pub(crate) fn call_lines(
+        &self,
+        calls: &AppCalls,
+        class: &str,
+        method: &str,
+        files: &dyn ProjectFiles,
+    ) -> Vec<String> {
+        let Some(class) = calls.find_class(class) else {
+            return Vec::new();
+        };
+        let mut walk = Walk {
+            laravel: self,
+            calls,
+            files,
+            seen: BTreeSet::from([(class.to_owned(), method.to_owned())]),
+            lines: Vec::new(),
+        };
+        walk.visit(class, method, 1);
+        let mut lines = walk.lines;
+        if lines.len() > MAX_CALL_LINES {
+            let rest = lines.len() - (MAX_CALL_LINES - 1);
+            lines.truncate(MAX_CALL_LINES - 1);
+            lines.push(format!("calls +{rest}"));
+        }
+        lines
+    }
+
+    /// Egy projekt-osztály (`CancelEventRegistration`, `App\Actions\X`, `X::handle`, `X@handle`) nyoma: a fejsor,
+    /// belépő metódusonként a hatások, a hívott projekt-metódusok és a hívók (controller-akciónál a route-tal).
+    /// `None`: a cél nem a projekt osztálya (vagy a rövid név nem egyértelmű), illetve nincs ilyen metódusa.
+    pub(crate) fn class_trace(
+        &self,
+        calls: &AppCalls,
+        target: &str,
+        files: &dyn ProjectFiles,
+    ) -> Option<Vec<String>> {
+        let target = target.trim();
+        if target.contains(['/', ' ']) {
+            return None;
+        }
+        let (name, wanted) = match target.split_once("::").or_else(|| target.split_once('@')) {
+            Some((name, method)) => (name, Some(method)),
+            None => (target, None),
+        };
+        let class = calls.find_class(name)?;
+        let info = calls.classes.get(class)?;
+        let entries: Vec<&MethodAt> = match wanted {
+            Some(method) => vec![info.method(method)?],
+            None => info.entry_methods(),
+        };
+        let mut lines = vec![format!(
+            "{} {}  {}:{}",
+            info.kind,
+            short_class(class),
+            info.rel,
+            info.line
+        )];
+        for entry in entries.iter().take(MAX_ENTRIES) {
+            let effects = self.effect_text(calls, class, &entry.name, files);
+            lines.push(format!(
+                "entry {}  {}:{}{effects}",
+                entry.name, info.rel, entry.line
+            ));
+            lines.extend(self.call_lines(calls, class, &entry.name, files));
+            let callers = calls.callers(class, &entry.name);
+            for (other, caller) in callers.iter().take(MAX_CALLERS) {
+                let mut line = format!("called by {}@{caller}", short_class(other));
+                if let Some(route) = self.routes_of_action(other, caller).first() {
+                    line.push_str(&format!("  {} {}", route.verb, route.uri));
+                }
+                lines.push(line);
+            }
+            if callers.len() > MAX_CALLERS {
+                lines.push(format!("called by +{}", callers.len() - MAX_CALLERS));
+            }
+        }
+        if entries.len() > MAX_ENTRIES {
+            lines.push(format!("entry +{}", entries.len() - MAX_ENTRIES));
+        }
+        Some(lines)
+    }
+
     /// The known Eloquent models (`Shelf(shelves)`) named in a piece of PHP text, in catalogue order.
     pub(crate) fn models_in(&self, text: &str) -> Vec<String> {
         static IDENT: LazyLock<Regex> =
@@ -234,5 +785,365 @@ mod tests {
         let text = "<?php\nclass A {\n  function showAll() {}\n  public function show() {}\n}";
         assert_eq!(method_line(text, "show"), 4);
         assert_eq!(method_line(text, "gone"), 1);
+    }
+
+    use super::super::tests::{MemFiles, call, graph, root};
+    use crate::model::{Container, Method};
+
+    /// Egy PHP-osztály gráfja: (metódus, sor, láthatóság) hármasok és a hívások.
+    fn class_graph(
+        rel: &str,
+        namespace: &str,
+        name: &str,
+        kind: &str,
+        methods: &[(&str, u32, &str)],
+        calls: Vec<Call>,
+    ) -> FileGraph {
+        let mut out = graph(&format!("/p/{rel}"), None, &[], calls);
+        out.namespace = Some(namespace.to_owned());
+        out.containers.push(Container {
+            kind: kind.to_owned(),
+            name: name.to_owned(),
+            line: 5,
+            end_line: 90,
+            is_abstract: None,
+            is_final: None,
+            extends: None,
+            implements: None,
+            traits: None,
+            doc: None,
+        });
+        for (method, line, visibility) in methods {
+            out.methods.push(Method {
+                container: Some(name.to_owned()),
+                name: (*method).to_owned(),
+                line: *line,
+                end_line: None,
+                visibility: Some((*visibility).to_owned()),
+                is_static: false,
+                is_abstract: false,
+                kind: None,
+                params: Vec::new(),
+                return_type: None,
+                doc_types: None,
+                doc: None,
+                body: None,
+            });
+        }
+        out
+    }
+
+    /// Egy hívás a `class` osztály `method` metódusából.
+    fn from(
+        class: &str,
+        method: &str,
+        kind: &str,
+        target: &str,
+        resolved: Option<&str>,
+        line: u32,
+    ) -> Call {
+        let category = if resolved.is_none() && kind == "method_call" {
+            "internal_helper"
+        } else {
+            "external_call"
+        };
+        let mut out = call(kind, target, resolved, category, line);
+        out.container = Some(class.to_owned());
+        out.caller = Some(method.to_owned());
+        out
+    }
+
+    const CONTROLLER: &str = "App\\Http\\Controllers\\RegistrationController";
+
+    /// Controller → akció-osztály → (statikus segéd, interfészen át hívott service), értesítéssel és jobbal.
+    fn app_calls() -> AppCalls {
+        let controller = class_graph(
+            "app/Http/Controllers/RegistrationController.php",
+            "App\\Http\\Controllers",
+            "RegistrationController",
+            "class",
+            &[("destroy", 10, "public"), ("event", 18, "private")],
+            vec![
+                from(
+                    "RegistrationController",
+                    "destroy",
+                    "method_call",
+                    "event",
+                    None,
+                    11,
+                ),
+                from(
+                    "RegistrationController",
+                    "destroy",
+                    "method_call",
+                    "handle",
+                    Some("App\\Actions\\CancelRegistration::handle"),
+                    12,
+                ),
+                from(
+                    "RegistrationController",
+                    "destroy",
+                    "method_call",
+                    "user",
+                    Some("Illuminate\\Http\\Request::user"),
+                    12,
+                ),
+                // a saját segédmetódus hívása az akció hatásköréhez tartozik
+                from(
+                    "RegistrationController",
+                    "event",
+                    "static_call",
+                    "Audit::log",
+                    Some("App\\Services\\Audit::log"),
+                    20,
+                ),
+            ],
+        );
+        let action = class_graph(
+            "app/Actions/CancelRegistration.php",
+            "App\\Actions",
+            "CancelRegistration",
+            "class",
+            &[("handle", 9, "public"), ("guard", 30, "private")],
+            vec![
+                from(
+                    "CancelRegistration",
+                    "handle",
+                    "method_call",
+                    "hasStarted",
+                    Some("App\\Models\\Event::hasStarted"),
+                    11,
+                ),
+                from(
+                    "CancelRegistration",
+                    "handle",
+                    "static_call",
+                    "NotifyOrganizers::send",
+                    Some("App\\Actions\\NotifyOrganizers::send"),
+                    14,
+                ),
+                from(
+                    "CancelRegistration",
+                    "handle",
+                    "new",
+                    "RegistrationChanged",
+                    Some("App\\Notifications\\RegistrationChanged"),
+                    14,
+                ),
+                from(
+                    "CancelRegistration",
+                    "handle",
+                    "method_call",
+                    "deliver",
+                    Some("App\\Contracts\\Mailer::deliver"),
+                    16,
+                ),
+            ],
+        );
+        let mut notify = class_graph(
+            "app/Actions/NotifyOrganizers.php",
+            "App\\Actions",
+            "NotifyOrganizers",
+            "class",
+            &[("send", 7, "public")],
+            // feloldatlan statikus hívás: az osztály a fájl `use`-aiból
+            vec![from(
+                "NotifyOrganizers",
+                "send",
+                "static_call",
+                "PingJob::dispatch",
+                None,
+                8,
+            )],
+        );
+        notify
+            .imports
+            .insert("PingJob".to_owned(), "App\\Jobs\\PingJob".to_owned());
+        let contract = class_graph(
+            "app/Contracts/Mailer.php",
+            "App\\Contracts",
+            "Mailer",
+            "interface",
+            &[("deliver", 6, "public")],
+            Vec::new(),
+        );
+        let mut mailer = class_graph(
+            "app/Services/SmtpMailer.php",
+            "App\\Services",
+            "SmtpMailer",
+            "class",
+            &[("deliver", 8, "public")],
+            Vec::new(),
+        );
+        mailer.containers[0].implements = Some(vec!["App\\Contracts\\Mailer".to_owned()]);
+        let audit = class_graph(
+            "app/Services/Audit.php",
+            "App\\Services",
+            "Audit",
+            "class",
+            &[("log", 6, "public")],
+            Vec::new(),
+        );
+        let job = class_graph(
+            "app/Jobs/PingJob.php",
+            "App\\Jobs",
+            "PingJob",
+            "class",
+            &[("handle", 6, "public")],
+            Vec::new(),
+        );
+        let mut calls = AppCalls::default();
+        for (rel, graph) in [
+            (
+                "app/Http/Controllers/RegistrationController.php",
+                &controller,
+            ),
+            ("app/Actions/CancelRegistration.php", &action),
+            ("app/Actions/NotifyOrganizers.php", &notify),
+            ("app/Contracts/Mailer.php", &contract),
+            ("app/Services/SmtpMailer.php", &mailer),
+            ("app/Services/Audit.php", &audit),
+            ("app/Jobs/PingJob.php", &job),
+            // a `vendor/` osztályai nem követhetők
+            ("vendor/acme/Audit.php", &audit),
+        ] {
+            calls.add_file(rel, graph);
+        }
+        calls
+    }
+
+    fn laravel_with_route() -> (Laravel, MemFiles) {
+        let web = "<?php\nRoute::delete('registrations/{id}', [RegistrationController::class, 'destroy'])->name('registrations.destroy');\n";
+        let files = MemFiles::new(&[("routes/web.php", web)]);
+        let routes = graph(
+            "/p/routes/web.php",
+            None,
+            &[("RegistrationController", CONTROLLER)],
+            Vec::new(),
+        );
+        let path = root().join("routes/web.php");
+        let mut laravel = Laravel::new(&root());
+        laravel.scan([(path.as_path(), &routes)], &files, false);
+        (laravel, files)
+    }
+
+    #[test]
+    fn an_action_follows_resolved_project_calls_two_levels_deep() {
+        let calls = app_calls();
+        let (laravel, files) = laravel_with_route();
+        let lines = laravel.call_lines(&calls, CONTROLLER, "destroy", &files);
+        assert_eq!(
+            lines,
+            vec![
+                "calls CancelRegistration::handle  app/Actions/CancelRegistration.php:9 → notifies RegistrationChanged",
+                "  calls NotifyOrganizers::send  app/Actions/NotifyOrganizers.php:7 → dispatches PingJob",
+                "  calls SmtpMailer::deliver  app/Services/SmtpMailer.php:8",
+                "calls Audit::log  app/Services/Audit.php:6",
+            ]
+        );
+        // a rövid név is jó, ha egyértelmű; ismeretlen osztálynál nincs sor
+        assert_eq!(
+            laravel.call_lines(&calls, "RegistrationController", "destroy", &files),
+            lines
+        );
+        assert!(
+            laravel
+                .call_lines(&calls, "Nope", "destroy", &files)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_class_target_traces_its_entry_methods_and_callers() {
+        let calls = app_calls();
+        let (laravel, files) = laravel_with_route();
+        let expected = vec![
+            "class CancelRegistration  app/Actions/CancelRegistration.php:5",
+            "entry handle  app/Actions/CancelRegistration.php:9 → notifies RegistrationChanged",
+            "calls NotifyOrganizers::send  app/Actions/NotifyOrganizers.php:7 → dispatches PingJob",
+            "calls SmtpMailer::deliver  app/Services/SmtpMailer.php:8",
+            "called by RegistrationController@destroy  DELETE /registrations/{id}",
+        ];
+        for target in [
+            "CancelRegistration",
+            "App\\Actions\\CancelRegistration",
+            "CancelRegistration::handle",
+            "CancelRegistration@handle",
+        ] {
+            assert_eq!(
+                laravel.class_trace(&calls, target, &files),
+                Some(expected.iter().map(|line| (*line).to_owned()).collect()),
+                "{target}"
+            );
+        }
+        // az interfészen át hívott megvalósító hívója is látszik
+        let mailer = laravel.class_trace(&calls, "SmtpMailer", &files).unwrap();
+        assert_eq!(
+            mailer,
+            vec![
+                "class SmtpMailer  app/Services/SmtpMailer.php:5",
+                "entry deliver  app/Services/SmtpMailer.php:8",
+                "called by CancelRegistration@handle",
+            ]
+        );
+        assert_eq!(
+            laravel.class_trace(&calls, "CancelRegistration::nope", &files),
+            None
+        );
+        assert_eq!(laravel.class_trace(&calls, "Nope", &files), None);
+        assert_eq!(laravel.class_trace(&calls, "Pages/Home.vue", &files), None);
+    }
+
+    #[test]
+    fn call_lines_are_capped() {
+        let mut calls = AppCalls::default();
+        let mut hub_calls = Vec::new();
+        for n in 0..10u32 {
+            let service = format!("S{n}");
+            let target = format!("App\\Services\\S{n}::go");
+            hub_calls.push(from(
+                "Hub",
+                "run",
+                "method_call",
+                "go",
+                Some(&target),
+                10 + n,
+            ));
+            let leaf = format!("App\\Services\\T{n}::go");
+            let graph = class_graph(
+                &format!("app/Services/S{n}.php"),
+                "App\\Services",
+                &service,
+                "class",
+                &[("go", 6, "public")],
+                vec![from(&service, "go", "method_call", "go", Some(&leaf), 7)],
+            );
+            calls.add_file(&format!("app/Services/S{n}.php"), &graph);
+            let graph = class_graph(
+                &format!("app/Services/T{n}.php"),
+                "App\\Services",
+                &format!("T{n}"),
+                "class",
+                &[("go", 6, "public")],
+                Vec::new(),
+            );
+            calls.add_file(&format!("app/Services/T{n}.php"), &graph);
+        }
+        let hub = class_graph(
+            "app/Hub.php",
+            "App",
+            "Hub",
+            "class",
+            &[("run", 8, "public")],
+            hub_calls,
+        );
+        calls.add_file("app/Hub.php", &hub);
+        let laravel = Laravel::new(&root());
+        let lines = laravel.call_lines(&calls, "App\\Hub", "run", &MemFiles::new(&[]));
+        // szintenként legfeljebb 6 követett hívás (6 + 6 sor), ebből 7 marad és egy összegző sor
+        assert_eq!(lines.len(), MAX_CALL_LINES);
+        assert_eq!(lines[0], "calls S0::go  app/Services/S0.php:6");
+        assert_eq!(lines[1], "  calls T0::go  app/Services/T0.php:6");
+        assert_eq!(lines.last().map(String::as_str), Some("calls +5"));
     }
 }

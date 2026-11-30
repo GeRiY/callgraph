@@ -210,6 +210,13 @@ pub(crate) fn is_declaration_path(path: &str) -> bool {
         .any(|ext| name.ends_with(ext))
 }
 
+/// A Laravel Wayfinder generált mappájában áll-e a (gyökérhez relatív) út: `resources/js/actions/`,
+/// `resources/js/routes/`, `resources/js/wayfinder/`. A hívó csak Wayfinder-projektben kérdezi.
+pub(crate) fn is_wayfinder_generated(path: &str) -> bool {
+    let unix = path.replace('\\', "/");
+    crate::packages::frameworks::laravel::wayfinder::generated_dir(&unix).is_some()
+}
+
 /// Rangsor: a pontszám a kifejezések ritkaságával súlyozva (IDF: `1 + ln(fájlok / a kifejezésre illő fájlok)`,
 /// ezrelékben), tesztfájlnál (`is_test`: a gyökérhez relatív úton dönt, pl. `is_test_path`) kisebb szorzóval;
 /// elöl a pontos egyezésű fájlok (`exact`), szinten belül csökkenő pontszám, holtversenyben út szerint növekvő

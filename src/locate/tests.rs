@@ -1375,3 +1375,17 @@ fn string_matches_start_on_a_word_boundary_and_skip_class_lists() {
         .collect();
     assert_eq!(lines, [4, 5], "{hits:?}");
 }
+
+#[test]
+fn wayfinder_generated_paths_are_recognised() {
+    use super::rank::is_wayfinder_generated;
+    assert!(is_wayfinder_generated(
+        "resources/js/actions/App/Http/Controllers/X.ts"
+    ));
+    assert!(is_wayfinder_generated(
+        "resources\\js\\routes\\clients\\index.ts"
+    ));
+    assert!(is_wayfinder_generated("resources/js/wayfinder/index.ts"));
+    assert!(!is_wayfinder_generated("resources/js/pages/Clients.vue"));
+    assert!(!is_wayfinder_generated("routes/web.php"));
+}

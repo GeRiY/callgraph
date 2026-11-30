@@ -1,0 +1,361 @@
+//! `callgraph field <Modell>.<mező>`: egy Laravel modell-mező érintési pontjai. Kitalált mintaprojekt (a tesztben
+//! írva): migráció, modell (fillable / hidden / casts / accessor), FormRequest, API Resource, factory, seeder, Vue
+//! oldal (`useForm` + `v-model`) és TS típus — minden érintési pontra egy állítás, plusz a `missing:` ellenőrzőlista,
+//! a nem Laravel-projekt, az ismeretlen modell és a hibás cél.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const COMPOSER: &str = r#"{
+    "name": "fixture/field-app",
+    "require": {
+        "php": "^8.2",
+        "laravel/framework": "^12.0"
+    },
+    "autoload": {"psr-4": {"App\\": "app/"}}
+}
+"#;
+
+const MIGRATION: &str = r"<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration {
+    public function up(): void
+    {
+        Schema::create('clients', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('phone', 50)->nullable();
+            $table->timestamps();
+        });
+        Schema::create('signups', function (Blueprint $table) {
+            $table->string('phone');
+        });
+    }
+};
+";
+
+const MODEL: &str = r"<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Casts\Attribute;
+use Illuminate\Database\Eloquent\Model;
+
+class Client extends Model
+{
+    protected $fillable = ['name', 'phone', 'born_on'];
+
+    protected $hidden = ['secret'];
+
+    protected function casts(): array
+    {
+        return [
+            'phone' => 'string',
+            'born_on' => 'date',
+        ];
+    }
+
+    protected function phone(): Attribute
+    {
+        return Attribute::make(get: fn ($value) => trim((string) $value));
+    }
+}
+";
+
+const REQUEST: &str = r"<?php
+
+namespace App\Http\Requests;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class StoreClientRequest extends FormRequest
+{
+    public function rules(): array
+    {
+        return [
+            'name' => ['required', 'string'],
+            'phone' => ['nullable', 'string', 'max:50'],
+        ];
+    }
+}
+";
+
+/// Más modell kérése ugyanazzal a mezőnévvel: nem a `Client` érintési pontja.
+const OTHER_REQUEST: &str = r"<?php
+
+namespace App\Http\Requests;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class SignupRequest extends FormRequest
+{
+    public function rules(): array
+    {
+        return [
+            'phone' => ['required', 'string'],
+        ];
+    }
+}
+";
+
+const RESOURCE: &str = r"<?php
+
+namespace App\Http\Resources;
+
+use Illuminate\Http\Resources\Json\JsonResource;
+
+class ClientResource extends JsonResource
+{
+    public function toArray($request): array
+    {
+        return [
+            'id' => $this->id,
+            'phone' => $this->phone,
+        ];
+    }
+}
+";
+
+const FACTORY: &str = r"<?php
+
+namespace Database\Factories;
+
+use Illuminate\Database\Eloquent\Factories\Factory;
+
+class ClientFactory extends Factory
+{
+    public function definition(): array
+    {
+        return [
+            'name' => fake()->name(),
+            'phone' => fake()->phoneNumber(),
+        ];
+    }
+}
+";
+
+const SEEDER: &str = r"<?php
+
+use App\Models\Client;
+
+class DatabaseSeeder
+{
+    public function run(): void
+    {
+        Client::create(['name' => 'A', 'phone' => '1']);
+    }
+}
+";
+
+const TS_TYPE: &str = "export interface Client {
+    id: number;
+    name: string;
+    phone: string | null;
+}
+";
+
+const PAGE: &str = r#"<script setup lang="ts">
+import { useForm } from '@inertiajs/vue3';
+import type { Client } from '@/types/client';
+
+const props = defineProps<{ client: Client }>();
+
+const form = useForm({
+    name: props.client.name,
+    phone: props.client.phone ?? '',
+});
+</script>
+
+<template>
+    <form @submit.prevent="form.put('/clients/' + props.client.id)">
+        <input id="phone" v-model="form.phone" />
+        <p v-if="form.errors.phone">{{ form.errors.phone }}</p>
+    </form>
+</template>
+"#;
+
+/// Más modell űrlapja ugyanazzal a mezőnévvel: nem hivatkozik a `Client`-re, kimarad.
+const OTHER_PAGE: &str = r#"<script setup lang="ts">
+import { useForm } from '@inertiajs/vue3';
+
+const form = useForm({ phone: '' });
+</script>
+
+<template>
+    <input v-model="form.phone" />
+</template>
+"#;
+
+/// Ideiglenes mintaprojekt (a cache a másolatba kerül, a repóba soha).
+struct Fixture(PathBuf);
+
+impl Fixture {
+    /// Egy projekt `(út, szöveg)` párokból.
+    fn files(files: &[(&str, &str)]) -> Self {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("callgraph-field-{id}-{}-{n}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        for (path, text) in files {
+            let target = root.join(path);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::write(target, text).unwrap();
+        }
+        Self(root.canonicalize().unwrap())
+    }
+
+    fn laravel() -> Self {
+        Self::files(&[
+            ("composer.json", COMPOSER),
+            (
+                "database/migrations/2026_01_01_000000_create_clients_table.php",
+                MIGRATION,
+            ),
+            ("app/Models/Client.php", MODEL),
+            ("app/Http/Requests/StoreClientRequest.php", REQUEST),
+            ("app/Http/Requests/SignupRequest.php", OTHER_REQUEST),
+            ("app/Http/Resources/ClientResource.php", RESOURCE),
+            ("database/factories/ClientFactory.php", FACTORY),
+            ("database/seeders/DatabaseSeeder.php", SEEDER),
+            ("resources/js/types/client.ts", TS_TYPE),
+            ("resources/js/pages/Clients/Edit.vue", PAGE),
+            ("resources/js/pages/Signup.vue", OTHER_PAGE),
+        ])
+    }
+
+    fn output(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_callgraph"))
+            .args(args)
+            .arg("--project")
+            .arg(&self.0)
+            .current_dir(&self.0)
+            .env("CALLGRAPH_LANG", "en")
+            .env("CALLGRAPH_UPDATE_CHECK", "0")
+            .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
+            .env_remove("CALLGRAPH_NO_GRAPH")
+            .output()
+            .expect("callgraph runs")
+    }
+
+    fn run(&self, args: &[&str]) -> String {
+        let out = self.output(args);
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn field_lists_every_touchpoint_with_file_and_line() {
+    let out = Fixture::laravel().run(&["field", "Client.phone"]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "Client.phone · table clients", "{out}");
+    for expected in [
+        // a migráció oszlopa a modell táblájában, típussal (a `signups` tábla azonos nevű oszlopa nem)
+        "migration database/migrations/2026_01_01_000000_create_clients_table.php:13 string(50) nullable",
+        // a modell: fillable, cast (típussal), Attribute-accessor
+        "model     app/Models/Client.php:10 fillable · :17 casts string · :22 Attribute phone()",
+        // a FormRequest szabálya
+        "rule      app/Http/Requests/StoreClientRequest.php:13 nullable|string|max:50",
+        // az API Resource kulcsa
+        "resource  app/Http/Resources/ClientResource.php:13",
+        // a factory kulcsa
+        "factory   database/factories/ClientFactory.php:13",
+        // a más nevű seeder csak szöveg szerint köthető a modellhez
+        "seeder    database/seeders/DatabaseSeeder.php:9?",
+        // a Vue oldal: useForm kulcs, a modell-prop olvasása, v-model
+        "frontend  resources/js/pages/Clients/Edit.vue:9 useForm · :9 props.client.phone · :15 v-model form.phone",
+        // a TS típus tulajdonsága
+        "frontend  resources/js/types/client.ts:4 type Client",
+    ] {
+        assert!(lines.contains(&expected), "missing `{expected}` in:\n{out}");
+    }
+    // más modell azonos nevű mezője nem érintési pont
+    assert!(!out.contains("SignupRequest"), "{out}");
+    assert!(!out.contains("Signup.vue"), "{out}");
+    assert!(!out.contains(":17 string"), "{out}");
+    // minden megvan: nincs ellenőrzőlista-sor, és a kimenet rövid
+    assert!(!out.contains("missing:"), "{out}");
+    assert!(lines.len() <= 15, "{out}");
+}
+
+#[test]
+fn field_ends_with_the_missing_checklist() {
+    let fixture = Fixture::laravel();
+    let out = fixture.run(&["field", "Client.born_on"]);
+    assert!(
+        out.contains("model     app/Models/Client.php:10 fillable · :18 casts date\n"),
+        "{out}"
+    );
+    assert_eq!(
+        out.lines().last().unwrap(),
+        "missing: migration column (table clients), validation rule, Resource key (app/Http/Resources/ClientResource.php), factory key (database/factories/ClientFactory.php), TS type Client (resources/js/types/client.ts:1)",
+        "{out}"
+    );
+    // a `$hidden`-ben álló, de nem fillable mező: a `$fillable` is a hiánylistán
+    let hidden = fixture.run(&["field", "Client::secret"]);
+    assert!(
+        hidden.contains("model     app/Models/Client.php:12 hidden\n"),
+        "{hidden}"
+    );
+    assert!(
+        hidden
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("missing: migration column (table clients), $fillable, validation rule"),
+        "{hidden}"
+    );
+}
+
+#[test]
+fn field_reports_an_unknown_field_and_an_unknown_model_in_one_line() {
+    let fixture = Fixture::laravel();
+    assert_eq!(
+        fixture.run(&["field", "Client.nope"]),
+        "Client.nope: no touchpoint found (table clients, model app/Models/Client.php)\nfillable: name, phone, born_on\n"
+    );
+    assert_eq!(
+        fixture.run(&["field", "Order.total"]),
+        "model Order not found under app/ (expected app/Models/Order.php)\n"
+    );
+}
+
+#[test]
+fn field_is_laravel_only_and_exits_zero_elsewhere() {
+    let plain = Fixture::files(&[("src/main.ts", "export const phone = '';\n")]);
+    let out = plain.run(&["field", "Client.phone"]);
+    assert!(
+        out.starts_with("field view supports Laravel projects"),
+        "{out}"
+    );
+    assert_eq!(out.lines().count(), 1, "{out}");
+}
+
+#[test]
+fn field_rejects_a_target_without_a_field() {
+    let out = Fixture::laravel().output(&["field", "Client"]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("callgraph field <Model>.<field>"), "{err}");
+}

@@ -68,6 +68,9 @@ impl Locator {
             Inertia::detect(&self.root, packages, &crate::packages::DiskProjectFiles)
         });
         let mut notes: HashMap<String, usize> = HashMap::new();
+        // a Laravel Wayfinder generált fájljai (`resources/js/actions`, `routes`, `wayfinder`) nem kiindulópontok: a
+        // nevük a controller-akcióké, a tartalmuk gépi — kimaradnak a rangsorból
+        let wayfinder = crate::packages::frameworks::laravel::wayfinder::active(&self.root);
         let (terms, ranked, issues) =
             ProjectSource::new(&self.root, &self.analyzer).with_files(|files| {
                 if let Some(inertia) = inertia.as_mut() {
@@ -94,6 +97,9 @@ impl Locator {
                         .par_iter()
                         .filter_map(|file| {
                             let rel = self.relative(file.path);
+                            if wayfinder && rank::is_wayfinder_generated(&rel) {
+                                return None;
+                            }
                             let mut hits = matcher.file_hits(&rel, file.graph, file.code);
                             if file.code {
                                 matcher.package_hits(file.path, file.graph, &mut hits);

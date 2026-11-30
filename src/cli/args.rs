@@ -7,6 +7,7 @@ use crate::error::{CallgraphError, Result};
 use crate::lang::LanguageRegistry;
 use crate::query::format::BodyMode;
 
+use super::field_args::parse_field;
 use super::generate_args::{parse_gen, parse_undo};
 use super::impact_args::parse_impact;
 use super::next_args::parse_next;
@@ -243,6 +244,12 @@ pub enum CliArgs {
         target: String,
         project: Option<String>,
     },
+    /// `field <Modell>.<mező>`: egy Laravel modell-mező érintési pontjai (`crate::field`); `project`: alias vagy
+    /// gyökér-út.
+    Field {
+        target: String,
+        project: Option<String>,
+    },
     /// `impact [--diff [<tartomány>|-]] [--staged] [--depth N] [--compact] [--format json]`: mit érint a jelenlegi
     /// változtatás (`crate::impact`); `project`: alias vagy gyökér-út.
     Impact {
@@ -440,6 +447,9 @@ impl CliArgs {
         }
         if args.first().is_some_and(|a| a == "trace") {
             return parse_trace(&args[1..]);
+        }
+        if args.first().is_some_and(|a| a == "field") {
+            return parse_field(&args[1..]);
         }
         if args.first().is_some_and(|a| a == "impact") {
             return parse_impact(&args[1..]);

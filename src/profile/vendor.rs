@@ -9,7 +9,8 @@
 //!   licencfájllal (`LICENSE`, `LICENCE`, `COPYING`), vagy egy bemásolt framework-mag (CodeIgniter `system/`, Yii
 //!   `framework/`, Kohana `system/`; `framework_copy.rs`). A gyökér `package.json` `workspaces` és a `composer.json`
 //!   `path`-repository mappái a projekt saját kódja.
-//! - generált: `dist`, `build`, `*.min` nevű mappa (`assets.min`); a gráfban `binary` jelölésű (minifikált) fájl.
+//! - generált: `dist`, `build`, `*.min` nevű mappa (`assets.min`); a gráfban `binary` jelölésű (minifikált) fájl;
+//!   Laravel Wayfinder-projektben a `resources/js/actions`, `resources/js/routes` és `resources/js/wayfinder` mappa.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -48,6 +49,8 @@ pub(crate) struct Skipper {
     replaced: Vec<String>,
     root_vendor: Option<String>,
     root_scope: Option<String>,
+    /// Laravel Wayfinder-projekt: a `resources/js/actions`, `routes` és `wayfinder` mappa generált kód.
+    wayfinder: bool,
     cache: HashMap<String, bool>,
 }
 
@@ -96,6 +99,7 @@ impl Skipper {
             replaced,
             root_vendor,
             root_scope,
+            wayfinder: crate::packages::frameworks::laravel::wayfinder::active(root),
             cache: HashMap::new(),
         }
     }
@@ -103,6 +107,12 @@ impl Skipper {
     /// Kimarad-e a (gyökérhez relatív, `/`-es) út a profilból; a legkülső illeszkedő mappa dönt.
     pub(crate) fn skip(&mut self, rel: &str) -> Option<Skip> {
         let (dir, _) = rel.rsplit_once('/')?;
+        // a Wayfinder generált route-függvényei: nem réteg, nem minta — a controller-akciók gépi tükre
+        if self.wayfinder
+            && let Some(unit) = crate::packages::frameworks::laravel::wayfinder::generated_dir(rel)
+        {
+            return Some(Skip::Generated(unit));
+        }
         let segments: Vec<&str> = dir.split('/').collect();
         for (at, segment) in segments.iter().enumerate() {
             let name = segment.to_ascii_lowercase();
@@ -279,6 +289,52 @@ mod tests {
         for name in ["License.php", "Licenses.ts", "license.json"] {
             assert!(!is_license_name(name), "{name}");
         }
+    }
+
+    #[test]
+    fn wayfinder_folders_are_generated_only_in_a_wayfinder_project() {
+        let root = std::env::temp_dir().join(format!(
+            "callgraph-vendor-wayfinder-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let write = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("resources/js/routes/index.ts", "export const home = 1\n");
+        write("resources/js/actions/App/X.ts", "export const x = 1\n");
+        write("resources/js/pages/Home.vue", "<template />\n");
+        // kézzel írt `routes` mappa (nincs `wayfinder` segédmappa, nincs a csomag): saját kód
+        let mut plain = Skipper::new(&root, true);
+        assert_eq!(plain.skip("resources/js/routes/index.ts"), None);
+        write("resources/js/wayfinder/index.ts", "export const q = 1\n");
+        let mut skipper = Skipper::new(&root, true);
+        let generated = |s: &str| Some(Skip::Generated(s.to_owned()));
+        assert_eq!(
+            skipper.skip("resources/js/routes/clients/index.ts"),
+            generated("resources/js/routes")
+        );
+        assert_eq!(
+            skipper.skip("resources/js/actions/App/X.ts"),
+            generated("resources/js/actions")
+        );
+        assert_eq!(
+            skipper.skip("resources/js/wayfinder/index.ts"),
+            generated("resources/js/wayfinder")
+        );
+        assert_eq!(skipper.skip("resources/js/pages/Home.vue"), None);
+        // `--with-vendor` mellett is generált marad
+        let mut with_vendor = Skipper::new(&root, false);
+        assert_eq!(
+            with_vendor.skip("resources/js/actions/App/X.ts"),
+            generated("resources/js/actions")
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

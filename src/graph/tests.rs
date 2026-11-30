@@ -666,3 +666,44 @@ fn a_store_of_the_previous_format_version_is_not_read() {
     fs::write(&path, stale).unwrap();
     assert_eq!(codec::read_manifest(&path), None);
 }
+
+/// Nagy hideg köteg: a teljes rekordok nem maradnak a memóriában, a szűkített tények és a `facts.bin` keretei az
+/// elemző szálon készülnek — a kiírt `facts.bin` bájtra azonos azzal, amit a packből újraszűkítve kapnánk.
+#[test]
+fn a_large_cold_batch_keeps_only_slim_facts_and_writes_the_same_facts_file() {
+    let dir = TempDir::new();
+    let files: Vec<PathBuf> = (0..70)
+        .map(|n| {
+            dir.write(
+                &format!("f{n:02}.php"),
+                &format!(
+                    "<?php\nnamespace App;\nclass C{n} {{ function run() {{ Order::save(); }} }}\n"
+                ),
+            )
+        })
+        .collect();
+    let analyzer = Analyzer::with_defaults();
+    let mut cold = ProjectGraph::open(dir.store());
+    cold.refresh(&files, true, &analyzer).unwrap();
+    // a teljes rekord nincs a memóriában, a hívás-sor mégis megvan
+    assert!(cold.graph(&key(&files[0])).is_none());
+    assert!(cold.snippets(&key(&files[0])).is_some());
+    cold.ensure_callers(&analyzer).unwrap();
+    cold.save().unwrap();
+    assert_eq!(callers_of(&cold, "Order::save").len(), 70);
+    assert_eq!(cold.stats().records_read, 0);
+    // a teljes rekord kérésre a packből jön, újraelemzés nélkül
+    cold.load_full(&files[..1], &analyzer).unwrap();
+    assert!(cold.graph(&key(&files[0])).is_some());
+    assert_eq!((cold.stats().records_read, cold.stats().analyzed), (1, 70));
+    let facts = dir.store().join("facts.bin");
+    let written = fs::read(&facts).unwrap();
+    // a régi út: `facts.bin` nélkül a packből betöltött teljes rekordok szűkítése, kódolás a mentéskor
+    fs::remove_file(&facts).unwrap();
+    let none = Analyzer::new(LanguageRegistry::new());
+    let mut warm = ProjectGraph::open(dir.store());
+    warm.refresh(&files, true, &none).unwrap();
+    warm.ensure_callers(&none).unwrap();
+    warm.save().unwrap();
+    assert_eq!(fs::read(&facts).unwrap(), written);
+}

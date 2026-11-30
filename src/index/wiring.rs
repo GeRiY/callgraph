@@ -6,10 +6,14 @@
 //! A route → controller-metódus kötés ott, ahol a route sorában nincs `X::class` (controller-csoport:
 //! `Route::controller(X::class)->group(..)` + `Route::get('/x', 'm')`, vagy `'X@m'` string): a route-fájl forrásából,
 //! a Laravel route-értelmezővel (`crate::packages::frameworks::laravel::controller_actions`).
+//! Laravel Wayfinder: a JS / Vue kód a generált route-függvényt hívja (`store()` a `@/actions/App/Http/Controllers/
+//! ClientController`-ből) — a hívás helye a controller-metódus hívója (`…::laravel::wayfinder`), így a hatáselemzés a
+//! controller-akciótól eljut a küldő komponensig.
 
 use std::collections::{BTreeSet, HashMap};
 
 use crate::model::{Call, FileGraph};
+use crate::packages::frameworks::laravel::wayfinder;
 
 /// A Laravel observer-metódusok (a modell eseményei).
 const OBSERVER_METHODS: [&str; 12] = [
@@ -38,7 +42,8 @@ pub(crate) enum LinkKind {
     Job,
     /// `->notify(new X)` → `X::toMail` / `via`.
     Notification,
-    /// Route → controller-metódus (a route sorában nincs `X::class`: controller-csoport, `'X@m'`).
+    /// Route → controller-metódus (a route sorában nincs `X::class`: controller-csoport, `'X@m'`), és a Wayfinder
+    /// generált route-függvényének JS / Vue hívása → a controller-metódus.
     Route,
 }
 
@@ -113,6 +118,7 @@ impl PhpWiring {
         wiring.collect_listeners(&php, &classes);
         wiring.collect_links(&php, &classes);
         wiring.collect_routes(&php, &classes);
+        wiring.collect_wayfinder(records, &classes);
         wiring
     }
 
@@ -367,6 +373,100 @@ impl PhpWiring {
                 container: None,
                 caller: "__top__".to_owned(),
                 line,
+                target,
+                kind: LinkKind::Route,
+                subject: class,
+            });
+        }
+    }
+
+    /// A Wayfinder generált route-függvényeinek hívásai a JS / Vue fájlokban. Csak az a fájl számít, amelyik
+    /// generált modult importál; a generált fájl (a `routes` importhoz) egyszer olvasódik be a lemezről.
+    fn collect_wayfinder(
+        &mut self,
+        records: &[(&str, &FileGraph)],
+        classes: &HashMap<String, ClassInfo>,
+    ) {
+        let mut generated: HashMap<String, Option<wayfinder::Generated>> = HashMap::new();
+        let read = |file: &str| std::fs::read_to_string(file).ok();
+        for &(path, graph) in records {
+            if !path.ends_with(".php") {
+                self.wayfinder_links(path, graph, classes, &mut generated, &read);
+            }
+        }
+    }
+
+    /// Egy JS / Vue fájl generált route-függvény hívásai linkként: a hívó a hívás függvénye, a cél a
+    /// controller-metódus. Az `actions` importnál az út maga az osztálynév, különben (és ha az út nem a projekt
+    /// osztálya) a generált fájl `@see` megjegyzése dönt (`read`: a fájl szövege). Kimarad, aminek a metódusa nincs a
+    /// projekt osztályában (csomag-controller), és maguk a generált fájlok.
+    fn wayfinder_links(
+        &mut self,
+        path: &str,
+        graph: &FileGraph,
+        classes: &HashMap<String, ClassInfo>,
+        generated: &mut HashMap<String, Option<wayfinder::Generated>>,
+        read: &dyn Fn(&str) -> Option<String>,
+    ) {
+        let unix = path.replace('\\', "/");
+        if wayfinder::generated_dir(&unix).is_some() || !wayfinder::imports_any(&graph.imports) {
+            return;
+        }
+        // a JS-gyökér (`…/resources/js/`) előtti rész: a generált fájlok ehhez képest állnak
+        let base = unix.find("resources/js/").map(|at| &unix[..at]);
+        let known = |class: &str, method: &str| {
+            classes
+                .get(class)
+                .is_some_and(|info| info.methods.contains(method))
+        };
+        let mut seen: BTreeSet<(Option<String>, Option<String>, u32, String)> = BTreeSet::new();
+        for call in &graph.calls {
+            let Some(reference) = call
+                .resolved
+                .as_deref()
+                .and_then(|resolved| wayfinder::reference(resolved, &graph.imports))
+            else {
+                continue;
+            };
+            let direct = reference.class().and_then(|class| {
+                let method = reference
+                    .methods()
+                    .into_iter()
+                    .find(|method| known(&class, method))?;
+                Some((class, method))
+            });
+            let found = direct.or_else(|| {
+                let base = base?;
+                reference.files().into_iter().find_map(|rel| {
+                    let parsed =
+                        generated
+                            .entry(format!("{base}{rel}"))
+                            .or_insert_with_key(|file| {
+                                read(file).map(|text| wayfinder::parse_generated(&text))
+                            });
+                    let export = parsed.as_ref()?.find(&reference)?;
+                    known(&export.class, &export.method)
+                        .then(|| (export.class.clone(), export.method.clone()))
+                })
+            });
+            let Some((class, method)) = found else {
+                continue;
+            };
+            let target = format!("{class}::{method}");
+            let key = (
+                call.container.clone(),
+                call.caller.clone(),
+                call.line,
+                target.clone(),
+            );
+            if !seen.insert(key) {
+                continue;
+            }
+            self.links.push(Link {
+                file: path.to_owned(),
+                container: call.container.clone(),
+                caller: call.caller.clone().unwrap_or_else(|| "__top__".to_owned()),
+                line: call.line,
                 target,
                 kind: LinkKind::Route,
                 subject: class,
@@ -843,6 +943,113 @@ mod tests {
                 .iter()
                 .all(|link| link.kind == LinkKind::Route)
         );
+    }
+
+    /// Egy Vue-komponens gráfja a Wayfinder-importokkal és a generált függvények hívásaival.
+    fn wayfinder_component() -> FileGraph {
+        let mut vue = FileGraphBuilder::new("/p/resources/js/components/CardDialog.vue").build();
+        let actions = "@/actions/App/Http/CardController";
+        for (alias, full) in [
+            ("storeCard", format!("{actions}::store")),
+            ("CardController", actions.to_owned()),
+            ("destroy", "@/routes/cards::destroy".to_owned()),
+            ("login", "@/routes/login::store".to_owned()),
+            ("useForm", "@inertiajs/vue3::useForm".to_owned()),
+        ] {
+            vue.imports.insert(alias.to_owned(), full);
+        }
+        let at = |target: &str, resolved: &str, line: u32| {
+            Call::new("func_call", target, "package_use")
+                .resolved(Some(resolved.to_owned()))
+                .at(line)
+                .within(Some("CardDialog".into()), Some("submit".into()))
+        };
+        let store = format!("{actions}::store");
+        vue.calls.push(at("storeCard", &store, 12));
+        // ugyanazon a soron a `.url` olvasása: egy link marad
+        vue.calls
+            .push(at("storeCard.url", &format!("{store}.url"), 12));
+        vue.calls.push(at(
+            "CardController.index",
+            &format!("{actions}::CardController.index"),
+            14,
+        ));
+        vue.calls.push(at("destroy", "@/routes/cards::destroy", 16));
+        // csomag-route (nincs a projekt osztályai között) és nem Wayfinder-hívás: kimarad
+        vue.calls.push(at("login", "@/routes/login::store", 18));
+        vue.calls.push(at("useForm", "@inertiajs/vue3::useForm", 5));
+        vue
+    }
+
+    const GENERATED_ROUTES: &str = "/**\n* @see \\App\\Http\\CardController::destroy\n* @route '/cards/{card}'\n*/\nexport const destroy = (args: number): RouteDefinition<'delete'> => ({\n    url: destroy.url(args),\n})\n\ndestroy.definition = {\n    methods: [\"delete\"],\n    url: '/cards/{card}',\n}\n";
+
+    const GENERATED_LOGIN: &str = "/**\n* @see \\Laravel\\Fortify\\LoginController::store\n* @route '/login'\n*/\nexport const store = (): RouteDefinition<'post'> => ({\n    url: store.url(),\n})\n";
+
+    #[test]
+    fn wayfinder_calls_link_the_component_to_the_controller_action() {
+        let vue = wayfinder_component();
+        let mut ctl = controllers();
+        ctl.methods.push(method("CardController", "store", &[]));
+        let php = [("/p/app/Http/Controllers.php", &ctl)];
+        let classes = class_table(&php);
+        let read = |file: &str| match file {
+            "/p/resources/js/routes/cards/index.ts" => Some(GENERATED_ROUTES.to_owned()),
+            "/p/resources/js/routes/login/index.ts" => Some(GENERATED_LOGIN.to_owned()),
+            _ => None,
+        };
+        let mut wiring = PhpWiring::default();
+        let mut generated = HashMap::new();
+        let path = "/p/resources/js/components/CardDialog.vue";
+        wiring.wayfinder_links(path, &vue, &classes, &mut generated, &read);
+        let links: Vec<(u32, &str, &str)> = wiring
+            .links()
+            .iter()
+            .map(|link| (link.line, link.caller.as_str(), link.target.as_str()))
+            .collect();
+        assert_eq!(
+            links,
+            vec![
+                (12, "submit", "App\\Http\\CardController::store"),
+                (14, "submit", "App\\Http\\CardController::index"),
+                (16, "submit", "App\\Http\\CardController::destroy"),
+            ]
+        );
+        assert!(wiring.links().iter().all(|link| {
+            link.kind == LinkKind::Route
+                && link.file == path
+                && link.container.as_deref() == Some("CardDialog")
+        }));
+        // a generált fájl maga nem hívó
+        let mut inside = PhpWiring::default();
+        inside.wayfinder_links(
+            "/p/resources/js/actions/App/Http/CardController.ts",
+            &vue,
+            &classes,
+            &mut generated,
+            &read,
+        );
+        assert!(inside.links().is_empty());
+    }
+
+    #[test]
+    fn wayfinder_links_need_a_known_controller_method() {
+        let vue = wayfinder_component();
+        let mut ctl = controllers();
+        ctl.methods.retain(|m| m.name == "index");
+        let php = [("/p/app/Http/Controllers.php", &ctl)];
+        let classes = class_table(&php);
+        let read = |_: &str| -> Option<String> { None };
+        let mut wiring = PhpWiring::default();
+        let mut generated = HashMap::new();
+        wiring.wayfinder_links(
+            "/p/resources/js/components/CardDialog.vue",
+            &vue,
+            &classes,
+            &mut generated,
+            &read,
+        );
+        let targets: Vec<&str> = wiring.links().iter().map(|l| l.target.as_str()).collect();
+        assert_eq!(targets, vec!["App\\Http\\CardController::index"]);
     }
 
     #[test]

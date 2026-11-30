@@ -32,7 +32,7 @@ use crate::packages::cache::{CacheStore, DirCache, decode, encode};
 /// A cache fájlneve a `.callgraph/` mappában.
 const FILE: &str = "laravel.bin";
 /// A tárolt szerkezet verziója; ha változik (vagy új build jön), a régi cache csendben újraépül.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 /// Egy bemenet-halmaz ujjlenyomata: a gyökérhez relatív utak és bélyegeik, rendezve.
 pub(crate) type Fingerprint = Vec<(String, Stamp)>;
@@ -58,7 +58,8 @@ struct SiteFile {
 }
 
 /// A `Site` tárolt alakja: az ige saját `String` (a `Site.verb` `&'static str`, az nem deszerializálható
-/// közvetlenül); visszaolvasáskor csak a négy ismert ige fogadható el (más: sérült bejegyzés, kimarad).
+/// közvetlenül); visszaolvasáskor csak a négy ismert ige és a `submit` jelölője fogadható el (más: sérült bejegyzés,
+/// kimarad).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SiteRepr {
     file: String,
@@ -86,7 +87,7 @@ impl SiteRepr {
     }
 
     fn site(&self) -> Option<Site> {
-        let verb = ["POST", "PUT", "PATCH", "DELETE"]
+        let verb = ["POST", "PUT", "PATCH", "DELETE", super::forms::SUBMIT]
             .into_iter()
             .find(|verb| *verb == self.verb)?;
         Some(Site {
@@ -450,7 +451,7 @@ impl Laravel {
         {
             return Vec::new();
         }
-        super::forms::extract(rel, &text, &graph.calls)
+        super::forms::extract_in(rel, &text, &graph)
     }
 
     /// Egy osztály fájlján számolt érték, a fájl bélyege szerint cache-elve. A `rels` az osztály lehetséges

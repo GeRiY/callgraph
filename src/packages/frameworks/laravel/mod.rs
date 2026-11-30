@@ -21,6 +21,7 @@ mod schema;
 mod table;
 mod trace;
 mod view;
+pub(crate) mod wayfinder;
 
 #[cfg(test)]
 mod cache_tests;
@@ -46,6 +47,7 @@ use parts::{FormContracts, ModelCatalog, RouteRefs, RouteTable};
 pub(crate) use routes::{Action, Route, short_class};
 pub(crate) use rule_fields::rule_sources;
 pub(crate) use schema::{plural, snake};
+pub(crate) use trace::AppCalls;
 
 /// Egy route-fájl (`text`: a forrása, `imports`: a `use`-ai) controller-akciói: (a route sora, a teljes osztálynév, a
 /// metódus). A hívó-index (`crate::index::PhpWiring`) ebből köti a route-ot a controller-metódushoz ott, ahol a route
@@ -251,6 +253,8 @@ impl Laravel {
     ) {
         // a route-fájlok előbb csak összegyűlnek: a tábla csak a ténylegesen betöltöttekből épül (`loaded`)
         let mut route_files: Vec<(String, String, &'g FileGraph)> = Vec::new();
+        // a Wayfinder generált függvényeinek hívásai: a route-nevük csak a kész táblából derül ki
+        let mut generated_calls: Vec<(String, u32, wayfinder::Ref)> = Vec::new();
         for (path, graph) in graphs {
             let Some(rel) = self.relative_path(path) else {
                 continue;
@@ -273,7 +277,7 @@ impl Laravel {
                     );
                 }
                 if references {
-                    self.collect_references(&rel, path, graph, files);
+                    self.collect_references(&rel, path, graph, files, &mut generated_calls);
                 }
             }
         }
@@ -351,6 +355,24 @@ impl Laravel {
                 .any(|(rel, (from, to))| rel == file && (*from..=*to).contains(line))
         });
         self.table.rebuild_names();
+        // a generált függvény (`store()` a `@/actions/..`-ból, `edit()` a `@/routes/..`-ból) a route-ja nevére oldva
+        if !generated_calls.is_empty() {
+            let root = self.root.clone();
+            let mut reader = wayfinder::Reader::new(&root, files);
+            for (file, line, reference) in generated_calls {
+                let name = reader
+                    .export(&reference)
+                    .and_then(|export| self.wayfinder_route(&export, None)?.name.clone());
+                if let Some(name) = name {
+                    self.refs.push(Reference {
+                        file,
+                        line,
+                        name,
+                        js: true,
+                    });
+                }
+            }
+        }
     }
 
     fn collect_references(
@@ -359,8 +381,12 @@ impl Laravel {
         path: &Path,
         graph: &FileGraph,
         files: &dyn ProjectFiles,
+        generated_calls: &mut Vec<(String, u32, wayfinder::Ref)>,
     ) {
         if graph.module.is_some() {
+            // a generált fájlok egymás közti hívásai nem hivatkozások
+            let generated =
+                wayfinder::generated_dir(rel).is_none() && wayfinder::imports_any(&graph.imports);
             for call in &graph.calls {
                 if let Some(name) = route_name(call) {
                     self.refs.push(Reference {
@@ -369,6 +395,13 @@ impl Laravel {
                         name: name.to_owned(),
                         js: true,
                     });
+                } else if generated
+                    && let Some(reference) = call
+                        .resolved
+                        .as_deref()
+                        .and_then(|resolved| wayfinder::reference(resolved, &graph.imports))
+                {
+                    generated_calls.push((rel.to_owned(), call.line, reference));
                 }
             }
             return;
