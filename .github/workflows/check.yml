@@ -39,12 +39,12 @@ jobs:
         run: cargo clippy --all-targets --target "$TARGET" -- -D warnings
       - name: test
         run: cargo test --target "$TARGET"
-      - name: build (debug, static)
+      - name: build (release, static)
         run: |
           base="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
           export CALLGRAPH_BUILD_VERSION="$base-check.${GITHUB_SHA::7}"
-          cargo build --locked --target "$TARGET"
-          mkdir -p out && cp "target/$TARGET/debug/callgraph" out/
+          cargo build --release --locked --target "$TARGET"
+          mkdir -p out && cp "target/$TARGET/release/callgraph" out/
       - uses: actions/upload-artifact@v4
         with:
           name: callgraph-linux-x86_64-check
