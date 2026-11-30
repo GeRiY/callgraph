@@ -272,7 +272,7 @@ pub(super) fn render_depth(view: DepthView<'_>) -> String {
                 .unwrap_or((caller.line, caller.line));
             writeln!(
                 output,
-                "  {}  {}::{}()  L{}-{}{}{}",
+                "  {}  {}::{}()  L{}-{}{}  ← {}{}",
                 caller.file,
                 caller.container.as_deref().unwrap_or("__top__"),
                 caller.caller,
@@ -283,11 +283,8 @@ pub(super) fn render_depth(view: DepthView<'_>) -> String {
                     caller.container.as_deref(),
                     Some(caller.caller.as_str())
                 ),
-                format!(
-                    "  ← {}{}",
-                    caller.target,
-                    if caller.guessed { "  ?" } else { "" }
-                )
+                caller.target,
+                if caller.guessed { "  ?" } else { "" }
             )
             .unwrap();
             let code = source.get(&caller.file, caller.line);
