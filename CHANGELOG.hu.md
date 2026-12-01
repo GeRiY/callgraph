@@ -6,6 +6,21 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+### Javítás
+
+- **A `<file>::__top__ --body` egy fájl legfelső szintű kódját adja vissza:** a `callgraph.sh <file>::__top__ --body`
+  (és a `::__module__`), valamint az MCP `method_body` eszköz `method: "__top__"` értékkel kiírja a függvényeken és
+  osztályokon kívüli kódot. Egy procedurális PHP nézetnél ez a teljes oldal, a PHP-tagek közötti nyers HTML-lel
+  együtt, a korábbi „nincs ilyen metódus” helyett.
+
+- **A `method_body` és a `--lines` sortartományt fogad:** az MCP `method_body` eszköz `lines` paramétere lehet
+  `"a-b"`, egyetlen sor (`"a"`) vagy `"a-"`, ami a fájl végéig tart. A CLI `--lines` ugyanezeket az alakokat érti.
+
+- **A stringkeresés érti a regex mintákat:** a `--strings` és az MCP `search` `kind: strings` értékkel a regex
+  karaktert (`|`, `(`, `[`, `^`, `$`, `*`, `+`, `?`, `{`, `\`) tartalmazó mintát kis- és nagybetűre érzéketlen
+  regexként kezeli, így az `a|b` mindkettőt megtalálja. Érvénytelen regex esetén egyszerű szövegkeresésre esik
+  vissza, és tippet ír. Az egyszerű minták a régi módon működnek.
+
 ## [1.5.1] — 2026-12-01
 
 ### Javítás
