@@ -1,9 +1,12 @@
 //! A bejárás: hívások, `new`, dinamikus import; a kötések a deklarátoroknál töltődnek (forrásbeli sorrendben).
 
+use std::collections::HashSet;
+
 use oxc_ast::ast::{
     Argument, ArrayExpression, ArrowFunctionExpression, BindingPattern, CallExpression, Class,
-    Expression, Function, ImportExpression, JSXElementName, JSXMemberExpression,
-    JSXMemberExpressionObject, JSXOpeningElement, NewExpression, ObjectProperty, Program,
+    ExportSpecifier, Expression, Function, IdentifierReference, ImportExpression, JSXElementName,
+    JSXMemberExpression, JSXMemberExpressionObject, JSXOpeningElement, NewExpression,
+    ObjectProperty, Program, TSClassImplements, TSInterfaceHeritage, TSType, TSTypeName,
     VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
@@ -11,6 +14,7 @@ use oxc_span::GetSpan;
 use oxc_syntax::scope::ScopeFlags;
 
 use super::callee::{Binding, Callee, Scope, is_native};
+use super::consts::{arrow_locals, function_locals, is_const_name, own_consts};
 use super::key_name;
 use super::receivers::{
     ClassFrame, Frame, TypeRef, arrow_frame, class_frame, function_frame, program_frame,
@@ -35,6 +39,16 @@ pub struct Walker<'s> {
     classes: Vec<Option<ClassFrame>>,
     /// `const X = createContext(…)` being walked: the call's start and the variable name.
     context_decl: Option<(u32, String)>,
+    /// A fájl top-level `const` konstansai (olvasásuk `const_fetch` él).
+    own_consts: HashSet<String>,
+    /// A beágyazott függvények helyi nevei (paraméter, deklaráció): árnyékolják a konstans nevét.
+    locals: Vec<HashSet<String>>,
+    /// A hívott / `new`-olt azonosítók kezdőpontja: a hívás már rögzíti, nem konstans-olvasás.
+    callees: HashSet<u32>,
+    /// A fájlban hívott, `new`-olt vagy JSX-elemként használt nevek (az importált függvény / komponens nem érték).
+    called: HashSet<String>,
+    /// A rögzített konstans-olvasások (konténer, hívó, sor, név): soronként egyszer.
+    reads: HashSet<(String, String, u32, String)>,
     pub calls: Vec<Call>,
 }
 
@@ -58,14 +72,99 @@ impl<'s> Walker<'s> {
             frames: Vec::new(),
             classes: Vec::new(),
             context_decl: None,
+            own_consts: HashSet::new(),
+            locals: Vec::new(),
+            callees: HashSet::new(),
+            called: HashSet::new(),
+            reads: HashSet::new(),
             calls: Vec::new(),
         }
     }
 
     pub fn run(&mut self, program: &Program<'_>) {
+        self.own_consts = own_consts(program);
         self.frames.push(program_frame(&self.scope.types, program));
         self.visit_program(program);
         self.frames.pop();
+        self.drop_imported_values();
+    }
+
+    /// A nem `UPPER_SNAKE` importált név (`import { config } from './a'`) csak akkor konstans-olvasás, ha a fájlban
+    /// sehol nincs hívva, `new`-olva vagy JSX-elemként használva (különben függvény / komponens), és ugyanazon a
+    /// soron nem függvény-hivatkozásként (`[helper]`, `f(helper)`) rögzítette már a bejárás.
+    fn drop_imported_values(&mut self) {
+        let refs: HashSet<(Option<&str>, Option<&str>, u32, &str)> = self
+            .calls
+            .iter()
+            .filter(|c| c.kind != "const_fetch" && c.is_reference())
+            .map(|c| {
+                (
+                    c.container.as_deref(),
+                    c.caller.as_deref(),
+                    c.line,
+                    c.target.as_str(),
+                )
+            })
+            .collect();
+        let drop: HashSet<usize> = self
+            .calls
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                c.kind == "const_fetch"
+                    && self.scope.import_consts.contains_key(c.target.as_str())
+                    && !is_const_name(&c.target)
+                    && (self.called.contains(&c.target)
+                        || refs.contains(&(
+                            c.container.as_deref(),
+                            c.caller.as_deref(),
+                            c.line,
+                            c.target.as_str(),
+                        )))
+            })
+            .map(|(at, _)| at)
+            .collect();
+        if drop.is_empty() {
+            return;
+        }
+        let mut at = 0;
+        self.calls.retain(|_| {
+            at += 1;
+            !drop.contains(&(at - 1))
+        });
+    }
+
+    /// Egy modul-szintű konstans olvasása (`LIMIT` egy függvényben): a fájl saját `const`-ja (`<fájl>::LIMIT`) vagy
+    /// a névvel importált konstans (az import-hívások feloldásával). Az árnyékolt név (helyi / paraméter), a
+    /// hívott név és az azonos soron belüli ismétlés nem számít.
+    fn record_const_read(&mut self, it: &IdentifierReference<'_>) {
+        let name = it.name.as_str();
+        let (resolved, category) = if self.own_consts.contains(name) {
+            (format!("{}::{name}", self.index.main), "internal_helper")
+        } else if let Some(b) = self.scope.import_consts.get(name) {
+            (b.resolved.clone(), b.category)
+        } else {
+            return;
+        };
+        if self.callees.contains(&it.span.start) || self.locals.iter().any(|s| s.contains(name)) {
+            return;
+        }
+        let line = self.ctx.lines.line_of(it.span.start as usize);
+        let key = (
+            self.container.clone(),
+            self.caller.clone(),
+            line,
+            name.to_string(),
+        );
+        if !self.reads.insert(key) {
+            return;
+        }
+        self.calls.push(
+            Call::new("const_fetch", name, category)
+                .at(line)
+                .within(Some(self.container.clone()), Some(self.caller.clone()))
+                .resolved(Some(resolved)),
+        );
     }
 
     /// A helyi név típusa: a legbelső keret dönt, amelyben a név szerepel.
@@ -436,6 +535,7 @@ impl<'a> Visit<'a> for Walker<'_> {
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         let saved = self.enter(it.span.start);
         self.frames.push(function_frame(&self.scope.types, it));
+        self.locals.push(function_locals(it));
         // a nem-metódus `function`-ben a `this` nem az osztály
         let unbinds = self
             .this_class()
@@ -447,6 +547,7 @@ impl<'a> Visit<'a> for Walker<'_> {
         if unbinds {
             self.classes.pop();
         }
+        self.locals.pop();
         self.frames.pop();
         self.leave(saved);
     }
@@ -454,7 +555,9 @@ impl<'a> Visit<'a> for Walker<'_> {
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         let saved = self.enter(it.span.start);
         self.frames.push(arrow_frame(&self.scope.types, it));
+        self.locals.push(arrow_locals(it));
         walk::walk_arrow_function_expression(self, it);
+        self.locals.pop();
         self.frames.pop();
         self.leave(saved);
     }
@@ -478,6 +581,10 @@ impl<'a> Visit<'a> for Walker<'_> {
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         let callee = it.callee.without_parentheses();
+        if let Expression::Identifier(i) = callee {
+            self.callees.insert(i.span.start);
+            self.called.insert(i.name.to_string());
+        }
         match callee {
             // `obj[action]()`: a kulcs futásidőben dől el (a literál kulcs, `obj['x']()`, marad a régi)
             Expression::ComputedMemberExpression(m) if !is_literal(&m.expression) => {
@@ -517,6 +624,8 @@ impl<'a> Visit<'a> for Walker<'_> {
 
     fn visit_jsx_opening_element(&mut self, it: &JSXOpeningElement<'a>) {
         if let Some(r) = self.jsx_callee(&it.name) {
+            self.called
+                .insert(r.on.clone().unwrap_or_else(|| r.target.clone()));
             self.record(it.span.start, r, &[]);
         }
         walk::walk_jsx_opening_element(self, it);
@@ -529,6 +638,10 @@ impl<'a> Visit<'a> for Walker<'_> {
             self.record_dynamic(it.span.start, &text);
             walk::walk_new_expression(self, it);
             return;
+        }
+        if let Expression::Identifier(i) = it.callee.without_parentheses() {
+            self.callees.insert(i.span.start);
+            self.called.insert(i.name.to_string());
         }
         let mut r = self.scope.resolve(&it.callee);
         r.kind = "new";
@@ -543,6 +656,24 @@ impl<'a> Visit<'a> for Walker<'_> {
         self.record_arg_refs(&it.arguments);
         walk::walk_new_expression(self, it);
     }
+
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.record_const_read(it);
+    }
+
+    // a típus-pozíciók (TS annotáció, `typeof X` típus, `implements`), a JSX elem-név és a `export { X }` lista
+    // nem olvassák a konstanst
+    fn visit_ts_type(&mut self, _it: &TSType<'a>) {}
+
+    fn visit_ts_type_name(&mut self, _it: &TSTypeName<'a>) {}
+
+    fn visit_ts_class_implements(&mut self, _it: &TSClassImplements<'a>) {}
+
+    fn visit_ts_interface_heritage(&mut self, _it: &TSInterfaceHeritage<'a>) {}
+
+    fn visit_jsx_element_name(&mut self, _it: &JSXElementName<'a>) {}
+
+    fn visit_export_specifier(&mut self, _it: &ExportSpecifier<'a>) {}
 
     fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
         // `import(expr)` nem literál forrással: dinamikus jelölés (a literál import marad a régi `<expr>` sor)

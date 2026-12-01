@@ -17,6 +17,63 @@ static NAMED_TUPLE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?m)(?:^|[{;,])\s*['"]?([\w:.-]+)['"]?\s*:\s*\["#).unwrap());
 static UPPER_SNAKE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z][A-Z0-9_]+$").unwrap());
 
+/// Függvény-, osztály-érték vagy függvény- / getter-tagú objektum: hívható, nem olvasott érték.
+fn is_callable_value(e: &Expression<'_>) -> bool {
+    let function_like = |e: &Expression<'_>| {
+        matches!(
+            e.get_inner_expression(),
+            Expression::FunctionExpression(_)
+                | Expression::ArrowFunctionExpression(_)
+                | Expression::ClassExpression(_)
+        )
+    };
+    match e.get_inner_expression() {
+        Expression::ObjectExpression(o) => o.properties.iter().any(|p| {
+            matches!(p, ObjectPropertyKind::ObjectProperty(p)
+                if p.method
+                    || matches!(p.kind, PropertyKind::Get | PropertyKind::Set)
+                    || function_like(&p.value))
+        }),
+        other => function_like(other),
+    }
+}
+
+/// Literál-szerű érték: szöveg / szám / logikai / `null` / sablon, tömb, objektum, `as const` / `satisfies`
+/// burkolóval, `Object.freeze(<literál>)`, vagy literálok egy- / kétoperandusú kifejezése.
+fn is_literalish(e: &Expression<'_>) -> bool {
+    match e.get_inner_expression() {
+        Expression::StringLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::BigIntLiteral(_)
+        | Expression::TemplateLiteral(_)
+        | Expression::ArrayExpression(_)
+        | Expression::ObjectExpression(_) => true,
+        Expression::UnaryExpression(u) => is_literalish(&u.argument),
+        Expression::BinaryExpression(b) => is_literalish(&b.left) && is_literalish(&b.right),
+        Expression::CallExpression(c) => {
+            matches!(c.callee.get_inner_expression(), Expression::StaticMemberExpression(m)
+                if m.property.name.as_str() == "freeze"
+                    && matches!(m.object.get_inner_expression(), Expression::Identifier(o) if o.name.as_str() == "Object"))
+                && c.arguments
+                    .first()
+                    .and_then(Argument::as_expression)
+                    .is_some_and(|a| is_literalish(a) && !is_callable_value(a))
+        }
+        _ => false,
+    }
+}
+
+/// Konstans-e a deklaráció: az `UPPER_SNAKE` név mindig (kivéve a hívható értéket), a többi név csak `const`
+/// literál-szerű értékkel. A definíció-lista és a használat-keresés (`const_fetch`) közös szabálya.
+pub(super) fn is_constant_decl(name: &str, init: Option<&Expression<'_>>, is_const: bool) -> bool {
+    if init.is_some_and(is_callable_value) {
+        return false;
+    }
+    UPPER_SNAKE.is_match(name) || (is_const && init.is_some_and(is_literalish))
+}
+
 /// A `const` / `enum` / `defineEmits` / Options `emits:` gyűjtője.
 pub struct ConstantsPass;
 
@@ -224,19 +281,12 @@ fn declaration(
                 let BindingPattern::BindingIdentifier(id) = &d.id else {
                     continue;
                 };
-                let literal = matches!(
-                    &d.init,
-                    Some(
-                        Expression::StringLiteral(_)
-                            | Expression::NumericLiteral(_)
-                            | Expression::BooleanLiteral(_)
-                            | Expression::TemplateLiteral(_)
-                            | Expression::ArrayExpression(_)
-                            | Expression::ObjectExpression(_)
+                if let Some(init) = &d.init
+                    && is_constant_decl(
+                        &id.name,
+                        Some(init),
+                        v.kind == VariableDeclarationKind::Const,
                     )
-                );
-                if let (true, Some(init)) = (literal, &d.init)
-                    && UPPER_SNAKE.is_match(&id.name)
                 {
                     let value = Some(src_of(ctx.source, init.span(), 80));
                     push(ctx, container, "const", &id.name, d.span.start, value, out);

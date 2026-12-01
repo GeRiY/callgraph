@@ -173,6 +173,41 @@ impl CallersOfCommand {
         })
     }
 
+    /// A fájl `const` / `static` definíciói a szelektor szerint, metódusnak álcázva (`kind`: `const`): a hívó-keresés
+    /// horgonya a konténer és a név, a használók a konstans-olvasások (`const_fetch`).
+    fn constant_definitions(&self, graph: &FileGraph) -> Vec<Method> {
+        let wanted = Wanted::parse(&self.method);
+        let mut found: Vec<Method> = Vec::new();
+        for constant in graph
+            .constants
+            .iter()
+            .filter(|c| matches!(c.kind.as_str(), "const" | "static" | "static mut"))
+        {
+            let method = Method {
+                container: constant.container.clone(),
+                name: constant.name.clone(),
+                line: constant.line,
+                end_line: Some(constant.line),
+                visibility: constant.visibility.clone(),
+                is_static: false,
+                is_abstract: false,
+                kind: Some("const".to_owned()),
+                params: Vec::new(),
+                return_type: None,
+                doc_types: None,
+                doc: None,
+                body: None,
+            };
+            let listed = found
+                .iter()
+                .any(|seen| seen.container == method.container && seen.name == method.name);
+            if !listed && wanted.matches(graph, &method) {
+                found.push(method);
+            }
+        }
+        found
+    }
+
     /// A kimenet szövege (a projekt-gráf frissítése után).
     fn text(&self) -> Result<String> {
         let project = self.root();
@@ -206,6 +241,17 @@ impl CallersOfCommand {
             )));
         };
         let definitions = self.definitions(file_graph);
+        // nincs ilyen metódus: a fájl konstansa (`util.js::LIMIT`) is horgony — a használói a `const_fetch` élek
+        let constants: Vec<Method> = if definitions.is_empty() {
+            self.constant_definitions(file_graph)
+        } else {
+            Vec::new()
+        };
+        let definitions: Vec<&Method> = if constants.is_empty() {
+            definitions
+        } else {
+            constants.iter().collect()
+        };
         if definitions.is_empty() {
             return Err(CallgraphError::Usage(tf!(
                 "No such method: {}::{} (see --format outline for the file's full list)",

@@ -160,6 +160,9 @@ pub struct Scope {
     pub bindings: HashMap<String, Binding>,
     /// A `import * as ns from './x'` névterek helyi nevei (az `ns.fn` értékként átadva hivatkozás).
     pub namespaces: HashSet<String>,
+    /// A névvel importált, nem csomagos nevek (`import { LIMIT } from './a'`): az olvasásuk `const_fetch` él
+    /// (a nem `UPPER_SNAKE` név, ha a fájlban sehol nincs hívva).
+    pub import_consts: HashMap<String, Binding>,
     /// A fogadó-típusok feloldásához ismert típusnevek (osztályok, interfészek, importok).
     pub types: TypeNames,
     /// The scope belongs to a Vue template expression: a bare `emit(…)` is the component's emit even without a

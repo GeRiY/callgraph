@@ -1,8 +1,11 @@
 //! A script-blokkok hívásai (`calls`): kategorizálás, kötések, `caller` a metódus-passz szerint.
 
 mod callee;
+mod consts;
 mod receivers;
 mod scan;
+#[cfg(test)]
+mod tests_consts;
 #[cfg(test)]
 mod tests_dynamic;
 mod walk;
@@ -57,6 +60,15 @@ impl JsPass for CallsPass {
         for b in imports {
             if b.import_value.ends_with("::*") {
                 scope.namespaces.insert(b.local.clone());
+            } else if consts::is_imported_const(&b) {
+                scope.import_consts.insert(
+                    b.local.clone(),
+                    Binding {
+                        resolved: b.resolved.clone(),
+                        category: b.category,
+                        from: None,
+                    },
+                );
             }
             scope.bindings.insert(
                 b.local,
