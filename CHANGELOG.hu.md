@@ -6,6 +6,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+## [1.5.2] — 2026-12-01
+
 ### Javítás
 
 - **A `<file>::__top__ --body` egy fájl legfelső szintű kódját adja vissza:** a `callgraph.sh <file>::__top__ --body`
@@ -1464,7 +1466,8 @@ Első kiadás.
 - Beépített frissítés: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Előre fordított csomagok macOS-re (arm64, x86_64), Linuxra (x86_64, ARM64, statikus musl) és Windowsra.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.5.1...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.5.2...develop
+[1.5.2]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.2
 [1.5.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.1
 [1.5.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.0
 [1.4.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.4.1
