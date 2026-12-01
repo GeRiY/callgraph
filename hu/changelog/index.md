@@ -8,6 +8,50 @@ Minden kiadás dátummal, a legújabb elöl: mi új, mi változott és mi javult
 
 [A legújabb verzió telepítése](https://callgraph.eu/hu/#install)[Legfrissebb kiadás a GitHubon](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.5.0 — 2026-12-01
+
+[Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.5.0)
+
+### Új
+
+- **`callgraph callers <file>::<method> [--depth N]`:** egy metódus hívóit keresi a definícióhoz kötve, regex nélkül. Előbb a biztos hívók jönnek, a bizonytalanok (`?`) külön szakaszban. Az MCP `find_callers` eszköz ugyanehhez a `path` + `method` paramétereket fogadja. Pontos: egy sok fájlban használt modulnévben (pl. `tests`) lévő Rust függvény csak a saját fájlja hívóit kapja, egy másik osztályon belüli `$this->m()` / `self.m()` nem szerepel, a JS/TS osztálymetódusok megadhatók `Class::method`, `Class.method` vagy `name@L<sor>` alakban, a többértelmű puszta nevet pedig a jelöltek listája követi. A generált Wayfinder-fájlok és más nyelvű fájlok nem hívók, a teljesen minősített osztálynevek elfogadottak, a kimenet pedig a többi nézethez hasonlóan korlátozott (`--full` mindent mutat).
+
+- **`callgraph field <Model>.<field>` (MCP `field` eszköz, Laravel):** egy modellmező minden előfordulása egy rövid listában: migrációs oszlop, modell `$fillable`/cast/accessor, validációs szabályok, API Resource kulcs, factory/seeder és frontend használat (TS típus, `useForm`, `v-model`, prop-olvasás; a csak szövegként talált egyezések `?` jelölést kapnak). A `missing:` sor megmutatja, hol kellene még felvenni egy testvérmezőt. Pontos: egy modell nem sajátítja ki a hosszabb nevű modell fájljait (`Photo` és `PhotoAlbum…`), az `extends` / `&` útján örökölt TypeScript típusok számítanak, felismeri az `id()`, `timestamps()`, `softDeletes()`, `foreignIdFor()`, `morphs()` … által létrehozott oszlopokat, az a mező, amelynek csak bizonytalan szövegtalálata van, nem találtként jelenik meg, az űrlapok pedig csak a modell saját oldalain számítanak biztosnak.
+
+- **Laravel Wayfinder-linkek:** a generált `@/actions/…` / `@/routes/…` függvények hívásai a controller akcióhoz kapcsolódnak. A `--format forms` feloldja a `form.post(x().url)` és hasonlók route-ját, a `--format ziggy` JS hivatkozásként számolja őket, a `--depth` / `impact` pedig eljut az akciót hívó Vue komponensig. A generált `resources/js/actions`, `routes` és `wayfinder` könyvtárak kimaradnak a `locate`-ből és a profilból.
+
+### Változás
+
+- **Gyorsabb lekérdezések kisebb memóriával:** a lekérdezés már nem másolja le a teljes projektgráfot, a `locate` párhuzamosan pontozza a fájlokat hívásonkénti memóriafoglalás nélkül, a könyvtárbejárás gyorsítótárazza a `.callgraphignore`-keresést és kihagyja a felesleges rendszerhívásokat, az indexelés pedig minden forrásfájlt csak egyszer olvas be. A kimenet változatlan.
+
+- **Egyenletesebb futásidők Linuxon:** az allokátor már nem kér transzparens nagy memórialapokat (transparent huge pages), amelyek alkalmanként lassú futást okoztak.
+
+- **Kevesebb téves hívó:** a hívókeresés figyelembe veszi a hívás szintaxisát. Az `x.rank()` metódushívás már nem szerepel a szabad `rank()` függvény hívójaként (és fordítva; a `Type::m(x)` továbbra is egyezik) Rustban, PHP-ban és JS/TS-ben. Az `impact` elhagyja a bizonytalan (`?`) hívókat, ha van biztos.
+
+- **A `--depth 2` és mélyebb tartalmazza az útvonalakat, eseményeket, jobokat és observereket:** az útvonal, esemény-listener, job és observer kapcsolatok 1. szintű hívóként jelennek meg, és onnan megy tovább a felfelé bejárás. Korábban csak `--depth` nélkül látszottak.
+
+- **A Laravel controller-csoport útvonalak hívónak számítanak:** a `Route::controller(X::class)->group(...)` belüli útvonalak a controller-akció hívói.
+
+- **A `--format validation` mezőnként egy sort ad:** a mező a szabályaival (`title: required|string|max:255`), csak valódi validációs forrásból (FormRequest `rules()`, `validate()`, `Validator::make`, Livewire).
+
+- **A `--format events` zaj nélkül:** csak a dispatch, listen, listener és observer kapcsolatok maradnak.
+
+- **A `--compact` `--depth` nélkül is működik:** találatonként egy sor, a hívó fájlja és metódusa csak egyszer szerepel.
+
+- **Rövidebb vázlatok:** a standard könyvtár hívásai (`native_*`) rejtve vannak, egy `(+N std calls, --full)` sorral; a `--full` megmutatja őket. Az ismétlődő import-előtagok csoportosítva jelennek meg (`@/components/ui/dialog::{Dialog, DialogContent}`).
+
+- **A `trace` követi a hívásokat a saját osztályaidba:** egy-két szintig (akciók, service-ek, …), és megmutatja, mihez nyúlnak (modellek, értesítések, események, jobok, levelek). Osztályt is elfogad (`trace CancelEventRegistration`), és kilistázza a belépő metódusait és azok hívóit.
+
+- **Könnyebb mély hívókeresés:** a `--depth 2` és mélyebb nagy projekteken sokkal gyorsabb és sokkal kevesebb memóriát használ, az első indexelés is kevesebbet kér. A kimenet változatlan.
+
+- **A `locate` könnyebben használható:** a szövegtalálat megnevezi a függvényt, amelyben van (`'SimpleImputer' L96 in _yield_non_meta_checks()`), a hívássor pedig hívó függvényenként jelenik meg, nem vonja össze több függvény sorait. A legjobb helyezésű fájl több sort mutat, és sosem hagyja el a pontos definíciót, az alacsonyabb helyezésűek kevesebbet. Ha egymást követő keresőszavak együtt azonosítót adnak (`work order` megtalálja a `WorkOrder`-t, `cancel event registration` a `CancelEventRegistration`-t), az az osztály vagy fájl kerül az élre; a szövegtalálat csak szó elején számít, a CSS-osztálylista-szövegeket pedig figyelmen kívül hagyja. A hívó-minták előbb az azonos fájlbeli és a nem teszt hívókat listázzák (`+N tests`). A szinte mindenhol egyező keresőszavak kevesebbet számítanak, ha van konkrétabb szó, a csak szövegekben talált keresőszó pedig már nem tolja lejjebb egy tágabb szó pontos definícióit, a könyvtárnév pedig (gyengébb) találatnak számít.
+
+- **A `<file>::Class.method --body` (és a `Class::method`) csak az adott osztály metódusát mutatja,** nem a fájl összes azonos nevű metódusát.
+
+- **A mély keresés a lekérdezett mappában marad:** a `--depth` mellett a linkelt hívók (útvonalak, események, …) a lekérdezett mappán belül maradnak.
+
+- **A vázlatok az adott nyelv tulajdonságstílusát használják:** `name: type` Pythonban, TypeScriptben, Rustban, Swiftben és Kotlinban, `name type` Go-ban, PHP-stílus helyett.
+
 ## v1.4.1 — 2026-11-27
 
 [Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.4.1)

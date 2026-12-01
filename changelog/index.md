@@ -8,6 +8,50 @@ Every release with its date, newest first: what was added, changed and fixed. Do
 
 [Install the latest version](https://callgraph.eu/#install)[Latest release on GitHub](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.5.0 — 2026-12-01
+
+[Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.5.0)
+
+### Added
+
+- **`callgraph callers <file>::<method> [--depth N]`:** finds the callers of a method anchored on its definition, with no regex. Certain callers come first, uncertain (`?`) ones in a separate section. The MCP tool `find_callers` accepts `path` + `method` for the same. It is precise: a Rust function in a module name used in many files (e.g. `tests`) gets only its own file's callers, `$this->m()` / `self.m()` inside another class is not listed, JS/TS class methods can be addressed as `Class::method`, `Class.method` or `name@L<line>`, and an ambiguous bare name lists the candidates. Generated Wayfinder files and other-language files are not callers, fully qualified class names are accepted, and the output is capped like other views (`--full` shows all).
+
+- **`callgraph field <Model>.<field>` (MCP tool `field`, Laravel):** every place a model field lives, in one short list: migration column, model `$fillable`/casts/accessors, validation rules, API Resource key, factory/seeder, and frontend uses (TS type, `useForm`, `v-model`, prop reads; text-only matches are marked `?`). A `missing:` line lists where a sibling field would still need to be added. It is exact: a model does not claim files of a longer-named model (`Photo` vs `PhotoAlbum…`), TypeScript types inherited via `extends` / `&` count, columns created by `id()`, `timestamps()`, `softDeletes()`, `foreignIdFor()`, `morphs()` … are recognised, a field with only uncertain text matches is reported as not found, and forms count as certain only in the model's own pages.
+
+- **Laravel Wayfinder links:** calls to the generated `@/actions/…` / `@/routes/…` functions are linked to the controller action. `--format forms` resolves the route of `form.post(x().url)` and similar, `--format ziggy` counts them as JS references, and `--depth` / `impact` reach the Vue component that posts to an action. The generated `resources/js/actions`, `routes` and `wayfinder` directories are left out of `locate` and the profile.
+
+### Changed
+
+- **Faster queries with less memory:** a query no longer copies the whole project graph, `locate` scores files in parallel without per-call allocations, the directory walk caches `.callgraphignore` lookups and skips needless system calls, and indexing reads each source file only once. The output is unchanged.
+
+- **Steadier timings on Linux:** the allocator no longer asks for transparent huge pages, which caused occasional slow runs.
+
+- **Fewer false callers:** caller search respects call syntax. A method call `x.rank()` is no longer listed as a caller of a free function `rank()` (and the other way round; `Type::m(x)` still matches), in Rust, PHP and JS/TS. `impact` drops uncertain (`?`) callers when a certain one exists.
+
+- **`--depth 2` and deeper include routes, events, jobs and observers:** route, event-to-listener, job and observer links are listed as level-1 callers and walked upward from there. Before, they appeared only without `--depth`.
+
+- **Laravel controller-group routes count as callers:** routes inside `Route::controller(X::class)->group(...)` are callers of the controller action.
+
+- **`--format validation` shows one line per field:** the field with its rules (`title: required|string|max:255`), taken only from real validation sources (FormRequest `rules()`, `validate()`, `Validator::make`, Livewire).
+
+- **`--format events` without noise:** only dispatch, listen, listener and observer relations are kept.
+
+- **`--compact` works without `--depth`:** one line per hit, with the caller's file and method printed once.
+
+- **Shorter outlines:** standard-library calls (`native_*`) are hidden, with a `(+N std calls, --full)` line; `--full` shows them. Repeated import prefixes are grouped (`@/components/ui/dialog::{Dialog, DialogContent}`).
+
+- **`trace` follows calls into your own classes:** one or two levels deep (actions, services, …), showing what they touch (models, notifications, events, jobs, mail). It also accepts a class (`trace CancelEventRegistration`) and lists its entry methods and who calls them.
+
+- **Deep caller search is lighter:** `--depth 2` and deeper is much faster and uses much less memory on large projects, and first-time indexing needs less memory. The output is unchanged.
+
+- **`locate` is easier to act on:** a string match names the function it is in (`'SimpleImputer' L96 in _yield_non_meta_checks()`), and a call row is shown per calling function instead of merging several functions into one row. The top-ranked file shows more rows and never drops an exact definition, lower-ranked files fewer. Caller samples list same-file and non-test callers first (`+N tests`). When consecutive search terms spell out an identifier (`work order` finds `WorkOrder`, `cancel event registration` finds `CancelEventRegistration`), that class or file ranks at the top; string matches count only at a word start, and CSS class-list strings are ignored. Search terms that match almost everywhere count less when a more specific term is present, a term found only in text strings no longer pushes the exact definitions of a broader term down, and a directory name counts as a (weaker) match.
+
+- **`<file>::Class.method --body` (and `Class::method`) shows only that class's method,** not every same-named method in the file.
+
+- **Deep search stays in your folder:** with `--depth`, linked callers (routes, events, …) stay inside the folder you queried.
+
+- **Outlines use each language's own property style:** `name: type` in Python, TypeScript, Rust, Swift and Kotlin, `name type` in Go, instead of PHP style.
+
 ## v1.4.1 — 2026-11-27
 
 [Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.4.1)
