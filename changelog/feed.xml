@@ -9,6 +9,15 @@
   <author><name>Gergő Makra</name></author>
   <icon>https://callgraph.eu/assets/favicon.svg</icon>
   <entry>
+    <title>callgraph v1.5.1</title>
+    <link rel="alternate" type="text/html" href="https://callgraph.eu/changelog/#v1.5.1"/>
+    <link rel="related" type="text/html" href="https://github.com/GeRiY/callgraph/releases/tag/v1.5.1"/>
+    <id>https://github.com/GeRiY/callgraph/releases/tag/v1.5.1</id>
+    <updated>2026-12-01T00:00:00Z</updated>
+    <published>2026-12-01T00:00:00Z</published>
+    <content type="html">&lt;h3&gt;Fixed&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;&lt;b&gt;JS / TS / Vue: uses of a module-level constant are found:&lt;/b&gt; reading &lt;code&gt;const LIMIT = 10&lt;/code&gt; or a literal-valued &lt;code&gt;const config = {…}&lt;/code&gt; inside a function, in the same file or in a file that imports it by name, now counts as a reference. &lt;code&gt;callers &amp;lt;file&amp;gt;::&amp;lt;const&amp;gt;&lt;/code&gt; and the MCP tool &lt;code&gt;find_callers&lt;/code&gt; list those functions, and &lt;code&gt;--const&lt;/code&gt; / constant search show the uses next to the definition. &lt;code&gt;callers &amp;lt;file&amp;gt;::&amp;lt;const&amp;gt;&lt;/code&gt; also works for constants in other languages. The first run after updating re-indexes the project.&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+  <entry>
     <title>callgraph v1.5.0</title>
     <link rel="alternate" type="text/html" href="https://callgraph.eu/changelog/#v1.5.0"/>
     <link rel="related" type="text/html" href="https://github.com/GeRiY/callgraph/releases/tag/v1.5.0"/>
