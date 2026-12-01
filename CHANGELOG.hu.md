@@ -6,16 +6,26 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+## [1.5.0] — 2026-12-01
+
 ### Új
 
 - **`callgraph callers <file>::<method> [--depth N]`:** egy metódus hívóit keresi a definícióhoz kötve, regex nélkül.
   Előbb a biztos hívók jönnek, a bizonytalanok (`?`) külön szakaszban. Az MCP `find_callers` eszköz ugyanehhez a
-  `path` + `method` paramétereket fogadja.
+  `path` + `method` paramétereket fogadja. Pontos: egy sok fájlban használt modulnévben (pl. `tests`) lévő Rust függvény
+  csak a saját fájlja hívóit kapja, egy másik osztályon belüli `$this->m()` / `self.m()` nem szerepel, a JS/TS
+  osztálymetódusok megadhatók `Class::method`, `Class.method` vagy `name@L<sor>` alakban, a többértelmű puszta nevet
+  pedig a jelöltek listája követi. A generált Wayfinder-fájlok és más nyelvű fájlok nem hívók, a teljesen minősített
+  osztálynevek elfogadottak, a kimenet pedig a többi nézethez hasonlóan korlátozott (`--full` mindent mutat).
 
 - **`callgraph field <Model>.<field>` (MCP `field` eszköz, Laravel):** egy modellmező minden előfordulása egy rövid
   listában: migrációs oszlop, modell `$fillable`/cast/accessor, validációs szabályok, API Resource kulcs,
   factory/seeder és frontend használat (TS típus, `useForm`, `v-model`, prop-olvasás; a csak szövegként talált
-  egyezések `?` jelölést kapnak). A `missing:` sor megmutatja, hol kellene még felvenni egy testvérmezőt.
+  egyezések `?` jelölést kapnak). A `missing:` sor megmutatja, hol kellene még felvenni egy testvérmezőt. Pontos: egy modell nem sajátítja ki a hosszabb nevű modell fájljait
+  (`Photo` és `PhotoAlbum…`), az `extends` / `&` útján örökölt TypeScript típusok számítanak, felismeri az `id()`,
+  `timestamps()`, `softDeletes()`, `foreignIdFor()`, `morphs()` … által létrehozott oszlopokat, az a mező, amelynek
+  csak bizonytalan szövegtalálata van, nem találtként jelenik meg, az űrlapok pedig csak a modell saját oldalain
+  számítanak biztosnak.
 - **Laravel Wayfinder-linkek:** a generált `@/actions/…` / `@/routes/…` függvények hívásai a controller akcióhoz
   kapcsolódnak. A `--format forms` feloldja a `form.post(x().url)` és hasonlók route-ját, a `--format ziggy` JS
   hivatkozásként számolja őket, a `--depth` / `impact` pedig eljut az akciót hívó Vue komponensig. A generált
@@ -29,10 +39,6 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   egyszer olvas be. A kimenet változatlan.
 - **Egyenletesebb futásidők Linuxon:** az allokátor már nem kér transzparens nagy memórialapokat (transparent huge
   pages), amelyek alkalmanként lassú futást okoztak.
-- **A `locate` felismeri a szavakra bontott azonosítókat:** ha egymást követő keresőszavak együtt azonosítót adnak
-  (`work order` megtalálja a `WorkOrder`-t, `cancel event registration` a `CancelEventRegistration`-t), az az osztály
-  vagy fájl kerül az élre. A szövegtalálat csak szó elején számít, a CSS-osztálylista-szövegeket pedig figyelmen
-  kívül hagyja.
 - **Kevesebb téves hívó:** a hívókeresés figyelembe veszi a hívás szintaxisát. Az `x.rank()` metódushívás már nem
   szerepel a szabad `rank()` függvény hívójaként (és fordítva; a `Type::m(x)` továbbra is egyezik) Rustban, PHP-ban
   és JS/TS-ben. Az `impact` elhagyja a bizonytalan (`?`) hívókat, ha van biztos.
@@ -54,25 +60,18 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   és kilistázza a belépő metódusait és azok hívóit.
 - **Könnyebb mély hívókeresés:** a `--depth 2` és mélyebb nagy projekteken sokkal gyorsabb és sokkal kevesebb memóriát
   használ, az első indexelés is kevesebbet kér. A kimenet változatlan.
-- **A `locate` sorai könnyebben használhatók:** a szövegtalálat megnevezi a függvényt, amelyben van (`'SimpleImputer'
+- **A `locate` könnyebben használható:** a szövegtalálat megnevezi a függvényt, amelyben van (`'SimpleImputer'
   L96 in _yield_non_meta_checks()`), a hívássor pedig hívó függvényenként jelenik meg, nem vonja össze több függvény
   sorait. A legjobb helyezésű fájl több sort mutat, és sosem hagyja el a pontos definíciót, az alacsonyabb helyezésűek
-  kevesebbet. A hívó-minták előbb az azonos fájlbeli és a nem teszt hívókat listázzák (`+N tests`). A szinte mindenhol
+  kevesebbet. Ha egymást követő keresőszavak együtt azonosítót adnak (`work order` megtalálja a `WorkOrder`-t,
+  `cancel event registration` a `CancelEventRegistration`-t), az az osztály vagy fájl kerül az élre; a szövegtalálat
+  csak szó elején számít, a CSS-osztálylista-szövegeket pedig figyelmen kívül hagyja. A hívó-minták előbb az azonos fájlbeli és a nem teszt hívókat listázzák (`+N tests`). A szinte mindenhol
   egyező keresőszavak kevesebbet számítanak, ha van konkrétabb szó, a csak szövegekben talált keresőszó pedig már nem
   tolja lejjebb egy tágabb szó pontos definícióit, a könyvtárnév pedig (gyengébb) találatnak számít.
 - **A `<file>::Class.method --body` (és a `Class::method`) csak az adott osztály metódusát mutatja,** nem a fájl
   összes azonos nevű metódusát.
-- **A `callers <file>::<method>` pontosabb:** egy sok fájlban használt modulnévben (pl. `tests`) lévő Rust függvény
-  csak a saját fájlja hívóit kapja. Egy másik osztályon belüli `$this->m()` / `self.m()` már nem szerepel. A JS/TS
-  osztálymetódusok megadhatók `Class::method`, `Class.method` vagy `name@L<sor>` alakban, a többértelmű puszta nevet
-  pedig a jelöltek listája követi. A generált Wayfinder-fájlok és más nyelvű fájlok nem hívók, a teljesen minősített
-  osztálynevek elfogadottak, a kimenet pedig a többi nézethez hasonlóan korlátozott (`--full` mindent mutat).
 - **A mély keresés a lekérdezett mappában marad:** a `--depth` mellett a linkelt hívók (útvonalak, események, …) a
   lekérdezett mappán belül maradnak.
-- **A `field` pontosabb:** egy modell már nem sajátítja ki a hosszabb nevű modell fájljait (`Photo` és `PhotoAlbum…`),
-  az `extends` / `&` útján örökölt TypeScript típusok számítanak, és felismeri az `id()`, `timestamps()`,
-  `softDeletes()`, `foreignIdFor()`, `morphs()` … által létrehozott oszlopokat. Az a mező, amelynek csak bizonytalan
-  szövegtalálata van, nem találtként jelenik meg, az űrlapok pedig csak a modell saját oldalain számítanak biztosnak.
 - **A vázlatok az adott nyelv tulajdonságstílusát használják:** `name: type` Pythonban, TypeScriptben, Rustban,
   Swiftben és Kotlinban, `name type` Go-ban, PHP-stílus helyett.
 
@@ -1440,7 +1439,8 @@ Első kiadás.
 - Beépített frissítés: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Előre fordított csomagok macOS-re (arm64, x86_64), Linuxra (x86_64, ARM64, statikus musl) és Windowsra.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.4.1...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.5.0...develop
+[1.5.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.0
 [1.4.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.4.1
 [1.4.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.4.0
 [1.3.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.3.0

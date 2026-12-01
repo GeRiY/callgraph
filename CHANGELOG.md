@@ -5,16 +5,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+## [1.5.0] — 2026-12-01
+
 ### Added
 
 - **`callgraph callers <file>::<method> [--depth N]`:** finds the callers of a method anchored on its definition, with
   no regex. Certain callers come first, uncertain (`?`) ones in a separate section. The MCP tool `find_callers`
-  accepts `path` + `method` for the same.
+  accepts `path` + `method` for the same. It is precise: a Rust function in a module name used in many files (e.g.
+  `tests`) gets only its own file's callers, `$this->m()` / `self.m()` inside another class is not listed, JS/TS class
+  methods can be addressed as `Class::method`, `Class.method` or `name@L<line>`, and an ambiguous bare name lists the
+  candidates. Generated Wayfinder files and other-language files are not callers, fully qualified class names are
+  accepted, and the output is capped like other views (`--full` shows all).
 
 - **`callgraph field <Model>.<field>` (MCP tool `field`, Laravel):** every place a model field lives, in one short
   list: migration column, model `$fillable`/casts/accessors, validation rules, API Resource key, factory/seeder, and
   frontend uses (TS type, `useForm`, `v-model`, prop reads; text-only matches are marked `?`). A `missing:` line lists
-  where a sibling field would still need to be added.
+  where a sibling field would still need to be added. It is exact: a model does not claim files of a longer-named
+  model (`Photo` vs `PhotoAlbum…`), TypeScript types inherited via `extends` / `&` count, columns created by `id()`,
+  `timestamps()`, `softDeletes()`, `foreignIdFor()`, `morphs()` … are recognised, a field with only uncertain text
+  matches is reported as not found, and forms count as certain only in the model's own pages.
 - **Laravel Wayfinder links:** calls to the generated `@/actions/…` / `@/routes/…` functions are linked to the
   controller action. `--format forms` resolves the route of `form.post(x().url)` and similar, `--format ziggy` counts
   them as JS references, and `--depth` / `impact` reach the Vue component that posts to an action. The generated
@@ -27,9 +36,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   system calls, and indexing reads each source file only once. The output is unchanged.
 - **Steadier timings on Linux:** the allocator no longer asks for transparent huge pages, which caused occasional
   slow runs.
-- **`locate` recognises identifiers spelled as words:** when consecutive search terms spell out an identifier
-  (`work order` finds `WorkOrder`, `cancel event registration` finds `CancelEventRegistration`), that class or file
-  ranks at the top. String matches count only at a word start, and CSS class-list strings are ignored.
 - **Fewer false callers:** caller search respects call syntax. A method call `x.rank()` is no longer listed as a caller
   of a free function `rank()` (and the other way round; `Type::m(x)` still matches), in Rust, PHP and JS/TS. `impact`
   drops uncertain (`?`) callers when a certain one exists.
@@ -48,25 +54,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   lists its entry methods and who calls them.
 - **Deep caller search is lighter:** `--depth 2` and deeper is much faster and uses much less memory on large
   projects, and first-time indexing needs less memory. The output is unchanged.
-- **`locate` rows are easier to act on:** a string match names the function it is in (`'SimpleImputer' L96 in
+- **`locate` is easier to act on:** a string match names the function it is in (`'SimpleImputer' L96 in
   _yield_non_meta_checks()`), and a call row is shown per calling function instead of merging several functions into
   one row. The top-ranked file shows more rows and never drops an exact definition, lower-ranked files fewer. Caller
-  samples list same-file and non-test callers first (`+N tests`). Search terms that match almost everywhere count less
+  samples list same-file and non-test callers first (`+N tests`). When consecutive search terms spell out an
+  identifier (`work order` finds `WorkOrder`, `cancel event registration` finds `CancelEventRegistration`), that class
+  or file ranks at the top; string matches count only at a word start, and CSS class-list strings are ignored. Search terms that match almost everywhere count less
   when a more specific term is present, a term found only in text strings no longer pushes the exact definitions of a
   broader term down, and a directory name counts as a (weaker) match.
 - **`<file>::Class.method --body` (and `Class::method`) shows only that class's method,** not every same-named method
   in the file.
-- **`callers <file>::<method>` is more precise:** a Rust function in a module name used in many files (e.g. `tests`)
-  gets only its own file's callers. `$this->m()` / `self.m()` inside another class is no longer listed. JS/TS class
-  methods can be addressed as `Class::method`, `Class.method` or `name@L<line>`, and an ambiguous bare name lists the
-  candidates. Generated Wayfinder files and other-language files are not callers, fully qualified class names are
-  accepted, and the output is capped like other views (`--full` shows all).
 - **Deep search stays in your folder:** with `--depth`, linked callers (routes, events, …) stay inside the folder you
   queried.
-- **`field` is more exact:** a model no longer claims files of a longer-named model (`Photo` vs `PhotoAlbum…`),
-  TypeScript types inherited via `extends` / `&` count, and columns created by `id()`, `timestamps()`,
-  `softDeletes()`, `foreignIdFor()`, `morphs()` … are recognised. A field with only uncertain text matches is reported
-  as not found, and forms count as certain only in the model's own pages.
 - **Outlines use each language's own property style:** `name: type` in Python, TypeScript, Rust, Swift and Kotlin,
   `name type` in Go, instead of PHP style.
 
@@ -1342,7 +1341,8 @@ First release.
 - Built-in update: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Prebuilt packages for macOS (arm64, x86_64), Linux (x86_64, ARM64, static musl) and Windows.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.4.1...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.5.0...develop
+[1.5.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.0
 [1.4.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.4.1
 [1.4.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.4.0
 [1.3.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.3.0
