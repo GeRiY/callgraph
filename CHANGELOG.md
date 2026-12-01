@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+### Fixed
+
+- **JS / TS / Vue: uses of a module-level constant are found:** reading `const LIMIT = 10` or a literal-valued
+  `const config = {…}` inside a function, in the same file or in a file that imports it by name, now counts as a
+  reference. `callers <file>::<const>` and the MCP tool `find_callers` list those functions, and `--const` / constant
+  search show the uses next to the definition. `callers <file>::<const>` also works for constants in other languages.
+  The first run after updating re-indexes the project.
+
 ## [1.5.0] — 2026-12-01
 
 ### Added

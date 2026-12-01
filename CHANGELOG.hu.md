@@ -6,6 +6,14 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+### Javítás
+
+- **JS / TS / Vue: a modulszintű konstansok használata megtalálható:** egy `const LIMIT = 10` vagy egy literál értékű
+  `const config = {…}` olvasása függvényen belül, ugyanabban a fájlban vagy abban, amelyik név szerint importálja,
+  mostantól hivatkozásnak számít. A `callers <file>::<const>` és az MCP `find_callers` eszköz kilistázza ezeket a
+  függvényeket, a `--const` / konstans-keresés pedig a definíció mellett mutatja a használatokat. A
+  `callers <file>::<const>` más nyelvek konstansaira is működik. A frissítés utáni első futás újraindexeli a projektet.
+
 ## [1.5.0] — 2026-12-01
 
 ### Új
