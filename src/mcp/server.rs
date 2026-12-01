@@ -141,7 +141,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Line-numbered source of one or more methods / functions (compact: docblock and blank lines dropped, comments kept, numbers exact). Use instead of Read when you need the logic of a specific method; ask for the one or two you must read, never for a whole module. `doc: true` adds the docblock, `raw: true` = exact text (e.g. before editing). Example: {\"path\": \"app/Order.php\", \"method\": [\"cancel\", \"refund\"]}."
+        description = "Line-numbered source of one or more methods / functions (compact: docblock and blank lines dropped, comments kept, numbers exact). Use instead of Read when you need the logic of a specific method; ask for the one or two you must read, never for a whole module. `doc: true` adds the docblock, `raw: true` = exact text (e.g. before editing). `__top__` = top-level code; `lines: \"a-b\"` = a line range. Example: {\"path\": \"app/Order.php\", \"method\": [\"cancel\", \"refund\"]}."
     )]
     async fn method_body(&self, Parameters(p): Parameters<MethodBodyParams>) -> CallToolResult {
         self.execute(CommandKind::MethodBody, ShowQuery::method_body(p))
@@ -169,7 +169,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Where a string literal (error message, key) or a constant is used/defined (substring match). Example: {\"kind\": \"strings\", \"pattern\": \"Order not found\"}. Calls of a function: `find_callers`; which files to start a task in: `locate`, not this."
+        description = "Where a string literal (error message, key) or a constant is used/defined (substring; strings: regex if it has | ( [ …). Example: {\"kind\": \"strings\", \"pattern\": \"Order not found\"}. Calls of a function: `find_callers`; which files to start a task in: `locate`, not this."
     )]
     async fn search(&self, Parameters(p): Parameters<SearchParams>) -> CallToolResult {
         self.execute(CommandKind::Search, ShowQuery::search(p))

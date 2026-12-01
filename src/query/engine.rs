@@ -308,6 +308,11 @@ impl QueryEngine {
             // `Osztály.metódus` / `Osztály::metódus` → a metódus neve, ha az adott tárolóban van ilyen; a fájl más
             // tárolóinak azonos nevű metódusai ilyenkor kimaradnak a sorból (a gráf saját példányából)
             let methods = methods.map(|names| qualified_selection(&mut graph, &names));
+            // `__top__` / `__module__`, ha nincs ilyen nevű metódus: a fájl top-level kódja pszeudo-metódusként
+            // (procedurális PHP-nél a PHP-tagek közti HTML is); a `--body` a sávjait írja ki
+            if let Some(names) = &methods {
+                add_top_level(&mut graph, &abs, names);
+            }
             let methods = methods.map(|names| {
                 // névegyezés: egy név több metódusra is illeszkedhet (Rust: több impl, PHP/Swift: túlterhelés),
                 // ezért a hiányt név szerint nézzük, nem darabszámra
@@ -600,6 +605,26 @@ pub(crate) fn strip_verbatim(path: &str) -> &str {
     match path.strip_prefix(r"\\?\") {
         Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest,
         _ => path,
+    }
+}
+
+/// A kért `__top__` / `__module__` pszeudo-név, ha a fájlban nincs ilyen nevű (valódi) metódus: a top-level kód
+/// pszeudo-metódusa kerül a gráf saját példányába (üres top-level kódnál nem, így marad a „nincs ilyen metódus”).
+fn add_top_level(graph: &mut Cow<'_, FileGraph>, abs: &Path, names: &[String]) {
+    use crate::query::format::top_level;
+    let mut source: Option<Vec<String>> = None;
+    for name in names.iter().filter(|n| top_level::is_pseudo_name(n)) {
+        if graph.methods.iter().any(|m| &m.name == name) {
+            continue;
+        }
+        let lines = source.get_or_insert_with(|| {
+            crate::io::read_source_lossy(abs)
+                .map(|text| text.lines().map(str::to_owned).collect())
+                .unwrap_or_default()
+        });
+        if let Some(method) = top_level::pseudo_method(graph, name, lines) {
+            graph.to_mut().methods.push(method);
+        }
     }
 }
 

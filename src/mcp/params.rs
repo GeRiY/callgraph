@@ -103,8 +103,13 @@ impl OneOrMany {
 pub(crate) struct MethodBodyParams {
     /// File path, relative to the project root.
     pub path: String,
-    /// Method/function name (`"cancel"`), or an array of names (`["cancel", "refund"]`).
+    /// Method/function name (`"cancel"`), or an array of names (`["cancel", "refund"]`); `__top__` = the file's
+    /// top-level code. Optional with `lines`.
+    #[serde(default)]
     pub method: OneOrMany,
+    /// Instead of a method: raw numbered lines, `"a-b"`, `"a"` or `"a-"` (to the end).
+    #[serde(default)]
+    pub lines: Option<String>,
     /// Registered project alias; default: the server's working directory.
     #[serde(default)]
     pub project: Option<String>,
@@ -163,7 +168,7 @@ pub(crate) struct FindCallersParams {
 pub(crate) struct SearchParams {
     /// strings: string literals (messages, keys); constants: constant references and definitions.
     pub kind: SearchKind,
-    /// Text to look for (substring).
+    /// Text to look for (substring). strings: with `| ^ $ ( ) [ ] \ * + ? {` a case-insensitive regex (`a|b`).
     pub pattern: String,
     /// Search scope relative to the project root; default: the whole root.
     #[serde(default)]

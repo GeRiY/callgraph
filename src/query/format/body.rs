@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use super::Formatter;
 use super::body_filter::{LineKind, LineScanner, Syntax, lead_start};
 use super::source::{numbered, numbered_line, source_lines};
+use super::top_level;
 
 /// A `--body` nézete.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -44,6 +45,35 @@ impl Formatter for Body {
                 },
             );
             for method in methods {
+                // `__top__` / `__module__` pszeudo-metódus: a top-level sávok (a köztük lévő hézag látszik a számokon)
+                if top_level::is_top(method) {
+                    let ranges = top_level::ranges(&row.graph, &lines);
+                    write!(
+                        out,
+                        "== {}  <file>::{}  {}{}",
+                        row.graph.file,
+                        method.name,
+                        top_level::range_label(&ranges),
+                        crate::io::protect_mark(&row.graph.file)
+                    )
+                    .unwrap();
+                    out.push('\n');
+                    crate::notes::body_lines(&mut out, &row.notes, None, &method.name);
+                    for (first, last) in ranges {
+                        for number in first..=last {
+                            let Some(line) = lines.get(number as usize - 1) else {
+                                break;
+                            };
+                            // az üres sorok kimaradnak (mint a tömör törzsnél); `--raw`: minden sor
+                            if self.mode != BodyMode::Raw && line.trim().is_empty() {
+                                continue;
+                            }
+                            out.push_str(&numbered_line(number, line));
+                        }
+                    }
+                    out.push('\n');
+                    continue;
+                }
                 let end = method.end_line.unwrap_or(method.line);
                 let container = method.container.as_deref().unwrap_or("<file>");
                 let span = MethodSpan {

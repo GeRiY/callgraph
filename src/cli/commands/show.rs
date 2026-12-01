@@ -305,15 +305,7 @@ impl ShowCommand {
                 .body(text));
         }
         if let Some(value) = &self.lines {
-            let Some((start, end)) = value.split_once('-') else {
-                return Err(crate::error::CallgraphError::Usage(lines_error(value)));
-            };
-            let Some(range) = start
-                .parse::<u32>()
-                .ok()
-                .zip(end.parse::<u32>().ok())
-                .filter(|(start, end)| *start > 0 && *end >= *start)
-            else {
+            let Some(range) = parse_lines(value) else {
                 return Err(crate::error::CallgraphError::Usage(lines_error(value)));
             };
             return FormatterRegistry::format_with("lines", rows, Some(range), None);
@@ -414,7 +406,26 @@ fn strict_code(engine: &QueryEngine) -> i32 {
     crate::cli::strict::exit_code(!engine.parse_issues().is_empty())
 }
 
+/// A `--lines` értéke: `a-b`, `a` (egy sor) vagy `a-` (a fájl végéig); a végpont a formázóban a fájl hosszára vágódik.
+fn parse_lines(value: &str) -> Option<(u32, u32)> {
+    let (start, end) = match value.split_once('-') {
+        Some((start, "")) => (start, None),
+        Some((start, end)) => (start, Some(end)),
+        None => (value, Some(value)),
+    };
+    let start = start
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|start| *start > 0)?;
+    let end = match end {
+        Some(end) => end.trim().parse::<u32>().ok()?,
+        None => u32::MAX,
+    };
+    (end >= start).then_some((start, end))
+}
+
 fn lines_error(value: &str) -> String {
     // Az [error-id] sort a callgraph-burok (R6g) teszi hozzá, mint a többi hibánál.
-    format!("A --lines alakja: <n>-<m> (kaptam: {value})")
+    format!("A --lines alakja: <n>-<m>, <n> vagy <n>- (kaptam: {value})")
 }

@@ -14,7 +14,12 @@ impl Formatter for Lines {
     fn format(&self, rows: &[QueryResult], _lang: crate::i18n::Lang) -> String {
         let mut out = String::new();
         for row in rows {
-            let (start, end) = self.range;
+            let source = source_lines(row);
+            // `a-` (nyitott vég): a fájl utolsó sorára vágva; a megadott végpont változatlan
+            let (start, mut end) = self.range;
+            if end == u32::MAX {
+                end = u32::try_from(source.len()).unwrap_or(u32::MAX).max(start);
+            }
             writeln!(
                 out,
                 "FILE  {}  L{}-{}{}",
@@ -24,7 +29,7 @@ impl Formatter for Lines {
                 crate::io::protect_mark(&row.graph.file)
             )
             .unwrap();
-            out.push_str(&numbered(&source_lines(row), start, end));
+            out.push_str(&numbered(&source, start, end));
         }
         out
     }

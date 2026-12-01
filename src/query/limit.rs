@@ -132,7 +132,9 @@ impl OutputLimit {
                 out.push_str(line);
                 out.push('\n');
             }
-            if take < section.len() && section[0].contains("::__module__") {
+            if take < section.len()
+                && (section[0].contains("::__module__") || section[0].contains("::__top__"))
+            {
                 module_level = true;
             }
             shown += take;
@@ -141,8 +143,8 @@ impl OutputLimit {
         let hint = if module_level {
             ltf!(
                 self.lang,
-                " __module__ is module-level code, not one method: pick a range with --lines A-B.",
-                " A __module__ modul-szintű kód, nem egy metódus: válassz sávot a --lines A-B kapcsolóval."
+                " __top__ / __module__ is module-level code, not one method: pick a range with --lines A-B.",
+                " A __top__ / __module__ a fájl top-level kódja, nem egy metódus: válassz sávot a --lines A-B kapcsolóval."
             )
         } else {
             String::new()

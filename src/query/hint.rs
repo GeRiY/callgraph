@@ -367,6 +367,22 @@ pub(crate) fn empty_strings(lang: Lang) -> &'static str {
     )
 }
 
+/// `--strings` regex-szerű mintával nulla találatnál: a minta regexként is illeszkedett.
+pub(crate) fn empty_strings_regex(lang: Lang) -> &'static str {
+    lang.pick(
+        "💡 the pattern was matched as a case-insensitive regex (and as plain text); try a shorter fragment\n",
+        "💡 a minta kis-/nagybetű-független regexként (és szó szerint is) illeszkedett; próbálj rövidebb töredéket\n",
+    )
+}
+
+/// `--strings` érvénytelen regex-szerű mintánál: szó szerint kerestünk.
+pub(crate) fn invalid_strings_regex(lang: Lang) -> &'static str {
+    lang.pick(
+        "💡 the pattern is not a valid regex — searched as plain text\n",
+        "💡 a minta nem érvényes regex — szó szerint kerestem\n",
+    )
+}
+
 /// `locate` találat nélküli kifejezéseknél: hogyan kérdezz másképp.
 pub(crate) fn locate_no_match(lang: Lang) -> &'static str {
     lang.pick(

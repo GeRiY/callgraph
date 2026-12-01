@@ -25,6 +25,7 @@ mod source;
 mod stats;
 mod strings;
 mod summary;
+pub(crate) mod top_level;
 
 #[cfg(test)]
 mod document_tests;

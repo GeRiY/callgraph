@@ -86,6 +86,10 @@ impl ShowQuery {
 
     /// `method_body`: `<út>::<m1> <út>::<m2> … --body`.
     pub(crate) fn method_body(p: MethodBodyParams) -> Result<Self, String> {
+        // sávval a metódus nem kell: `--lines a-b` a fájlra (a CLI értelmezi: `a`, `a-b`, `a-`)
+        if let Some(lines) = p.lines.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
+            return Ok(Self::new(p.project, p.path, p.full).flag("--lines", lines));
+        }
         let methods: Vec<String> = p
             .method
             .into_vec()
@@ -94,8 +98,8 @@ impl ShowQuery {
             .collect();
         if methods.is_empty() {
             return Err(crate::t!(
-                "'method' needs at least one method name.",
-                "A 'method' legalább egy metódusnevet vár."
+                "'method' needs at least one method name (or 'lines').",
+                "A 'method' legalább egy metódusnevet vár (vagy 'lines'-t)."
             )
             .into());
         }
@@ -434,6 +438,29 @@ mod tests {
         assert_eq!(
             q.to_args(&root()).unwrap(),
             s(&["--body", "--raw", "Cargo.toml::a"])
+        );
+    }
+
+    #[test]
+    fn method_body_lines_replace_the_method() {
+        let q = ShowQuery::method_body(MethodBodyParams {
+            path: "Cargo.toml".into(),
+            lines: Some(" 10-20 ".into()),
+            ..MethodBodyParams::default()
+        })
+        .unwrap();
+        assert_eq!(
+            q.to_args(&root()).unwrap(),
+            s(&["--lines", "10-20", "Cargo.toml"])
+        );
+        // üres `lines` + nincs metódus: hiba
+        assert!(
+            ShowQuery::method_body(MethodBodyParams {
+                path: "Cargo.toml".into(),
+                lines: Some(String::new()),
+                ..MethodBodyParams::default()
+            })
+            .is_err()
         );
     }
 

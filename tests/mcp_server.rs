@@ -827,3 +827,108 @@ fn generate_tool_appears_only_when_enabled() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Procedurális PHP-nézet (nyers HTML a PHP-tagek közt): a `__top__` törzse a HTML-sorokat is hozza (CLI és MCP),
+/// a `lines` paraméter sávot ad metódus nélkül, a `search` strings módja regexet is ért.
+#[test]
+fn top_level_body_lines_and_strings_regex_work_on_a_procedural_view() {
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("callgraph-mcp-top-{}-{id}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let view = "<html>\n<body>\n<h1>Title</h1>\n<?php\n$items = load_items();\nforeach ($items as $it) {\n?>\n<li><?= $it ?></li>\n<?php }\n?>\n<p>footer</p>\n<?php\nfunction helper($a) {\n    return strtoupper($a);\n}\necho helper('x');\n?>\n";
+    std::fs::write(dir.join("view.php"), view).unwrap();
+    let strings = "<?php\n$a = 'foo one';\n$b = 'bar two';\n$c = 'baz three';\n$d = 'a.b dot';\n$e = '(optional) x';\n$f = 'x foo[1] y';\n";
+    std::fs::write(dir.join("strings.php"), strings).unwrap();
+    let dir = dir.canonicalize().unwrap();
+
+    // CLI: `<fájl>::__top__ --body`
+    let cli = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+        .args(["show", "--body"])
+        .arg(format!("{}::__top__", dir.join("view.php").display()))
+        .env("CALLGRAPH_LANG", "en")
+        .env("CALLGRAPH_STATS", "0")
+        .output()
+        .unwrap();
+    let cli = String::from_utf8(cli.stdout).unwrap().replace('\\', "/");
+    assert!(cli.contains("<file>::__top__"), "{cli}");
+    assert!(cli.contains("     3  <h1>Title</h1>\n"), "{cli}");
+    assert!(cli.contains("     8  <li><?= $it ?></li>\n"), "{cli}");
+    assert!(cli.contains("    11  <p>footer</p>\n"), "{cli}");
+    assert!(cli.contains("     5  $items = load_items();\n"), "{cli}");
+    assert!(!cli.contains("No such method"), "{cli}");
+
+    let mut s = Session::start_in(&dir);
+    s.send(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"}}}),
+    );
+    s.response(1);
+    s.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+    // MCP: method_body `__top__`
+    let top = s.call(
+        2,
+        "method_body",
+        json!({"path": "view.php", "method": "__top__"}),
+    );
+    assert_ne!(top["isError"], json!(true), "{top}");
+    assert!(text(&top).contains("    11  <p>footer</p>"), "{top}");
+    assert!(text(&top).contains("     3  <h1>Title</h1>"), "{top}");
+
+    // MCP: `lines` metódus nélkül (sáv, egy sor, nyitott vég)
+    let range = s.call(
+        3,
+        "method_body",
+        json!({"path": "view.php", "lines": "2-3"}),
+    );
+    assert_ne!(range["isError"], json!(true), "{range}");
+    assert!(text(&range).contains("     2  <body>"), "{range}");
+    assert!(text(&range).contains("     3  <h1>Title</h1>"), "{range}");
+    assert!(!text(&range).contains("<html>"), "{range}");
+    let one = s.call(4, "method_body", json!({"path": "view.php", "lines": "11"}));
+    assert!(text(&one).contains("    11  <p>footer</p>"), "{one}");
+    assert!(!text(&one).contains("<h1>"), "{one}");
+    let open = s.call(
+        5,
+        "method_body",
+        json!({"path": "view.php", "lines": "16-"}),
+    );
+    assert!(text(&open).contains("    16  echo helper('x');"), "{open}");
+    assert!(text(&open).contains("    17  ?>"), "{open}");
+    assert!(!text(&open).contains("<p>footer</p>"), "{open}");
+    // sem metódus, sem sáv: hiba
+    let none = s.call(6, "method_body", json!({"path": "view.php"}));
+    assert_eq!(none["isError"], json!(true), "{none}");
+
+    // strings: a regex-jelzős minta regex (kis-/nagybetű-független), a többi marad részlet
+    let search = |s: &mut Session, id: u64, pattern: &str| {
+        let result = s.call(
+            id,
+            "search",
+            json!({"kind": "strings", "pattern": pattern, "path": "strings.php"}),
+        );
+        text(&result).to_owned()
+    };
+    let both = search(&mut s, 7, "FOO|bar");
+    assert!(
+        both.contains("\"foo one\"") && both.contains("\"bar two\""),
+        "{both}"
+    );
+    assert!(!both.contains("baz three"), "{both}");
+    // a `.` nem jelző: részlet-keresés marad
+    let dot = search(&mut s, 8, "a.b");
+    assert!(dot.contains("\"a.b dot\""), "{dot}");
+    // regex-jelzős minta, ami szó szerint is előfordul: a régi találat megmarad
+    let literal = search(&mut s, 9, "(optional)");
+    assert!(literal.contains("\"(optional) x\""), "{literal}");
+    // érvénytelen regex: szó szerinti keresés + egysoros tipp, nem hiba
+    let invalid = search(&mut s, 10, "foo[");
+    assert!(invalid.contains("\"x foo[1] y\""), "{invalid}");
+    assert!(invalid.contains("not a valid regex"), "{invalid}");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
