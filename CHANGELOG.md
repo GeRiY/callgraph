@@ -52,7 +52,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   _yield_non_meta_checks()`), and a call row is shown per calling function instead of merging several functions into
   one row. The top-ranked file shows more rows and never drops an exact definition, lower-ranked files fewer. Caller
   samples list same-file and non-test callers first (`+N tests`). Search terms that match almost everywhere count less
-  when a more specific term is present, and a directory name counts as a (weaker) match.
+  when a more specific term is present, a term found only in text strings no longer pushes the exact definitions of a
+  broader term down, and a directory name counts as a (weaker) match.
 - **`<file>::Class.method --body` (and `Class::method`) shows only that class's method,** not every same-named method
   in the file.
 - **`callers <file>::<method>` is more precise:** a Rust function in a module name used in many files (e.g. `tests`)
@@ -68,8 +69,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   as not found, and forms count as certain only in the model's own pages.
 - **Outlines use each language's own property style:** `name: type` in Python, TypeScript, Rust, Swift and Kotlin,
   `name type` in Go, instead of PHP style.
-- **The rules file asks for more care:** the file written by `callgraph setup` / `install.sh --rules` also asks the
-  agent to name a function for every file it reports and to check the callers of the found function.
 
 ## [1.4.1] — 2026-11-27
 

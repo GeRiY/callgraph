@@ -58,7 +58,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   L96 in _yield_non_meta_checks()`), a hívássor pedig hívó függvényenként jelenik meg, nem vonja össze több függvény
   sorait. A legjobb helyezésű fájl több sort mutat, és sosem hagyja el a pontos definíciót, az alacsonyabb helyezésűek
   kevesebbet. A hívó-minták előbb az azonos fájlbeli és a nem teszt hívókat listázzák (`+N tests`). A szinte mindenhol
-  egyező keresőszavak kevesebbet számítanak, ha van konkrétabb szó, a könyvtárnév pedig (gyengébb) találatnak számít.
+  egyező keresőszavak kevesebbet számítanak, ha van konkrétabb szó, a csak szövegekben talált keresőszó pedig már nem
+  tolja lejjebb egy tágabb szó pontos definícióit, a könyvtárnév pedig (gyengébb) találatnak számít.
 - **A `<file>::Class.method --body` (és a `Class::method`) csak az adott osztály metódusát mutatja,** nem a fájl
   összes azonos nevű metódusát.
 - **A `callers <file>::<method>` pontosabb:** egy sok fájlban használt modulnévben (pl. `tests`) lévő Rust függvény
@@ -74,8 +75,6 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   szövegtalálata van, nem találtként jelenik meg, az űrlapok pedig csak a modell saját oldalain számítanak biztosnak.
 - **A vázlatok az adott nyelv tulajdonságstílusát használják:** `name: type` Pythonban, TypeScriptben, Rustban,
   Swiftben és Kotlinban, `name type` Go-ban, PHP-stílus helyett.
-- **A szabályfájl gondosabb munkát kér:** a `callgraph setup` / `install.sh --rules` által írt fájl azt is kéri az
-  agenttől, hogy minden jelentett fájlhoz nevezzen meg egy függvényt, és ellenőrizze a talált függvény hívóit.
 
 ## [1.4.1] — 2026-11-27
 
