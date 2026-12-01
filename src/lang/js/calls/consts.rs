@@ -91,6 +91,6 @@ pub(super) fn function_locals(f: &Function<'_>) -> HashSet<String> {
 pub(super) fn arrow_locals(a: &ArrowFunctionExpression<'_>) -> HashSet<String> {
     let mut declared = Declared::default();
     declared.visit_formal_parameters(&a.params);
-    declared.visit_function_body(&a.body);
+    declared.visit_arrow_function_body(&a.body);
     declared.0
 }
