@@ -332,12 +332,13 @@ fn general_terms(files: &[FileMatch], df: &HashMap<usize, usize>) -> HashSet<usi
         })
         .map(|(term, _)| *term)
         .collect();
-    // van-e pontosabb kifejezés találattal (a `df` csak találatot adó kifejezést tartalmaz)
-    if general.len() < df.len() {
-        general
-    } else {
-        HashSet::new()
-    }
+    // van-e pontosabb kifejezés, amely legalább egy fájlban erősen (definícióként / fájlnévként) illik: a csak
+    // szövegben vagy névrészként előforduló ritka szó nem horgony — különben az általános kifejezés pontos
+    // definícióit (pl. `read_csv`) egy szöveges találat (`'Heterogeneous …'`) mögé sorolná
+    let anchored = df
+        .keys()
+        .any(|term| !general.contains(term) && strong.get(term).copied().unwrap_or(0) > 0);
+    if anchored { general } else { HashSet::new() }
 }
 
 /// A pontos szinten van-e a fájl: egy definíció neve (osztály, komponens, függvény, konstans, útvonal-definíció,

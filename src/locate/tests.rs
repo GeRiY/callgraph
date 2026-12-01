@@ -1750,6 +1750,31 @@ fn an_over_general_term_counts_only_next_to_a_specific_one() {
     assert!(ranked.iter().all(|file| !file.demoted), "{ranked:?}");
 }
 
+/// A csak szövegben előforduló ritka szó nem horgony: az általános kifejezés pontos definíciói (`read_csv` sok IO
+/// modulban) nem kerülnek egy tesztfájl szöveges találata mögé (modin-3438: a `test_io.py` lett az első).
+#[test]
+fn a_rare_term_found_only_in_strings_does_not_demote_exact_definitions() {
+    let mut files = vec![
+        FileMatch::new(
+            "modin/pandas/test/test_io.py".into(),
+            vec![hit(0, Kind::NamePart), hit(1, Kind::StringLit)],
+        )
+        .unwrap(),
+    ];
+    for n in 0..35 {
+        files.push(
+            FileMatch::new(
+                format!("modin/engines/e{n}/io.py"),
+                vec![method_hit(0, "BaseIO", "read_csv", 126)],
+            )
+            .unwrap(),
+        );
+    }
+    let ranked = rank(files, super::rank::is_test_path);
+    assert!(ranked.iter().all(|file| !file.demoted), "{ranked:?}");
+    assert_ne!(ranked[0].path, "modin/pandas/test/test_io.py", "{ranked:?}");
+}
+
 /// Az út egy mappájának neve gyengébb fájlnév-egyezés (`path`): kódfájlnál, ha a fájlnév maga nem illik.
 #[test]
 fn a_directory_name_is_a_weaker_file_name_match() {

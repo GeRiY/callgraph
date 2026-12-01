@@ -157,41 +157,28 @@ fn rule_files_are_owned_by_marker() {
 }
 
 #[test]
-fn the_rule_asks_for_a_function_per_file_and_a_callers_check() {
-    // minden szabály-alak (Claude / Cursor / jelölt blokk) ugyanazt az egy bekezdést viszi
+fn the_rule_stays_one_short_paragraph() {
+    // a „nevezz meg függvényt minden fájlhoz” mondatot a LocBench-mérés után kivettük (kevesebb különböző fájlt
+    // adott az agent): minden szabály-alak az eredeti, egybekezdéses szöveget viszi
     for text in [md_rule(), cursor_rule(), block_body()] {
-        assert!(
-            text.contains("Name a function / method for every file you report"),
-            "{text}"
-        );
-        assert!(
-            text.contains("`find_callers` of the found function"),
-            "{text}"
-        );
         assert!(
             text.contains("`locate` with all names from the task"),
             "{text}"
         );
+        assert!(
+            !text.contains("Name a function / method for every file"),
+            "{text}"
+        );
     }
-    // egy bekezdés marad (token-keret): a jelölő és a szabály egy-egy sor
     assert_eq!(md_rule().lines().count(), 2);
-    assert!(md_rule().len() < 520, "{}", md_rule().len());
-    // a skill telepítője (`install.sh --rules`) sablonja ugyanezt kéri a CLI-alakkal
-    // a sablon tördelt: a szóközök (sortörés is) egységesítve vetjük össze
-    let template = include_str!("../../skill/extras/rules/callgraph.md")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert!(
-        template.contains("Name a function / method for every file you report"),
-        "{template}"
-    );
-    assert!(
-        template.contains("`callers <file>::<method>`"),
-        "{template}"
-    );
+    assert!(md_rule().len() < 400, "{}", md_rule().len());
+    let template = include_str!("../../skill/extras/rules/callgraph.md");
     assert!(
         template.contains(".claude/skills/callgraph/callgraph.sh locate"),
+        "{template}"
+    );
+    assert!(
+        !template.contains("Name a function / method for every file"),
         "{template}"
     );
 }
