@@ -9,6 +9,15 @@
   <author><name>Gergő Makra</name></author>
   <icon>https://callgraph.eu/assets/favicon.svg</icon>
   <entry>
+    <title>callgraph v1.5.2</title>
+    <link rel="alternate" type="text/html" href="https://callgraph.eu/changelog/#v1.5.2"/>
+    <link rel="related" type="text/html" href="https://github.com/GeRiY/callgraph/releases/tag/v1.5.2"/>
+    <id>https://github.com/GeRiY/callgraph/releases/tag/v1.5.2</id>
+    <updated>2026-12-01T00:00:00Z</updated>
+    <published>2026-12-01T00:00:00Z</published>
+    <content type="html">&lt;h3&gt;Fixed&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;&lt;b&gt;&lt;code&gt;&amp;lt;file&amp;gt;::__top__ --body&lt;/code&gt; returns the top-level code of a file:&lt;/b&gt; &lt;code&gt;callgraph.sh &amp;lt;file&amp;gt;::__top__ --body&lt;/code&gt; (also &lt;code&gt;::__module__&lt;/code&gt;) and the MCP tool &lt;code&gt;method_body&lt;/code&gt; with &lt;code&gt;method: &quot;__top__&quot;&lt;/code&gt; print the code outside any function or class. For a procedural PHP view that is the whole page, including the raw HTML between the PHP tags, instead of &quot;no such method&quot;.&lt;/li&gt;&lt;li&gt;&lt;b&gt;&lt;code&gt;method_body&lt;/code&gt; and &lt;code&gt;--lines&lt;/code&gt; take a line range:&lt;/b&gt; the MCP tool &lt;code&gt;method_body&lt;/code&gt; accepts &lt;code&gt;lines&lt;/code&gt; as &lt;code&gt;&quot;a-b&quot;&lt;/code&gt;, a single line &lt;code&gt;&quot;a&quot;&lt;/code&gt;, or &lt;code&gt;&quot;a-&quot;&lt;/code&gt; for everything to the end of the file. The CLI &lt;code&gt;--lines&lt;/code&gt; accepts the same forms.&lt;/li&gt;&lt;li&gt;&lt;b&gt;String search understands regex patterns:&lt;/b&gt; &lt;code&gt;--strings&lt;/code&gt; and the MCP &lt;code&gt;search&lt;/code&gt; with &lt;code&gt;kind: strings&lt;/code&gt; treat a pattern that contains a regex character (&lt;code&gt;|&lt;/code&gt;, &lt;code&gt;(&lt;/code&gt;, &lt;code&gt;[&lt;/code&gt;, &lt;code&gt;^&lt;/code&gt;, &lt;code&gt;$&lt;/code&gt;, &lt;code&gt;*&lt;/code&gt;, &lt;code&gt;+&lt;/code&gt;, &lt;code&gt;?&lt;/code&gt;, &lt;code&gt;{&lt;/code&gt;, &lt;code&gt;\&lt;/code&gt;) as a case-insensitive regex, so &lt;code&gt;a|b&lt;/code&gt; finds both. An invalid regex falls back to a plain text search and prints a hint. Plain patterns work as before.&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+  <entry>
     <title>callgraph v1.5.1</title>
     <link rel="alternate" type="text/html" href="https://callgraph.eu/changelog/#v1.5.1"/>
     <link rel="related" type="text/html" href="https://github.com/GeRiY/callgraph/releases/tag/v1.5.1"/>

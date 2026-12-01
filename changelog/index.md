@@ -8,6 +8,18 @@ Every release with its date, newest first: what was added, changed and fixed. Do
 
 [Install the latest version](https://callgraph.eu/#install)[Latest release on GitHub](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.5.2 — 2026-12-01
+
+[Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.5.2)
+
+### Fixed
+
+- **`<file>::__top__ --body` returns the top-level code of a file:** `callgraph.sh <file>::__top__ --body` (also `::__module__`) and the MCP tool `method_body` with `method: "__top__"` print the code outside any function or class. For a procedural PHP view that is the whole page, including the raw HTML between the PHP tags, instead of "no such method".
+
+- **`method_body` and `--lines` take a line range:** the MCP tool `method_body` accepts `lines` as `"a-b"`, a single line `"a"`, or `"a-"` for everything to the end of the file. The CLI `--lines` accepts the same forms.
+
+- **String search understands regex patterns:** `--strings` and the MCP `search` with `kind: strings` treat a pattern that contains a regex character (`|`, `(`, `[`, `^`, `$`, `*`, `+`, `?`, `{`, `\`) as a case-insensitive regex, so `a|b` finds both. An invalid regex falls back to a plain text search and prints a hint. Plain patterns work as before.
+
 ## v1.5.1 — 2026-12-01
 
 [Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.5.1)
