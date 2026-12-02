@@ -1,7 +1,7 @@
 //! `--body`: kiválasztott metódusok forrásbeli törzse. Alapból tömör: a metódus fölötti docblock / doc-komment és az
 //! üres sorok kimaradnak (a sorszámok a forrásbeliek, a hézag jelzi a kihagyást), a törzsön belüli megjegyzések és az
 //! attribútumok (`#[…]`, `@…`) maradnak; a kihagyott docblockot a fejléc jelzi. `--doc`: a docblockkal együtt;
-//! `--raw`: a pontos, szűretlen forrás.
+//! `--raw`: a pontos, szűretlen forrás. `--lines a-b` mellett csak a metódus sávba eső sorai (fájl-sorszám szerint).
 
 use crate::query::QueryResult;
 use std::fmt::Write as _;
@@ -26,6 +26,50 @@ pub enum BodyMode {
 #[derive(Default)]
 pub struct Body {
     pub mode: BodyMode,
+    /// `--lines a-b` a metódus mellett: csak a sávba eső (fájl-)sorok; a fejléc jelzi.
+    pub range: Option<(u32, u32)>,
+}
+
+impl Body {
+    /// A sáv a fejléc végére: `  · lines 12-20`.
+    fn range_note(&self) -> String {
+        match self.range {
+            Some((first, u32::MAX)) => format!("  · lines {first}-"),
+            Some((first, last)) if first == last => format!("  · line {first}"),
+            Some((first, last)) => format!("  · lines {first}-{last}"),
+            None => String::new(),
+        }
+    }
+
+    fn in_range(&self, number: u32) -> bool {
+        self.range
+            .is_none_or(|(first, last)| (first..=last).contains(&number))
+    }
+
+    /// A sorszámozott szövegből a sávba eső sorok (a sorszám nélküli sorok maradnak); üresen a sávon kívüliség jelzése.
+    fn clip(&self, text: &str, first: u32, end: u32, lang: crate::i18n::Lang) -> String {
+        if self.range.is_none() {
+            return text.to_owned();
+        }
+        let kept: String = text
+            .split_inclusive('\n')
+            .filter(|line| {
+                line.trim_start()
+                    .split(' ')
+                    .next()
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .is_none_or(|n| self.in_range(n))
+            })
+            .collect();
+        if kept.trim().is_empty() {
+            return crate::tfl!(
+                lang,
+                "(the requested lines are outside this method: L{first}-{end})\n",
+                "(a kért sorok a metóduson kívül esnek: L{first}-{end})\n"
+            );
+        }
+        kept
+    }
 }
 
 impl Formatter for Body {
@@ -50,10 +94,11 @@ impl Formatter for Body {
                     let ranges = top_level::ranges(&row.graph, &lines);
                     write!(
                         out,
-                        "== {}  <file>::{}  {}{}",
+                        "== {}  <file>::{}  {}{}{}",
                         row.graph.file,
                         method.name,
                         top_level::range_label(&ranges),
+                        self.range_note(),
                         crate::io::protect_mark(&row.graph.file)
                     )
                     .unwrap();
@@ -65,7 +110,9 @@ impl Formatter for Body {
                                 break;
                             };
                             // az üres sorok kimaradnak (mint a tömör törzsnél); `--raw`: minden sor
-                            if self.mode != BodyMode::Raw && line.trim().is_empty() {
+                            if (self.mode != BodyMode::Raw && line.trim().is_empty())
+                                || !self.in_range(number)
+                            {
                                 continue;
                             }
                             out.push_str(&numbered_line(number, line));
@@ -85,10 +132,11 @@ impl Formatter for Body {
                 let parens = super::outline::parens(method);
                 write!(
                     out,
-                    "== {}  {container}::{}{parens}  L{}-{end}{}",
+                    "== {}  {container}::{}{parens}  L{}-{end}{}{}",
                     row.graph.file,
                     method.name,
                     method.line,
+                    self.range_note(),
                     crate::io::protect_mark(&row.graph.file)
                 )
                 .unwrap();
@@ -102,7 +150,7 @@ impl Formatter for Body {
                     method.container.as_deref(),
                     &method.name,
                 );
-                out.push_str(&source.text);
+                out.push_str(&self.clip(&source.text, method.line, end, lang));
                 out.push('\n');
             }
         }
@@ -233,6 +281,32 @@ mod tests {
             "     7      #[Route('/run')]\n     8      public function run(): string\n     9      {\n    10          // step one\n    11          $a = 1; // trailing\n    13          $sql = \"SELECT 1\n    14  -- not dropped\n    15  // not dropped either\n    16  \";\n    17          # hash comment\n    18          return $sql;\n    19      }\n"
         );
         assert_eq!(compact.omitted_doc, Some((4, 6)));
+    }
+
+    #[test]
+    fn a_line_range_keeps_only_the_methods_lines_inside_it() {
+        let text = source(PHP, "A.php", RUN, BodyMode::Compact).text;
+        let body = Body {
+            mode: BodyMode::Compact,
+            range: Some((10, 11)),
+        };
+        assert_eq!(
+            body.clip(&text, 7, 19, crate::i18n::Lang::En),
+            "    10          // step one\n    11          $a = 1; // trailing\n"
+        );
+        assert_eq!(body.range_note(), "  · lines 10-11");
+        let outside = Body {
+            mode: BodyMode::Compact,
+            range: Some((40, 50)),
+        };
+        assert_eq!(
+            outside.clip(&text, 7, 19, crate::i18n::Lang::En),
+            "(the requested lines are outside this method: L7-19)\n"
+        );
+        assert_eq!(
+            Body::default().clip(&text, 7, 19, crate::i18n::Lang::En),
+            text
+        );
     }
 
     #[test]

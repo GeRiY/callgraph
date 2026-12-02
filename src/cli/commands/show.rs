@@ -128,7 +128,7 @@ impl Command for ShowCommand {
         if self.grep.is_some() && self.body && self.depth <= 1 && !rows.is_empty() {
             let mut text = OutputLimit::from_env(self.full)
                 .with_value(self.limit)
-                .body(FormatterRegistry::format_body(&rows, self.body_mode));
+                .body(FormatterRegistry::format_body(&rows, self.body_mode, None));
             let trailer = parse_trailer(&engine, &rows, &text, true);
             text.push_str(&trailer);
             write!(out, "{}", engine.relativize(&text))?;
@@ -299,7 +299,15 @@ impl ShowCommand {
 
     fn render(&self, rows: &[crate::query::QueryResult]) -> Result<String> {
         if self.body {
-            let text = FormatterRegistry::format_body(rows, self.body_mode);
+            // `--body … --lines a-b`: a metódus(ok) sávba eső sorai, nem a fájlé
+            let range = match &self.lines {
+                Some(value) => Some(
+                    parse_lines(value)
+                        .ok_or_else(|| crate::error::CallgraphError::Usage(lines_error(value)))?,
+                ),
+                None => None,
+            };
+            let text = FormatterRegistry::format_body(rows, self.body_mode, range);
             return Ok(OutputLimit::from_env(self.full)
                 .with_value(self.limit)
                 .body(text));

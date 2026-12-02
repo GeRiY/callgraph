@@ -147,7 +147,12 @@ fn add(
 ) {
     let Some(value) = value else { return };
     let value = String::from_utf8_lossy(value).into_owned();
-    if value.chars().count() < 3 {
+    // a rövid literálok zaj; a két betűs azonosító-szerű kulcs (`'id'`, `'no'`) viszont kereshető marad
+    let short_key = value.len() == 2
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if value.chars().count() < 3 && !short_key {
         return;
     }
     let truncated = value.chars().count() > 120;

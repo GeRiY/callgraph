@@ -4,7 +4,7 @@
 //! elemzett forrás szintaktikai hibás (egy rossz kifejezés), a kifejezések külön-külön futnak, és a hibásak kimaradnak.
 
 use crate::lang::php::PhpBackend;
-use crate::model::Call;
+use crate::model::{Call, StringLit};
 
 /// Egy PHP-kifejezés (vagy utasítás-sor) a sablonban.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,29 +35,28 @@ fn source(chunks: &[&Chunk]) -> String {
     src
 }
 
-/// A kifejezések hívásai (a sablon soraival). A hívás `container` / `caller` mezője a szintetikus osztály / metódus:
-/// az elemző cseréli le a sablon szerkezetére.
-pub(super) fn calls(chunks: &[Chunk]) -> Vec<Call> {
+/// A kifejezések hívásai és string-literáljai (a sablon soraival; `{{ $row['status'] }}` kulcsa is kereshető). A
+/// `container` / `caller` mező a szintetikus osztály / metódus: az elemző cseréli le a sablon szerkezetére.
+pub(super) fn expressions(chunks: &[Chunk]) -> (Vec<Call>, Vec<StringLit>) {
     if chunks.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let backend = PhpBackend::with_defaults();
     let all: Vec<&Chunk> = chunks.iter().collect();
     let analysis = backend.analyze_source("blade-expressions.php", source(&all).as_bytes());
     if analysis.graph.parse_errors.is_empty() {
-        return analysis.graph.calls;
+        return (analysis.graph.calls, analysis.graph.strings);
     }
-    chunks
-        .iter()
-        .flat_map(|chunk| {
-            let one = backend.analyze_source("blade-expression.php", source(&[chunk]).as_bytes());
-            if one.graph.parse_errors.is_empty() {
-                one.graph.calls
-            } else {
-                Vec::new()
-            }
-        })
-        .collect()
+    let mut calls = Vec::new();
+    let mut strings = Vec::new();
+    for chunk in chunks {
+        let one = backend.analyze_source("blade-expression.php", source(&[chunk]).as_bytes());
+        if one.graph.parse_errors.is_empty() {
+            calls.extend(one.graph.calls);
+            strings.extend(one.graph.strings);
+        }
+    }
+    (calls, strings)
 }
 
 /// Sima string-literál argumentum értéke a hívás tárolt argumentumából (`'users.store'`); más: `None`.
@@ -74,6 +73,19 @@ mod tests {
             line,
             code: code.to_owned(),
         }
+    }
+
+    #[test]
+    fn calls(chunks: &[Chunk]) -> Vec<Call> {
+        expressions(chunks).0
+    }
+
+    #[test]
+    fn string_literals_keep_the_template_lines() {
+        let (_, strings) =
+            expressions(&[chunk(2, "$row['status']"), chunk(5, "__('auth.failed')")]);
+        let found: Vec<(u32, &str)> = strings.iter().map(|s| (s.line, s.value.as_str())).collect();
+        assert_eq!(found, vec![(2, "status"), (5, "auth.failed")]);
     }
 
     #[test]

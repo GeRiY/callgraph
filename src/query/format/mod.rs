@@ -151,8 +151,9 @@ impl FormatterRegistry {
     }
 
     /// `--body` a megadott nézettel (tömör / docblockkal / nyers).
-    pub fn format_body(rows: &[QueryResult], mode: BodyMode) -> String {
-        body::Body { mode }.format(rows, crate::i18n::lang())
+    /// `range`: `--lines a-b` a metódus mellett — csak a sávba eső sorai.
+    pub fn format_body(rows: &[QueryResult], mode: BodyMode, range: Option<(u32, u32)>) -> String {
+        body::Body { mode, range }.format(rows, crate::i18n::lang())
     }
 
     /// Rövidítés az alapértelmezett összeállításra.

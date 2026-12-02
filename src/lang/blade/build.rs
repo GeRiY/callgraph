@@ -631,12 +631,18 @@ pub(super) fn build(path: &str, text: &str) -> FileGraph {
         &name,
         &|line| owner(&blocks, line),
     ));
-    for mut c in php::calls(&chunks) {
+    let (expression_calls, mut strings) = php::expressions(&chunks);
+    for mut c in expression_calls {
         c.container = Some(name.clone());
         c.caller = Some(owner(&blocks, c.line));
         tag_helper(&mut c);
         calls.push(c);
     }
+    for s in &mut strings {
+        s.container = Some(name.clone());
+        s.caller = Some(owner(&blocks, s.line));
+    }
+    strings.sort_by_key(|s| s.line);
     calls.sort_by_key(|c| c.line);
 
     let mut b = FileGraphBuilder::new(path.to_owned());
@@ -683,6 +689,9 @@ pub(super) fn build(path: &str, text: &str) -> FileGraph {
     }
     for flow in flows {
         b.control_flow(flow);
+    }
+    for s in strings {
+        b.string(s);
     }
     b.build()
 }

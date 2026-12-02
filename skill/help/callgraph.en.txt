@@ -52,7 +52,7 @@ Usage:
                                                 <file>::__top__: the top-level code outside functions / classes
                                                 (procedural PHP: the HTML between the PHP tags too)
   bash ~/.claude/skills/callgraph/callgraph.sh <dir> --grep <pattern> --body    source of the caller methods found
-  bash ~/.claude/skills/callgraph/callgraph.sh <file> --lines <n>-<m>           any line range, line-numbered (e.g. a view file); <n> = one line, <n>- = to the end
+  bash ~/.claude/skills/callgraph/callgraph.sh <file> --lines <n>-<m>           any line range, line-numbered (e.g. a view file); <n> = one line, <n>- = to the end; with --body <file>::<method>: only the method's lines in that range
   bash ~/.claude/skills/callgraph/callgraph.sh <dir|file> --strings <pattern>   where string literals (error message, key) occur
                                                 (case-insensitive substring; with | ^ $ ( ) [ ] \ * + ? { it is a regex: --strings 'foo|bar')
   bash ~/.claude/skills/callgraph/callgraph.sh <dir|file> --const <pattern>     constant references, definitions and re-exports

@@ -86,16 +86,22 @@ impl ShowQuery {
 
     /// `method_body`: `<út>::<m1> <út>::<m2> … --body`.
     pub(crate) fn method_body(p: MethodBodyParams) -> Result<Self, String> {
-        // sávval a metódus nem kell: `--lines a-b` a fájlra (a CLI értelmezi: `a`, `a-b`, `a-`)
-        if let Some(lines) = p.lines.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
-            return Ok(Self::new(p.project, p.path, p.full).flag("--lines", lines));
-        }
+        let lines = p
+            .lines
+            .as_deref()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned);
         let methods: Vec<String> = p
             .method
             .into_vec()
             .into_iter()
             .filter(|m| !m.is_empty())
             .collect();
+        // metódus nélkül a sáv a fájlé: `--lines a-b` (a CLI értelmezi: `a`, `a-b`, `a-`)
+        if let Some(lines) = lines.as_deref().filter(|_| methods.is_empty()) {
+            return Ok(Self::new(p.project, p.path, p.full).flag("--lines", lines));
+        }
         if methods.is_empty() {
             return Err(crate::t!(
                 "'method' needs at least one method name (or 'lines').",
@@ -109,6 +115,11 @@ impl ShowQuery {
             query.flags.push("--raw".into());
         } else if p.doc {
             query.flags.push("--doc".into());
+        }
+        // metódussal a sáv a metódus(ok) törzsét szűkíti (fájl-sorszám szerint)
+        if let Some(lines) = lines {
+            query.flags.push("--lines".into());
+            query.flags.push(lines);
         }
         query.methods = methods;
         Ok(query)
@@ -452,6 +463,18 @@ mod tests {
         assert_eq!(
             q.to_args(&root()).unwrap(),
             s(&["--lines", "10-20", "Cargo.toml"])
+        );
+        // metódussal a sáv a metódus törzsét szűkíti
+        let q = ShowQuery::method_body(MethodBodyParams {
+            path: "Cargo.toml".into(),
+            method: OneOrMany::One("a".into()),
+            lines: Some("10-20".into()),
+            ..MethodBodyParams::default()
+        })
+        .unwrap();
+        assert_eq!(
+            q.to_args(&root()).unwrap(),
+            s(&["--body", "--lines", "10-20", "Cargo.toml::a"])
         );
         // üres `lines` + nincs metódus: hiba
         assert!(

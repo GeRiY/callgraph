@@ -107,7 +107,8 @@ pub(crate) struct MethodBodyParams {
     /// top-level code. Optional with `lines`.
     #[serde(default)]
     pub method: OneOrMany,
-    /// Instead of a method: raw numbered lines, `"a-b"`, `"a"` or `"a-"` (to the end).
+    /// File line range `"a-b"`, `"a"` or `"a-"` (to the end). Without `method`: those raw numbered lines of the file;
+    /// with `method`: only the method body's lines inside the range (file line numbers).
     #[serde(default)]
     pub lines: Option<String>,
     /// Registered project alias; default: the server's working directory.
@@ -594,7 +595,10 @@ mod tests {
         assert!(serde_json::from_value::<FieldParams>(serde_json::json!({})).is_err());
         // a `tools/list` alig nő: két rövid mező-leírás, magyar megjegyzés nélkül
         let schema = serde_json::to_string(&schemars::schema_for!(FieldParams)).unwrap();
-        assert!(schema.contains("e.g. `Client.phone`."), "{schema}");
+        assert!(
+            schema.contains("e.g. `Client.phone` or `Order.status`."),
+            "{schema}"
+        );
         assert!(!schema.contains("érintési"), "{schema}");
     }
 
