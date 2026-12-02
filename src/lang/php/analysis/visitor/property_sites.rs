@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use mago_span::HasSpan;
+use mago_syntax::cst::Sequence;
 use mago_syntax::cst::cst::*;
 use mago_syntax::walker::{Walker, walk_program};
 
@@ -132,7 +133,7 @@ impl State<'_, '_> {
                         .iter()
                         .map(|t| short(&self.parsed.text(t.span()))),
                 ),
-                ClassLikeMember::Property(p) => self.property(p, &mut decl),
+                ClassLikeMember::Property(p) => self.property(&p, &mut decl),
                 ClassLikeMember::Method(m) => {
                     let method = lossy(m.name.value);
                     if method.eq_ignore_ascii_case("__get") || method.eq_ignore_ascii_case("__set")
