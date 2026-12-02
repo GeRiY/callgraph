@@ -5,6 +5,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+### Added
+
+- **`field <Class>.<field>` works in any PHP project:** it lists where a class property is declared (visibility and
+  type) and every place it is written or read, one `file:line` per site with the method name. Writes include `=`,
+  `.=`, `??=` and other compound assignments, `[]=` (array element or append), `++` / `--`, `unset` and list
+  destructuring. The header line shows the counts (`writes N, reads M`). A site counts for the class when it uses
+  `$this`, `self`, `static` or `parent` inside the class, its ancestors, descendants or traits, or `Class::$field`;
+  another class's own `$this->field` is left out. Access through a variable (`$order->status`) is certain when the
+  variable name refers to the class or only that class family declares the field, otherwise it is marked `?`. An
+  unknown class prints one line plus the classes that declare a field of that name. For a Laravel model the usual
+  touchpoint list now also has `write` / `read` lines; a Laravel class that is not a model uses the generic mode. The
+  MCP `field` tool description is updated. Before, `field` only worked in Laravel projects, and nothing found
+  `->field =` writes (`--strings` finds string literals, `--grep` finds calls).
+
+### Changed
+
+- **`--body <file>::<method> --lines a-b` returns the method's lines in that range:** the same applies to the MCP
+  tool `method_body` with both `method` and `lines`. The header shows `· lines a-b`; a range outside the method says
+  so. Before, the range silently returned the raw file lines.
+
+- **`--strings` finds array keys in more places:** string literals inside Blade template expressions
+  (`{{ $row['status'] }}`, directives) are now indexed, and two-letter PHP literals such as `'id'` or `'no'` are
+  kept (everything under 3 characters was dropped before). The first run after updating re-indexes the project once.
+
 ## [1.5.2] — 2026-12-01
 
 ### Fixed

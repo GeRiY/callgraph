@@ -6,6 +6,32 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+### Új
+
+- **A `field <Class>.<field>` bármilyen PHP projektben működik:** kilistázza, hol van deklarálva egy osztály
+  tulajdonsága (láthatóság és típus), és hol írják vagy olvassák, találatonként egy `file:line` a metódus nevével.
+  Írásnak számít az `=`, `.=`, `??=` és más összetett értékadás, a `[]=` (tömbelem vagy hozzáfűzés), a `++` / `--`,
+  az `unset` és a lista-szétbontás. A fejléc a darabszámokat mutatja (`writes N, reads M`). Egy hely akkor számít az
+  osztályhoz, ha `$this`, `self`, `static` vagy `parent` szerepel az osztályban, az ősein, leszármazottain vagy a
+  traitjein belül, vagy `Class::$field` a forma; egy másik osztály saját `$this->field`-je kimarad. A változón
+  keresztüli elérés (`$order->status`) biztos, ha a változó neve az osztályra utal, vagy csak az az osztálycsalád
+  deklarálja a mezőt, különben `?` jelölést kap. Ismeretlen osztálynál egy sort ír, plusz azokat az osztályokat,
+  amelyek ilyen nevű mezőt deklarálnak. Laravel modellnél a szokásos érintési lista mostantól `write` / `read`
+  sorokat is tartalmaz; az olyan Laravel osztály, amely nem modell, az általános módot használja. Az MCP `field`
+  eszköz leírása frissült. Korábban a `field` csak Laravel projektben működött, és semmi sem találta meg a
+  `->field =` írásokat (a `--strings` string literálokat keres, a `--grep` hívásokat).
+
+### Változás
+
+- **A `--body <file>::<method> --lines a-b` a metódus sorait adja vissza az adott tartományban:** ugyanez igaz az
+  MCP `method_body` eszközre, ha a `method` és a `lines` is meg van adva. A fejléc `· lines a-b` jelölést mutat; ha a
+  tartomány a metóduson kívül esik, azt jelzi. Korábban a tartomány szó nélkül a fájl nyers sorait adta vissza.
+
+- **A `--strings` több helyen talál tömbkulcsokat:** a Blade sablonkifejezéseken belüli string literálok
+  (`{{ $row['status'] }}`, direktívák) mostantól indexeltek, és a kétbetűs PHP literálok, például az `'id'` vagy a
+  `'no'`, megmaradnak (korábban minden 3 karakternél rövidebb kiesett). A frissítés utáni első futás egyszer
+  újraindexeli a projektet.
+
 ## [1.5.2] — 2026-12-01
 
 ### Javítás
