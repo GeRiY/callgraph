@@ -133,7 +133,7 @@ impl State<'_, '_> {
                         .iter()
                         .map(|t| short(&self.parsed.text(t.span()))),
                 ),
-                ClassLikeMember::Property(p) => self.property(&p, &mut decl),
+                ClassLikeMember::Property(p) => self.property(p, &mut decl),
                 ClassLikeMember::Method(m) => {
                     let method = lossy(m.name.value);
                     if method.eq_ignore_ascii_case("__get") || method.eq_ignore_ascii_case("__set")
@@ -408,7 +408,8 @@ function helper($o) { return $o->status; }
     #[test]
     fn finds_reads_and_every_kind_of_write_with_context() {
         let found = sites();
-        let rows: Vec<(u32, Option<&str>, Option<&str>, Option<&str>)> = found
+        type Row<'a> = (u32, Option<&'a str>, Option<&'a str>, Option<&'a str>);
+        let rows: Vec<Row<'_>> = found
             .sites
             .iter()
             .map(|s| {

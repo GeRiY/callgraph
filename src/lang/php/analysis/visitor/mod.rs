@@ -18,7 +18,7 @@ pub use constants::ConstantsVisitor;
 pub use if_else::IfElseVisitor;
 pub use match_switch::MatchSwitchVisitor;
 pub use properties::PropertiesVisitor;
-pub(crate) use property_sites::{ClassDecl, PropertySite, PropertySites, Receiver, property_sites};
+pub(crate) use property_sites::{ClassDecl, PropertySite, Receiver, property_sites};
 pub use strings::StringsVisitor;
 pub use structure::StructureVisitor;
 pub use writes::WritesVisitor;
