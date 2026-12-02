@@ -75,7 +75,6 @@ mod tests {
         }
     }
 
-    #[test]
     fn calls(chunks: &[Chunk]) -> Vec<Call> {
         expressions(chunks).0
     }
