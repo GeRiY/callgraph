@@ -214,7 +214,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Laravel: every touchpoint of a model field, one file:line each: migration column, model fillable / casts, validation rules, API Resource, factory, TS types, Vue forms (`?` = text-only match); last line = what is missing. Use to add or rename a field. Example: {\"target\": \"Client.phone\"}."
+        description = "Where a PHP class field (property) is declared, written (=, .=, ??=, []=, ++, unset) and read, one file:line per site with the method (`?` = receiver not provably that class) — any PHP project. For a Laravel model also every touchpoint: migration column, model fillable / casts, validation rules, API Resource, factory, TS types, Vue forms; last line = what is missing. Use to find who sets a field, or to add / rename one. Example: {\"target\": \"Order.status\"}."
     )]
     async fn field(&self, Parameters(p): Parameters<FieldParams>) -> CallToolResult {
         self.execute(CommandKind::FrameworkView, ShowQuery::field(p))

@@ -470,21 +470,99 @@ fn field_reports_an_unknown_field_and_an_unknown_model_in_one_line() {
         fixture.run(&["field", "Client.nope"]),
         "Client.nope: no touchpoint found (table clients, model app/Models/Client.php)\nfillable: name, phone, born_on\n"
     );
+    // nem modell, és PHP-osztályként sincs a projektben
     assert_eq!(
         fixture.run(&["field", "Order.total"]),
-        "model Order not found under app/ (expected app/Models/Order.php)\n"
+        "class Order not found in the project's PHP files\n"
+    );
+}
+
+const PLAIN_ORDER: &str = r#"<?php
+namespace Shop;
+
+class Order
+{
+    private string $status = 'new';
+
+    public function cancel(): void
+    {
+        $this->status = 'cancelled';
+        $this->history[] = $this->status;
+    }
+}
+"#;
+
+const PLAIN_SERVICE: &str = r#"<?php
+namespace Shop;
+
+class Checkout
+{
+    private string $status = 'open';
+
+    public function close(Order $order): void
+    {
+        $order->status .= ' (closed)';
+        $this->status = 'done';
+        unset($order->status);
+    }
+}
+"#;
+
+const CLIENT_CONTROLLER: &str = r#"<?php
+namespace App\Http\Controllers;
+
+class ClientController
+{
+    public function update(Client $client): void
+    {
+        $client->phone = request('phone');
+        $client->save();
+    }
+}
+"#;
+
+#[test]
+fn field_works_outside_laravel_and_finds_property_writes() {
+    let plain = Fixture::files(&[
+        ("src/Order.php", PLAIN_ORDER),
+        ("src/Checkout.php", PLAIN_SERVICE),
+    ]);
+    let out = plain.run(&["field", "Order.status"]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines[0],
+        "Order.status · class src/Order.php:4 · declared :6 private string · writes 3, reads 1",
+        "{out}"
+    );
+    for expected in [
+        "write     src/Order.php:10 cancel =",
+        // a `$order` neve az osztályra utal: biztos; a Checkout saját `$this->status`-a kimarad
+        "write     src/Checkout.php:10 Checkout::close .= · :12 unset",
+        "read      src/Order.php:11 cancel",
+    ] {
+        assert!(lines.contains(&expected), "missing `{expected}` in:\n{out}");
+    }
+    assert!(!out.contains(":11 Checkout"), "{out}");
+    // ismeretlen osztály: egy sor, és ahol a mező deklarálva van
+    assert_eq!(
+        plain.run(&["field", "Invoice.status"]),
+        "class Invoice not found in the project's PHP files\nstatus is declared in: Checkout (src/Checkout.php:6), Order (src/Order.php:6)\n"
     );
 }
 
 #[test]
-fn field_is_laravel_only_and_exits_zero_elsewhere() {
-    let plain = Fixture::files(&[("src/main.ts", "export const phone = '';\n")]);
-    let out = plain.run(&["field", "Client.phone"]);
+fn field_lists_the_php_writes_of_a_laravel_model_field() {
+    let fixture = Fixture::laravel_with(&[(
+        "app/Http/Controllers/ClientController.php",
+        CLIENT_CONTROLLER,
+    )]);
+    let out = fixture.run(&["field", "Client.phone"]);
     assert!(
-        out.starts_with("field view supports Laravel projects"),
+        out.contains(
+            "write     app/Http/Controllers/ClientController.php:8 ClientController::update =\n"
+        ),
         "{out}"
     );
-    assert_eq!(out.lines().count(), 1, "{out}");
 }
 
 #[test]
@@ -492,7 +570,7 @@ fn field_rejects_a_target_without_a_field() {
     let out = Fixture::laravel().output(&["field", "Client"]);
     assert_eq!(out.status.code(), Some(2));
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("callgraph field <Model>.<field>"), "{err}");
+    assert!(err.contains("callgraph field <Class>.<field>"), "{err}");
 }
 
 #[test]

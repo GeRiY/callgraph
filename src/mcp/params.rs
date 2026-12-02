@@ -212,7 +212,7 @@ pub(crate) struct TraceParams {
 // `field`: egy Laravel modell-mező érintési pontjai.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct FieldParams {
-    /// `<Model>.<field>`, e.g. `Client.phone`.
+    /// `<Class>.<field>`, e.g. `Client.phone` or `Order.status`.
     pub target: String,
     /// Registered project alias; default: the server's working directory.
     #[serde(default)]

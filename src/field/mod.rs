@@ -9,9 +9,13 @@
 //! szöveg-keresés a modellre hivatkozó fájlokban; ami csak szöveg szerint egyezik, `?` jelet kap. Egy fájl vagy
 //! típus neve akkor a modellé, ha a modell neve egész StudlyCase szó-sorozatként áll benne, és nem egy hosszabb nevű
 //! ismert modell része (`Photo`: `StorePhotoRequest` igen, `PhotoAlbumRequest` nem). Az utolsó (`missing:`) sor csak
-//! akkor jelenik meg, ha valami várt hiányzik; ha egyetlen biztos érintési pont sincs, a válasz egy sor. Csak
-//! Laravel-projektre.
+//! akkor jelenik meg, ha valami várt hiányzik; ha egyetlen biztos érintési pont sincs, a válasz egy sor. A modell-lista
+//! mellé a mező PHP-írásai és -olvasásai is (`access`).
+//!
+//! Nem Laravel-projektben, vagy ha az osztály nem Laravel-modell: általános PHP-osztály mód (`access::report`) — a mező
+//! deklarációja, írásai (`=`, `.=`, `[]=`, `++`, `unset` …) és olvasásai metódusonként.
 
+mod access;
 mod front;
 mod php;
 
@@ -43,8 +47,8 @@ const AUTO_COLUMNS: [&str; 5] = [
 /// A parancs használata (a CLI és a hibaüzenet közös szövege).
 pub(crate) fn usage() -> &'static str {
     crate::t!(
-        "callgraph field <Model>.<field> [--project <alias|dir>]  (every touchpoint of a Laravel model field, one line each: migration column, model fillable / casts / accessor, validation rules, API Resource, factory, TS types and Vue forms; ? = text-only match; last line: what is missing; e.g. field Client.phone)",
-        "callgraph field <Modell>.<mező> [--project <alias|mappa>]  (egy Laravel modell-mező minden érintési pontja, soronként egy: migrációs oszlop, modell fillable / casts / accessor, validációs szabályok, API Resource, factory, TS-típusok és Vue-űrlapok; ? = csak szöveg-egyezés; utolsó sor: mi hiányzik; pl. field Client.phone)"
+        "callgraph field <Class>.<field> [--project <alias|dir>]  (where a PHP class field is declared, written (=, .=, []=, ++, unset …) and read, per method; for a Laravel model also every touchpoint: migration column, model fillable / casts / accessor, validation rules, API Resource, factory, TS types and Vue forms; ? = uncertain match; last line: what is missing; e.g. field Client.phone)",
+        "callgraph field <Osztály>.<mező> [--project <alias|mappa>]  (hol deklarált, hol írják (=, .=, []=, ++, unset …) és olvassák egy PHP-osztály mezőjét, metódusonként; Laravel-modellnél minden érintési pontja is: migrációs oszlop, modell fillable / casts / accessor, validációs szabályok, API Resource, factory, TS-típusok és Vue-űrlapok; ? = bizonytalan egyezés; utolsó sor: mi hiányzik; pl. field Client.phone)"
     )
 }
 
@@ -260,25 +264,19 @@ fn rel_path(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-/// A `target` mező érintési pontjai a `root` projektben; mindig rövid szöveg (hibás célra, nem Laravel-projektre és
-/// ismeretlen modellre egy-egy sor).
+/// A `target` mező érintési pontjai a `root` projektben; mindig rövid szöveg (hibás célra, ismeretlen osztályra egy-egy
+/// sor). Laravel-modellnél a modell-lista, egyébként az általános PHP-osztály mód.
 pub(crate) fn run(root: &Path, target: &str) -> String {
     let Some(target) = Target::parse(target) else {
         return format!("{}\n", usage());
     };
-    if !crate::packages::open(root)
+    let laravel = crate::packages::open(root)
         .frameworks()
-        .contains(&"laravel")
-    {
-        return format!(
-            "{}\n",
-            crate::t!(
-                "field view supports Laravel projects (no laravel/framework dependency found here)",
-                "a field nézet Laravel-projekteket támogat (itt nincs laravel/framework függőség)"
-            )
-        );
+        .contains(&"laravel");
+    if laravel && let Some(text) = report(root, &target) {
+        return text;
     }
-    report(root, &target)
+    access::report(root, &target.model, &target.field)
 }
 
 /// A fajta sorai: fájlonként egy, legfeljebb `max`; a kimaradt fájlok száma az utolsó sor végén.
@@ -292,21 +290,18 @@ fn push(lines: &mut Vec<String>, kind: &str, hits: &[Hit], max: usize) {
     }
 }
 
-/// A lista (Laravel-projektben): fejsor, fajtánként a sorok, a végén a hiányzó várt elemek.
-fn report(root: &Path, target: &Target) -> String {
+/// A lista (Laravel-projektben): fejsor, fajtánként a sorok, a végén a hiányzó várt elemek; `None`, ha az osztály nem
+/// Laravel-modell (az `app/` alatt nincs ilyen modell) — akkor az általános mód válaszol.
+fn report(root: &Path, target: &Target) -> Option<String> {
     let Target { model, field } = target;
-    let Some(info) = php::model(root, model, field) else {
-        return crate::tf!(
-            "model {model} not found under app/ (expected app/Models/{model}.php)\n",
-            "a(z) {model} modell nincs az app/ alatt (várt hely: app/Models/{model}.php)\n"
-        );
-    };
+    let info = php::model(root, model, field)?;
     let table = info.table.as_str();
     let models = php::model_names(root, &info.file);
     let migrations = php::migrations(root, table, field);
     let app = php::app_hits(root, model, &models, field);
     let data = php::database_hits(root, model, &models, field);
     let front = front::scan(root, model, &models, field);
+    let access = access::scan(root, model, field);
 
     // ha egyetlen biztos érintési pont sincs (csak más modellek azonos nevű mezőinek szöveg-egyezései), a mező ennél
     // a modellnél nem létezik: egy sor, nem egy csupa-hiány lista
@@ -320,7 +315,8 @@ fn report(root: &Path, target: &Target) -> String {
         && !sure(&app.resources)
         && !sure(&data.factories)
         && !sure(&data.seeders)
-        && !sure(&front.hits);
+        && !sure(&front.hits)
+        && !sure(&access.writes);
     if nothing {
         let mut text = crate::tf!(
             "{model}.{field}: no touchpoint found (table {table}, model {})\n",
@@ -336,7 +332,7 @@ fn report(root: &Path, target: &Target) -> String {
                 .join(", ");
             let _ = writeln!(text, "fillable: {list}");
         }
-        return text;
+        return Some(text);
     }
 
     let mut lines = vec![crate::tf!(
@@ -358,6 +354,7 @@ fn report(root: &Path, target: &Target) -> String {
     push(&mut lines, "factory", &data.factories, MAX_PER_KIND);
     push(&mut lines, "seeder", &data.seeders, 1);
     push(&mut lines, "frontend", &front.hits, MAX_FRONT);
+    access::lines(&access, &mut lines);
 
     // az ellenőrzőlista: ami egy testvér-mezőnél várható volna, de ennél nincs meg (a keretrendszer kezelte
     // oszlopnál — `id`, időbélyegek — nincs fillable / szabály / factory-kulcs elvárás)
@@ -397,7 +394,7 @@ fn report(root: &Path, target: &Target) -> String {
             missing.join(", ")
         ));
     }
-    lines.join("\n") + "\n"
+    Some(lines.join("\n") + "\n")
 }
 
 #[cfg(test)]

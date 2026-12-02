@@ -246,7 +246,7 @@ pub enum CliArgs {
         target: String,
         project: Option<String>,
     },
-    /// `field <Modell>.<mező>`: egy Laravel modell-mező érintési pontjai (`crate::field`); `project`: alias vagy
+    /// `field <Osztály>.<mező>`: egy PHP-osztály mezőjének írásai / olvasásai, Laravel-modellnél minden érintési pontja (`crate::field`); `project`: alias vagy
     /// gyökér-út.
     Field {
         target: String,

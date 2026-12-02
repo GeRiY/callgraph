@@ -230,8 +230,8 @@ impl ShowQuery {
         let target = p.target.trim().to_owned();
         if crate::field::Target::parse(&target).is_none() {
             return Err(crate::t!(
-                "'target' needs <Model>.<field>, e.g. Client.phone.",
-                "A 'target' <Modell>.<mező> alakot vár, pl. Client.phone."
+                "'target' needs <Class>.<field>, e.g. Client.phone.",
+                "A 'target' <Osztály>.<mező> alakot vár, pl. Client.phone."
             )
             .into());
         }

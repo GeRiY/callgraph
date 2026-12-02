@@ -12,6 +12,8 @@ Docblock types are a weaker source (native types win; only one unambiguous class
 for an untyped parameter, `@return Foo` of an own `$this->m()`, `@property Foo $p` (`$this->p->m()`, and `$x->p->m()` when `$x`'s
 class is in the same file), `@method Foo m()` (`$this->m()` resolves to the class) and `@mixin Foo` on a class: a
 `$this->m()` it does not define itself resolves to `Foo::m` (Laravel API resources), except `JsonResource`'s own helpers.
+Who writes a property (`$x->status = …`, also `.=`, `??=`, `[]=`, `++`, `unset`): `bash $CG field Order.status` — declaration,
+writes and reads per method in any PHP project (`--strings` only finds string literals, `--grep` only calls).
 `Foo::class`, `[Foo::class, 'm']` (resolves to `Foo::m`) and `Route::get($uri, Foo::class)` (`Foo::__invoke`) are
 reference edges marked `(ref)`: `--grep Foo` and `locate Foo` also find the routes / config / bindings that name it.
 

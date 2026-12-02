@@ -1,12 +1,12 @@
-//! A `field` parancs kapcsolói: `callgraph field <Modell>.<mező> [--project <alias|mappa>]` (egy Laravel modell-mező
-//! érintési pontjai, `crate::field`). Külön fájlban, hogy az `args.rs` csak egy-egy sorral bővüljön.
+//! A `field` parancs kapcsolói: `callgraph field <Osztály>.<mező> [--project <alias|mappa>]` (egy PHP-osztály mezőjének
+//! írásai / olvasásai, Laravel-modellnél minden érintési pontja, `crate::field`). Külön fájlban, hogy az `args.rs` csak egy-egy sorral bővüljön.
 
 use crate::error::{CallgraphError, Result};
 use crate::field::Target;
 
 use super::CliArgs;
 
-/// `field <Modell>.<mező> [--project <alias|mappa>]`.
+/// `field <Osztály>.<mező> [--project <alias|mappa>]`.
 pub(crate) fn parse_field(args: &[String]) -> Result<CliArgs> {
     let usage = || CallgraphError::Usage(crate::field::usage().into());
     let mut target: Option<String> = None;

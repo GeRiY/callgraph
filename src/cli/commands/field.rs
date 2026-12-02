@@ -1,5 +1,5 @@
-//! `callgraph field <Modell>.<mező> [--project <alias|út>]`: egy Laravel modell-mező érintési pontjai (`crate::field`).
-//! Nem Laravel-projekt, ismeretlen modell: egy tájékoztató sor, 0-s kilépési kód.
+//! `callgraph field <Osztály>.<mező> [--project <alias|út>]`: egy PHP-osztály mezőjének írásai / olvasásai, Laravel-modellnél
+//! minden érintési pontja (`crate::field`). Ismeretlen osztály: egy tájékoztató sor, 0-s kilépési kód.
 
 use std::io::Write;
 

@@ -11,7 +11,7 @@
 # `callgraph.sh profile [--project alias] [--full]` prints the project profile (forwarded to `callgraph profile`).
 # `callgraph.sh uses <package> [--calls] [--project alias]` shows where the code uses a dependency (forwarded to `callgraph uses`).
 # `callgraph.sh trace <target> [--project alias]` prints the task slice of a route / controller action / page (forwarded to `callgraph trace`).
-# `callgraph.sh field <Model>.<field> [--project alias]` lists every touchpoint of a Laravel model field (forwarded to `callgraph field`).
+# `callgraph.sh field <Class>.<field> [--project alias]` lists where a PHP class field is written / read (a Laravel model field: every touchpoint) (forwarded to `callgraph field`).
 # `callgraph.sh impact [--diff [<range>|-]] [--staged] [--depth N] [--project alias] [--compact]` lists the changed symbols of the git diff with their callers, routes, pages and tests (forwarded to `callgraph impact`).
 # `callgraph.sh deps [--project alias]` lists probably unused / missing / dev-only dependencies (forwarded to `callgraph deps`).
 # `callgraph.sh stats [--days N]` shows the local usage stats (forwarded to `callgraph stats`; nothing is sent anywhere).
@@ -85,7 +85,7 @@ fi
 if [[ "${1:-}" == trace ]]; then
     run_callgraph "$@"
 fi
-# mező-nézet: `callgraph.sh [--project alias] field <Modell>.<mező>` → `callgraph field …` (egy Laravel modell-mező érintési pontjai)
+# mező-nézet: `callgraph.sh [--project alias] field <Osztály>.<mező>` → `callgraph field …` (egy PHP-osztály mezőjének írásai / olvasásai)
 if [[ "${1:-}" == --project && "${3:-}" == field ]]; then
     run_callgraph field --project "$2" "${@:4}"
 fi
