@@ -480,7 +480,11 @@ fn a_path_through_an_event_shows_the_wiring_hop() {
             && lines[2].ends_with("app/Services/LoanDesk.php:15"),
         "{out}"
     );
-    assert_eq!(lines[3], "   event BookLoaned →", "{out}");
+    // az `Event::listen` regisztráció helye (EventServiceProvider 19. sor) a hop során
+    assert_eq!(
+        lines[3], "   event BookLoaned → (app/Providers/EventServiceProvider.php:19)",
+        "{out}"
+    );
     assert!(
         lines[4].ends_with("app/Listeners/SendLoanReceipt.php:9"),
         "{out}"
@@ -611,5 +615,156 @@ fn the_mcp_trace_tool_has_a_to_parameter_and_returns_the_path() {
     assert!(
         text.starts_with("path OrderController::store → SendLoanReceipt::handle  (2 hops)"),
         "{result}"
+    );
+}
+
+// --- regisztráció helye és string-nevű eventek ---
+
+const NAMED_PROVIDER: &str = "<?php
+
+namespace App\\Providers;
+
+use App\\Events\\OrderPlaced;
+use App\\Listeners\\ArchiveAudit;
+use App\\Listeners\\AuditTrail;
+use App\\Listeners\\ReserveStock;
+use Illuminate\\Support\\Facades\\Event;
+use Illuminate\\Support\\ServiceProvider;
+
+class EventServiceProvider extends ServiceProvider
+{
+    protected $listen = [
+        OrderPlaced::class => [
+            ReserveStock::class,
+        ],
+        'order.archived' => [
+            AuditTrail::class,
+        ],
+    ];
+
+    public function boot(): void
+    {
+        Event::listen('order.archived', [ArchiveAudit::class, 'onArchived']);
+    }
+}
+";
+
+fn event_fixture(namespace: &str, class: &str, body: &str, uses: &[&str]) -> String {
+    let uses: String = uses.iter().map(|u| format!("use {u};\n")).collect();
+    format!("<?php\n\nnamespace App\\{namespace};\n\n{uses}\nclass {class}\n{{\n{body}\n}}\n")
+}
+
+fn named_events() -> Project {
+    let flow = event_fixture(
+        "Services",
+        "OrderFlow",
+        "    public function place(array $order): void\n    {\n        OrderPlaced::dispatch($order);\n    }\n\n    public function ship(array $order): void\n    {\n        OrderShipped::dispatch($order);\n    }",
+        &["App\\Events\\OrderPlaced", "App\\Events\\OrderShipped"],
+    );
+    let archive = event_fixture(
+        "Actions",
+        "ArchiveAction",
+        "    public function handle(array $order): void\n    {\n        event('order.archived', $order);\n    }",
+        &[],
+    );
+    let listener = |class: &str, method: &str, param: &str, uses: &[&str]| {
+        event_fixture(
+            "Listeners",
+            class,
+            &format!(
+                "    public function {method}({param}): void\n    {{\n        Log::info('x');\n    }}"
+            ),
+            uses,
+        )
+    };
+    Project::laravel(&[
+        ("app/Providers/EventServiceProvider.php", NAMED_PROVIDER),
+        ("app/Services/OrderFlow.php", &flow),
+        ("app/Actions/ArchiveAction.php", &archive),
+        (
+            "app/Events/OrderPlaced.php",
+            &event_fixture("Events", "OrderPlaced", "", &[]),
+        ),
+        (
+            "app/Events/OrderShipped.php",
+            &event_fixture("Events", "OrderShipped", "", &[]),
+        ),
+        (
+            "app/Listeners/ReserveStock.php",
+            &listener(
+                "ReserveStock",
+                "handle",
+                "OrderPlaced $event",
+                &["App\\Events\\OrderPlaced"],
+            ),
+        ),
+        (
+            "app/Listeners/NotifyShipped.php",
+            &listener(
+                "NotifyShipped",
+                "handle",
+                "OrderShipped $event",
+                &["App\\Events\\OrderShipped"],
+            ),
+        ),
+        (
+            "app/Listeners/AuditTrail.php",
+            &listener("AuditTrail", "handle", "array $payload", &[]),
+        ),
+        (
+            "app/Listeners/ArchiveAudit.php",
+            &listener("ArchiveAudit", "onArchived", "array $payload", &[]),
+        ),
+    ])
+}
+
+#[test]
+fn a_listen_array_registration_shows_its_site_on_the_event_hop() {
+    let out = named_events().trace(&["OrderFlow::place", "--to", "ReserveStock::handle"]);
+    assert!(
+        out.lines()
+            .any(|l| l == "   event OrderPlaced → (app/Providers/EventServiceProvider.php:16)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_listener_found_only_by_its_handle_type_hint_has_no_registration_suffix() {
+    let out = named_events().trace(&["OrderFlow::ship", "--to", "NotifyShipped::handle"]);
+    assert!(out.lines().any(|l| l == "   event OrderShipped →"), "{out}");
+}
+
+#[test]
+fn a_string_named_event_links_the_dispatch_to_the_registered_listener_method() {
+    let project = named_events();
+    let out = project.trace(&["ArchiveAction::handle", "--to", "ArchiveAudit::onArchived"]);
+    assert!(
+        out.starts_with("path ArchiveAction::handle → ArchiveAudit::onArchived  (1 hop)"),
+        "{out}"
+    );
+    assert!(
+        out.lines().any(
+            |l| l == "   event 'order.archived' → (app/Providers/EventServiceProvider.php:25)"
+        ),
+        "{out}"
+    );
+    // a `$listen` tömb string kulcsa is
+    let out = project.trace(&["ArchiveAction::handle", "--to", "AuditTrail::handle"]);
+    assert!(
+        out.lines().any(
+            |l| l == "   event 'order.archived' → (app/Providers/EventServiceProvider.php:19)"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_effects_of_a_string_event_dispatcher_list_the_string_event() {
+    let out = named_events().trace(&["ArchiveAction::handle", "--effects"]);
+    let event = line(&out, "event");
+    assert!(
+        event.contains("'order.archived' → ArchiveAudit::onArchived")
+            && event.contains("app/Actions/ArchiveAction.php:10"),
+        "{out}"
     );
 }

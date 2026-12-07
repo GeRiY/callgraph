@@ -219,7 +219,7 @@ impl<'g> Walk<'g> {
                     0 => {
                         let label = format!(
                             "{} → {}",
-                            self.event_name(edges, edge.call_site),
+                            event_label(graph, node, edge),
                             def_label(graph, edge.to)
                         );
                         self.hit(Effect::Event, Source::Wire, label, edge.call_site, unsure);
@@ -308,11 +308,6 @@ impl<'g> Walk<'g> {
         self.queue.push_back((to, at + 1, unsure));
     }
 
-    /// Az eseményt hordozó osztály rövid neve a hívási helyen (a `new E` / `E::dispatch` levele), ha van.
-    fn event_name(&self, edges: &[super::graph::Edge], site: (u32, u32)) -> String {
-        event_name_at(self.graph, edges, site)
-    }
-
     fn hit(
         &mut self,
         effect: Effect,
@@ -339,13 +334,19 @@ impl<'g> Walk<'g> {
     }
 }
 
+/// Az event neve az event → figyelő bekötés-élen: string-nevű eseménynél a kiváltott név aposztrófok közt
+/// (`'order.archived'`), különben az eseményt hordozó osztály rövid neve ([`event_name_at`]). A `trace --to` is ezt
+/// használja a bekötés-ugrás kiírásához.
+pub(crate) fn event_label(graph: &CallGraph, from: NodeId, edge: &super::graph::Edge) -> String {
+    match graph.wire_note(from, edge).and_then(|n| n.event.as_deref()) {
+        Some(name) => format!("'{name}'"),
+        None => event_name_at(graph, graph.callees(from), edge.call_site),
+    }
+}
+
 /// Az eseményt hordozó osztály rövid neve a hívási helyen (a `new E` / `E::dispatch` levele), ha van; különben
-/// `event`. A `trace --to` is ezt használja a bekötés-ugrás kiírásához.
-pub(crate) fn event_name_at(
-    graph: &CallGraph,
-    edges: &[super::graph::Edge],
-    site: (u32, u32),
-) -> String {
+/// `event`.
+fn event_name_at(graph: &CallGraph, edges: &[super::graph::Edge], site: (u32, u32)) -> String {
     for edge in edges.iter().filter(|e| e.call_site == site) {
         let target = graph.node(edge.to);
         if !target.is_leaf() {

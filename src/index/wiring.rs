@@ -59,6 +59,9 @@ pub(crate) struct Link {
     pub kind: LinkKind,
     /// Az event / job / notification / modell teljes neve (amelyik kiváltja / hordozza).
     pub subject: String,
+    /// String-nevű event (`event('order.archived')`) kiváltásánál a kiváltott név; a `subject` ilyenkor a figyelő
+    /// mintája (azonos a névvel, vagy `order.*` helyettesítő). Egyébként `None`.
+    pub event_name: Option<String>,
 }
 
 /// Egy event figyelője.
@@ -69,6 +72,8 @@ pub(crate) struct Listener {
     pub method: String,
     /// Hogyan derül ki: `Event::listen L19` / `$listen L12` / `handle(BookLoaned)`.
     pub via: String,
+    /// A kifejezett regisztráció helye: (fájl útja, sor). Az auto-felismert (`handle` típus-jelzés) figyelőnek nincs.
+    pub registered: Option<(String, u32)>,
 }
 
 /// Egy observer és a modellje.
@@ -226,7 +231,7 @@ impl PhpWiring {
                 .to_owned()
         };
         let mut found: Vec<Listener> = Vec::new();
-        for (_, graph) in php {
+        for (path, graph) in php {
             let namespace = graph.namespace.as_deref().unwrap_or("");
             // 1. a `Listeners` névtér `handle(Event $e)` / `__invoke(Event $e)` metódusa (auto-discovery)
             if namespace.split('\\').any(|part| part == "Listeners") {
@@ -247,6 +252,7 @@ impl PhpWiring {
                         class: qualify(namespace, container),
                         method: method.name.clone(),
                         via: format!("{}({})", method.name, first_param_short(method)),
+                        registered: None,
                     });
                 }
             }
@@ -254,38 +260,76 @@ impl PhpWiring {
                 // 2. `Event::listen(E::class, L::class)`: a két `X::class` hivatkozás ugyanazon a soron
                 if call.kind == "static_call" && call.target.ends_with("Event::listen") {
                     let refs = class_refs(graph, call);
+                    let registered = Some(((*path).to_owned(), call.line));
                     if let [event, listener, ..] = refs.as_slice() {
                         found.push(Listener {
                             event: event.clone(),
                             class: listener.clone(),
                             method: handler(listener),
                             via: format!("Event::listen L{}", call.line),
+                            registered,
+                        });
+                    } else if let [listener] = refs.as_slice() {
+                        // string-nevű event: `Event::listen('order.archived', [L::class, 'onArchived'])` vagy
+                        // `Event::listen('x', L::class)`; a closure nem linkelhető (nincs `X::class`)
+                        let strings: Vec<&str> = strings_at(graph, call).collect();
+                        let Some(event) = strings.iter().find(|s| is_event_name(s)) else {
+                            continue;
+                        };
+                        let method = strings
+                            .iter()
+                            .find(|s| {
+                                classes
+                                    .get(listener)
+                                    .is_some_and(|i| i.methods.contains(**s))
+                            })
+                            .map_or_else(|| handler(listener), |m| (*m).to_owned());
+                        found.push(Listener {
+                            event: (*event).to_owned(),
+                            class: listener.clone(),
+                            method,
+                            via: format!("Event::listen L{}", call.line),
+                            registered,
                         });
                     }
                 }
             }
-            // 3. az `$listen` tömb (EventServiceProvider): a kulcs (event) után a figyelői, sorrendben
+            // 3. az `$listen` tömb (EventServiceProvider): a kulcs (event: osztály vagy string-név) után a figyelői,
+            // sorrendben
             if graph.properties.iter().any(|p| p.name == "listen") {
-                let mut refs: Vec<&Call> = graph
+                // (sor, osztály-e, név); azonos sorban a kulcs-string előbb áll, mint az érték-osztály
+                let mut items: Vec<(u32, bool, String)> = graph
                     .calls
                     .iter()
                     .filter(|c| c.kind == "class_ref" && c.caller.as_deref() == Some("__top__"))
+                    .map(|c| {
+                        let class = c.resolved.clone().unwrap_or_else(|| c.target.clone());
+                        (c.line, true, class)
+                    })
+                    .chain(
+                        graph
+                            .strings
+                            .iter()
+                            .filter(|s| {
+                                s.caller.as_deref() == Some("__top__") && is_event_name(&s.value)
+                            })
+                            .map(|s| (s.line, false, s.value.clone())),
+                    )
                     .collect();
-                refs.sort_by_key(|c| c.line);
+                items.sort_by_key(|(line, is_class, _)| (*line, *is_class));
                 let mut event: Option<String> = None;
-                for reference in refs {
-                    let class = reference
-                        .resolved
-                        .clone()
-                        .unwrap_or_else(|| reference.target.clone());
-                    if class.split('\\').any(|part| part == "Events") {
-                        event = Some(class);
+                for (line, is_class, name) in items {
+                    if !is_class {
+                        event = Some(name);
+                    } else if name.split('\\').any(|part| part == "Events") {
+                        event = Some(name);
                     } else if let Some(event) = &event {
                         found.push(Listener {
                             event: event.clone(),
-                            class: class.clone(),
-                            method: handler(&class),
-                            via: format!("$listen L{}", reference.line),
+                            class: name.clone(),
+                            method: handler(&name),
+                            via: format!("$listen L{line}"),
+                            registered: Some(((*path).to_owned(), line)),
                         });
                     }
                 }
@@ -293,8 +337,8 @@ impl PhpWiring {
         }
         // egy (event, figyelő) pár egyszer: a kifejezett regisztráció előbbre való az auto-felismerésnél
         found.sort_by_key(|l| l.via.ends_with(')'));
-        let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
-        found.retain(|l| seen.insert((l.event.clone(), l.class.clone())));
+        let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new();
+        found.retain(|l| seen.insert((l.event.clone(), l.class.clone(), l.method.clone())));
         self.listeners = found;
     }
 
@@ -376,6 +420,7 @@ impl PhpWiring {
                 target,
                 kind: LinkKind::Route,
                 subject: class,
+                event_name: None,
             });
         }
     }
@@ -470,6 +515,7 @@ impl PhpWiring {
                 target,
                 kind: LinkKind::Route,
                 subject: class,
+                event_name: None,
             });
         }
     }
@@ -500,6 +546,7 @@ impl PhpWiring {
                 target: format!("{observer}::{method}"),
                 kind: LinkKind::Observer,
                 subject: model.to_owned(),
+                event_name: None,
             });
         }
         if any {
@@ -540,6 +587,7 @@ impl PhpWiring {
             }
             _ => Vec::new(),
         };
+        self.named_event_links(path, graph, call, &lower);
         let notification = matches!(lower.as_str(), "notify" | "notifynow" | "send");
         for subject in subjects {
             let caller = call.caller.clone().unwrap_or_else(|| "__top__".to_owned());
@@ -552,6 +600,7 @@ impl PhpWiring {
                     target,
                     kind,
                     subject: subject.clone(),
+                    event_name: None,
                 });
             };
             if notification {
@@ -589,6 +638,108 @@ impl PhpWiring {
             }
         }
     }
+
+    /// String-nevű event kiváltása (`event('order.archived', $p)`, `Event::dispatch('order.archived', ..)`,
+    /// `event()->dispatch('order.archived')`): a hívással azonos sorú string-literál, amely egy figyelő nevével (vagy
+    /// `order.*` mintájával) egyezik → link a figyelő metódusára. A név szerinti kapcsolatot csak a kiváltott név
+    /// ismeretében lehet adni, ezért az `event_name` a kiváltott név.
+    fn named_event_links(&mut self, path: &str, graph: &FileGraph, call: &Call, lower: &str) {
+        let dispatches = match call.kind.as_str() {
+            "func_call" => lower == "event",
+            "static_call" => {
+                matches!(lower, "dispatch" | "until" | "fire")
+                    && static_parts_in(graph, call)
+                        .is_some_and(|(class, _)| class == "Event" || class.ends_with("\\Event"))
+            }
+            _ => false,
+        };
+        if !dispatches || !self.listeners.iter().any(|l| is_event_name(&l.event)) {
+            return;
+        }
+        let caller = call.caller.clone().unwrap_or_else(|| "__top__".to_owned());
+        let mut found: Vec<(String, String, String)> = Vec::new();
+        for name in strings_at(graph, call) {
+            for listener in self
+                .listeners
+                .iter()
+                .filter(|l| is_event_name(&l.event) && glob_matches(&l.event, name))
+            {
+                found.push((
+                    listener.event.clone(),
+                    format!("{}::{}", listener.class, listener.method),
+                    name.to_owned(),
+                ));
+            }
+        }
+        for (subject, target, name) in found {
+            let known = self.links.iter().any(|l| {
+                l.kind == LinkKind::Event
+                    && l.file == path
+                    && l.container == call.container
+                    && l.caller == caller
+                    && l.line == call.line
+                    && l.target == target
+                    && l.subject == subject
+            });
+            if known {
+                continue;
+            }
+            self.links.push(Link {
+                file: path.to_owned(),
+                container: call.container.clone(),
+                caller: caller.clone(),
+                line: call.line,
+                target,
+                kind: LinkKind::Event,
+                subject,
+                event_name: Some(name),
+            });
+        }
+    }
+}
+
+/// A hívással azonos sorú (azonos konténer + hívó) string-literálok, forrás-sorrendben.
+fn strings_at<'g>(graph: &'g FileGraph, call: &'g Call) -> impl Iterator<Item = &'g str> {
+    let caller = call.caller.as_deref().unwrap_or("__top__");
+    graph
+        .strings
+        .iter()
+        .filter(move |s| {
+            s.line == call.line
+                && s.container == call.container
+                && s.caller.as_deref() == Some(caller)
+        })
+        .map(|s| s.value.as_str())
+}
+
+/// String-nevű event-e (`order.archived`, `order.*`, `app:done`): szó-karakter, `.`, `:`, `-` és `*`, és van benne
+/// `.`, `:` vagy `*` (az osztálynév és a metódusnév nem az).
+fn is_event_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '-' | '*'))
+        && text.contains(['.', ':', '*'])
+}
+
+/// A figyelő mintája illeszkedik-e a kiváltott névre (`*` bármilyen szöveg, mint a Laravel `Str::is`-e).
+fn glob_matches(pattern: &str, text: &str) -> bool {
+    if !pattern.contains('*') {
+        return pattern == text;
+    }
+    let parts: Vec<&str> = pattern.split('*').collect();
+    let (first, last) = (parts[0], parts[parts.len() - 1]);
+    if text.len() < first.len() + last.len() || !text.starts_with(first) || !text.ends_with(last) {
+        return false;
+    }
+    let mut rest = &text[first.len()..text.len() - last.len()];
+    for middle in &parts[1..parts.len() - 1] {
+        match rest.find(middle) {
+            Some(at) => rest = &rest[at + middle.len()..],
+            None => return false,
+        }
+    }
+    true
 }
 
 fn is_dispatch(lower: &str) -> bool {
@@ -1066,5 +1217,117 @@ mod tests {
         wiring.route_links("/p/routes/web.php", &routes, ROUTES, &classes);
         assert_eq!(wiring.links().len(), 1);
         assert_eq!(wiring.links()[0].target, "App\\Http\\CardController::index");
+    }
+
+    fn string_lit(
+        value: &str,
+        line: u32,
+        container: &str,
+        caller: &str,
+    ) -> crate::model::StringLit {
+        crate::model::StringLit {
+            container: Some(container.to_owned()),
+            caller: Some(caller.to_owned()),
+            line,
+            end_line: None,
+            value: value.to_owned(),
+        }
+    }
+
+    #[test]
+    fn string_named_events_link_the_dispatch_to_the_listener_method() {
+        let mut audit = graph("app/Listeners/ArchiveAudit.php", "App\\Listeners");
+        audit.containers.push(container("ArchiveAudit", 3));
+        audit
+            .methods
+            .push(method("ArchiveAudit", "onArchived", &[]));
+        audit.methods.push(method("ArchiveAudit", "tap", &[]));
+        let mut provider = graph("app/Providers/EventServiceProvider.php", "App\\Providers");
+        provider.imports.insert(
+            "ArchiveAudit".to_owned(),
+            "App\\Listeners\\ArchiveAudit".to_owned(),
+        );
+        let boot = |call: Call| {
+            call.at(20)
+                .within(Some("Provider".into()), Some("boot".into()))
+        };
+        provider.calls.push(boot(
+            Call::new("static_call", "Event::listen", "static_call").resolved(Some(
+                "Illuminate\\Support\\Facades\\Event::listen".to_owned(),
+            )),
+        ));
+        provider.calls.push(boot(
+            Call::new("class_ref", "ArchiveAudit", "external_call")
+                .resolved(Some("App\\Listeners\\ArchiveAudit".to_owned())),
+        ));
+        provider
+            .strings
+            .push(string_lit("order.archived", 20, "Provider", "boot"));
+        provider
+            .strings
+            .push(string_lit("onArchived", 20, "Provider", "boot"));
+        // egy helyettesítős minta ugyanarra az osztályra, a `tap` metódussal
+        let wild = |call: Call| {
+            call.at(21)
+                .within(Some("Provider".into()), Some("boot".into()))
+        };
+        provider.calls.push(wild(
+            Call::new("static_call", "Event::listen", "static_call").resolved(Some(
+                "Illuminate\\Support\\Facades\\Event::listen".to_owned(),
+            )),
+        ));
+        provider.calls.push(wild(
+            Call::new("class_ref", "ArchiveAudit", "external_call")
+                .resolved(Some("App\\Listeners\\ArchiveAudit".to_owned())),
+        ));
+        provider
+            .strings
+            .push(string_lit("order.*", 21, "Provider", "boot"));
+        provider
+            .strings
+            .push(string_lit("tap", 21, "Provider", "boot"));
+        let mut action = graph("app/Actions/ArchiveAction.php", "App\\Actions");
+        action.calls.push(
+            Call::new("func_call", "event", "static_call")
+                .at(9)
+                .within(Some("ArchiveAction".into()), Some("handle".into())),
+        );
+        action
+            .strings
+            .push(string_lit("order.archived", 9, "ArchiveAction", "handle"));
+        let wiring = PhpWiring::build(&[
+            ("app/Listeners/ArchiveAudit.php", &audit),
+            ("app/Providers/EventServiceProvider.php", &provider),
+            ("app/Actions/ArchiveAction.php", &action),
+        ]);
+        let listeners = wiring.listeners();
+        assert_eq!(listeners.len(), 2, "{listeners:?}");
+        assert_eq!(
+            listeners[0].registered,
+            Some(("app/Providers/EventServiceProvider.php".to_owned(), 20))
+        );
+        let mut links: Vec<_> = wiring.links().iter().collect();
+        links.sort_by_key(|l| l.target.clone());
+        assert_eq!(links.len(), 2, "{links:?}");
+        assert_eq!(links[0].target, "App\\Listeners\\ArchiveAudit::onArchived");
+        assert_eq!(links[0].subject, "order.archived");
+        assert_eq!(links[0].event_name.as_deref(), Some("order.archived"));
+        assert_eq!((links[0].caller.as_str(), links[0].line), ("handle", 9));
+        // a minta szerint illesztett: a figyelő mintája a `subject`, a kiváltott név az `event_name`
+        assert_eq!(links[1].target, "App\\Listeners\\ArchiveAudit::tap");
+        assert_eq!(links[1].subject, "order.*");
+        assert_eq!(links[1].event_name.as_deref(), Some("order.archived"));
+    }
+
+    #[test]
+    fn glob_pattern_matching() {
+        assert!(glob_matches("order.*", "order.archived"));
+        assert!(glob_matches("*.archived", "order.archived"));
+        assert!(glob_matches("a.*.c", "a.b.c"));
+        assert!(!glob_matches("a.*.c", "a.c"));
+        assert!(!glob_matches("order.*", "user.archived"));
+        assert!(glob_matches("order.archived", "order.archived"));
+        assert!(is_event_name("order.archived") && is_event_name("order.*"));
+        assert!(!is_event_name("onArchived") && !is_event_name("App\\X"));
     }
 }

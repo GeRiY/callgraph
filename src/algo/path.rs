@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use super::effects::{def_label, event_name_at};
+use super::effects::{def_label, event_label};
 use super::graph::{CallGraph, Certainty, Edge, FIRST_WIRE, FLAG_TEST, NodeId};
 use crate::i18n::Lang;
 
@@ -282,15 +282,27 @@ fn place(graph: &CallGraph, rel: &dyn Fn(&str) -> String, site: (u32, u32)) -> S
 }
 
 /// A keretrendszer-bekötés ugrásának felirata (`event OrderPlaced →`), ha az él ilyen.
-fn wire_text(graph: &CallGraph, from: NodeId, edge: &Edge, lang: Lang) -> Option<String> {
+fn wire_text(
+    graph: &CallGraph,
+    rel: &dyn Fn(&str) -> String,
+    from: NodeId,
+    edge: &Edge,
+    lang: Lang,
+) -> Option<String> {
     let kind = edge
         .category
         .checked_sub(FIRST_WIRE)
         .filter(|&w| w < WIRE_KINDS);
     Some(match kind {
         Some(0) => {
-            let name = event_name_at(graph, graph.callees(from), edge.call_site);
-            crate::tfl!(lang, "event {name} →", "esemény {name} →")
+            let name = event_label(graph, from, edge);
+            // a kifejezett regisztráció helye (`$listen`, `Event::listen`); az auto-felismert figyelőnek nincs
+            let at = graph
+                .wire_note(from, edge)
+                .and_then(|note| note.registered)
+                .map(|site| format!(" ({})", place(graph, rel, site)))
+                .unwrap_or_default();
+            crate::tfl!(lang, "event {name} →{at}", "esemény {name} →{at}")
         }
         Some(1) => "observer →".to_owned(),
         Some(2) => "job →".to_owned(),
@@ -350,7 +362,7 @@ pub(crate) fn render(
                     };
                     let site = place(graph, rel, edge.call_site);
                     lines.push(format!("{n}. {label:<width$} {site}{mark}"));
-                    if let Some(text) = wire_text(graph, node, edge, lang) {
+                    if let Some(text) = wire_text(graph, rel, node, edge, lang) {
                         lines.push(format!("   {text}"));
                     }
                 } else {

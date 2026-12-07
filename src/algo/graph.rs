@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::index::{
-    DefShapes, Link, LinkKind, PhpWiring, TypeHierarchy, UNKNOWN_RECEIVER, is_common,
+    DefShapes, Link, LinkKind, Listener, PhpWiring, TypeHierarchy, UNKNOWN_RECEIVER, is_common,
     normalize_type, plain_name, same_type, split_target, symbol_key,
 };
 use crate::locate::rank::is_test_path;
@@ -87,6 +87,18 @@ pub(crate) struct Edge {
     pub category: u8,
 }
 
+/// Egy bekötés-él (event → figyelő) többlet-adata, amely nem fér az `Edge` 16 bájtjába.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WireNote {
+    /// String-nevű event kiváltott neve (`order.archived`); osztály-event esetén `None`.
+    pub event: Option<Box<str>>,
+    /// A figyelő kifejezett regisztrációjának helye: (fájl sorszáma, sor); auto-felismert figyelőnél `None`.
+    pub registered: Option<(u32, u32)>,
+}
+
+/// A `WireNote` kulcsa: (hívó, hívott, hívási hely).
+type WireKey = (NodeId, NodeId, (u32, u32));
+
 /// A bekötés-élek kategóriái a `KNOWN_CATEGORIES` után.
 const WIRE_CATEGORIES: [&str; 5] = [
     "wire_event",
@@ -137,6 +149,8 @@ pub(crate) struct CallGraph {
     /// `back[back_offsets[n]..back_offsets[n + 1]]` a `n` hívói: (hívó, az él indexe a `fwd_edges`-ben).
     back_offsets: Vec<u32>,
     back: Vec<(NodeId, u32)>,
+    /// A bekötés-élek többlet-adata (csak ahol van: string-nevű event, kifejezett regisztráció helye).
+    wire_notes: HashMap<WireKey, WireNote>,
 }
 
 impl CallGraph {
@@ -193,6 +207,11 @@ impl CallGraph {
         &self.fwd_edges[from..to]
     }
 
+    /// A `from` csomópontból induló bekötés-él többlet-adata (string-nevű event, regisztráció helye), ha van.
+    pub(crate) fn wire_note(&self, from: NodeId, edge: &Edge) -> Option<&WireNote> {
+        self.wire_notes.get(&(from, edge.to, edge.call_site))
+    }
+
     /// A csomópont hívói: (hívó, az él — `to` a csomópont maga).
     pub(crate) fn callers(&self, node: NodeId) -> impl Iterator<Item = (NodeId, &Edge)> {
         let from = self.back_offsets[node.at()] as usize;
@@ -223,6 +242,7 @@ struct Builder<'a> {
     shapes: DefShapes,
     wiring: PhpWiring,
     raw: Vec<(NodeId, Edge)>,
+    wire_notes: HashMap<WireKey, WireNote>,
 }
 
 /// PHP-ban a névvel hívott, feloldatlan metódushívás-e (`$order->cancel()`): a fogadó ismeretlen típusú.
@@ -261,6 +281,7 @@ impl<'a> Builder<'a> {
             // rész: csak a gráf kérésekor épül
             wiring: PhpWiring::build(records),
             raw: Vec::new(),
+            wire_notes: HashMap::new(),
         }
     }
 
@@ -605,28 +626,49 @@ impl<'a> Builder<'a> {
                 continue;
             };
             // az event-figyelő, amelyet csak a `handle(Event $e)` típus-jelzés köt, és nem a `app/Listeners`
-            // auto-felismerési mappában van, nem biztos (a Laravel nem veszi fel): találgatás
-            let certainty = if link.kind == LinkKind::Event && self.undiscovered_listener(link) {
+            // auto-felismerési mappában van, nem biztos (a Laravel nem veszi fel): találgatás; a `order.*` mintára
+            // illesztett string-nevű event is találgatás
+            let listener = (link.kind == LinkKind::Event)
+                .then(|| self.listener_of(link))
+                .flatten()
+                .cloned();
+            let certainty = if link.kind == LinkKind::Event
+                && (link.subject.contains('*')
+                    || self.undiscovered_listener(link, listener.as_ref()))
+            {
                 Certainty::Guess
             } else {
                 Certainty::Via
             };
-            self.push(
-                from,
-                to,
-                (fi, link.line),
-                certainty,
-                wire_category(link.kind),
-            );
+            let site = (fi, link.line);
+            let registered = listener
+                .as_ref()
+                .and_then(|l| l.registered.as_ref())
+                .and_then(|(file, line)| Some((*self.file_at.get(file.as_str())?, *line)));
+            if registered.is_some() || link.event_name.is_some() {
+                self.wire_notes.insert(
+                    (from, to, site),
+                    WireNote {
+                        event: link.event_name.as_deref().map(Box::from),
+                        registered,
+                    },
+                );
+            }
+            self.push(from, to, site, certainty, wire_category(link.kind));
         }
+    }
+
+    /// A link figyelője (azonos event-minta és cél).
+    fn listener_of(&self, link: &Link) -> Option<&Listener> {
+        self.wiring.listeners().iter().find(|l| {
+            l.event == link.subject && format!("{}::{}", l.class, l.method) == link.target
+        })
     }
 
     /// A link célja olyan figyelő-e, amelyet csak a típus-jelzés (`handle(Event $e)`) fedez fel, és a fájlja nem az
     /// `app/Listeners` alatt van (se kifejezett `Event::listen` / `$listen` regisztráció).
-    fn undiscovered_listener(&self, link: &Link) -> bool {
-        let Some(listener) = self.wiring.listeners().iter().find(|l| {
-            l.event == link.subject && format!("{}::{}", l.class, l.method) == link.target
-        }) else {
+    fn undiscovered_listener(&self, link: &Link, listener: Option<&Listener>) -> bool {
+        let Some(listener) = listener else {
             return false;
         };
         if !listener.via.ends_with(')') {
@@ -676,6 +718,7 @@ impl<'a> Builder<'a> {
             fwd_edges,
             back_offsets,
             back,
+            wire_notes: self.wire_notes,
         }
     }
 }
