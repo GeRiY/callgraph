@@ -178,6 +178,8 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
     fn walk_in_method_call(&self, n: &MethodCall<'arena>, s: &mut State) {
         if let ClassLikeMemberSelector::Identifier(m) = &n.method {
             let x = self.push(s, n, "method_call", super::lossy(m.value));
+            // több soros láncnál (`X::make()\n->to()\n->send()`) a hívás sora a `->név(` sora, nem a lánc eleje
+            s.calls[x].line = self.parsed.lines_of(&n.method).0;
             s.calls[x].on = Some(match super::strip(n.object) {
                 Expression::Variable(Variable::Direct(v)) if v.name == b"$this" => "this".into(),
                 Expression::Variable(Variable::Direct(v)) => super::lossy(v.name),
@@ -234,6 +236,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
     fn walk_in_null_safe_method_call(&self, n: &NullSafeMethodCall<'arena>, s: &mut State) {
         if let ClassLikeMemberSelector::Identifier(m) = &n.method {
             let x = self.push(s, n, "nullsafe_method_call", super::lossy(m.value));
+            s.calls[x].line = self.parsed.lines_of(&n.method).0;
             s.calls[x].on = Some(match super::strip(n.object) {
                 Expression::Variable(Variable::Direct(v)) if v.name == b"$this" => "this".into(),
                 Expression::Variable(Variable::Direct(v)) => super::lossy(v.name),
