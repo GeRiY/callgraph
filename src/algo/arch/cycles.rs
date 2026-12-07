@@ -137,10 +137,11 @@ fn methods_and_classes(ctx: &Ctx<'_>) -> Vec<Entry> {
     method_cycles.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.len().cmp(&a.0.len())));
     method_cycles.truncate(MAX_CYCLES);
     for (list, spread) in method_cycles {
-        let cycle = scc::witness(&adj, &list);
+        let mut cycle = scc::witness(&adj, &list);
         if cycle.is_empty() {
             continue;
         }
+        scc::rotate_to_min(&mut cycle, |m| def_label(graph, members[m]));
         let names: Vec<String> = cycle
             .iter()
             .map(|&m| def_label(graph, members[m]))
@@ -210,10 +211,18 @@ fn methods_and_classes(ctx: &Ctx<'_>) -> Vec<Entry> {
         .collect();
     class_cycles.truncate(MAX_CYCLES);
     for list in class_cycles {
-        let cycle = scc::witness(&cadj, &list);
+        let mut cycle = scc::witness(&cadj, &list);
         if cycle.is_empty() {
             continue;
         }
+        scc::rotate_to_min(&mut cycle, |c| {
+            graph
+                .node(class_nodes[c])
+                .container
+                .as_deref()
+                .unwrap_or("")
+                .to_owned()
+        });
         // a tanú-kör osztályait már lefedi egy kiírt metódus-kör: nem ismételjük
         let witnessed: HashSet<usize> = cycle.iter().copied().collect();
         if covered

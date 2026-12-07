@@ -99,6 +99,14 @@ fn extend(adj: &[Vec<usize>], members: &[usize], path: &mut Vec<usize>, steps: &
     false
 }
 
+/// A kör elforgatása úgy, hogy a `key` szerint legkisebb tagjával kezdődjön: a kiírás így platformtól és
+/// bejárási sorrendtől független (a kör iránya nem változik).
+pub(crate) fn rotate_to_min<K: Ord>(cycle: &mut [usize], key: impl Fn(usize) -> K) {
+    if let Some(start) = (0..cycle.len()).min_by_key(|&i| key(cycle[i])) {
+        cycle.rotate_left(start);
+    }
+}
+
 /// Egy tanú-kör a komponensben: a csomópontok sorrendben, a záró él (az utolsóból az elsőbe) nincs megismételve.
 /// Üres, ha a `members` nem tartalmaz kört (nem komponens).
 pub(crate) fn witness(adj: &[Vec<usize>], members: &[usize]) -> Vec<usize> {

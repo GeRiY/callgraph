@@ -124,7 +124,11 @@ impl Ctor {
     pub(crate) fn cycles(&self) -> Vec<(usize, Vec<usize>)> {
         scc::components(&self.adj)
             .into_iter()
-            .map(|members| (members.len(), scc::witness(&self.adj, &members)))
+            .map(|members| {
+                let mut cycle = scc::witness(&self.adj, &members);
+                scc::rotate_to_min(&mut cycle, |c| self.classes[c].clone());
+                (members.len(), cycle)
+            })
             .filter(|(_, cycle)| !cycle.is_empty())
             .collect()
     }
