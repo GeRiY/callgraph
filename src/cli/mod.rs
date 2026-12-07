@@ -138,9 +138,14 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             project,
             crate::skill::SkillHome::from_env(),
         ))),
-        CliArgs::Trace { target, project } => Ok(Box::new(commands::TraceCommand::new(
+        CliArgs::Trace {
             target,
             project,
+            effects,
+        } => Ok(Box::new(commands::TraceCommand::new(
+            target,
+            project,
+            effects,
             crate::skill::SkillHome::from_env(),
         ))),
         CliArgs::Field { target, project } => Ok(Box::new(commands::FieldCommand::new(

@@ -117,7 +117,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "START HERE: every name and domain term of the task in ONE call (identifiers, file names, error messages, a plain sentence; translate non-English words) → the top 5 files, ranked, each with reasons. Replaces a chain of Grep calls; reads no file. Example: {\"terms\": [\"RefundController\", \"refund\"]}. `all: true` = every match. Next: `outline` of the top file."
+        description = "START HERE: every name and domain term of the task in ONE call (identifiers, file names, error messages, a plain sentence; translate non-English words) → the top 5 files, ranked, each with reasons. Example: {\"terms\": [\"RefundController\", \"refund\"]}. `all: true` = every match. Next: `outline` of the top file."
     )]
     async fn locate(&self, Parameters(p): Parameters<LocateParams>) -> CallToolResult {
         self.execute(CommandKind::Locate, ShowQuery::locate(p))
@@ -187,7 +187,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Framework wiring of a directory: routes, middleware, validation, jobs, events, providers, magic, di, views; Laravel + Inertia: inertia, ziggy, forms, models; any project: i18n, classes, props, livewire, filament (e.g. route → controller, event → listener, model → columns). Example: {\"view\": \"routes\", \"path\": \"routes\"}. What each view shows and checks: `guide` {\"topic\": \"reference\"}."
+        description = "Framework wiring of a directory: routes, middleware, validation, jobs, events, providers, magic, di, views; Laravel + Inertia: inertia, ziggy, forms, models; any project: i18n, classes, props, livewire, filament. Example: {\"view\": \"routes\", \"path\": \"routes\"}. What each view shows and checks: `guide` {\"topic\": \"reference\"}."
     )]
     async fn framework_view(
         &self,

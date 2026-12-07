@@ -1,0 +1,370 @@
+//! Gráf-módok: `trace <cél> --effects [--depth N]` (mellékhatások a hívásgráfból) a CLI-n és az MCP `trace`
+//! eszközén. A fixture a `tests/fixtures/web/laravel_app` másolata + extra fájlok (a fixtúrát nem módosítjuk).
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+
+/// Ideiglenes projekt; a gyorsítótár is benne él.
+struct Project(PathBuf);
+
+fn unique_dir() -> PathBuf {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    std::env::temp_dir().join(format!(
+        "callgraph-graph-modes-{id}-{}-{n}",
+        std::process::id()
+    ))
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+impl Project {
+    /// A Laravel + Inertia fixture másolata, plusz (vagy felülírva) az `extra` fájlok.
+    fn laravel(extra: &[(&str, &str)]) -> Self {
+        let root = unique_dir();
+        copy_dir(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/web/laravel_app"),
+            &root,
+        );
+        for (path, text) in extra {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        Self(root.canonicalize().unwrap())
+    }
+
+    fn trace(&self, args: &[&str]) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+            .arg("trace")
+            .args(args)
+            .arg("--project")
+            .arg(&self.0)
+            .current_dir(&self.0)
+            .env("CALLGRAPH_LANG", "en")
+            .env("CALLGRAPH_UPDATE_CHECK", "0")
+            .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
+            .env_remove("CALLGRAPH_NO_GRAPH")
+            .env_remove("CALLGRAPH_OUT_LIMIT")
+            .output()
+            .expect("callgraph runs");
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A sor, amelyik az adott hatás-szóval kezdődik.
+fn line<'a>(out: &'a str, effect: &str) -> &'a str {
+    out.lines()
+        .find(|l| l.starts_with(effect))
+        .unwrap_or_else(|| panic!("no '{effect}' line in:\n{out}"))
+}
+
+const ORDER_ROUTES: &str = "<?php\n\nuse App\\Http\\Controllers\\OrderController;\nuse Illuminate\\Support\\Facades\\Route;\n\nRoute::post('/orders', [OrderController::class, 'store'])->name('orders.store');\n";
+
+const ORDER_CONTROLLER: &str = "<?php
+
+namespace App\\Http\\Controllers;
+
+use App\\Mail\\ReceiptMail;
+use App\\Services\\Gateway;
+use App\\Services\\LoanDesk;
+use Illuminate\\Support\\Facades\\Mail;
+
+class OrderController extends Controller
+{
+    public function store(LoanDesk $desk, Gateway $gateway, array $data)
+    {
+        $desk->checkout($data, 'web');
+        $gateway->charge(5);
+        Mail::to('a@example.com')->send(new ReceiptMail());
+        $thing->delete();
+
+        return redirect('/');
+    }
+}
+";
+
+const GATEWAY: &str = "<?php
+
+namespace App\\Services;
+
+use Illuminate\\Support\\Facades\\Http;
+
+class Gateway
+{
+    public function charge(int $amount): void
+    {
+        Http::post('https://pay.example/charge', ['amount' => $amount]);
+    }
+}
+";
+
+const RECEIPT_MAIL: &str = "<?php
+
+namespace App\\Mail;
+
+class ReceiptMail
+{
+}
+";
+
+/// Rendelés-route: controller → szolgáltatás (mentés + esemény + figyelő) → HTTP-hívás + levél + ismeretlen fogadó.
+fn orders() -> Project {
+    Project::laravel(&[
+        ("routes/web.php", ORDER_ROUTES),
+        ("app/Http/Controllers/OrderController.php", ORDER_CONTROLLER),
+        ("app/Services/Gateway.php", GATEWAY),
+        ("app/Mail/ReceiptMail.php", RECEIPT_MAIL),
+    ])
+}
+
+#[test]
+fn a_route_reaches_db_event_listener_mail_and_http_with_file_and_line() {
+    let project = orders();
+    let out = project.trace(&["route::orders.store", "--effects"]);
+    assert!(
+        out.starts_with("effects of OrderController::store  (depth 4; "),
+        "{out}"
+    );
+    // a service mentése (a fogadó típusa lehet ismeretlen: akkor `?::save`)
+    let write = line(&out, "db write");
+    assert!(write.contains("app/Services/LoanDesk.php:13"), "{out}");
+    // az esemény a figyelőjével, a figyelő hatása is látszik
+    let event = line(&out, "event");
+    assert!(
+        event.contains("BookLoaned → SendLoanReceipt::handle  app/Services/LoanDesk.php:15"),
+        "{out}"
+    );
+    assert!(
+        line(&out, "log").contains("app/Listeners/SendLoanReceipt.php:16"),
+        "{out}"
+    );
+    let mail = line(&out, "mail");
+    assert!(
+        mail.contains("Mail::to ReceiptMail  app/Http/Controllers/OrderController.php:16"),
+        "{out}"
+    );
+    assert!(
+        line(&out, "http").contains("Http::post  app/Services/Gateway.php:11"),
+        "{out}"
+    );
+    assert!(out.lines().count() <= 25, "{out}");
+}
+
+#[test]
+fn an_unknown_receiver_write_is_marked_as_a_guess() {
+    let project = orders();
+    let out = project.trace(&["OrderController::store", "--effects"]);
+    // `$thing->delete()`: a fogadó ismeretlen, az írás csak találgatás
+    let write = line(&out, "db write");
+    assert!(
+        write.contains("?::delete  app/Http/Controllers/OrderController.php:17 ?"),
+        "{out}"
+    );
+    // a név szerinti, besorolatlan hívások (`->send`) a láblécben
+    assert!(out.contains("? not followed: "), "{out}");
+    assert!(out.contains("name-only calls"), "{out}");
+    // a `file::method` alak ugyanazt adja
+    let by_file = project.trace(&[
+        "app/Http/Controllers/OrderController.php::store",
+        "--effects",
+    ]);
+    assert!(
+        by_file.starts_with("effects of OrderController::store"),
+        "{by_file}"
+    );
+}
+
+#[test]
+fn depth_limits_how_far_the_effects_are_followed() {
+    let project = orders();
+    let shallow = project.trace(&["route::orders.store", "--effects", "--depth", "1"]);
+    assert!(shallow.contains("(depth 1; "), "{shallow}");
+    // a controller maga levelez; a service és a gateway hatásai a mélységen túl vannak
+    assert!(line(&shallow, "mail").contains("OrderController.php:16"));
+    assert!(!shallow.contains("\nhttp"), "{shallow}");
+    assert!(!shallow.contains("\nevent"), "{shallow}");
+    assert!(shallow.contains("beyond depth 1"), "{shallow}");
+    let deep = project.trace(&["route::orders.store", "--effects", "--depth=2"]);
+    assert!(line(&deep, "http").contains("Gateway.php:11"), "{deep}");
+    // a határ 8: a nagyobb érték erre szorul
+    let capped = project.trace(&["route::orders.store", "--effects", "--depth", "50"]);
+    assert!(capped.contains("(depth 8; "), "{capped}");
+}
+
+#[test]
+fn the_shelf_route_shows_a_model_write_and_a_queued_job() {
+    let project = Project::laravel(&[]);
+    let out = project.trace(&["route:POST:/shelves", "--effects"]);
+    assert!(
+        out.starts_with("effects of ShelfController::store  (depth 4; "),
+        "{out}"
+    );
+    assert!(
+        line(&out, "db write")
+            .contains("Shelf::create  app/Http/Controllers/ShelfController.php:30"),
+        "{out}"
+    );
+    let queue = line(&out, "queue");
+    assert!(queue.contains("BuildOverdueDigest"), "{out}");
+    assert!(queue.contains("ShelfController.php:31"), "{out}");
+}
+
+#[test]
+fn an_unknown_target_is_one_hint_line_and_hungarian_labels_follow_the_language() {
+    let project = orders();
+    let out = project.trace(&["Nope::missing", "--effects"]);
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert!(out.starts_with("? unknown target 'Nope::missing'"), "{out}");
+    let hu = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+        .args(["trace", "route::orders.store", "--effects", "--project"])
+        .arg(&project.0)
+        .current_dir(&project.0)
+        .env("CALLGRAPH_LANG", "hu")
+        .env("CALLGRAPH_UPDATE_CHECK", "0")
+        .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
+        .output()
+        .unwrap();
+    let hu = String::from_utf8(hu.stdout).unwrap();
+    assert!(
+        hu.starts_with("hatások: OrderController::store  (mélység 4; "),
+        "{hu}"
+    );
+}
+
+/// Az MCP-szerver egy munkamenete a projekt-gyökérben.
+struct Session {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl Session {
+    fn start(dir: &Path) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+            .arg("mcp")
+            .current_dir(dir)
+            .env("CALLGRAPH_LANG", "en")
+            .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("callgraph mcp starts");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut session = Self {
+            child,
+            stdin,
+            stdout,
+        };
+        session.send(
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"}}}),
+        );
+        session.response(1);
+        session.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        session
+    }
+
+    fn send(&mut self, message: Value) {
+        writeln!(self.stdin, "{message}").unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    fn response(&mut self, id: u64) -> Value {
+        loop {
+            let mut text = String::new();
+            assert!(
+                self.stdout.read_line(&mut text).unwrap() > 0,
+                "server closed"
+            );
+            let value: Value = serde_json::from_str(&text).unwrap();
+            if value["id"] == json!(id) {
+                return value;
+            }
+        }
+    }
+
+    fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        self.response(id)["result"].clone()
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn the_mcp_trace_tool_has_effects_and_depth_and_returns_the_cli_text() {
+    let project = orders();
+    let mut session = Session::start(&project.0);
+    let list = session.request(2, "tools/list", json!({}));
+    let trace = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "trace")
+        .expect("trace tool");
+    let properties = &trace["inputSchema"]["properties"];
+    assert!(properties.get("effects").is_some(), "{properties}");
+    assert!(properties.get("depth").is_some(), "{properties}");
+    let result = session.request(
+        3,
+        "tools/call",
+        json!({"name": "trace", "arguments": {"target": "route::orders.store", "effects": true, "depth": 3}}),
+    );
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(
+        text.starts_with("effects of OrderController::store  (depth 3; "),
+        "{result}"
+    );
+    assert!(
+        line(text, "mail").contains("OrderController.php:16"),
+        "{text}"
+    );
+    // `effects` nélkül a szokásos feladat-szelet
+    let slice = session.request(
+        4,
+        "tools/call",
+        json!({"name": "trace", "arguments": {"target": "route::orders.store"}}),
+    );
+    let slice = slice["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(!slice.starts_with("effects of"), "{slice}");
+}

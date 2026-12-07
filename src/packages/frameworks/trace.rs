@@ -153,7 +153,7 @@ pub(crate) fn run(root: &Path, target: &str, lang: Lang) -> String {
 }
 
 /// The project-relative, `/`-separated path of a file.
-fn relative(path: &Path, root: &Path, base: &Path) -> Option<String> {
+pub(super) fn relative(path: &Path, root: &Path, base: &Path) -> Option<String> {
     let stripped = path
         .strip_prefix(root)
         .ok()

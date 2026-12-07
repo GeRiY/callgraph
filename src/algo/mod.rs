@@ -1,8 +1,9 @@
 //! Projekt-szintű gráf-algoritmusok alapja: az előre-irányú hívásgráf (`graph`) és a belépési pontok (`entry`).
-//! A hívásgráf lustán épül (`ProjectGraph::call_graph`), és a jelenlegi parancsok nem használják — a későbbi
-//! fázisok (`trace --effects`, `trace --to`, PageRank, nem használt kód) épülnek rá.
+//! A hívásgráf lustán épül (`ProjectGraph::call_graph`); fogyasztói: `trace --effects` (`effects`), később
+//! `trace --to`, PageRank, nem használt kód.
 #![allow(dead_code)] // amíg a fogyasztó fázisok (P1+) be nem kötik
 
+pub(crate) mod effects;
 mod entry;
 mod graph;
 #[cfg(test)]
@@ -11,4 +12,6 @@ mod tests;
 #[allow(unused_imports)] // a fogyasztó fázisok (P1+) használják
 pub(crate) use entry::{EntryKind, entry_kinds};
 #[allow(unused_imports)]
-pub(crate) use graph::{CallGraph, Certainty, Edge, Node, NodeId, NodeKind, category_name};
+pub(crate) use graph::{
+    CallGraph, Certainty, Edge, FLAG_SYNTHETIC, FLAG_TEST, Node, NodeId, NodeKind, category_name,
+};

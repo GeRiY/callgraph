@@ -628,7 +628,6 @@ impl ProjectGraph {
 
     /// A teljes projekt előre-irányú hívásgráfja: az első híváskor épül (a `facts.bin` tényeiből), és a hívó-indexszel
     /// azonos frissességű. A mutex-et nem veszi föl: csak a `&mut self` gráfot használja.
-    #[allow(dead_code)] // a P1+ fázisok (`trace --effects` …) használják; addig csak a tesztek
     pub(crate) fn call_graph(&mut self, analyzer: &Analyzer) -> Result<&crate::algo::CallGraph> {
         self.ensure_callers(analyzer)?;
         let order = &self.order;

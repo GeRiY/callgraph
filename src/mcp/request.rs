@@ -233,6 +233,13 @@ impl ShowQuery {
         let mut query = Self::new(p.project, String::new(), false);
         query.command = Subcommand::Trace;
         query.flags.push(target);
+        if p.effects == Some(true) {
+            query.flags.push("--effects".into());
+            if let Some(depth) = p.depth {
+                query.flags.push("--depth".into());
+                query.flags.push(depth.to_string());
+            }
+        }
         Ok(query)
     }
 

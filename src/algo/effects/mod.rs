@@ -1,0 +1,453 @@
+//! `trace <cél> --effects`: milyen mellékhatásokat válthat ki egy metódus. A hívásgráfon (`CallGraph`) előre-irányú
+//! szélességi bejárás a kezdő metódus(ok)ból, legfeljebb `depth` hívásnyira; a `Leaf` célokat (és a keretrendszer
+//! bekötés-éleit: event → figyelő, job, értesítés) a `rules` tábla fajtákba sorolja (db write / read, event, queue,
+//! mail, http, cache, files, log, JS: emit / navigate / storage). A bizonytalanság terjed: a név szerinti találgatás
+//! (`Guess`) élen vagy `?::név` célon át elért hatás `?`-es. Teszt-metódusba nem lép be.
+
+mod rules;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use super::graph::{CallGraph, Certainty, FIRST_WIRE, FLAG_TEST, NodeId, category_name};
+use crate::i18n::Lang;
+use crate::index::UNKNOWN_RECEIVER;
+pub(crate) use rules::Effect;
+use rules::{classify, display, family_of};
+
+/// Az alapértelmezett és a legnagyobb hívásmélység.
+pub(crate) const DEFAULT_DEPTH: usize = 4;
+pub(crate) const MAX_DEPTH: usize = 8;
+/// A bejárt metódusok felső határa (a végtelen szétágazás ellen).
+const NODE_CAP: usize = 2000;
+/// Egy hatás-sorban legfeljebb ennyi cél, a többi `… +N`.
+const MAX_TARGETS: usize = 4;
+/// A bekötés-kategóriák száma (event, observer, job, notification, route).
+const WIRE_KINDS: u8 = 5;
+/// A kezdő metódusok felső határa (egy URI sok route-ra is illeszkedhet).
+pub(crate) const MAX_STARTS: usize = 6;
+
+/// Honnan jön a találat; a megjelenített címkét ez dönti el, ha egy hívási helyen több is van.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// Keretrendszer-bekötés (event → figyelő, job, értesítés): a címke a hívott metódus.
+    Wire,
+    /// Hívás (`Mail::to`, `DB::table`, `$m->save()`).
+    Call,
+    /// Osztály-példányosítás a névtere szerint (`new OrderConfirmation`).
+    Class,
+}
+
+#[derive(Debug, Clone)]
+struct Hit {
+    effect: Effect,
+    source: Source,
+    label: String,
+    /// A hívási hely: (fájl sorszáma, sor).
+    site: (u32, u32),
+    /// Bizonytalan: Guess élen vagy `?::` célon át ért el.
+    guess: bool,
+}
+
+/// A bejárás eredménye (a kiírás előtt).
+#[derive(Debug, Default)]
+pub(crate) struct Report {
+    hits: Vec<Hit>,
+    /// A bejárt (kibontott) metódusok száma.
+    pub visited: usize,
+    pub depth: usize,
+    /// Név szerinti (`?::név`) hívások, amelyeknek nincs hatás-besorolása: nem követettek.
+    pub name_only: usize,
+    /// A mélység-határon álló metódusok, amelyeknek vannak további hívásai.
+    pub beyond: usize,
+    /// A bejárás a csomópont-határon megállt.
+    pub capped: bool,
+}
+
+/// Egy kimeneti cél: a címke, az első hívási hely és a bizonytalanság.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub label: String,
+    pub site: (u32, u32),
+    pub guess: bool,
+}
+
+impl Report {
+    /// Egy hatás céljai: hívási helyenként összevonva (a bekötés a hívást és a példányosítást elnyomja, a hívás a
+    /// példányosítást a címkéjébe fűzi), majd címkénként egyszer, a bejárás sorrendjében.
+    pub(crate) fn entries(&self, effect: Effect) -> Vec<Entry> {
+        let hits: Vec<&Hit> = self.hits.iter().filter(|h| h.effect == effect).collect();
+        let mut sites: Vec<(u32, u32)> = Vec::new();
+        for hit in &hits {
+            if !sites.contains(&hit.site) {
+                sites.push(hit.site);
+            }
+        }
+        let mut out: Vec<Entry> = Vec::new();
+        let mut push = |entry: Entry| {
+            if !out.iter().any(|seen| seen.label == entry.label) {
+                out.push(entry);
+            }
+        };
+        for site in sites {
+            let here: Vec<&Hit> = hits.iter().copied().filter(|h| h.site == site).collect();
+            let wired: Vec<&Hit> = here
+                .iter()
+                .copied()
+                .filter(|h| h.source == Source::Wire)
+                .collect();
+            if !wired.is_empty() {
+                for hit in wired {
+                    push(Entry {
+                        label: hit.label.clone(),
+                        site,
+                        guess: hit.guess,
+                    });
+                }
+                continue;
+            }
+            // hívás-címkék, majd a példányosított osztályok: `Mail::to OrderConfirmation`
+            let mut labels: Vec<&str> = Vec::new();
+            for source in [Source::Call, Source::Class] {
+                for hit in here.iter().filter(|h| h.source == source) {
+                    if !labels.contains(&hit.label.as_str()) {
+                        labels.push(&hit.label);
+                    }
+                }
+            }
+            push(Entry {
+                label: labels.join(" "),
+                site,
+                guess: here.iter().all(|h| h.guess),
+            });
+        }
+        out
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.hits.is_empty()
+    }
+}
+
+/// A sor-bejárás állapota: a csomópont legjobb (legkisebb mélységű, lehetőleg biztos) elérése.
+struct Walk<'g> {
+    graph: &'g CallGraph,
+    report: Report,
+    /// (csomópont) → (mélység, bizonytalan) az eddigi legjobb elérésre.
+    best: HashMap<NodeId, (usize, bool)>,
+    queue: VecDeque<(NodeId, usize, bool)>,
+    /// A találatok indexe: (hatás, hely, címke) → a `hits` helye (a bizonytalanság később biztossá szelídülhet).
+    seen: HashMap<(Effect, (u32, u32), String), usize>,
+    /// A számolt név szerinti hívások (hívási hely, cél): egyszer.
+    name_only: HashSet<((u32, u32), NodeId)>,
+}
+
+/// A kezdő metódusokból `depth` hívásnyira elérhető mellékhatások. A `depth` 1 és `MAX_DEPTH` közé szorul.
+pub(crate) fn analyze(graph: &CallGraph, starts: &[NodeId], depth: usize) -> Report {
+    let depth = depth.clamp(1, MAX_DEPTH);
+    let mut walk = Walk {
+        graph,
+        report: Report {
+            depth,
+            ..Report::default()
+        },
+        best: HashMap::new(),
+        queue: VecDeque::new(),
+        seen: HashMap::new(),
+        name_only: HashSet::new(),
+    };
+    for &start in starts {
+        walk.best.insert(start, (0, false));
+        walk.queue.push_back((start, 0, false));
+    }
+    let mut expanded: HashSet<NodeId> = HashSet::new();
+    let mut beyond: HashSet<NodeId> = HashSet::new();
+    while let Some((node, at, guess)) = walk.queue.pop_front() {
+        // egy később, biztosabban elért csomópont újra bejárható; a régebbi, gyengébb bejegyzés már elavult
+        if guess && walk.best.get(&node).is_some_and(|&(_, unsure)| !unsure) {
+            continue;
+        }
+        if at >= depth {
+            let more = graph
+                .callees(node)
+                .iter()
+                .any(|edge| !graph.node(edge.to).is_leaf())
+                || has_effect_leaf(graph, node);
+            if more && beyond.insert(node) {
+                walk.report.beyond += 1;
+            }
+            continue;
+        }
+        if expanded.insert(node) && expanded.len() > NODE_CAP {
+            walk.report.capped = true;
+            break;
+        }
+        walk.expand(node, at, guess);
+    }
+    walk.report.visited = expanded.len();
+    walk.report.name_only = walk.name_only.len();
+    walk.report
+}
+
+/// Van-e a csomópontnak hatás-célú (nem követett) levél-hívása.
+fn has_effect_leaf(graph: &CallGraph, node: NodeId) -> bool {
+    graph.callees(node).iter().any(|edge| {
+        let target = graph.node(edge.to);
+        target.is_leaf()
+            && classify(
+                &target.name,
+                category_name(edge.category),
+                family_of(graph.file(edge.call_site.0)),
+            )
+            .is_some()
+    })
+}
+
+impl<'g> Walk<'g> {
+    fn expand(&mut self, node: NodeId, at: usize, guess: bool) {
+        let graph = self.graph;
+        let edges = graph.callees(node);
+        for edge in edges {
+            let target = graph.node(edge.to);
+            let unsure = guess || edge.certainty == Certainty::Guess;
+            // a keretrendszer-bekötés: event → figyelő (a figyelő a következő ugrás), job, értesítés
+            if let Some(wire) = edge
+                .category
+                .checked_sub(FIRST_WIRE)
+                .filter(|&w| w < WIRE_KINDS)
+            {
+                match wire {
+                    0 => {
+                        let label = format!(
+                            "{} → {}",
+                            self.event_name(edges, edge.call_site),
+                            def_label(graph, edge.to)
+                        );
+                        self.hit(Effect::Event, Source::Wire, label, edge.call_site, unsure);
+                    }
+                    2 => self.hit(
+                        Effect::Queue,
+                        Source::Wire,
+                        def_label(graph, edge.to),
+                        edge.call_site,
+                        unsure,
+                    ),
+                    3 => self.hit(
+                        Effect::Mail,
+                        Source::Wire,
+                        def_label(graph, edge.to),
+                        edge.call_site,
+                        unsure,
+                    ),
+                    // az útvonal-bekötés nem hívás (a route-fájlból az akcióra mutat)
+                    4 => continue,
+                    _ => {}
+                }
+                self.step(edge.to, at, unsure);
+                continue;
+            }
+            if target.is_leaf() {
+                let family = family_of(graph.file(edge.call_site.0));
+                match classify(&target.name, category_name(edge.category), family) {
+                    Some(verdict) => {
+                        let source = if verdict.class_only {
+                            Source::Class
+                        } else {
+                            Source::Call
+                        };
+                        let label = display(&target.name);
+                        self.hit(
+                            verdict.effect,
+                            source,
+                            label,
+                            edge.call_site,
+                            unsure || verdict.guess,
+                        );
+                    }
+                    None if target.name.starts_with(UNKNOWN_RECEIVER) => {
+                        self.name_only.insert((edge.call_site, edge.to));
+                    }
+                    None => {}
+                }
+                continue;
+            }
+            self.step(edge.to, at, unsure);
+        }
+    }
+
+    /// A következő metódus beütemezése (teszt-metódusba nem lépünk; a már látott csak biztosabb eléréssel).
+    fn step(&mut self, to: NodeId, at: usize, unsure: bool) {
+        if self.graph.node(to).has(FLAG_TEST) {
+            return;
+        }
+        match self.best.get(&to) {
+            Some(&(_, old_unsure)) if !(old_unsure && !unsure) => return,
+            _ => {}
+        }
+        self.best.insert(to, (at + 1, unsure));
+        self.queue.push_back((to, at + 1, unsure));
+    }
+
+    /// Az eseményt hordozó osztály rövid neve a hívási helyen (a `new E` / `E::dispatch` levele), ha van.
+    fn event_name(&self, edges: &[super::graph::Edge], site: (u32, u32)) -> String {
+        for edge in edges.iter().filter(|e| e.call_site == site) {
+            let target = self.graph.node(edge.to);
+            if !target.is_leaf() {
+                continue;
+            }
+            let text = target.name.as_ref();
+            let class = text.rsplit_once("::").map_or(text, |(class, _)| class);
+            let mut segments: Vec<&str> = class.split('\\').collect();
+            let name = segments.pop().unwrap_or("");
+            if segments.contains(&"Events") && !name.is_empty() {
+                return name.to_owned();
+            }
+        }
+        "event".to_owned()
+    }
+
+    fn hit(
+        &mut self,
+        effect: Effect,
+        source: Source,
+        label: String,
+        site: (u32, u32),
+        guess: bool,
+    ) {
+        let key = (effect, site, label.clone());
+        if let Some(&at) = self.seen.get(&key) {
+            // ugyanaz a hatás biztosabb úton is megvan: biztos
+            let old = &mut self.report.hits[at];
+            old.guess = old.guess && guess;
+            return;
+        }
+        self.seen.insert(key, self.report.hits.len());
+        self.report.hits.push(Hit {
+            effect,
+            source,
+            label,
+            site,
+            guess,
+        });
+    }
+}
+
+/// A definíció `Osztály::metódus` címkéje (konténer nélkül csak a név).
+fn def_label(graph: &CallGraph, node: NodeId) -> String {
+    let info = graph.node(node);
+    match &info.container {
+        Some(container) => format!("{container}::{}", info.name),
+        None => info.name.to_string(),
+    }
+}
+
+/// A kezdő metódus kiírt neve.
+pub(crate) fn start_label(graph: &CallGraph, starts: &[NodeId]) -> String {
+    let mut text = starts
+        .iter()
+        .take(2)
+        .map(|&node| def_label(graph, node))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if starts.len() > 2 {
+        text.push_str(&format!(", +{}", starts.len() - 2));
+    }
+    text
+}
+
+/// A hely kiírása: `út:sor`; ha az előző cél fájlja ugyanaz, csak `:sor`.
+fn site_text(
+    graph: &CallGraph,
+    rel: &dyn Fn(&str) -> String,
+    site: (u32, u32),
+    previous: &mut Option<u32>,
+) -> String {
+    let same = *previous == Some(site.0);
+    *previous = Some(site.0);
+    if same {
+        format!(":{}", site.1)
+    } else {
+        format!("{}:{}", rel(graph.file(site.0)), site.1)
+    }
+}
+
+/// A jelentés szövege: fejléc, soronként egy hatás-fajta, lábléc (csak ha valami nem lett követve). A `rel` a
+/// fájl útját a projekthez viszonyítja.
+pub(crate) fn render(
+    graph: &CallGraph,
+    report: &Report,
+    start: &str,
+    rel: &dyn Fn(&str) -> String,
+    lang: Lang,
+) -> String {
+    let depth = report.depth;
+    let methods = report.visited;
+    let mut lines = vec![crate::tfl!(
+        lang,
+        "effects of {start}  (depth {depth}; {methods} methods)",
+        "hatások: {start}  (mélység {depth}; {methods} metódus)"
+    )];
+    for effect in Effect::ALL {
+        let entries = report.entries(effect);
+        if entries.is_empty() {
+            continue;
+        }
+        let mut previous: Option<u32> = None;
+        let shown: Vec<String> = entries
+            .iter()
+            .take(MAX_TARGETS)
+            .map(|entry| {
+                let place = site_text(graph, rel, entry.site, &mut previous);
+                let mark = if entry.guess { " ?" } else { "" };
+                format!("{}  {place}{mark}", entry.label)
+            })
+            .collect();
+        let mut line = format!("{:<10} {}", effect.label(), shown.join(" · "));
+        if entries.len() > MAX_TARGETS {
+            line.push_str(&format!(" … +{}", entries.len() - MAX_TARGETS));
+        }
+        lines.push(line);
+    }
+    if report.is_empty() {
+        lines.push(crate::tfl!(
+            lang,
+            "no side effects found",
+            "nincs mellékhatás"
+        ));
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if report.name_only > 0 {
+        let n = report.name_only;
+        parts.push(crate::tfl!(
+            lang,
+            "{n} name-only calls",
+            "{n} név szerinti hívás"
+        ));
+    }
+    if report.beyond > 0 {
+        let n = report.beyond;
+        parts.push(crate::tfl!(
+            lang,
+            "{n} methods beyond depth {depth}",
+            "{n} metódus a {depth}. mélységen túl"
+        ));
+    }
+    if report.capped {
+        parts.push(crate::tfl!(
+            lang,
+            "stopped at {NODE_CAP} methods",
+            "{NODE_CAP} metódusnál megállt"
+        ));
+    }
+    if !parts.is_empty() {
+        let list = parts.join(", ");
+        lines.push(crate::tfl!(
+            lang,
+            "? not followed: {list} (--depth / callers to check)",
+            "? nem követve: {list} (--depth / callers az ellenőrzéshez)"
+        ));
+    }
+    format!("{}\n", lines.join("\n"))
+}
+
+#[cfg(test)]
+mod tests;

@@ -11,14 +11,22 @@ use crate::skill::SkillHome;
 pub struct TraceCommand {
     target: String,
     project: Option<String>,
+    /// `--effects [--depth N]`: a hívásmélység (a cél mellékhatásai a feladat-szelet helyett).
+    effects: Option<usize>,
     home: SkillHome,
 }
 
 impl TraceCommand {
-    pub fn new(target: String, project: Option<String>, home: SkillHome) -> Self {
+    pub fn new(
+        target: String,
+        project: Option<String>,
+        effects: Option<usize>,
+        home: SkillHome,
+    ) -> Self {
         Self {
             target,
             project,
+            effects,
             home,
         }
     }
@@ -28,7 +36,12 @@ impl Command for TraceCommand {
     fn run(&self, out: &mut dyn Write, _err: &mut dyn Write) -> Result<i32> {
         let root = super::project_root(&self.home, self.project.as_deref())?;
         let lang = crate::i18n::lang();
-        let text = crate::packages::frameworks::trace::run(&root, &self.target, lang);
+        let text = match self.effects {
+            Some(depth) => {
+                crate::packages::frameworks::trace_effects::run(&root, &self.target, depth, lang)
+            }
+            None => crate::packages::frameworks::trace::run(&root, &self.target, lang),
+        };
         out.write_all(text.as_bytes())?;
         Ok(0)
     }

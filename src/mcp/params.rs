@@ -200,6 +200,12 @@ pub(crate) struct TraceParams {
     /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
+    /// List the side effects reachable from the target: db, event, queue, mail, http, cache, files.
+    #[serde(default)]
+    pub effects: Option<bool>,
+    /// With `effects`: call depth (default 4, max 8).
+    #[serde(default)]
+    pub depth: Option<u8>,
 }
 
 // `field`: egy Laravel modell-mező érintési pontjai.
