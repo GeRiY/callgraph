@@ -129,6 +129,63 @@ impl<'a, 'arena> walker::Walker<'a, 'arena, State> for Collector<'a> {
             }
         }
         add(self.parsed, Some(&value), node, state);
+        bare_keys(self.parsed, node.parts.iter(), state);
+    }
+    /// Az interpolált `"Rendelés: $id {$x}"`: a literál részek összefűzve egy értékként.
+    fn walk_in_interpolated_string(
+        &self,
+        node: &cst::InterpolatedString<'arena>,
+        state: &mut State,
+    ) {
+        let mut value: Vec<u8> = Vec::new();
+        for part in &node.parts {
+            if let cst::StringPart::Literal(part) = part {
+                // a kihagyott kifejezés helyén ne maradjon dupla szóköz: `"Order $id not found"` → `Order not found`
+                // (így a szokásos keresés is megtalálja)
+                for &b in part.value.unwrap_or(part.raw) {
+                    if !(b == b' ' && value.last() == Some(&b' ')) {
+                        value.push(b);
+                    }
+                }
+            }
+        }
+        add(self.parsed, Some(&value), node, state);
+        bare_keys(self.parsed, node.parts.iter(), state);
+    }
+    /// A `<?php ?>` körüli (nyers) HTML: a látható szövegek a PHP-fájl valódi sorszámával.
+    fn walk_in_inline(&self, node: &cst::Inline<'arena>, state: &mut State) {
+        if !node.kind.is_text() {
+            return;
+        }
+        let text = String::from_utf8_lossy(node.value);
+        let first = self.parsed.line_of(node.span.start.offset);
+        for t in crate::lang::html::scanner::scan(&text).texts {
+            if t.value.chars().count() < 3 {
+                continue;
+            }
+            let newlines = text
+                .get(..t.start)
+                .map_or(0, |head| head.bytes().filter(|&b| b == b'\n').count());
+            push(state, t.value, first + newlines as u32);
+        }
+    }
+}
+
+/// A `"$row[status]"` csupasz kulcsa (a parser `Identifier::Local`-ként adja): kereshető literál.
+fn bare_keys<'p, 'arena: 'p>(
+    parsed: &ParsedFile<'_>,
+    parts: impl Iterator<Item = &'p cst::StringPart<'arena>>,
+    state: &mut State,
+) {
+    for part in parts {
+        let cst::StringPart::Expression(expr) = part else {
+            continue;
+        };
+        if let cst::Expression::ArrayAccess(access) = expr
+            && let cst::Expression::Identifier(cst::Identifier::Local(key)) = access.index
+        {
+            add(parsed, Some(key.value), access.index, state);
+        }
     }
 }
 
@@ -164,6 +221,11 @@ fn add(
     if value.chars().count() < 3 && !short_key {
         return;
     }
+    push(state, value, parsed.lines_of(node).0);
+}
+
+/// Egy (már szűrt) érték felvétele a megadott sorral; 120 karakternél csonkít.
+fn push(state: &mut State, value: String, line: u32) {
     let truncated = value.chars().count() > 120;
     let mut value: String = value.chars().take(120).collect();
     if truncated {
@@ -172,7 +234,7 @@ fn add(
     state.strings.push(StringLit {
         container: state.container.clone(),
         caller: Some(state.caller.as_deref().unwrap_or("__top__").to_string()),
-        line: parsed.lines_of(node).0,
+        line,
         value,
         end_line: None,
     });
@@ -199,5 +261,67 @@ impl FileVisitor for StringsVisitor {
         for string in state.strings {
             builder.string(string);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::lang::php::PhpBackend;
+    use crate::model::{FileGraph, StringLit};
+
+    fn graph(src: &str) -> FileGraph {
+        PhpBackend::with_defaults()
+            .analyze_source("v.php", src.as_bytes())
+            .graph
+    }
+
+    fn find<'g>(g: &'g FileGraph, value: &str) -> Option<&'g StringLit> {
+        g.strings.iter().find(|s| s.value == value)
+    }
+
+    #[test]
+    fn interpolated_string_literal_parts_are_one_value() {
+        let g = graph("<?php\n\n$a = \"Order $id not found\";\n$b = \"Állapot: {$x->y}\";\n");
+        let a = find(&g, "Order not found").expect("interpolated");
+        assert_eq!(a.line, 3);
+        assert_eq!(a.caller.as_deref(), Some("__top__"));
+        assert_eq!(find(&g, "Állapot: ").expect("braced").line, 4);
+    }
+
+    #[test]
+    fn bare_array_key_in_interpolation_is_a_string() {
+        let g = graph(
+            "<?php\nfunction f($row) {\n  return \"Rendelés: $row[status] és $row[id]\";\n}\n",
+        );
+        let s = find(&g, "status").expect("bare key");
+        assert_eq!((s.line, s.caller.as_deref()), (3, Some("f")));
+        assert!(find(&g, "id").is_some());
+    }
+
+    #[test]
+    fn inline_html_text_gets_php_file_lines() {
+        let g = graph(
+            "<h1>Rendelések</h1>\n<?php foreach ($rows as $row): ?>\n<tr>\n  <td title=\"Cím szöveg\">Szállítási cím</td>\n</tr>\n<?php endforeach; ?>\n",
+        );
+        assert_eq!(find(&g, "Rendelések").expect("h1").line, 1);
+        assert_eq!(find(&g, "Cím szöveg").expect("attr").line, 4);
+        let s = find(&g, "Szállítási cím").expect("td");
+        assert_eq!((s.line, s.caller.as_deref()), (4, Some("__top__")));
+    }
+
+    #[test]
+    fn inline_html_fragment_cut_by_echo_tag_does_not_panic() {
+        // a nyitó tag a `<?=` előtt megszakad, a vége nem zárt
+        let g = graph(
+            "<table>\n<td class=\"x\"><?= $a ?></td>\n<p>Látható szöveg</p>\n<td class=\"nincs lezárva <?= $b ?>\n<span title=\"cím",
+        );
+        assert_eq!(find(&g, "Látható szöveg").expect("text").line, 3);
+    }
+
+    #[test]
+    fn inline_html_inside_a_function_uses_its_name() {
+        let g = graph("<?php\nfunction view() {\n?>\n<p>Függvényen belül</p>\n<?php\n}\n");
+        let s = find(&g, "Függvényen belül").expect("text");
+        assert_eq!((s.line, s.caller.as_deref()), (4, Some("view")));
     }
 }

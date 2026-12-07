@@ -4,7 +4,7 @@
 //! JS-elemzés), de a `<script src>` és a `<link rel="stylesheet" href>` belépő-import (a JS-importhoz hasonló
 //! `import` sor és `module_use` hívás-él; a külső URL nem él). Nem teljes HTML-parser: a hibatűrő tag-szkenner (`scanner`) dolgozik.
 
-mod scanner;
+pub(crate) mod scanner;
 
 use crate::core::{LineIndex, SourceFile};
 use crate::error::Result;
