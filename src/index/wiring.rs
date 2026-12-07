@@ -135,13 +135,24 @@ impl PhpWiring {
         }
         match call.kind.as_str() {
             "method_call" if call.on_expr() => {
+                let name = call.target.to_ascii_lowercase();
+                // a lánc gyökere a késleltetett lánc-típusból (`<expr>ret:App\Shelf::query>…`): több soros láncnál is
+                // (a `->stocked()` sora eltér a `Shelf::query()` soráétól)
+                if let Some(chain) = call.chain_ref()
+                    && let Some((class, _)) = chain
+                        .split('>')
+                        .next()
+                        .and_then(|root| root.rsplit_once("::"))
+                    && let Some(real) = self.scopes.get(&(class.to_owned(), name.clone()))
+                {
+                    return Some(format!("{class}::{real}"));
+                }
                 let key = (
                     path.to_owned(),
                     call.container.clone(),
                     call.caller.clone(),
                     call.line,
                 );
-                let name = call.target.to_ascii_lowercase();
                 self.roots.get(&key)?.iter().find_map(|class| {
                     let real = self.scopes.get(&(class.clone(), name.clone()))?;
                     Some(format!("{class}::{real}"))
