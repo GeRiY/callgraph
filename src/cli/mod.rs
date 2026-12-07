@@ -146,11 +146,13 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             project,
             effects,
             to,
+            budget,
         } => Ok(Box::new(commands::TraceCommand::new(
             target,
             project,
             effects,
             to,
+            budget,
             crate::skill::SkillHome::from_env(),
         ))),
         CliArgs::Touches {

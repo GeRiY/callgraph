@@ -15,6 +15,8 @@ pub struct TraceCommand {
     effects: Option<usize>,
     /// `--to <B> [--depth N]`: a másik végpont és a hívásmélység (hívás-út a cél és a B között).
     to: Option<(String, usize)>,
+    /// `--budget [N]`: a token-keret (a cél módosításához kellő kontextus).
+    budget: Option<usize>,
     home: SkillHome,
 }
 
@@ -24,6 +26,7 @@ impl TraceCommand {
         project: Option<String>,
         effects: Option<usize>,
         to: Option<(String, usize)>,
+        budget: Option<usize>,
         home: SkillHome,
     ) -> Self {
         Self {
@@ -31,6 +34,7 @@ impl TraceCommand {
             project,
             effects,
             to,
+            budget,
             home,
         }
     }
@@ -41,6 +45,12 @@ impl Command for TraceCommand {
         let root = super::project_root(&self.home, self.project.as_deref())?;
         let lang = crate::i18n::lang();
         let text = match (&self.to, self.effects) {
+            _ if self.budget.is_some() => crate::packages::frameworks::trace_context::run(
+                &root,
+                &self.target,
+                self.budget.unwrap_or(crate::algo::context::DEFAULT_BUDGET),
+                lang,
+            ),
             (Some((to, depth)), _) => {
                 crate::packages::frameworks::trace_path::run(&root, &self.target, to, *depth, lang)
             }

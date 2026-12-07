@@ -1,0 +1,447 @@
+//! A `unused` jelentés tesztjei kézzel épített, PHP-szerű fájl-gráfokon.
+
+use std::path::Path;
+
+use super::*;
+use crate::algo::fixtures::{borrowed, container, method};
+use crate::model::{Call, FileGraph, FileGraphBuilder, StringLit};
+
+/// Egy metódus: (név, láthatóság, sor).
+type Def<'a> = (&'a str, Option<&'a str>, u32);
+
+/// Egy `App` névterű osztály a metódusokkal.
+fn class_builder(path: &str, name: &str, defs: &[Def<'_>]) -> FileGraphBuilder {
+    implementing_builder(path, name, &[], defs)
+}
+
+/// Mint a `class_builder`, de az osztály megvalósítja a megadott (`App` névterű) interfészeket.
+fn implementing_builder(
+    path: &str,
+    name: &str,
+    interfaces: &[&str],
+    defs: &[Def<'_>],
+) -> FileGraphBuilder {
+    let mut builder = FileGraphBuilder::new(path);
+    builder.namespace_if_unset(Some("App".to_owned()));
+    let mut declared = container(name);
+    if !interfaces.is_empty() {
+        declared.implements = Some(interfaces.iter().map(|i| format!("App\\{i}")).collect());
+    }
+    builder.container(declared);
+    for (method_name, visibility, line) in defs {
+        let mut def = method(Some(name), method_name, *line, &[]);
+        def.visibility = visibility.map(str::to_owned);
+        builder.method(def);
+    }
+    builder
+}
+
+fn class(path: &str, name: &str, defs: &[Def<'_>]) -> (String, FileGraph) {
+    (path.to_owned(), class_builder(path, name, defs).build())
+}
+
+/// Biztos (feloldott) hívás a `caller` metódusból a `target`-re (`App\X::y`).
+fn resolved_call(
+    builder: &mut FileGraphBuilder,
+    class: &str,
+    caller: &str,
+    target: &str,
+    line: u32,
+) {
+    let short = target.rsplit("::").next().unwrap_or(target);
+    builder.call(
+        Call::new("method_call", short, "external_call")
+            .at(line)
+            .within(Some(class.to_owned()), Some(caller.to_owned()))
+            .resolved(Some(target.to_owned())),
+    );
+}
+
+/// Névvel hívott, ismeretlen fogadójú metódushívás (`$x->name()`).
+fn name_only_call(
+    builder: &mut FileGraphBuilder,
+    class: &str,
+    caller: &str,
+    name: &str,
+    line: u32,
+) {
+    builder.call(
+        Call::new("method_call", name, "external_call")
+            .at(line)
+            .within(Some(class.to_owned()), Some(caller.to_owned()))
+            .on(Some("$x".to_owned())),
+    );
+}
+
+fn string_in(builder: &mut FileGraphBuilder, class: Option<&str>, value: &str, line: u32) {
+    builder.string(StringLit {
+        container: class.map(str::to_owned),
+        caller: None,
+        line,
+        end_line: None,
+        value: value.to_owned(),
+        inline: false,
+    });
+}
+
+fn report_of(files: &[(String, FileGraph)], full: bool) -> String {
+    let graph = CallGraph::build(borrowed(files));
+    let facts = borrowed(files);
+    let project = Project::new(&graph, &facts, Path::new("/p"));
+    report(&project, &Scope::all(), Lang::En, full)
+}
+
+const SERVICE: &str = "/p/app/Services/OrderService.php";
+
+#[test]
+fn an_uncalled_public_method_is_high_and_a_called_one_is_not_listed() {
+    let mut builder = class_builder(
+        SERVICE,
+        "OrderService",
+        &[
+            ("legacyTotal", None, 10),
+            ("place", None, 20),
+            ("settle", Some("private"), 30),
+        ],
+    );
+    resolved_call(
+        &mut builder,
+        "OrderService",
+        "place",
+        "App\\OrderService::settle",
+        22,
+    );
+    let out = report_of(&[(SERVICE.to_owned(), builder.build())], false);
+    assert!(
+        out.contains("OrderService::legacyTotal  app/Services/OrderService.php:10  (high: public)"),
+        "{out}"
+    );
+    assert!(!out.contains("settle"), "{out}");
+    assert!(
+        out.lines()
+            .next()
+            .unwrap()
+            .starts_with("unused in .: 2 high · 0 medium"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_private_method_nobody_calls_is_high_with_its_visibility() {
+    let out = report_of(
+        &[class(
+            SERVICE,
+            "OrderService",
+            &[("helper", Some("private"), 10)],
+        )],
+        false,
+    );
+    assert!(
+        out.contains("OrderService::helper  app/Services/OrderService.php:10  (high: private)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_method_called_only_from_a_test_is_listed_apart() {
+    let test_path = "/p/tests/Feature/OrderServiceTest.php";
+    let mut test = class_builder(test_path, "OrderServiceTest", &[("testTotal", None, 5)]);
+    resolved_call(
+        &mut test,
+        "OrderServiceTest",
+        "testTotal",
+        "App\\OrderService::legacyTotal",
+        6,
+    );
+    let out = report_of(
+        &[
+            class(SERVICE, "OrderService", &[("legacyTotal", None, 10)]),
+            (test_path.to_owned(), test.build()),
+        ],
+        false,
+    );
+    assert!(out.contains("(tests-only 1)"), "{out}");
+    assert!(
+        out.contains("tests only (1): OrderService::legacyTotal"),
+        "{out}"
+    );
+    assert!(!out.contains("(high"), "{out}");
+}
+
+#[test]
+fn name_only_callers_make_a_public_method_medium() {
+    let other = "/p/app/Http/Controllers/ReportController.php";
+    let mut caller = class_builder(other, "ReportController", &[("show", None, 5)]);
+    name_only_call(&mut caller, "ReportController", "show", "archiveOld", 6);
+    let out = report_of(
+        &[
+            class(SERVICE, "OrderService", &[("archiveOld", None, 10)]),
+            (other.to_owned(), caller.build()),
+        ],
+        false,
+    );
+    assert!(out.contains("OrderService::archiveOld"), "{out}");
+    assert!(
+        out.contains("(medium: public, 1 name-only caller)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_common_name_is_medium() {
+    let out = report_of(
+        &[class(SERVICE, "OrderService", &[("open", None, 10)])],
+        false,
+    );
+    assert!(out.contains("(medium: public, common name)"), "{out}");
+}
+
+#[test]
+fn a_string_with_the_method_name_in_the_same_class_is_dynamic() {
+    let mut builder = class_builder(
+        SERVICE,
+        "OrderService",
+        &[
+            ("run2", None, 5),
+            ("applyCoupon", None, 20),
+            ("legacyTotal", None, 30),
+        ],
+    );
+    string_in(&mut builder, Some("OrderService"), "applyCoupon", 7);
+    let out = report_of(&[(SERVICE.to_owned(), builder.build())], false);
+    assert!(!out.contains("applyCoupon"), "{out}");
+    assert!(out.contains("OrderService::legacyTotal"), "{out}");
+    assert!(out.contains("dynamic 1"), "{out}");
+}
+
+#[test]
+fn a_class_at_method_string_in_config_keeps_the_method() {
+    let discounts = "/p/app/Billing/Discounts.php";
+    let mut config = FileGraphBuilder::new("/p/config/discounts.php");
+    string_in(
+        &mut config,
+        None,
+        "App\\Billing\\Discounts@seasonalDiscount",
+        4,
+    );
+    let out = report_of(
+        &[
+            class(
+                discounts,
+                "Discounts",
+                &[("seasonalDiscount", None, 10), ("staleDiscount", None, 20)],
+            ),
+            ("/p/config/discounts.php".to_owned(), config.build()),
+        ],
+        false,
+    );
+    assert!(!out.contains("seasonalDiscount"), "{out}");
+    assert!(out.contains("Discounts::staleDiscount"), "{out}");
+}
+
+#[test]
+fn a_name_in_a_string_elsewhere_lowers_the_confidence() {
+    let mut other = FileGraphBuilder::new("/p/app/Other.php");
+    string_in(&mut other, Some("Other"), "vat", 3);
+    let out = report_of(
+        &[
+            class(SERVICE, "PricingService", &[("vat", None, 10)]),
+            ("/p/app/Other.php".to_owned(), other.build()),
+        ],
+        false,
+    );
+    assert!(out.contains("PricingService::vat"), "{out}");
+    assert!(out.contains("(medium: public, name in a string)"), "{out}");
+}
+
+#[test]
+fn framework_entry_points_are_skipped() {
+    let out = report_of(
+        &[class(
+            "/p/app/Models/Order.php",
+            "Order",
+            &[
+                ("__invoke", None, 3),
+                ("handle", None, 6),
+                ("scopeOpen", None, 9),
+                ("getStatusLabelAttribute", None, 12),
+                ("toMail", None, 15),
+                ("oldPrice", None, 18),
+            ],
+        )],
+        false,
+    );
+    assert!(out.contains("Order::oldPrice"), "{out}");
+    for skipped in [
+        "__invoke",
+        "handle",
+        "scopeOpen",
+        "getStatusLabelAttribute",
+        "toMail",
+    ] {
+        assert!(!out.contains(skipped), "{skipped}: {out}");
+    }
+    assert!(out.contains("entry points 5"), "{out}");
+}
+
+#[test]
+fn an_eloquent_relation_is_not_unused() {
+    let mut builder = class_builder(
+        "/p/app/Models/Order.php",
+        "Order",
+        &[("items", None, 5), ("legacy", None, 12)],
+    );
+    builder.call(
+        Call::new("method_call", "hasMany", "orm_relation")
+            .at(6)
+            .within(Some("Order".to_owned()), Some("items".to_owned())),
+    );
+    let out = report_of(
+        &[("/p/app/Models/Order.php".to_owned(), builder.build())],
+        false,
+    );
+    assert!(!out.contains("Order::items"), "{out}");
+    assert!(out.contains("Order::legacy"), "{out}");
+}
+
+#[test]
+fn a_route_file_string_makes_a_controller_method_an_entry_point() {
+    let mut routes = FileGraphBuilder::new("/p/routes/web.php");
+    string_in(&mut routes, None, "archive", 3);
+    let out = report_of(
+        &[
+            class(
+                "/p/app/Http/Controllers/OrderController.php",
+                "OrderController",
+                &[("archive", None, 10), ("purge", None, 20)],
+            ),
+            ("/p/routes/web.php".to_owned(), routes.build()),
+        ],
+        false,
+    );
+    assert!(!out.contains("OrderController::archive"), "{out}");
+    assert!(out.contains("OrderController::purge"), "{out}");
+}
+
+#[test]
+fn a_method_called_from_a_blade_template_is_skipped() {
+    let mut view = FileGraphBuilder::new("/p/resources/views/orders/show.blade.php");
+    name_only_call(&mut view, "__Blade", "__view", "isOverdue", 3);
+    let out = report_of(
+        &[
+            class(
+                "/p/app/Models/Order.php",
+                "Order",
+                &[("isOverdue", None, 10), ("isStale", None, 20)],
+            ),
+            (
+                "/p/resources/views/orders/show.blade.php".to_owned(),
+                view.build(),
+            ),
+        ],
+        false,
+    );
+    assert!(!out.contains("isOverdue"), "{out}");
+    assert!(out.contains("Order::isStale"), "{out}");
+}
+
+#[test]
+fn an_interface_implementation_of_a_called_interface_method_is_not_unused() {
+    let mut interface = FileGraphBuilder::new("/p/app/Contracts/Gateway.php");
+    interface.namespace_if_unset(Some("App".to_owned()));
+    let mut declared = container("Gateway");
+    declared.kind = "interface".to_owned();
+    interface.container(declared);
+    let mut abstract_def = method(Some("Gateway"), "charge", 4, &[]);
+    abstract_def.is_abstract = true;
+    interface.method(abstract_def);
+    let stripe = implementing_builder(
+        "/p/app/Stripe.php",
+        "Stripe",
+        &["Gateway"],
+        &[("charge", None, 5), ("refund", None, 15)],
+    );
+    let mut caller = class_builder("/p/app/Checkout.php", "Checkout", &[("pay", None, 5)]);
+    resolved_call(&mut caller, "Checkout", "pay", "App\\Gateway::charge", 7);
+    let out = report_of(
+        &[
+            ("/p/app/Contracts/Gateway.php".to_owned(), interface.build()),
+            ("/p/app/Stripe.php".to_owned(), stripe.build()),
+            ("/p/app/Checkout.php".to_owned(), caller.build()),
+        ],
+        false,
+    );
+    assert!(!out.contains("Stripe::charge"), "{out}");
+    assert!(out.contains("Stripe::refund"), "{out}");
+}
+
+#[test]
+fn a_method_named_in_a_comment_only_is_still_unused() {
+    // a kommentek nem hívások és nem string-literálok: csak a név szerepel a docblockban
+    let mut builder = class_builder(SERVICE, "OrderService", &[("legacyTotal", None, 10)]);
+    builder.comment(crate::model::Comment {
+        container: Some("OrderService".to_owned()),
+        caller: None,
+        line: 2,
+        tag: None,
+        text: "see legacyTotal() for the old rules".to_owned(),
+    });
+    let out = report_of(&[(SERVICE.to_owned(), builder.build())], false);
+    assert!(out.contains("OrderService::legacyTotal"), "{out}");
+}
+
+#[test]
+fn rows_beyond_the_cap_are_counted_and_full_lists_all() {
+    let defs: Vec<(String, u32)> = (0..20).map(|n| (format!("dead{n}x"), 10 + n * 4)).collect();
+    let borrowed_defs: Vec<Def<'_>> = defs
+        .iter()
+        .map(|(name, line)| (name.as_str(), None, *line))
+        .collect();
+    let files = [class(SERVICE, "OrderService", &borrowed_defs)];
+    let out = report_of(&files, false);
+    assert!(out.contains("+5 more (--full lists all)"), "{out}");
+    assert!(out.lines().count() <= 18, "{out}");
+    let full = report_of(&files, true);
+    assert!(!full.contains("more (--full"), "{full}");
+    assert!(full.contains("dead19x"), "{full}");
+}
+
+#[test]
+fn route_files_are_recognised_with_either_separator() {
+    assert!(rules::is_route_file("routes/web.php"));
+    assert!(rules::is_route_file("routes\\web.php"));
+    assert!(!rules::is_route_file("app/routes_helper.php"));
+}
+
+#[test]
+fn framework_names_and_dirs_are_entry_points() {
+    assert!(rules::framework_entry(
+        "viewAny",
+        "app\\Policies\\OrderPolicy.php",
+        true
+    ));
+    assert!(rules::framework_entry(
+        "rules",
+        "app/Http/Requests/X.php",
+        true
+    ));
+    assert!(rules::framework_entry(
+        "scopeActive",
+        "app/Models/X.php",
+        true
+    ));
+    assert!(rules::framework_entry(
+        "getTotalAttribute",
+        "app/Models/X.php",
+        true
+    ));
+    assert!(!rules::framework_entry(
+        "legacyTotal",
+        "app/Services/X.php",
+        true
+    ));
+    assert!(rules::relation_type(Some(
+        "\\Illuminate\\Database\\Eloquent\\Relations\\HasMany"
+    )));
+    assert!(!rules::relation_type(Some("int")));
+}

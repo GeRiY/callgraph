@@ -9,6 +9,9 @@
 //! soronkénti szöveg-keresés a PHP-fájlokon. A nem biztos egyezés (a fogadó nem bizonyíthatóan az osztály) ` ?` jelet kap.
 
 mod access;
+mod js;
+mod other;
+mod py;
 mod render;
 mod text;
 
@@ -148,8 +151,8 @@ impl Query {
 /// A parancs használata.
 pub(crate) fn usage() -> &'static str {
     crate::t!(
-        "callgraph show [<path>] --uses <X> [--full]  (everything touching X in PHP: def, write, read, call, key, const, tpl (Blade); X = name | Class.x | 'key'; ? = uncertain; --full lifts the per-kind caps)",
-        "callgraph show [<út>] --uses <X> [--full]  (minden, ami X-hez nyúl PHP-ban: def, write, read, call, key, const, tpl (Blade); X = név | Osztály.x | 'kulcs'; ? = bizonytalan; --full leveszi a fajtánkénti korlátot)"
+        "callgraph show [<path>] --uses <X> [--full]  (everything touching X in PHP / JS / TS / Vue / Python: def, write, read, call, key, const, tpl (Blade, Vue template); X = name | Class.x | 'key'; ? = uncertain; --full lifts the per-kind caps)",
+        "callgraph show [<út>] --uses <X> [--full]  (minden, ami X-hez nyúl PHP-ban / JS-ben / TS-ben / Vue-ban / Pythonban: def, write, read, call, key, const, tpl (Blade, Vue template); X = név | Osztály.x | 'kulcs'; ? = bizonytalan; --full leveszi a fajtánkénti korlátot)"
     )
 }
 
@@ -186,29 +189,38 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
     let mut items: Vec<Item> = Vec::new();
     let mut family = None;
     let mut laravel: Vec<Item> = Vec::new();
+    // JS / TS / Vue és Python: AST-ből, fájlonként (a PHP-tól függetlenül)
+    let others = other::scan(&root, &query);
+    // az `Osztály.x` osztálya PHP-ban vagy valamely másik nyelven létezik-e (különben a PHP-s „nincs ilyen osztály”)
+    let mut php = true;
     match &query {
         Query::Member { class, name } => {
             let found = access::member(&root, class, name);
             if found.access.classes.is_empty() {
-                return access::not_found(&found.access, class, name);
+                if !others.class_known {
+                    return access::not_found(&found.access, class, name);
+                }
+                php = false;
             }
-            items.extend(found.items);
-            family = Some(found.access);
-            // Laravel-modellnél a `field` érintési pontjai is: ami ugyanazon a fájl:soron áll, csak egyszer szerepel
-            if let Some(kinds) = crate::field::laravel_touchpoints(&root, class, name) {
-                for (label, hits) in kinds {
-                    let Some(kind) = Kind::from_field(label) else {
-                        continue;
-                    };
-                    for hit in hits {
-                        for site in hit.sites {
-                            laravel.push(Item {
-                                kind,
-                                file: hit.file.clone(),
-                                line: site.line,
-                                text: site.label,
-                                unsure: site.unsure,
-                            });
+            if php {
+                items.extend(found.items);
+                family = Some(found.access);
+                // Laravel-modellnél a `field` érintési pontjai is: ami ugyanazon a fájl:soron áll, csak egyszer szerepel
+                if let Some(kinds) = crate::field::laravel_touchpoints(&root, class, name) {
+                    for (label, hits) in kinds {
+                        let Some(kind) = Kind::from_field(label) else {
+                            continue;
+                        };
+                        for hit in hits {
+                            for site in hit.sites {
+                                laravel.push(Item {
+                                    kind,
+                                    file: hit.file.clone(),
+                                    line: site.line,
+                                    text: site.label,
+                                    unsure: site.unsure,
+                                });
+                            }
                         }
                     }
                 }
@@ -217,8 +229,11 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
         Query::Bare(name) => items.extend(access::bare(&root, name)),
         Query::Quoted(_) => {}
     }
-    let files = files_under(&root, &["php"]);
-    items.extend(text::scan(&root, &files, &query, family.as_ref()));
+    if php {
+        let files = files_under(&root, &["php"]);
+        items.extend(text::scan(&root, &files, &query, family.as_ref()));
+    }
+    items.extend(others.items);
 
     let seen: std::collections::HashSet<(String, u32)> = laravel
         .iter()

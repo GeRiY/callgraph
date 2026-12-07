@@ -8,8 +8,8 @@ use super::CliArgs;
 /// The command usage (shared by the CLI and the error message).
 pub(crate) fn trace_usage() -> &'static str {
     crate::t!(
-        "callgraph trace <target> [--effects | --to <B>] [--depth N] [--project <alias|dir>]  (one compact chain, at most 30 lines: route -> middleware -> controller action -> FormRequest rules -> models -> Inertia page and its props -> child components; target: route::name, route:GET:/uri, a URI, Controller::method, file::method, Pages/X.vue, livewire:counter or filament:posts; --effects: the side effects the target can cause (db, event, queue, mail, http, cache, files, log) with file:line, depth 4 by default, at most 8; --to <B>: the call path from the target to B with file:line per step, alternatives and the nearest reached methods if none, depth 6 by default, at most 8)",
-        "callgraph trace <cél> [--effects | --to <B>] [--depth N] [--project <alias|mappa>]  (egy tömör lánc, legfeljebb 30 sor: route -> middleware -> controller-akció -> FormRequest-szabályok -> modellek -> Inertia-oldal és props-ai -> gyerek-komponensek; cél: route::név, route:GET:/uri, egy URI, Controller::metódus, fájl::metódus, Pages/X.vue, livewire:counter vagy filament:posts; --effects: a cél mellékhatásai (db, event, queue, mail, http, cache, files, log) fájl:sorral, alapból 4 mély, legfeljebb 8; --to <B>: a hívás-út a céltól B-ig lépésenként fájl:sorral, alternatívákkal, út híján a legközelebb elért metódusokkal, alapból 6 mély, legfeljebb 8)"
+        "callgraph trace <target> [--effects | --to <B> | --budget [N]] [--depth N] [--project <alias|dir>]  (one compact chain, at most 30 lines: route -> middleware -> controller action -> FormRequest rules -> models -> Inertia page and its props -> child components; target: route::name, route:GET:/uri, a URI, Controller::method, file::method, Pages/X.vue, livewire:counter or filament:posts; --effects: the side effects the target can cause (db, event, queue, mail, http, cache, files, log) with file:line, depth 4 by default, at most 8; --to <B>: the call path from the target to B with file:line per step, alternatives and the nearest reached methods if none, depth 6 by default, at most 8; --budget [N]: what to read to change the target within ~N tokens, 600 by default: its body, callers with call sites, callee signatures, event/job wiring, tests)",
+        "callgraph trace <cél> [--effects | --to <B> | --budget [N]] [--depth N] [--project <alias|mappa>]  (egy tömör lánc, legfeljebb 30 sor: route -> middleware -> controller-akció -> FormRequest-szabályok -> modellek -> Inertia-oldal és props-ai -> gyerek-komponensek; cél: route::név, route:GET:/uri, egy URI, Controller::metódus, fájl::metódus, Pages/X.vue, livewire:counter vagy filament:posts; --effects: a cél mellékhatásai (db, event, queue, mail, http, cache, files, log) fájl:sorral, alapból 4 mély, legfeljebb 8; --to <B>: a hívás-út a céltól B-ig lépésenként fájl:sorral, alternatívákkal, út híján a legközelebb elért metódusokkal, alapból 6 mély, legfeljebb 8; --budget [N]: mit olvass a cél módosításához kb. N tokenben, alapból 600: a törzse, a hívók hívási helyekkel, a hívottak aláírása, event/job bekötés, tesztek)"
     )
 }
 
@@ -25,6 +25,7 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
     let mut effects = false;
     let mut to: Option<String> = None;
     let mut depth: Option<usize> = None;
+    let mut budget: Option<usize> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -40,6 +41,19 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
             }
             x if x.starts_with("--to=") && to.is_none() => {
                 to = Some(x["--to=".len()..].trim().to_owned());
+            }
+            // a szám elhagyható: `--budget` önmagában az alapérték
+            "--budget" => {
+                let next = args
+                    .get(i + 1)
+                    .and_then(|value| value.parse::<usize>().ok());
+                if next.is_some() {
+                    i += 1;
+                }
+                budget = Some(next.unwrap_or(crate::algo::context::DEFAULT_BUDGET));
+            }
+            x if x.starts_with("--budget=") => {
+                budget = Some(x["--budget=".len()..].parse().map_err(|_| usage())?);
             }
             "--depth" if i + 1 < args.len() => {
                 depth = Some(args[i + 1].parse().map_err(|_| usage())?);
@@ -64,6 +78,7 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
     // nagy a felső határra szorul
     if to.as_deref().is_some_and(str::is_empty)
         || to.is_some() && effects
+        || budget.is_some() && (effects || to.is_some() || depth.is_some() || budget == Some(0))
         || depth.is_some() && !effects && to.is_none()
         || depth == Some(0)
     {
@@ -78,11 +93,13 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
                 .min(crate::algo::path::MAX_DEPTH),
         )
     });
+    let budget = budget.map(|tokens| tokens.min(crate::algo::context::MAX_BUDGET));
     Ok(CliArgs::Trace {
         target,
         project,
         effects,
         to,
+        budget,
     })
 }
 
@@ -102,7 +119,8 @@ mod tests {
                 target: "route::password.reset".into(),
                 project: None,
                 effects: None,
-                to: None
+                to: None,
+                budget: None
             }
         );
         assert_eq!(
@@ -111,7 +129,8 @@ mod tests {
                 target: "EventController::show".into(),
                 project: Some("/x".into()),
                 effects: None,
-                to: None
+                to: None,
+                budget: None
             }
         );
         for bad in [
@@ -126,6 +145,10 @@ mod tests {
             &["a", "--to", "b", "--effects"],
             &["a", "--to", "b", "--depth", "0"],
             &["a", "--to="],
+            &["a", "--budget", "0"],
+            &["a", "--budget", "5", "--effects"],
+            &["a", "--budget=x"],
+            &["a", "--budget", "--depth", "2"],
             &[" "],
         ] {
             assert!(parse_trace(&s(bad)).is_err(), "{bad:?}");
@@ -161,5 +184,19 @@ mod tests {
             to(&["--depth=99", "A::x", "--to", "B::y"]),
             Some(("B::y".into(), 8))
         );
+    }
+
+    #[test]
+    fn budget_takes_an_optional_number() {
+        let budget = |args: &[&str]| match parse_trace(&s(args)).unwrap() {
+            CliArgs::Trace { budget, .. } => budget,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(budget(&["X::y"]), None);
+        assert_eq!(budget(&["X::y", "--budget"]), Some(600));
+        assert_eq!(budget(&["X::y", "--budget", "300"]), Some(300));
+        assert_eq!(budget(&["--budget=900", "X::y"]), Some(900));
+        assert_eq!(budget(&["--budget", "X::y"]), Some(600));
+        assert_eq!(budget(&["X::y", "--budget", "999999"]), Some(4000));
     }
 }

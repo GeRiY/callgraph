@@ -88,6 +88,21 @@ impl Scope {
         Self(prefixes)
     }
 
+    /// A kiírt név: az előtagok vesszővel, az egész projekt `.`.
+    pub(crate) fn label(&self) -> String {
+        let named: Vec<&str> = self
+            .0
+            .iter()
+            .map(String::as_str)
+            .filter(|prefix| !prefix.is_empty())
+            .collect();
+        if named.is_empty() || named.len() < self.0.len() {
+            ".".to_owned()
+        } else {
+            named.join(", ")
+        }
+    }
+
     /// Az egész projekt.
     pub(crate) fn all() -> Self {
         Self(Vec::new())

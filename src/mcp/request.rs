@@ -242,6 +242,10 @@ impl ShowQuery {
         if p.effects == Some(true) {
             query.flags.push("--effects".into());
         }
+        if let Some(budget) = p.budget.filter(|budget| *budget > 0) {
+            query.flags.push("--budget".into());
+            query.flags.push(budget.to_string());
+        }
         if (p.effects == Some(true) || to.is_some())
             && let Some(depth) = p.depth
         {

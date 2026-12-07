@@ -1,0 +1,239 @@
+//! `callgraph show --uses <X>` JS / TS / Vue és Python forrással: kitalált mintaprojekt (a tesztben írva) — TS interfész
+//! és Vue SFC (`defineProps`, template-olvasás, `v-model` írás, script-írás), sima JS objektum-kulcs, Python osztályok
+//! `self.status` írásokkal és egy másik osztály azonos nevű mezőjével.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const TYPES: &str = "export interface Order {
+  id: number;
+  status: string;
+}
+export interface Ticket {
+  status: string;
+}
+";
+
+const FORM: &str = "<template>
+  <div>
+    <span>{{ order.status }}</span>
+    <input v-model=\"form.status\" />
+    <p v-for=\"t in tickets\">{{ t.status }}</p>
+  </div>
+</template>
+
+<script setup lang=\"ts\">
+import { ref } from 'vue';
+import type { Order, Ticket } from '../types';
+
+const props = defineProps<{ order: Order; tickets: Ticket[] }>();
+const form = ref<Order>({ id: 1, status: 'new' });
+
+function close() {
+  form.value.status = 'closed';
+  props.order.status = 'x';
+}
+</script>
+";
+
+const API: &str = "export function save(api, order) {
+  return api.post('/orders', { status: order.status });
+}
+";
+
+const BUILDER: &str = "from dataclasses import dataclass
+
+
+class ReportBuilder:
+    status: str = \"new\"
+
+    def __init__(self):
+        self.status = \"new\"
+
+    def build(self):
+        self.status = \"built\"
+        return self.status
+
+
+class PdfBuilder(ReportBuilder):
+    def finish(self):
+        self.status = \"done\"
+
+
+class Exporter:
+    def __init__(self):
+        self.status = \"idle\"
+
+    def run(self):
+        self.status = \"running\"
+        return self.status
+
+
+def report(builder: ReportBuilder, other):
+    builder.status = \"x\"
+    print(other.status)
+    data = {\"status\": 1}
+    return data[\"status\"]
+";
+
+struct Project(PathBuf);
+
+impl Project {
+    fn files(files: &[(&str, &str)]) -> Self {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "callgraph-uses-jspy-{}-{nanos}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        for (path, text) in files {
+            let full = dir.join(path);
+            fs::create_dir_all(full.parent().unwrap()).unwrap();
+            fs::write(full, text).unwrap();
+        }
+        Self(dir.canonicalize().unwrap())
+    }
+
+    /// `show <args> --project <dir>`; Windowson `\` az elválasztó: az elvárt sorok `/`-rel vannak írva.
+    fn run(&self, args: &[&str]) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+            .arg("show")
+            .args(args)
+            .arg("--project")
+            .arg(&self.0)
+            .current_dir(&self.0)
+            .env("CALLGRAPH_LANG", "en")
+            .env("CALLGRAPH_UPDATE_CHECK", "0")
+            .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
+            .env_remove("CALLGRAPH_NO_GRAPH")
+            .output()
+            .expect("callgraph runs");
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().replace('\\', "/")
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn project() -> Project {
+    Project::files(&[
+        ("resources/js/types.ts", TYPES),
+        ("resources/js/Pages/OrderForm.vue", FORM),
+        ("resources/js/api.js", API),
+        ("services/report/builder.py", BUILDER),
+    ])
+}
+
+#[test]
+fn a_ts_type_member_lists_the_vue_and_script_touches_of_typed_receivers_only() {
+    let out = project().run(&["--uses", "Order.status"]);
+    assert!(
+        out.starts_with("uses Order.status · def 1 · write 3 · key 1 · tpl 1\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("def   resources/js/types.ts:3 Order field\n"),
+        "{out}"
+    );
+    // a script-írás: `ref<Order>()` változó (`.value`) és a `defineProps` prop-ja (`props.order`)
+    assert!(
+        out.contains("write resources/js/Pages/OrderForm.vue:17 close =\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("write resources/js/Pages/OrderForm.vue:18 close =\n"),
+        "{out}"
+    );
+    // a `v-model` írás, a template-olvasás a prop típusából
+    assert!(
+        out.contains("write resources/js/Pages/OrderForm.vue:4 v-model\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("tpl   resources/js/Pages/OrderForm.vue:3 order.status\n"),
+        "{out}"
+    );
+    // az objektum-literál kulcsa az `Order`-t említő fájlban
+    assert!(
+        out.contains("key   resources/js/Pages/OrderForm.vue:14\n"),
+        "{out}"
+    );
+    // a `Ticket.status` (interfész-mező, `v-for` alias) nem az `Order`-é; a másik fájl nem említi az osztályt
+    assert!(!out.contains("types.ts:6"), "{out}");
+    assert!(!out.contains("OrderForm.vue:5"), "{out}");
+    assert!(!out.contains("api.js"), "{out}");
+    assert!(!out.contains('?'), "{out}");
+}
+
+#[test]
+fn a_bare_name_lists_plain_js_reads_and_object_keys() {
+    let out = project().run(&["--uses", "status"]);
+    assert!(out.contains("read  resources/js/api.js:2 save\n"), "{out}");
+    assert!(out.contains("key   resources/js/api.js:2\n"), "{out}");
+    assert!(
+        out.contains("def   resources/js/types.ts:6 Ticket field\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_python_member_separates_the_class_from_another_class_with_the_same_field() {
+    let out = project().run(&["--uses", "ReportBuilder.status"]);
+    assert!(
+        out.starts_with("uses ReportBuilder.status · def 1 · write 4 · read 2 · key 2\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("def   services/report/builder.py:5 ReportBuilder field\n"),
+        "{out}"
+    );
+    // `self` az osztályban és a leszármazottban, az annotált paraméter: biztos
+    for line in [
+        "write services/report/builder.py:8 ReportBuilder.__init__ =\n",
+        "write services/report/builder.py:11 ReportBuilder.build =\n",
+        "write services/report/builder.py:17 PdfBuilder.finish =\n",
+        "write services/report/builder.py:30 report =\n",
+        "read  services/report/builder.py:12 ReportBuilder.build\n",
+    ] {
+        assert!(out.contains(line), "{line}{out}");
+    }
+    // ismeretlen fogadó: `?`; az `Exporter.status` sehol sem biztos (kimarad)
+    assert!(
+        out.contains("read  services/report/builder.py:31 report ?\n"),
+        "{out}"
+    );
+    for line in ["builder.py:22", "builder.py:25", "builder.py:26"] {
+        assert!(!out.contains(line), "{line}{out}");
+    }
+    // dict-kulcs és szubscript-kulcs
+    assert!(out.contains("key   services/report/builder.py:32"), "{out}");
+    assert!(out.contains("key   services/report/builder.py:33"), "{out}");
+}
+
+#[test]
+fn a_quoted_name_finds_python_and_js_string_keys() {
+    let out = project().run(&["--uses", "'status'"]);
+    assert!(out.contains("key   services/report/builder.py:32"), "{out}");
+    assert!(out.contains("builder.py:33"), "{out}");
+    assert!(!out.contains("write"), "{out}");
+}
+
+#[test]
+fn an_unknown_class_in_a_non_php_project_gets_the_one_line_answer() {
+    let out = project().run(&["--uses", "Nope.status"]);
+    assert!(out.starts_with("class Nope not found"), "{out}");
+}

@@ -20,6 +20,7 @@ use super::sfc::Sfc;
 use crate::model::{Constant, FileGraph};
 use emit::Emitter;
 pub use facts::{ComponentUse, TemplateFacts};
+use node::{Node, Prop};
 use script::ExprAnalyzer;
 
 /// The component-contract facts of a `.vue` template (component tags with what they pass, `<slot>` outlets,
@@ -94,4 +95,83 @@ pub fn analyze_template(graph: &mut FileGraph, text: &str, sfc: &Sfc, scope: Sco
     graph.strings.extend(out.strings);
     graph.control_flow.extend(out.control_flow);
     graph.constants.extend(slots);
+}
+
+/// Egy template-kifejezés fajtája (a `uses` nézethez).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExprKind {
+    /// `{{ kifejezés }}`.
+    Interpolation,
+    /// `:prop="…"`, `v-if`, `v-show`, … (minden más értékes direktíva).
+    Bind,
+    /// `@event="…"` (utasítás-lista is lehet).
+    Handler,
+    /// `v-model="…"`.
+    Model,
+    /// `v-for="x in xs"`.
+    For,
+}
+
+/// Egy template-kifejezés: a kezdősora a fájlban, a szövege és a fajtája.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateExpr {
+    pub line: u32,
+    pub exp: String,
+    pub kind: ExprKind,
+}
+
+/// A `.vue` template összes kifejezése dokumentum-sorrendben (egy elem direktívái a gyerekei előtt); üres, ha nincs
+/// sima HTML template.
+pub fn template_expressions(text: &str, sfc: &Sfc) -> Vec<TemplateExpr> {
+    let Some(block) = sfc.template() else {
+        return Vec::new();
+    };
+    let html = block.lang.as_deref().is_none_or(|l| l == "html");
+    if !html || text[block.start..block.end].trim().is_empty() {
+        return Vec::new();
+    }
+    let lines = LineIndex::new(text);
+    let nodes = parser::parse(text, block.start, block.end, &lines);
+    let mut out = Vec::new();
+    collect_expressions(&nodes, &mut out);
+    out
+}
+
+fn collect_expressions(nodes: &[Node], out: &mut Vec<TemplateExpr>) {
+    for node in nodes {
+        match node {
+            Node::Interpolation { line, content } => out.push(TemplateExpr {
+                line: *line,
+                exp: content.clone(),
+                kind: ExprKind::Interpolation,
+            }),
+            Node::Element(el) => {
+                for prop in &el.props {
+                    let Prop::Dir {
+                        line,
+                        name,
+                        exp: Some(exp),
+                        ..
+                    } = prop
+                    else {
+                        continue;
+                    };
+                    let kind = match name.as_str() {
+                        "slot" | "pre" | "cloak" | "once" => continue,
+                        "on" => ExprKind::Handler,
+                        "model" => ExprKind::Model,
+                        "for" => ExprKind::For,
+                        _ => ExprKind::Bind,
+                    };
+                    out.push(TemplateExpr {
+                        line: *line,
+                        exp: exp.clone(),
+                        kind,
+                    });
+                }
+                collect_expressions(&el.children, out);
+            }
+            Node::Text { .. } => {}
+        }
+    }
 }

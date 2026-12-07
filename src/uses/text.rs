@@ -65,7 +65,7 @@ impl<'a> Ctx<'a> {
 }
 
 /// A sor rövidítve (a környezet-szöveghez).
-fn snippet(trimmed: &str) -> String {
+pub(super) fn snippet(trimmed: &str) -> String {
     if trimmed.chars().count() <= SNIPPET {
         return trimmed.to_owned();
     }

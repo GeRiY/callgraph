@@ -359,7 +359,7 @@ impl ShowCommand {
         ))
     }
 
-    /// A projekt-szintű nézetek (a hívásgráfból): `--format arch`, és a mappa `--format hotspots`-ja (PageRank). `None`:
+    /// A projekt-szintű nézetek (a hívásgráfból): `--format arch`, `--format unused`, és a mappa `--format hotspots`-ja (PageRank). `None`:
     /// a szokásos, fájl-szintű formázó dolga (egy fájl, `--body` / `--lines`…, vagy a gráf nem olvasható).
     fn graph_view(
         &self,
@@ -383,6 +383,14 @@ impl ShowCommand {
                         lang,
                         "arch: the project call graph is not available\n",
                         "arch: a projekt hívásgráfja nem olvasható\n"
+                    )
+                }))),
+            "unused" => Some(Ok(crate::algo::unused::run(root, &scope, lang, self.full)
+                .unwrap_or_else(|| {
+                    crate::tfl!(
+                        lang,
+                        "unused: the project call graph is not available\n",
+                        "unused: a projekt hívásgráfja nem olvasható\n"
                     )
                 }))),
             "hotspots"

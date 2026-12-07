@@ -5,6 +5,7 @@
 
 pub(crate) mod arch;
 pub(crate) mod centrality;
+pub(crate) mod context;
 pub(crate) mod effects;
 mod entry;
 #[cfg(test)]
@@ -14,6 +15,7 @@ pub(crate) mod path;
 pub(crate) mod project;
 #[cfg(test)]
 mod tests;
+pub(crate) mod unused;
 
 #[allow(unused_imports)] // a fogyasztó fázisok (P1+) használják
 pub(crate) use entry::{EntryKind, entry_kinds};

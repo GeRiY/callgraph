@@ -26,10 +26,13 @@ pub use frontend::JsFrontend;
 pub use imports::{ImportBinding, ImportsPass, categorize, import_bindings};
 pub use lines::LineIndex;
 pub use methods::{Docs, MethodsPass, container_doc, template_method};
-pub use parse::{ParsedProgram, parse_program, source_type_for};
+pub use parse::{ParsedProgram, parse_program, parse_recovering, source_type_for};
 pub use resolve::{ResolveConfig, Resolved, Resolver};
 pub use sfc::{Sfc, SfcBlock, SfcBlockKind};
-pub use template::{ComponentUse, TemplateFacts, analyze_template, template_facts};
+pub use template::{
+    ComponentUse, ExprKind, TemplateExpr, TemplateFacts, analyze_template, template_expressions,
+    template_facts,
+};
 
 /// The key prefix of a component's emits: `Card.vue::emit:` for a Vue file, so `emit('save')` in `Card.vue` and the
 /// parent's `@save` on `<Card>` meet in one `Card.vue::emit:save` key. Outside a `.vue` file (a composable that

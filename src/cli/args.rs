@@ -244,12 +244,14 @@ pub enum CliArgs {
     },
     /// `trace <cél>`: a feladat-szelet egy route-ra, controller-akcióra vagy oldalra (egy tömör lánc); `project`:
     /// alias vagy gyökér-út; `effects`: `--effects [--depth N]`, a hívásmélység (a cél mellékhatásai a szelet helyett);
-    /// `to`: `--to <B> [--depth N]`, a másik végpont és a hívásmélység (hívás-út a cél és a B között).
+    /// `to`: `--to <B> [--depth N]`, a másik végpont és a hívásmélység (hívás-út a cél és a B között); `budget`:
+    /// `--budget [N]`, a token-keret (a cél módosításához kellő kontextus).
     Trace {
         target: String,
         project: Option<String>,
         effects: Option<usize>,
         to: Option<(String, usize)>,
+        budget: Option<usize>,
     },
     /// `field <Osztály>.<mező>`: egy PHP-osztály mezőjének írásai / olvasásai, Laravel-modellnél minden érintési pontja (`crate::field`); `project`: alias vagy
     /// gyökér-út.
@@ -257,7 +259,7 @@ pub enum CliArgs {
         target: String,
         project: Option<String>,
     },
-    /// `show [<út>] --uses <X> [--full]`: minden, ami X-hez nyúl PHP-ban (`crate::uses`); a `path` üres = a gyökér.
+    /// `show [<út>] --uses <X> [--full]`: minden, ami X-hez nyúl (PHP, JS / TS / Vue, Python) (`crate::uses`); a `path` üres = a gyökér.
     Touches {
         target: String,
         path: Option<PathBuf>,

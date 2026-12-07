@@ -16,6 +16,7 @@ pub(crate) enum OutlineFormat {
     Summary,
     Hotspots,
     Arch,
+    Unused,
     Stats,
 }
 
@@ -60,7 +61,7 @@ pub(crate) struct OutlineParams {
     /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
-    /// outline (default), api (public surface), flow (branches), summary (one line per file), hotspots, arch (layers, cycles), stats.
+    /// outline (default), api (public surface), flow (branches), summary, hotspots, arch (layers, cycles), unused (dead methods), stats.
     #[serde(default)]
     pub format: Option<OutlineFormat>,
     /// Only this method / function (files only).
@@ -202,7 +203,7 @@ pub(crate) struct TraceParams {
     /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
-    /// Side effects reachable from the target (db, event, queue, mail, http, cache, files).
+    /// Side effects reachable from the target.
     #[serde(default)]
     pub effects: Option<bool>,
     /// With `effects`/`to`: call depth (default 4/6, max 8).
@@ -212,6 +213,9 @@ pub(crate) struct TraceParams {
     /// Call path to this target (same forms).
     #[serde(default)]
     pub to: Option<String>,
+    /// Tokens of context to change the target (body, callers, callees, tests).
+    #[serde(default)]
+    pub budget: Option<u32>,
 }
 
 // `field`: egy Laravel modell-mező érintési pontjai.
@@ -506,6 +510,7 @@ impl OutlineFormat {
             Self::Summary => "summary",
             Self::Hotspots => "hotspots",
             Self::Arch => "arch",
+            Self::Unused => "unused",
             Self::Stats => "stats",
         }
     }
