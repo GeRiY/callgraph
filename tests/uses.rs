@@ -103,6 +103,21 @@ impl Project {
         ])
     }
 
+    /// `<args> --project <dir>` (a `field` parancs).
+    fn field(&self, args: &[&str]) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+            .args(args)
+            .arg("--project")
+            .arg(&self.0)
+            .current_dir(&self.0)
+            .env("CALLGRAPH_LANG", "en")
+            .env("CALLGRAPH_UPDATE_CHECK", "0")
+            .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
+            .output()
+            .expect("callgraph runs");
+        String::from_utf8(out.stdout).unwrap().replace('\\', "/")
+    }
+
     /// `show <args> --project <dir>`; Windowson `\` az elválasztó: az elvárt sorok `/`-rel vannak írva.
     fn run(&self, args: &[&str]) -> String {
         let out = Command::new(env!("CARGO_BIN_EXE_callgraph"))
@@ -136,7 +151,7 @@ impl Drop for Project {
 fn a_class_member_is_filtered_to_the_family_and_marks_uncertain_receivers() {
     let out = Project::shop().run(&["--uses", "Order.status"]);
     assert!(
-        out.starts_with("uses Order.status · def 1 · write 4 · read 1 · key 1 · tpl 1\n"),
+        out.starts_with("uses Order.status · def 1 · write 4 · read 1 · key 5 · tpl 1\n"),
         "{out}"
     );
     assert!(
@@ -165,19 +180,20 @@ fn a_class_member_is_filtered_to_the_family_and_marks_uncertain_receivers() {
         out.contains("read  app/Models/Order.php:9 label\n"),
         "{out}"
     );
+    // a kulcsok az osztályra hivatkozó fájlokból is (controller `validate` / `input`), négy hely után összesítve
     assert!(
-        out.contains("key   app/Models/Order.php:6 protected $fillable = ['status', 'total'];\n"),
+        out.contains("key   app/Http/Controllers/OrderController.php:6 $a = request('status');\n"),
         "{out}"
     );
+    assert!(out.contains("      +1 in 1 file\n"), "{out}");
     assert!(
         out.contains(
             "tpl   resources/views/orders/show.blade.php:1 <span>{{ $order->status }}</span>\n"
         ),
         "{out}"
     );
-    // a másik osztály saját mezője, a controller kulcsai és a konfig nem a modell családjáé
+    // a másik osztály saját mezője és a konfig nem a modell családjáé
     assert!(!out.contains("Ticket.php"), "{out}");
-    assert!(!out.contains("OrderController"), "{out}");
     assert!(!out.contains("config/"), "{out}");
 }
 
@@ -323,4 +339,152 @@ fn an_unknown_class_and_a_bad_target_get_one_line_answers() {
     assert!(out.contains("status is declared in: "), "{out}");
     let none = project.run(&["--uses", "nothing_like_this"]);
     assert_eq!(none, "nothing_like_this: no touchpoint found\n");
+}
+
+const COMPOSER: &str =
+    r#"{"name": "fixture/uses-app", "require": {"php": "^8.2", "laravel/framework": "^12.0"}}"#;
+
+const MIGRATION: &str = r"<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration {
+    public function up(): void
+    {
+        Schema::create('clients', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('phone', 50)->nullable();
+        });
+    }
+};
+";
+
+const MODEL: &str = r"<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class Client extends Model
+{
+    protected $fillable = ['name', 'phone'];
+
+    public function call(): string
+    {
+        return $this->phone;
+    }
+}
+";
+
+const REQUEST: &str = r"<?php
+
+namespace App\Http\Requests;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class StoreClientRequest extends FormRequest
+{
+    public function rules(): array
+    {
+        return [
+            'name' => ['required', 'string'],
+            'phone' => ['nullable', 'string', 'max:50'],
+        ];
+    }
+}
+";
+
+const RESOURCE: &str = r"<?php
+
+namespace App\Http\Resources;
+
+use Illuminate\Http\Resources\Json\JsonResource;
+
+class ClientResource extends JsonResource
+{
+    public function toArray($request): array
+    {
+        return [
+            'phone' => $this->phone,
+        ];
+    }
+}
+";
+
+const FACTORY: &str = r"<?php
+
+namespace Database\Factories;
+
+use Illuminate\Database\Eloquent\Factories\Factory;
+
+class ClientFactory extends Factory
+{
+    public function definition(): array
+    {
+        return [
+            'phone' => fake()->phoneNumber(),
+        ];
+    }
+}
+";
+
+const TS_TYPE: &str = "export interface Client {
+    id: number;
+    phone: string | null;
+}
+";
+
+/// A Laravel-modellnél a `--uses` a `field` érintési pontjait is hozza (col / model / rule / res / fact / fe), ugyanazon a
+/// `fájl:soron` egyszer; a `field` minden `fájl:sora` benne van.
+#[test]
+fn a_laravel_model_member_includes_every_field_touchpoint() {
+    let project = Project::files(&[
+        ("composer.json", COMPOSER),
+        (
+            "database/migrations/2026_01_01_000000_create_clients_table.php",
+            MIGRATION,
+        ),
+        ("app/Models/Client.php", MODEL),
+        ("app/Http/Requests/StoreClientRequest.php", REQUEST),
+        ("app/Http/Resources/ClientResource.php", RESOURCE),
+        ("database/factories/ClientFactory.php", FACTORY),
+        ("resources/js/types/client.ts", TS_TYPE),
+    ]);
+    let uses = project.run(&["--uses", "Client.phone"]);
+    for kind in ["col   ", "model ", "rule  ", "res   ", "fact  ", "fe    "] {
+        assert!(
+            uses.lines().any(|l| l.starts_with(kind)),
+            "missing {kind}: {uses}"
+        );
+    }
+    assert!(
+        uses.contains("col   database/migrations/2026_01_01_000000_create_clients_table.php:13 string(50) nullable\n"),
+        "{uses}"
+    );
+    // a kimenet sorrendje: col, model, rule, res, fact, (def / write / read …), fe
+    let order: Vec<usize> = ["col ", "model ", "rule ", "res ", "fact ", "fe "]
+        .iter()
+        .map(|k| uses.lines().position(|l| l.starts_with(k)).unwrap())
+        .collect();
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{uses}");
+    // a `field` kimenetének minden `fájl:sora` megvan a `--uses` kimenetében
+    let field = project.field(&["field", "Client.phone"]);
+    for line in field.lines().skip(1) {
+        let Some(place) = line.split_whitespace().nth(1) else {
+            continue;
+        };
+        if place.contains(':') && !line.starts_with("missing") {
+            let place = place.trim_end_matches('?');
+            assert!(
+                uses.contains(place),
+                "{place} not in:\n{uses}\nfield:\n{field}"
+            );
+        }
+    }
+    // a mező-olvasás a modellből (`call()`), a fillable-sor csak egyszer (a modell-sorban)
+    assert!(uses.contains("read  app/Models/Client.php:13"), "{uses}");
+    assert!(!uses.contains("\nkey   app/Models/Client.php:9"), "{uses}");
 }

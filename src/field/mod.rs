@@ -289,6 +289,59 @@ pub(crate) fn run(root: &Path, target: &str) -> String {
     access::report(root, &target.model, &target.field)
 }
 
+/// A `uses` parancs Laravel-blokkja: a `field` modell-listájának érintési pontjai fajtánként (`col`, `model`, `rule`,
+/// `res`, `fact`, `fe`), ugyanazzal a kóddal, mint a `field` kimenete. `None`, ha nem Laravel-projekt, az osztály nem
+/// modell, vagy nincs egyetlen biztos érintési pont sem.
+pub(crate) fn laravel_touchpoints(
+    root: &Path,
+    model: &str,
+    field: &str,
+) -> Option<Vec<(&'static str, Vec<Hit>)>> {
+    if !crate::packages::open(root)
+        .frameworks()
+        .contains(&"laravel")
+    {
+        return None;
+    }
+    let info = php::model(root, model, field)?;
+    let models = php::model_names(root, &info.file);
+    let migrations = php::migrations(root, info.table.as_str(), field);
+    let app = php::app_hits(root, model, &models, field);
+    let data = php::database_hits(root, model, &models, field);
+    let front = front::scan(root, model, &models, field);
+    let sure = |hits: &[Hit]| {
+        hits.iter()
+            .any(|hit| hit.sites.iter().any(|site| !site.unsure))
+    };
+    let nothing = info.sites.is_empty()
+        && migrations.is_empty()
+        && !sure(&app.rules)
+        && !sure(&app.resources)
+        && !sure(&data.factories)
+        && !sure(&data.seeders)
+        && !sure(&front.hits);
+    if nothing {
+        return None;
+    }
+    let mut kinds = vec![("col", migrations)];
+    if !info.sites.is_empty() {
+        kinds.push((
+            "model",
+            vec![Hit {
+                file: info.file.clone(),
+                sites: info.sites.clone(),
+            }],
+        ));
+    }
+    kinds.push(("rule", app.rules));
+    kinds.push(("res", app.resources));
+    let mut fact = data.factories;
+    fact.extend(data.seeders);
+    kinds.push(("fact", fact));
+    kinds.push(("fe", front.hits));
+    Some(kinds)
+}
+
 /// A fajta sorai: fájlonként egy, legfeljebb `max`; a kimaradt fájlok száma az utolsó sor végén.
 fn push(lines: &mut Vec<String>, kind: &str, hits: &[Hit], max: usize) {
     for (i, hit) in hits.iter().take(max).enumerate() {

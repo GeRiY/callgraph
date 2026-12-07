@@ -19,6 +19,12 @@ use crate::field::{Target, files_under, rel_path};
 /// Egy érintés fajtája (a kimenet sorrendje is).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Kind {
+    /// A `field` Laravel-blokkja: migrációs oszlop, modell, validációs szabály, Resource, factory / seeder, frontend.
+    Col,
+    Model,
+    Rule,
+    Res,
+    Fact,
     Def,
     Write,
     Read,
@@ -26,10 +32,16 @@ pub(crate) enum Kind {
     Key,
     Const,
     Tpl,
+    Fe,
 }
 
 impl Kind {
-    pub(crate) const ALL: [Kind; 7] = [
+    pub(crate) const ALL: [Kind; 13] = [
+        Kind::Col,
+        Kind::Model,
+        Kind::Rule,
+        Kind::Res,
+        Kind::Fact,
         Kind::Def,
         Kind::Write,
         Kind::Read,
@@ -37,10 +49,17 @@ impl Kind {
         Kind::Key,
         Kind::Const,
         Kind::Tpl,
+        Kind::Fe,
     ];
 
     pub(crate) fn name(self) -> &'static str {
         match self {
+            Kind::Col => "col",
+            Kind::Model => "model",
+            Kind::Rule => "rule",
+            Kind::Res => "res",
+            Kind::Fact => "fact",
+            Kind::Fe => "fe",
             Kind::Def => "def",
             Kind::Write => "write",
             Kind::Read => "read",
@@ -49,6 +68,26 @@ impl Kind {
             Kind::Const => "const",
             Kind::Tpl => "tpl",
         }
+    }
+
+    /// A `field` Laravel-blokkjának fajtái: fájlonként egy sorba vonva íródnak ki.
+    pub(crate) fn grouped(self) -> bool {
+        matches!(
+            self,
+            Kind::Col | Kind::Model | Kind::Rule | Kind::Res | Kind::Fact | Kind::Fe
+        )
+    }
+
+    fn from_field(name: &str) -> Option<Self> {
+        Some(match name {
+            "col" => Kind::Col,
+            "model" => Kind::Model,
+            "rule" => Kind::Rule,
+            "res" => Kind::Res,
+            "fact" => Kind::Fact,
+            "fe" => Kind::Fe,
+            _ => return None,
+        })
     }
 }
 
@@ -146,6 +185,7 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
 
     let mut items: Vec<Item> = Vec::new();
     let mut family = None;
+    let mut laravel: Vec<Item> = Vec::new();
     match &query {
         Query::Member { class, name } => {
             let found = access::member(&root, class, name);
@@ -154,6 +194,25 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
             }
             items.extend(found.items);
             family = Some(found.access);
+            // Laravel-modellnél a `field` érintési pontjai is: ami ugyanazon a fájl:soron áll, csak egyszer szerepel
+            if let Some(kinds) = crate::field::laravel_touchpoints(&root, class, name) {
+                for (label, hits) in kinds {
+                    let Some(kind) = Kind::from_field(label) else {
+                        continue;
+                    };
+                    for hit in hits {
+                        for site in hit.sites {
+                            laravel.push(Item {
+                                kind,
+                                file: hit.file.clone(),
+                                line: site.line,
+                                text: site.label,
+                                unsure: site.unsure,
+                            });
+                        }
+                    }
+                }
+            }
         }
         Query::Bare(name) => items.extend(access::bare(&root, name)),
         Query::Quoted(_) => {}
@@ -161,6 +220,12 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
     let files = files_under(&root, &["php"]);
     items.extend(text::scan(&root, &files, &query, family.as_ref()));
 
+    let seen: std::collections::HashSet<(String, u32)> = laravel
+        .iter()
+        .map(|item| (item.file.clone(), item.line))
+        .collect();
+    items.retain(|item| !seen.contains(&(item.file.clone(), item.line)));
+    items.extend(laravel);
     items.retain(|item| in_scope(&item.file));
     items.sort_by(|a, b| {
         (a.kind, &a.file, a.line, a.unsure).cmp(&(b.kind, &b.file, b.line, b.unsure))

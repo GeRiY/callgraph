@@ -2,7 +2,7 @@
 //! metódus- és konstans-deklaráció (`def`), Blade-sablon (`tpl`). Soronkénti keresés a PHP-fájlokon (a komment-sorok
 //! nélkül); a mező-hozzáférést (`read` / `write`) az AST-szkenner adja (`access`).
 //!
-//! `Osztály.x`-nél: a deklaráció és a kulcs csak az osztály családjának fájljaiban számít; a hívás biztos, ha
+//! `Osztály.x`-nél: a deklaráció csak az osztály családjának fájljaiban, a kulcs ott és az osztályra hivatkozó fájlokban számít; a hívás biztos, ha
 //! `Osztály::x(`, a család fájljában `$this->x(` / `self::x(`, vagy a változó neve az osztályra utal (`$order->x(`), más
 //! fogadón `?`. Csupasz névnél a hívás csak akkor kerül be, ha a nevet valahol metódusként deklarálják (különben
 //! minden `->name(` zaj lenne).
@@ -99,6 +99,8 @@ fn scan_file(ctx: &Ctx, file: &str, source: &str) -> (Vec<Item>, bool) {
     let family_file = ctx
         .member
         .is_some_and(|(_, access)| access.family_files.contains(file));
+    // kulcs: a család fájljaiban és minden fájlban, ami az osztályra hivatkozik (FormRequest, controller `validate`)
+    let key_file = family_file || ctx.member.is_some_and(|(class, _)| source.contains(class));
     let mut items = Vec::new();
     let mut has_method = false;
     let mut current: Option<String> = None;
@@ -141,7 +143,7 @@ fn scan_file(ctx: &Ctx, file: &str, source: &str) -> (Vec<Item>, bool) {
                 .is_some_and(|c| access.family.contains(c)),
             None => true,
         };
-        if (ctx.member.is_none() || family_file) && ctx.key.is_match(raw) {
+        if (ctx.member.is_none() || key_file) && ctx.key.is_match(raw) {
             push(if config { Kind::Def } else { Kind::Key }, false);
         }
         if own_class && ctx.const_decl.is_match(raw) {
