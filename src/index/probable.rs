@@ -107,14 +107,17 @@ fn shape_of(call: &Call) -> &'static str {
         Some("<expr>") => "call()->m() chain",
         Some(on) if on.starts_with("this->") => "$this->prop",
         Some(on) if on.starts_with('$') => "$var",
+        // fogadó nélkül = `$this->m()`, amit a saját osztály nem deklarál (örökölt / keretrendszer-metódus)
+        None if call.kind != "static_call" => "$this->m() (inherited)",
         _ => "other",
     }
 }
 
 /// A felsorolt alakok sorrendben.
-const SHAPES: [&str; 5] = [
+const SHAPES: [&str; 6] = [
     "$var",
     "$this->prop",
+    "$this->m() (inherited)",
     "call()->m() chain",
     "static",
     "other",
@@ -130,7 +133,7 @@ pub(crate) struct ShapeCount {
 /// A feloldatlan metódushívások alakonként (a `SHAPES` sorrendjében).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Breakdown {
-    pub shapes: [ShapeCount; 5],
+    pub shapes: [ShapeCount; 6],
 }
 
 /// A feloldatlan PHP-metódushívások (`method_call` / `nullsafe_method_call` / `static_call` feloldott cél nélkül)
@@ -146,7 +149,10 @@ pub(crate) fn breakdown<'a>(calls: impl IntoIterator<Item = (&'a str, &'a Call)>
             continue;
         }
         let shape = shape_of(call);
-        let at = SHAPES.iter().position(|s| *s == shape).unwrap_or(4);
+        let at = SHAPES
+            .iter()
+            .position(|s| *s == shape)
+            .unwrap_or(SHAPES.len() - 1);
         let slot = &mut out.shapes[at];
         slot.count += 1;
         if slot.examples.len() < 3 {
@@ -234,7 +240,8 @@ mod tests {
             .map(|c| ("/p/a.php", c));
         let found = breakdown(all.chain(std::iter::once(("/p/a.rs", &calls[0]))));
         let counts: Vec<usize> = found.shapes.iter().map(|s| s.count).collect();
-        assert_eq!(counts, [4, 1, 1, 1, 1]);
+        assert_eq!(counts, [4, 1, 1, 1, 1, 0]);
+        assert_eq!(found.shapes[2].examples, ["/p/a.php:8"]);
         assert_eq!(found.shapes[0].examples.len(), 3);
         assert_eq!(found.shapes[1].examples, ["/p/a.php:5"]);
         let text = render(&found);
