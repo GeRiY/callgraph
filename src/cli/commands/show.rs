@@ -204,7 +204,11 @@ impl Command for ShowCommand {
             // nélkül a kimenet változatlan
             crate::packages::annotate_frameworks(&mut rows, engine.root(), &self.format);
         }
-        let text = match self.render(&rows) {
+        let rendered = match self.graph_view(engine.root(), &selectors) {
+            Some(result) => result,
+            None => self.render(&rows),
+        };
+        let text = match rendered {
             Ok(value) => value,
             Err(error) => return Self::report(_err, error),
         };
@@ -295,6 +299,44 @@ impl ShowCommand {
                 &crate::model::KNOWN_CATEGORIES,
             ),
         ))
+    }
+
+    /// A projekt-szintű nézetek (a hívásgráfból): `--format arch`, és a mappa `--format hotspots`-ja (PageRank). `None`:
+    /// a szokásos, fájl-szintű formázó dolga (egy fájl, `--body` / `--lines`…, vagy a gráf nem olvasható).
+    fn graph_view(
+        &self,
+        root: &std::path::Path,
+        selectors: &SelectorSet,
+    ) -> Option<Result<String>> {
+        if self.body
+            || self.lines.is_some()
+            || self.strings.is_some()
+            || self.const_filter.is_some()
+        {
+            return None;
+        }
+        let lang = crate::i18n::lang();
+        let files: Vec<PathBuf> = selectors.items.iter().map(|s| s.file.clone()).collect();
+        let scope = crate::algo::project::Scope::from_paths(root, &files);
+        match self.format.as_str() {
+            "arch" => Some(Ok(crate::algo::arch::run(root, &scope, lang)
+                .unwrap_or_else(|| {
+                    crate::tfl!(
+                        lang,
+                        "arch: the project call graph is not available\n",
+                        "arch: a projekt hívásgráfja nem olvasható\n"
+                    )
+                }))),
+            "hotspots"
+                if selectors
+                    .items
+                    .iter()
+                    .any(|s| s.method.is_none() && root.join(&s.file).is_dir()) =>
+            {
+                crate::algo::centrality::run(root, &scope, lang).map(Ok)
+            }
+            _ => None,
+        }
     }
 
     fn render(&self, rows: &[crate::query::QueryResult]) -> Result<String> {

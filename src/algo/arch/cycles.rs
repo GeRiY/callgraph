@@ -1,0 +1,258 @@
+//! A körök: erősen összefüggő komponensek a hívásgráfon (metódus- és osztályszinten) és a konstruktor-
+//! injektálás gráfján. Biztos és közvetett (`Certain`, `Via`) él számít; a teszt, az önhívás, a találgatás és az
+//! Eloquent-kapcsolat (`orm_relation`) nem. Komponensenként egy tanú-kör, a hívási helyekkel; a majdnem-kör (egy
+//! út, amely nem záródik) nem komponens, így nem jelenik meg.
+
+use std::collections::{HashMap, HashSet};
+
+use super::scc::{self, Adjacency};
+use super::{Ctx, MAX_CYCLES, ctor, real};
+use crate::algo::effects::def_label;
+use crate::algo::graph::{Certainty, NodeId, category_name};
+
+/// A tanú-körből ennyi csomópontot írunk ki (a többi `…`).
+const SHOWN_NODES: usize = 7;
+
+/// Egy kiírandó kör: rendezési kulcs (az érintett osztályok, a komponens mérete) és a sor.
+struct Entry {
+    classes: usize,
+    size: usize,
+    line: String,
+}
+
+/// A tanú-kör sora: `A → B → A  (hely, hely)`; hosszú körnél a közepe `…`.
+fn cycle_text(names: &[String], sites: &[String]) -> String {
+    let cut = names.len() > SHOWN_NODES + 1;
+    let shown = if cut { SHOWN_NODES } else { names.len() };
+    let mut text = names[..shown].join(" → ");
+    if cut {
+        text.push_str(" → …");
+    }
+    text.push_str(" → ");
+    text.push_str(&names[0]);
+    let places = sites[..shown.min(sites.len())].join(", ");
+    format!("{text}  ({places}{})", if cut { ", …" } else { "" })
+}
+
+/// A metódus tulajdonosa: (fájl, osztály) — a konténer nélküli függvény a fájlé.
+type Owner<'a> = (u32, &'a str);
+
+/// Az osztály, ha van (konténer nélküli függvénynek nincs).
+fn class_of<'a>(ctx: &'a Ctx<'_>, node: NodeId) -> Option<Owner<'a>> {
+    let info = ctx.graph().node(node);
+    info.container.as_deref().map(|name| (info.file, name))
+}
+
+fn methods_and_classes(ctx: &Ctx<'_>) -> Vec<Entry> {
+    let graph = ctx.graph();
+    let lang = ctx.lang;
+    let members: Vec<NodeId> = graph.ids().filter(|&id| real(graph, id)).collect();
+    let at: HashMap<NodeId, usize> = members.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    // metódus-gráf: (honnan, hová) → az első hívási hely
+    let mut adj: Adjacency = vec![Vec::new(); members.len()];
+    let mut sites: HashMap<(usize, usize), (u32, u32)> = HashMap::new();
+    for (from, &id) in members.iter().enumerate() {
+        for edge in graph.callees(id) {
+            if edge.certainty == Certainty::Guess || category_name(edge.category) == "orm_relation"
+            {
+                continue;
+            }
+            let Some(&to) = at.get(&edge.to) else {
+                continue;
+            };
+            if to != from && !adj[from].contains(&to) {
+                adj[from].push(to);
+                sites.insert((from, to), edge.call_site);
+            }
+        }
+    }
+    let place = |from: usize, to: usize| ctx.project.place(sites[&(from, to)]);
+    let owner_of = |m: usize| {
+        let info = graph.node(members[m]);
+        (info.file, info.container.as_deref().unwrap_or(""))
+    };
+    let in_scope = |list: &[usize]| list.iter().any(|&m| ctx.in_scope(members[m]));
+    // osztályok sorszámai (konténer nélküli függvény nem osztály)
+    let mut class_ids: HashMap<Owner<'_>, usize> = HashMap::new();
+    let mut class_nodes: Vec<NodeId> = Vec::new();
+    for &id in &members {
+        if let Some(owner) = class_of(ctx, id) {
+            class_ids.entry(owner).or_insert_with(|| {
+                class_nodes.push(id);
+                class_nodes.len() - 1
+            });
+        }
+    }
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut covered: Vec<(HashSet<usize>, usize)> = Vec::new();
+    // metódus-szint: csak az olyan komponens, amely legalább két tulajdonoson (osztályon / fájlon) átível
+    let mut method_cycles: Vec<(Vec<usize>, usize)> = scc::components(&adj)
+        .into_iter()
+        .filter_map(|members_of| {
+            let owners: HashSet<Owner<'_>> = members_of.iter().map(|&m| owner_of(m)).collect();
+            (owners.len() > 1 && in_scope(&members_of)).then_some((members_of, owners.len()))
+        })
+        .collect();
+    method_cycles.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.len().cmp(&a.0.len())));
+    method_cycles.truncate(MAX_CYCLES);
+    for (list, spread) in method_cycles {
+        let cycle = scc::witness(&adj, &list);
+        if cycle.is_empty() {
+            continue;
+        }
+        let names: Vec<String> = cycle
+            .iter()
+            .map(|&m| def_label(graph, members[m]))
+            .collect();
+        let places: Vec<String> = cycle
+            .iter()
+            .enumerate()
+            .map(|(i, &m)| place(m, cycle[(i + 1) % cycle.len()]))
+            .collect();
+        let classes: HashSet<usize> = list
+            .iter()
+            .filter_map(|&m| class_of(ctx, members[m]).and_then(|o| class_ids.get(&o).copied()))
+            .collect();
+        covered.push((classes, spread));
+        entries.push(Entry {
+            classes: spread,
+            size: list.len(),
+            line: crate::tfl!(
+                lang,
+                "{} methods: {}",
+                "{} metódus: {}",
+                list.len(),
+                cycle_text(&names, &places)
+            ),
+        });
+    }
+    // osztály-szint: az osztály-hívások gráfja; csak az, amit a metódus-körök nem fednek le
+    let mut cadj: Adjacency = vec![Vec::new(); class_nodes.len()];
+    let mut csites: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
+    for (from, tos) in adj.iter().enumerate() {
+        let Some(a) = class_of(ctx, members[from]).and_then(|o| class_ids.get(&o).copied()) else {
+            continue;
+        };
+        for &to in tos {
+            let Some(b) = class_of(ctx, members[to]).and_then(|o| class_ids.get(&o).copied())
+            else {
+                continue;
+            };
+            if a != b && !cadj[a].contains(&b) {
+                cadj[a].push(b);
+                csites.insert((a, b), (from, to));
+            }
+        }
+    }
+    let mut class_cycles: Vec<Vec<usize>> = scc::components(&cadj)
+        .into_iter()
+        .filter(|list| list.iter().any(|&c| ctx.in_scope(class_nodes[c])))
+        .filter(|list| {
+            let all: HashSet<usize> = list.iter().copied().collect();
+            let known = covered
+                .iter()
+                .filter(|(classes, _)| classes.is_subset(&all))
+                .map(|(_, spread)| *spread)
+                .max()
+                .unwrap_or(0);
+            list.len() > known
+        })
+        .collect();
+    class_cycles.truncate(MAX_CYCLES);
+    for list in class_cycles {
+        let cycle = scc::witness(&cadj, &list);
+        if cycle.is_empty() {
+            continue;
+        }
+        let names: Vec<String> = cycle
+            .iter()
+            .map(|&c| {
+                graph
+                    .node(class_nodes[c])
+                    .container
+                    .as_deref()
+                    .unwrap_or("")
+                    .to_owned()
+            })
+            .collect();
+        let places: Vec<String> = cycle
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| {
+                let (from, to) = csites[&(c, cycle[(i + 1) % cycle.len()])];
+                place(from, to)
+            })
+            .collect();
+        entries.push(Entry {
+            classes: list.len(),
+            size: list.len(),
+            line: crate::tfl!(
+                lang,
+                "{} classes: {}",
+                "{} osztály: {}",
+                list.len(),
+                cycle_text(&names, &places)
+            ),
+        });
+    }
+    entries
+}
+
+fn constructor_cycles(ctx: &Ctx<'_>) -> Vec<Entry> {
+    let lang = ctx.lang;
+    let ctor = ctor::build(ctx.project.facts);
+    let mut entries = Vec::new();
+    for (size, cycle) in ctor.cycles().into_iter().take(MAX_CYCLES) {
+        let files: Vec<String> = cycle
+            .iter()
+            .map(|&c| ctx.project.rel(&ctor.classes[c].1))
+            .collect();
+        if !files.iter().any(|file| ctx.scope.contains(file)) {
+            continue;
+        }
+        let names: Vec<String> = cycle.iter().map(|&c| ctor.classes[c].0.clone()).collect();
+        let places: Vec<String> = cycle
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| {
+                let (path, line) = &ctor.sites[&(c, cycle[(i + 1) % cycle.len()])];
+                format!("{}:{line}", ctx.project.rel(path))
+            })
+            .collect();
+        entries.push(Entry {
+            classes: size,
+            size,
+            line: crate::tfl!(
+                lang,
+                "ctor {size} classes: {}",
+                "ctor {size} osztály: {}",
+                cycle_text(&names, &places)
+            ),
+        });
+    }
+    entries
+}
+
+/// A szakasz sorai.
+pub(crate) fn section(ctx: &Ctx<'_>) -> Vec<String> {
+    let lang = ctx.lang;
+    let mut entries = methods_and_classes(ctx);
+    entries.extend(constructor_cycles(ctx));
+    if entries.is_empty() {
+        return vec![crate::tfl!(lang, "cycles: none", "körök: nincs")];
+    }
+    entries.sort_by(|a, b| b.classes.cmp(&a.classes).then(b.size.cmp(&a.size)));
+    let total = entries.len();
+    let mut lines = vec![crate::tfl!(lang, "cycles ({total}):", "körök ({total}):")];
+    lines.extend(
+        entries
+            .into_iter()
+            .take(MAX_CYCLES)
+            .map(|entry| format!("  {}", entry.line)),
+    );
+    if total > MAX_CYCLES {
+        let more = total - MAX_CYCLES;
+        lines.push(crate::tfl!(lang, "  +{more} more", "  +{more} további"));
+    }
+    lines
+}

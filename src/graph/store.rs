@@ -640,6 +640,18 @@ impl ProjectGraph {
         }))
     }
 
+    /// Az utoljára épített hívásgráf (a `call_graph` hívás után; `&self`-ből olvasható, a fájl-gráfok mellett).
+    pub(crate) fn built_call_graph(&self) -> Option<&crate::algo::CallGraph> {
+        self.algo.as_ref()
+    }
+
+    /// A fájlok szűkített gráfjai a bejárás sorrendjében (az `ensure_callers` / `call_graph` után).
+    pub(crate) fn slim_graphs(&self) -> impl Iterator<Item = (&str, &FileGraph)> {
+        self.order
+            .iter()
+            .filter_map(|path| Some((path.as_str(), self.slim_graph(path)?)))
+    }
+
     /// A teljes projekt fordított hívó-indexe (az `ensure_callers` után naprakész).
     pub(crate) fn caller_index(&self) -> &CallerIndex {
         &self.callers

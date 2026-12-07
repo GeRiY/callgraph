@@ -15,7 +15,8 @@ Usage:
   bash ~/.claude/skills/callgraph/callgraph.sh <file>[::method] --format flow  if/match/switch branches with line ranges (condition → what it calls)
   bash ~/.claude/skills/callgraph/callgraph.sh <dir> --format summary   one line per file (class, method count, docblock)
   bash ~/.claude/skills/callgraph/callgraph.sh <dir> --format coverage  undocumented public methods
-  bash ~/.claude/skills/callgraph/callgraph.sh <dir> --format hotspots  top 20 methods by degree (in/out) — where to look first
+  bash ~/.claude/skills/callgraph/callgraph.sh <dir> --format hotspots  top 15 methods by PageRank over the call graph (a file: by degree) — where to look first
+  bash ~/.claude/skills/callgraph/callgraph.sh <dir> --format arch       layers, layer-skipping / upward calls, call cycles (method, class, constructor)
   bash ~/.claude/skills/callgraph/callgraph.sh <dir|file1 file2 ...> --format outline
                                                 several files/dirs — outlines one after another
   bash ~/.claude/skills/callgraph/callgraph.sh <file>::<methodname>       ONLY one method — the most compact form

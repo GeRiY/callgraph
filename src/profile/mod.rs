@@ -46,6 +46,7 @@ use crate::i18n::Lang;
 pub(crate) use build::{quick, with_graph};
 pub(crate) use classify::Classifier;
 pub(crate) use format::{Tip, render, render_startup};
+pub(crate) use layer::{Layer, Mixed};
 pub(crate) use scope::{LayerRun, LayerScope};
 pub(crate) use view::{Count, group_header, layered_summary, tag_file_lines};
 

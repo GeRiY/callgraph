@@ -1,0 +1,229 @@
+//! `show <mappa> --format arch`: a projekt szerkezeti képe a hívásgráfból, legfeljebb ~25 sorban.
+//!
+//! 1. `layers`: a felismert rétegek (a `profile` osztályozójával: mappa / név alapján) mappával és metódus-számmal,
+//!    és a rétegek közti biztos hívások száma;
+//! 2. `violations`: a felfelé (hívott réteg rangja kisebb) vagy a rétegeket átugró hívások — globális segédfüggvényen
+//!    át is (`Controller::m → helper() → Repo::x`);
+//! 3. `cycles`: a körök (erősen összefüggő komponensek) metódus- és osztályszinten, és a konstruktor-injektálás körei,
+//!    komponensenként egy tanú-körrel és a hívási helyekkel. A nem záródó (majdnem-)kör nem számít.
+//!
+//! A hatókör (a lekérdezett mappa) a hívót szűri; a gráf az egész projektre épül.
+
+mod ctor;
+mod cycles;
+mod scc;
+#[cfg(test)]
+mod tests;
+mod violations;
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use super::graph::{CallGraph, Certainty, FLAG_SYNTHETIC, FLAG_TEST, NodeId};
+use super::project::{Project, Scope};
+use crate::i18n::Lang;
+use crate::profile::{Classifier, Layer, Mixed};
+
+/// Legfeljebb ennyi réteg-sor, hívás-pár és szabálysértés-sor.
+const MAX_LAYERS: usize = 8;
+const MAX_FLOWS: usize = 6;
+const MAX_VIOLATIONS: usize = 8;
+/// A kiírt körök száma.
+const MAX_CYCLES: usize = 10;
+
+/// Egy fájl rétege és a döntéshez kötődő mappa.
+pub(crate) struct FileLayer {
+    pub layer: Layer,
+    pub anchor: String,
+}
+
+/// A jelentés közös adatai.
+pub(crate) struct Ctx<'a> {
+    pub project: &'a Project<'a>,
+    /// A `CallGraph` fájlsorszámai szerint: a réteg (csak az alkalmazás-rétegek), ha van.
+    pub layers: Vec<Option<FileLayer>>,
+    pub scope: &'a Scope,
+    pub lang: Lang,
+}
+
+impl Ctx<'_> {
+    pub(crate) fn graph(&self) -> &CallGraph {
+        self.project.graph
+    }
+
+    pub(crate) fn layer_of(&self, node: NodeId) -> Option<&FileLayer> {
+        let info = self.graph().node(node);
+        if info.is_leaf() {
+            return None;
+        }
+        self.layers.get(info.file as usize)?.as_ref()
+    }
+
+    pub(crate) fn in_scope(&self, node: NodeId) -> bool {
+        self.scope
+            .contains(self.project.file_rel(self.graph().node(node).file))
+    }
+
+    pub(crate) fn rel(&self, node: NodeId) -> &str {
+        self.project.file_rel(self.graph().node(node).file)
+    }
+}
+
+/// Valódi (nem teszt, nem `Leaf`, nem szintetikus) definíció-e.
+pub(crate) fn real(graph: &CallGraph, node: NodeId) -> bool {
+    let info = graph.node(node);
+    !info.is_leaf() && !info.has(FLAG_TEST) && !info.has(FLAG_SYNTHETIC)
+}
+
+/// A fájlok rétege az útjukból. A kód-jelet kívánó szerepek (`event`, `listener`, `job`…) csak a névből nem
+/// biztosak: ott a tartalék-besorolás számít (mint a profil, ha a gráf nem erősíti meg).
+fn file_layers(project: &Project<'_>, classifier: &Classifier) -> Vec<Option<FileLayer>> {
+    project
+        .rels
+        .iter()
+        .map(|rel| {
+            let class = classifier.classify(rel)?;
+            let chosen = match (class.role, &class.fallback) {
+                (Some(role), Some(fallback)) if role.needs_code_signal() => &**fallback,
+                (Some(role), None) if role.needs_code_signal() => return None,
+                _ => &class,
+            };
+            let layer = chosen.layer().filter(|layer| layer.role.in_flow())?;
+            Some(FileLayer {
+                layer,
+                anchor: chosen.anchor.clone(),
+            })
+        })
+        .collect()
+}
+
+/// A jelentés a megnyitott projektről.
+pub(crate) fn report(
+    project: &Project<'_>,
+    scope: &Scope,
+    classifier: &Classifier,
+    lang: Lang,
+) -> String {
+    let ctx = Ctx {
+        project,
+        layers: file_layers(project, classifier),
+        scope,
+        lang,
+    };
+    let mut lines = layers_section(&ctx);
+    lines.extend(violations::section(&ctx));
+    lines.extend(cycles::section(&ctx));
+    let mut text = lines.join("\n");
+    text.push('\n');
+    text
+}
+
+/// A belépő: a projekt megnyitása és a jelentés; `None`, ha a projekt nem olvasható.
+pub(crate) fn run(root: &Path, scope: &Scope, lang: Lang) -> Option<String> {
+    let classifier = Classifier::for_root(root);
+    super::project::open(root, &|project| report(project, scope, &classifier, lang))
+}
+
+/// A réteg kiírt neve.
+fn label(layer: Layer, mixed: &Mixed) -> String {
+    layer.label(mixed)
+}
+
+fn layers_section(ctx: &Ctx<'_>) -> Vec<String> {
+    let graph = ctx.graph();
+    let mut methods: HashMap<Layer, usize> = HashMap::new();
+    let mut folders: HashMap<Layer, HashMap<&str, usize>> = HashMap::new();
+    let mut flows: HashMap<(Layer, Layer), usize> = HashMap::new();
+    for id in graph.ids() {
+        if !real(graph, id) || !ctx.in_scope(id) {
+            continue;
+        }
+        let Some(from) = ctx.layer_of(id) else {
+            continue;
+        };
+        *methods.entry(from.layer).or_default() += 1;
+        *folders
+            .entry(from.layer)
+            .or_default()
+            .entry(from.anchor.as_str())
+            .or_default() += 1;
+        for edge in graph.callees(id) {
+            if edge.certainty != Certainty::Certain || !real(graph, edge.to) {
+                continue;
+            }
+            if let Some(to) = ctx.layer_of(edge.to).filter(|to| to.layer != from.layer) {
+                *flows.entry((from.layer, to.layer)).or_default() += 1;
+            }
+        }
+    }
+    let lang = ctx.lang;
+    if methods.is_empty() {
+        return vec![crate::tfl!(
+            lang,
+            "layers: none recognized in scope",
+            "rétegek: a hatókörben nincs felismert réteg"
+        )];
+    }
+    let mixed = Mixed::of(methods.keys().copied());
+    let mut layers: Vec<Layer> = methods.keys().copied().collect();
+    layers.sort_by_key(|layer| (layer.role.display_order(), *layer));
+    let more = layers.len().saturating_sub(MAX_LAYERS);
+    layers.truncate(MAX_LAYERS);
+    let rows: Vec<(String, String, usize)> = layers
+        .iter()
+        .map(|layer| {
+            let folder = folders[layer]
+                .iter()
+                .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
+                .map_or("", |(folder, _)| *folder);
+            (label(*layer, &mixed), folder.to_owned(), methods[layer])
+        })
+        .collect();
+    let name_width = rows
+        .iter()
+        .map(|row| row.0.chars().count())
+        .max()
+        .unwrap_or(0);
+    let folder_width = rows
+        .iter()
+        .map(|row| row.1.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut lines = vec![crate::tfl!(
+        lang,
+        "layers ({}):",
+        "rétegek ({}):",
+        methods.len()
+    )];
+    for (name, folder, count) in rows {
+        let count = if count == 1 {
+            crate::tfl!(lang, "{count} method", "{count} metódus")
+        } else {
+            crate::tfl!(lang, "{count} methods", "{count} metódus")
+        };
+        lines.push(format!(
+            "  {name:<name_width$}  {folder:<folder_width$}  {count}"
+        ));
+    }
+    if more > 0 {
+        lines.push(crate::tfl!(lang, "  +{more} more", "  +{more} további"));
+    }
+    let mut pairs: Vec<((Layer, Layer), usize)> = flows.into_iter().collect();
+    pairs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    if !pairs.is_empty() {
+        let shown: Vec<String> = pairs
+            .iter()
+            .take(MAX_FLOWS)
+            .map(|((from, to), count)| {
+                format!("{}→{} {count}", label(*from, &mixed), label(*to, &mixed))
+            })
+            .collect();
+        lines.push(crate::tfl!(
+            lang,
+            "calls: {}",
+            "hívások: {}",
+            shown.join(", ")
+        ));
+    }
+    lines
+}

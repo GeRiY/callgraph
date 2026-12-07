@@ -15,6 +15,7 @@ pub(crate) enum OutlineFormat {
     Flow,
     Summary,
     Hotspots,
+    Arch,
     Stats,
 }
 
@@ -58,7 +59,7 @@ pub(crate) struct OutlineParams {
     /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
-    /// outline (default), api (public surface), flow (branches), summary (one line per file), hotspots, stats.
+    /// outline (default), api (public surface), flow (branches), summary (one line per file), hotspots, arch (layers, cycles), stats.
     #[serde(default)]
     pub format: Option<OutlineFormat>,
     /// Only this method / function (files only).
@@ -502,6 +503,7 @@ impl OutlineFormat {
             Self::Flow => "flow",
             Self::Summary => "summary",
             Self::Hotspots => "hotspots",
+            Self::Arch => "arch",
             Self::Stats => "stats",
         }
     }

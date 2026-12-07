@@ -1,0 +1,231 @@
+//! Az `arch` jelentés tesztjei: Tarjan és tanú-kör kézzel épített gráfon, a teljes jelentés kis PHP-szerű projekten.
+
+use std::path::Path;
+
+use super::*;
+use crate::algo::fixtures::{borrowed, class, function, with_ctor};
+use crate::model::FileGraph;
+
+fn adjacency(count: usize, edges: &[(usize, usize)]) -> scc::Adjacency {
+    let mut adj = vec![Vec::new(); count];
+    for &(from, to) in edges {
+        adj[from].push(to);
+    }
+    adj
+}
+
+#[test]
+fn tarjan_finds_the_cycle_and_not_the_tail() {
+    // 0 → 1 → 2 → 0 kör, a 2 → 3 farok nem része
+    let adj = adjacency(4, &[(0, 1), (1, 2), (2, 0), (2, 3)]);
+    assert_eq!(scc::components(&adj), vec![vec![0, 1, 2]]);
+}
+
+#[test]
+fn tarjan_ignores_a_path_that_does_not_close() {
+    let adj = adjacency(4, &[(0, 1), (1, 2), (2, 3)]);
+    assert!(scc::components(&adj).is_empty());
+}
+
+#[test]
+fn tarjan_orders_the_components_by_size_and_skips_self_loops() {
+    let adj = adjacency(7, &[(0, 1), (1, 0), (2, 3), (3, 4), (4, 2), (5, 5)]);
+    let found = scc::components(&adj);
+    assert_eq!(found, vec![vec![2, 3, 4], vec![0, 1]]);
+}
+
+#[test]
+fn tarjan_survives_a_very_long_chain_closed_into_a_ring() {
+    let count = 50_000;
+    let edges: Vec<(usize, usize)> = (0..count).map(|at| (at, (at + 1) % count)).collect();
+    let found = scc::components(&adjacency(count, &edges));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].len(), count);
+}
+
+#[test]
+fn the_witness_is_the_shortest_cycle_through_a_member() {
+    // 0 → 1 → 2 → 3 → 0 és a rövidebb 0 → 2 ... nem zár vissza; 3 → 1 másik kör
+    let adj = adjacency(4, &[(0, 1), (1, 2), (2, 3), (3, 0), (3, 1)]);
+    let cycle = scc::witness(&adj, &[0, 1, 2, 3]);
+    // a 1 → 2 → 3 → 1 három hosszú; a 0-n át négy: a legrövidebb nyer
+    assert_eq!(cycle.len(), 3, "{cycle:?}");
+    for pair in 0..cycle.len() {
+        let next = cycle[(pair + 1) % cycle.len()];
+        assert!(adj[cycle[pair]].contains(&next), "{cycle:?}");
+    }
+}
+
+fn arch(files: &[(String, FileGraph)]) -> String {
+    let graph = CallGraph::build(borrowed(files));
+    let facts = borrowed(files);
+    let project = Project::new(&graph, &facts, Path::new("/p"));
+    report(&project, &Scope::all(), &Classifier::default(), Lang::En)
+}
+
+fn three_cycle() -> Vec<(String, FileGraph)> {
+    vec![
+        class("/p/lib/A.php", "A", &[("x", 3, &[("App\\B::y", 4)])]),
+        class("/p/lib/B.php", "B", &[("y", 3, &[("App\\C::z", 8)])]),
+        class("/p/lib/C.php", "C", &[("z", 3, &[("App\\A::x", 12)])]),
+    ]
+}
+
+#[test]
+fn a_three_class_method_cycle_is_reported_with_its_call_sites() {
+    let out = arch(&three_cycle());
+    assert!(out.contains("cycles (1):"), "{out}");
+    let line = out
+        .lines()
+        .find(|l| l.contains("3 methods:"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(line.contains("A::x → B::y → C::z → A::x"), "{line}");
+    assert!(
+        line.contains("lib/A.php:4, lib/B.php:8, lib/C.php:12"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_near_cycle_that_does_not_close_is_not_reported() {
+    let files = vec![
+        class("/p/lib/A.php", "A", &[("x", 3, &[("App\\B::y", 4)])]),
+        class("/p/lib/B.php", "B", &[("y", 3, &[("App\\C::z", 8)])]),
+        class("/p/lib/C.php", "C", &[("z", 3, &[])]),
+    ];
+    let out = arch(&files);
+    assert!(out.contains("cycles: none"), "{out}");
+}
+
+#[test]
+fn a_class_cycle_without_a_method_cycle_is_reported_at_class_level() {
+    // A::x → B::y, B::z → A::w: a metódusok nem záródnak, az osztályok igen
+    let files = vec![
+        class(
+            "/p/lib/A.php",
+            "A",
+            &[("x", 3, &[("App\\B::y", 4)]), ("w", 8, &[])],
+        ),
+        class(
+            "/p/lib/B.php",
+            "B",
+            &[("y", 3, &[]), ("z", 8, &[("App\\A::w", 9)])],
+        ),
+    ];
+    let out = arch(&files);
+    assert!(out.contains("2 classes: A → B → A"), "{out}");
+    assert!(out.contains("lib/A.php:4, lib/B.php:9"), "{out}");
+}
+
+#[test]
+fn constructor_injection_cycles_are_reported_with_the_parameter_line() {
+    let files = vec![
+        with_ctor("/p/lib/A.php", "A", &["B $b"], &[]),
+        with_ctor("/p/lib/B.php", "B", &["?C $c = null"], &[]),
+        with_ctor("/p/lib/C.php", "C", &["int $n", "A $a"], &["App\\A"]),
+    ];
+    let out = arch(&files);
+    let line = out
+        .lines()
+        .find(|l| l.contains("ctor 3 classes:"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(line.contains("A → B → C → A"), "{line}");
+    assert!(line.contains("lib/A.php:5"), "{line}");
+}
+
+#[test]
+fn a_ctor_parameter_is_parsed_and_unions_are_no_edge() {
+    assert_eq!(ctor::param_type("B $b"), Some(("B".into(), "b".into())));
+    assert_eq!(
+        ctor::param_type("?B readonly $b = null"),
+        Some(("B".into(), "b".into()))
+    );
+    assert_eq!(ctor::param_type("A|B $x"), None);
+    assert_eq!(ctor::param_type("$untyped"), None);
+}
+
+fn layered() -> Vec<(String, FileGraph)> {
+    let services = ["Billing", "Orders", "Stock"].map(|name| {
+        class(
+            &format!("/p/app/Services/{name}Service.php"),
+            &format!("{name}Service"),
+            &[("run", 3, &[("App\\OrderRepository::find", 5)])],
+        )
+    });
+    let mut files = vec![
+        class(
+            "/p/app/Http/Controllers/OrderController.php",
+            "OrderController",
+            &[
+                ("direct", 10, &[("App\\OrderRepository::find", 12)]),
+                ("viaService", 20, &[("App\\BillingService::run", 21)]),
+                ("viaHelper", 30, &[("fetch_order", 31)]),
+            ],
+        ),
+        class(
+            "/p/app/Repositories/OrderRepository.php",
+            "OrderRepository",
+            &[("find", 3, &[])],
+        ),
+        function(
+            "/p/app/helpers.php",
+            "fetch_order",
+            5,
+            &[("App\\OrderRepository::find", 7)],
+        ),
+    ];
+    files.extend(services);
+    files
+}
+
+#[test]
+fn a_controller_calling_a_repository_directly_is_a_skip_violation() {
+    let out = arch(&layered());
+    let line = out
+        .lines()
+        .find(|l| l.contains("OrderController::direct"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(line.contains("skip"), "{line}");
+    assert!(line.contains("controller→repository"), "{line}");
+    assert!(
+        line.contains("OrderRepository::find")
+            && line.contains("app/Http/Controllers/OrderController.php:12"),
+        "{line}"
+    );
+    // a service-en át hívó metódus nem sértés
+    assert!(!out.contains("viaService"), "{out}");
+}
+
+#[test]
+fn a_violation_through_a_global_helper_shows_the_whole_chain() {
+    let out = arch(&layered());
+    let line = out
+        .lines()
+        .find(|l| l.contains("OrderController::viaHelper"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        line.contains("OrderController::viaHelper → fetch_order() → OrderRepository::find"),
+        "{line}"
+    );
+    assert!(
+        line.contains("app/Http/Controllers/OrderController.php:31, app/helpers.php:7"),
+        "{line}"
+    );
+}
+
+#[test]
+fn few_services_means_no_skip_violation() {
+    let mut files = layered();
+    files.retain(|(path, _)| !path.contains("Services/Stock") && !path.contains("Services/Orders"));
+    let out = arch(&files);
+    assert!(!out.contains("skip"), "{out}");
+}
+
+#[test]
+fn the_layers_section_lists_the_folders_and_the_certain_call_counts() {
+    let out = arch(&layered());
+    assert!(out.starts_with("layers ("), "{out}");
+    assert!(out.contains("Controllers"), "{out}");
+    assert!(out.contains("calls: "), "{out}");
+    assert!(out.lines().count() <= 25, "{out}");
+}

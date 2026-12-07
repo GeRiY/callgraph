@@ -3,10 +3,15 @@
 //! `trace --to`, PageRank, nem használt kód.
 #![allow(dead_code)] // amíg a fogyasztó fázisok (P1+) be nem kötik
 
+pub(crate) mod arch;
+pub(crate) mod centrality;
 pub(crate) mod effects;
 mod entry;
+#[cfg(test)]
+mod fixtures;
 mod graph;
 pub(crate) mod path;
+pub(crate) mod project;
 #[cfg(test)]
 mod tests;
 

@@ -18,7 +18,7 @@ root: a registered alias (`project`, list: `projects`) or the server's working d
 - `locate` `{terms}`: where to start with a task (see above): ranked files with reasons, from the names and terms
   of the task in one call; `all: true` = every match, not just the top 5.
 - `outline` `{path}`: structure of a file or directory: classes / components, methods with line ranges, calls by
-  category. Start here. `method`: one method's call graph; `format`: `api`, `flow` (branches), `summary`, `hotspots`.
+  category. Start here. `method`: one method's call graph; `format`: `api`, `flow` (branches), `summary`, `hotspots`, `arch` (layers, violations, cycles).
 - `method_body` `{path, method}`: line-numbered source; `method` is a name or a list (`["store", "update"]`). Compact
   by default (docblock above and blank lines dropped, comments kept, line numbers exact); `doc: true` adds the
   docblock, `raw: true` gives the exact text.

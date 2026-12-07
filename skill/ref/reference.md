@@ -259,7 +259,8 @@ bash $CG --project myapp app --grep 'Repo::find' --depth 2 --by-layer # callers 
 | `api` | public contract + docblock, without implementation |
 | `flow` | if/match/switch branches with line ranges (condition → what it calls); narrow with `::method` |
 | `summary` | directory: one line per file |
-| `hotspots` | top 20 methods by in/out degree and cyclomatic complexity |
+| `hotspots` | file: top 20 methods by in/out degree and cyclomatic complexity; directory: top 15 by PageRank (`pr` 0-1000, in/out) |
+| `arch` | directory: layers + layer-to-layer calls, upward / layer-skipping call violations (also via global helper functions), call cycles with witness path and call sites (method, class, constructor injection) |
 | `coverage` | undocumented public methods |
 | `stats` | category statistics |
 | `mermaid` / `dot` | for visualization (inheritance and call edges) |

@@ -768,3 +768,326 @@ fn the_effects_of_a_string_event_dispatcher_list_the_string_event() {
         "{out}"
     );
 }
+
+// --- `show <mappa> --format hotspots|arch`: PageRank, rétegek, szabálysértések, körök ---
+
+impl Project {
+    /// Üres projekt (nem a Laravel fixture másolata) a megadott fájlokkal.
+    fn plain(files: &[(&str, &str)]) -> Self {
+        let root = unique_dir();
+        for (path, text) in files {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        Self(root.canonicalize().unwrap())
+    }
+
+    /// `show <args> --project <gyökér>` angol kimenettel, `/` elválasztós utakkal.
+    fn show(&self, args: &[&str]) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+            .arg("show")
+            .args(args)
+            .arg("--project")
+            .arg(&self.0)
+            .current_dir(&self.0)
+            .env("CALLGRAPH_LANG", "en")
+            .env("CALLGRAPH_UPDATE_CHECK", "0")
+            .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
+            .env_remove("CALLGRAPH_NO_GRAPH")
+            .env_remove("CALLGRAPH_OUT_LIMIT")
+            .output()
+            .expect("callgraph runs");
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().replace('\\', "/")
+    }
+}
+
+/// Egy `App\Http\Controllers` osztály, amelynek `go` metódusa a hubot hívja.
+fn hub_controller(name: &str) -> String {
+    format!(
+        "<?php\n\nnamespace App\\Http\\Controllers;\n\nuse App\\Services\\HubService;\n\nclass {name}Controller\n{{\n    public function go()\n    {{\n        return HubService::run();\n    }}\n}}\n"
+    )
+}
+
+const HUB_SERVICE: &str = "<?php
+
+namespace App\\Services;
+
+use App\\Support\\Leaf;
+
+class HubService
+{
+    public static function run()
+    {
+        Leaf::a();
+        Leaf::b();
+        Leaf::c();
+    }
+}
+";
+
+const LEAF: &str = "<?php
+
+namespace App\\Support;
+
+class Leaf
+{
+    public static function a()
+    {
+    }
+
+    public static function b()
+    {
+    }
+
+    public static function c()
+    {
+    }
+}
+";
+
+fn hub_project() -> Project {
+    let controllers: Vec<(String, String)> = ["A", "B", "C", "D"]
+        .iter()
+        .map(|name| {
+            (
+                format!("app/Http/Controllers/{name}Controller.php"),
+                hub_controller(name),
+            )
+        })
+        .collect();
+    let mut files: Vec<(&str, &str)> = controllers
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    files.push(("app/Services/HubService.php", HUB_SERVICE));
+    files.push(("app/Support/Leaf.php", LEAF));
+    Project::plain(&files)
+}
+
+#[test]
+fn directory_hotspots_rank_the_hub_service_method_above_the_leaves() {
+    let out = hub_project().show(&["app", "--format", "hotspots"]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("hotspots by PageRank, top "), "{out}");
+    assert!(
+        lines[1].starts_with("HubService::run  app/Services/HubService.php:9-"),
+        "{out}"
+    );
+    assert!(lines[1].contains("pr:1000 in:4 out:3"), "{out}");
+    let position = |needle: &str| lines.iter().position(|l| l.starts_with(needle)).unwrap();
+    for leaf in ["Leaf::a", "Leaf::b", "Leaf::c"] {
+        assert!(position(leaf) > 1, "{out}");
+    }
+    assert!(lines.len() <= 18, "{out}");
+}
+
+#[test]
+fn single_file_hotspots_keep_the_file_local_output() {
+    let out = hub_project().show(&["app/Services/HubService.php", "--format", "hotspots"]);
+    assert!(out.contains("\tin:") && out.contains("\tcc:"), "{out}");
+    assert!(!out.contains("PageRank"), "{out}");
+}
+
+/// Egy `App\Cyc` osztály `method` metódusa a 9. sorban hívja a `next`-et (`Osztály::metódus`).
+fn cycle_class(name: &str, method: &str, next: Option<&str>) -> String {
+    let call = next.map_or(String::new(), |n| format!("        {n}();\n"));
+    format!(
+        "<?php\n\nnamespace App\\Cyc;\n\nclass {name}\n{{\n    public static function {method}()\n    {{\n{call}    }}\n}}\n"
+    )
+}
+
+fn cycle_project(dir: &str, close: bool) -> Project {
+    let (a, b) = (
+        cycle_class("A", "x", Some("B::y")),
+        cycle_class("B", "y", Some("C::z")),
+    );
+    let c = cycle_class("C", "z", close.then_some("A::x"));
+    let (pa, pb, pc) = (
+        format!("app/{dir}/A.php"),
+        format!("app/{dir}/B.php"),
+        format!("app/{dir}/C.php"),
+    );
+    Project::plain(&[
+        (pa.as_str(), a.as_str()),
+        (pb.as_str(), b.as_str()),
+        (pc.as_str(), c.as_str()),
+    ])
+}
+
+#[test]
+fn a_three_class_method_cycle_is_found_with_call_sites() {
+    let out = cycle_project("Cyc", true).show(&["app", "--format", "arch"]);
+    let line = out
+        .lines()
+        .find(|l| l.contains("3 methods:"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(line.contains("A::x → B::y → C::z → A::x"), "{out}");
+    assert!(
+        line.contains("app/Cyc/A.php:9, app/Cyc/B.php:9, app/Cyc/C.php:9"),
+        "{out}"
+    );
+    assert!(out.lines().count() <= 25, "{out}");
+}
+
+#[test]
+fn a_near_cycle_is_not_reported() {
+    let out = cycle_project("Near", false).show(&["app", "--format", "arch"]);
+    assert!(out.contains("cycles: none"), "{out}");
+}
+
+fn ctor_class(name: &str, dep: &str) -> String {
+    format!(
+        "<?php\n\nnamespace App\\Ctor;\n\nclass {name}\n{{\n    public function __construct(private {dep} $dep)\n    {{\n    }}\n}}\n"
+    )
+}
+
+#[test]
+fn a_constructor_injection_cycle_is_found() {
+    let (a, b, c) = (
+        ctor_class("A", "B"),
+        ctor_class("B", "C"),
+        ctor_class("C", "A"),
+    );
+    let project = Project::plain(&[
+        ("app/Ctor/A.php", a.as_str()),
+        ("app/Ctor/B.php", b.as_str()),
+        ("app/Ctor/C.php", c.as_str()),
+    ]);
+    let out = project.show(&["app", "--format", "arch"]);
+    let line = out
+        .lines()
+        .find(|l| l.contains("ctor 3 classes:"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(line.contains("A → B → C → A"), "{out}");
+    assert!(
+        line.contains("app/Ctor/A.php:7, app/Ctor/B.php:7, app/Ctor/C.php:7"),
+        "{out}"
+    );
+}
+
+const REPORT_CONTROLLER: &str = "<?php
+
+namespace App\\Http\\Controllers;
+
+use App\\Repositories\\ReportRepository;
+
+class ReportController
+{
+    public function index()
+    {
+        return ReportRepository::find(1);
+    }
+
+    public function viaHelper()
+    {
+        return fetch_report(2);
+    }
+}
+";
+
+const REPORT_REPOSITORY: &str = "<?php
+
+namespace App\\Repositories;
+
+class ReportRepository
+{
+    public static function find($id)
+    {
+        return $id;
+    }
+}
+";
+
+const HELPERS: &str = "<?php
+
+use App\\Repositories\\ReportRepository;
+
+function fetch_report($id)
+{
+    return ReportRepository::find($id);
+}
+";
+
+fn service(name: &str) -> String {
+    format!(
+        "<?php\n\nnamespace App\\Services;\n\nclass {name}Service\n{{\n    public function run()\n    {{\n    }}\n}}\n"
+    )
+}
+
+fn layered_project() -> Project {
+    let (billing, orders, stock) = (service("Billing"), service("Orders"), service("Stock"));
+    Project::plain(&[
+        (
+            "app/Http/Controllers/ReportController.php",
+            REPORT_CONTROLLER,
+        ),
+        ("app/Repositories/ReportRepository.php", REPORT_REPOSITORY),
+        ("app/helpers.php", HELPERS),
+        ("app/Services/BillingService.php", billing.as_str()),
+        ("app/Services/OrdersService.php", orders.as_str()),
+        ("app/Services/StockService.php", stock.as_str()),
+    ])
+}
+
+#[test]
+fn a_controller_calling_the_repository_directly_is_a_violation() {
+    let out = layered_project().show(&["app", "--format", "arch"]);
+    assert!(out.starts_with("layers ("), "{out}");
+    let line = out
+        .lines()
+        .find(|l| l.contains("ReportController::index →"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(line.contains("skip"), "{out}");
+    assert!(line.contains("controller→repository"), "{out}");
+    assert!(
+        line.contains("ReportRepository::find")
+            && line.contains("app/Http/Controllers/ReportController.php:11"),
+        "{out}"
+    );
+    assert!(out.lines().count() <= 25, "{out}");
+}
+
+#[test]
+fn a_violation_through_a_global_helper_function_is_found() {
+    let out = layered_project().show(&["app", "--format", "arch"]);
+    let line = out
+        .lines()
+        .find(|l| l.contains("ReportController::viaHelper"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        line.contains("ReportController::viaHelper → fetch_report() → ReportRepository::find"),
+        "{out}"
+    );
+    assert!(
+        line.contains("app/Http/Controllers/ReportController.php:16, app/helpers.php:7"),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_mcp_outline_schema_offers_the_arch_format_and_runs_it() {
+    let project = cycle_project("Cyc", true);
+    let mut session = Session::start(&project.0);
+    let list = session.request(2, "tools/list", json!({}));
+    let outline = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "outline")
+        .expect("outline tool");
+    let schema = outline["inputSchema"].to_string();
+    assert!(schema.contains("\"arch\""), "{schema}");
+    let result = session.request(
+        3,
+        "tools/call",
+        json!({"name": "outline", "arguments": {"path": "app", "format": "arch"}}),
+    );
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(text.contains("A::x → B::y → C::z → A::x"), "{result}");
+}

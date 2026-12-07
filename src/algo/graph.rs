@@ -180,6 +180,11 @@ impl CallGraph {
         &self.nodes[node.at()]
     }
 
+    /// A gráfban szereplő fájlok száma (a `file` sorszámai ezen belül).
+    pub(crate) fn file_count(&self) -> usize {
+        self.files.len()
+    }
+
     /// A fájl útja a sorszámából (ismeretlen / `Leaf`: üres).
     pub(crate) fn file(&self, index: u32) -> &str {
         self.files.get(index as usize).map_or("", |path| path)

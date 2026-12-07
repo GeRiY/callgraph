@@ -54,7 +54,7 @@ pub trait Formatter: Send + Sync {
 }
 
 /// A callgraph hibaüzenetében felsorolt formátumok (paritás miatt fix szöveg).
-const KNOWN: &str = "outline|api|stats|mermaid|dot|json|hotspots|flow|summary|coverage|events|routes|middleware|validation|jobs|providers|magic|di|views|inertia|ziggy|forms|models|i18n|classes|props|livewire|filament";
+const KNOWN: &str = "outline|api|stats|mermaid|dot|json|hotspots|arch|flow|summary|coverage|events|routes|middleware|validation|jobs|providers|magic|di|views|inertia|ziggy|forms|models|i18n|classes|props|livewire|filament";
 
 /// A gépi formátumok (a kimenetüket program olvassa): nincs szöveges kiegészítés, javaslat-sor, és az
 /// útjaik abszolútak maradnak.

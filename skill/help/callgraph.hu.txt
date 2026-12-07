@@ -15,7 +15,8 @@ Használat:
   bash ~/.claude/skills/callgraph/callgraph.sh <fájl>[::metódus] --format flow  if/match/switch ágak sortartománnyal (feltétel → mit hív)
   bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format summary   fájlonként 1 sor (osztály, metódusszám, docblock)
   bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format coverage  dokumentálatlan publikus metódusok
-  bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format hotspots  Top 20 metódus fokszám szerint (in/out) — hol nézz körül elsőként
+  bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format hotspots  Top 15 metódus PageRank szerint a hívásgráfon (fájlon: fokszám) — hol nézz körül elsőként
+  bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format arch      rétegek, réteget átugró / felfelé hívások, hívási körök (metódus, osztály, konstruktor)
   bash ~/.claude/skills/callgraph/callgraph.sh <mappa|fájl1 fájl2 ...> --format outline
                                                 több fájl/mappa — outline-ok egymás után
   bash ~/.claude/skills/callgraph/callgraph.sh <fájl>::<metódusnév>       CSAK egy metódus — a legtömörebb forma
