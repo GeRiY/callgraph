@@ -44,12 +44,12 @@ fn tarjan_survives_a_very_long_chain_closed_into_a_ring() {
 }
 
 #[test]
-fn the_witness_is_the_shortest_cycle_through_a_member() {
-    // 0 → 1 → 2 → 3 → 0 és a rövidebb 0 → 2 ... nem zár vissza; 3 → 1 másik kör
+fn a_small_group_gets_a_witness_through_every_member() {
+    // 0 → 1 → 2 → 3 → 0 és a rövidebb 1 → 2 → 3 → 1 kör
     let adj = adjacency(4, &[(0, 1), (1, 2), (2, 3), (3, 0), (3, 1)]);
     let cycle = scc::witness(&adj, &[0, 1, 2, 3]);
-    // a 1 → 2 → 3 → 1 három hosszú; a 0-n át négy: a legrövidebb nyer
-    assert_eq!(cycle.len(), 3, "{cycle:?}");
+    // kis csoportnál (≤ 6) a minden tagon átmenő kör nyer a rövidebb 1 → 2 → 3 → 1 helyett
+    assert_eq!(cycle.len(), 4, "{cycle:?}");
     for pair in 0..cycle.len() {
         let next = cycle[(pair + 1) % cycle.len()];
         assert!(adj[cycle[pair]].contains(&next), "{cycle:?}");
