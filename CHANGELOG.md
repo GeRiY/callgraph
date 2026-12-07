@@ -51,8 +51,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 - **`--strings` finds array keys in more places:** string literals inside Blade template expressions
   (`{{ $row['status'] }}`, directives) are now indexed, and two-letter PHP literals such as `'id'` or `'no'` are
-  kept (everything under 3 characters was dropped before). The first run after updating re-indexes the project once
-  (this also covers the PHP changes above).
+  kept (everything under 3 characters was dropped before). The text of double-quoted PHP strings with variables is
+  searchable too: `"Order $id not found"` is found by `--strings 'Order not found'` (the variable parts are left
+  out), and a bare key such as `"Status: $row[status]"` is found by `--strings status`, like `$row['status']`. In
+  procedural PHP views the visible HTML text and the text attributes (`title`, `alt`, `placeholder`, `aria-label`,
+  `value`) around `<?php ?>` / `<?= ?>` are searchable with the real PHP line, for example `<h2>Shipping
+  address</h2>`; text inside a function belongs to that function. The first run after updating re-indexes the
+  project once (this also covers the PHP changes above).
 
 ## [1.5.2] — 2026-12-01
 

@@ -54,8 +54,13 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 - **A `--strings` több helyen talál tömbkulcsokat:** a Blade sablonkifejezéseken belüli string literálok
   (`{{ $row['status'] }}`, direktívák) mostantól indexeltek, és a kétbetűs PHP literálok, például az `'id'` vagy a
-  `'no'`, megmaradnak (korábban minden 3 karakternél rövidebb kiesett). A frissítés utáni első futás egyszer
-  újraindexeli a projektet (ez a fenti PHP változásokra is vonatkozik).
+  `'no'`, megmaradnak (korábban minden 3 karakternél rövidebb kiesett). A változót tartalmazó, idézőjeles PHP
+  stringek szövege is kereshető: az `"Order $id not found"` megtalálható a `--strings 'Order not found'` kereséssel
+  (a változós részek kimaradnak), az idézőjelek közti nyers kulcs, például a `"Status: $row[status]"`, pedig a
+  `--strings status` kereséssel, ahogy a `$row['status']`. A procedurális PHP nézetekben a `<?php ?>` / `<?= ?>`
+  körüli látható HTML-szöveg és a szöveges attribútumok (`title`, `alt`, `placeholder`, `aria-label`, `value`)
+  kereshetők a valódi PHP-sorral, például `<h2>Shipping address</h2>`; a függvényen belüli szöveg a függvényhez
+  tartozik. A frissítés utáni első futás egyszer újraindexeli a projektet (ez a fenti PHP változásokra is vonatkozik).
 
 ## [1.5.2] — 2026-12-01
 
