@@ -499,8 +499,13 @@ fn collapse_classes(project: &Project<'_>, rows: &mut Vec<Row>, lang: Lang) {
         };
         let key = (file, container.to_owned());
         if groups.contains_key(&key) && !used.contains(&key) {
-            let counts = inbound(graph, id);
-            if counts.used || counts.tests > 0 {
+            // csak az osztályon kívüli hívó tartja életben az osztályt (a saját metódusai egymást hívhatják)
+            let outside = graph.callers(id).any(|(from, edge)| {
+                let caller = graph.node(from);
+                edge.certainty != Certainty::Guess
+                    && !(caller.file == info.file && caller.container.as_deref() == Some(container))
+            });
+            if outside {
                 used.insert(key);
             }
         }
