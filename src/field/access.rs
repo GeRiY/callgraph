@@ -77,16 +77,8 @@ fn family(class: &str, all: &[&ClassDecl]) -> HashSet<String> {
         .iter()
         .filter_map(|c| Some((c.name.as_str(), c.parent.as_deref()?)))
         .collect();
+    // leszármazottak (fixpontig) — csak az osztályéi: az ős (`Model`) többi leszármazottja testvér, nem családtag
     let mut set: HashSet<String> = HashSet::from([class.to_owned()]);
-    // ősök
-    let mut current = class;
-    while let Some(up) = parent.get(current) {
-        if !set.insert((*up).to_owned()) {
-            break;
-        }
-        current = up;
-    }
-    // leszármazottak (fixpontig)
     loop {
         let before = set.len();
         for c in all {
@@ -97,6 +89,14 @@ fn family(class: &str, all: &[&ClassDecl]) -> HashSet<String> {
         if set.len() == before {
             break;
         }
+    }
+    // ősök
+    let mut current = class;
+    while let Some(up) = parent.get(current) {
+        if !set.insert((*up).to_owned()) {
+            break;
+        }
+        current = up;
     }
     // trait-ek
     let traits: Vec<String> = all
@@ -415,6 +415,21 @@ mod tests {
             report(dir.path(), "Ordr", "status"),
             "class Ordr not found in the project's PHP files\nstatus is declared in: Ticket (src/Ticket.php:4)\n"
         );
+    }
+
+    #[test]
+    fn a_sibling_with_the_same_parent_is_not_family() {
+        // a Base másik leszármazottja (testvér) saját `status`-a nem az Order írása
+        const SIBLING: &str = "<?php\nclass Ticket extends Base\n{\n    public function open() { $this->status = 'open'; }\n}\n";
+        let dir = project(&[
+            ("src/Order.php", ORDER),
+            ("src/Base.php", BASE),
+            ("src/Ticket.php", SIBLING),
+        ]);
+        let text = report(dir.path(), "Order", "status");
+        assert!(!text.contains("Ticket.php"), "{text}");
+        // az ős saját írása továbbra is az Order családjáé
+        assert!(text.contains("src/Base.php:4 Base::reset ="), "{text}");
     }
 
     #[test]
