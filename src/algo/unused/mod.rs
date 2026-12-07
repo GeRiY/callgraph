@@ -33,7 +33,10 @@ use rules::{framework_entry, is_php_source, relation_type};
 use scan::{Place, Scan};
 
 /// A kiírt sorok száma (`--full`: mind).
-const MAX_ROWS: usize = 15;
+const MAX_ROWS: usize = 20;
+/// Ennyi `medium` sorig mind kiíródik, fölötte csak a legvalószínűbb `SHOWN_MEDIUM`.
+const MAX_MEDIUM: usize = 8;
+const SHOWN_MEDIUM: usize = 5;
 /// A „csak tesztből hívott” sor neveinek száma (`--full`: több).
 const MAX_TESTS_ONLY: usize = 6;
 const MAX_TESTS_ONLY_FULL: usize = 30;
@@ -52,6 +55,11 @@ struct Row {
     place: String,
     confidence: Confidence,
     why: String,
+    /// Privát / védett (a kiírásban előre kerül).
+    private: bool,
+    /// A kételyek száma és a név szerinti hívók száma (a `medium` sorok rangsorához).
+    doubts: u32,
+    name_only: u32,
 }
 
 /// A hívók: nem teszt kódból (`used`) és tesztből érkező biztos / közvetett hívások.
@@ -177,7 +185,15 @@ impl Judge<'_> {
             .scan
             .dynamic_classes
             .contains(&(cand.file, container.to_owned()));
-        if (same_class && dynamic_class)
+        // dinamikus hívású osztályban a név elejét adó string (`'export' . ucfirst($t)` → exportCsv) is hivatkozás
+        let prefixed = dynamic_class
+            && self
+                .scan
+                .class_literals
+                .get(&(cand.file, container.to_owned()))
+                .is_some_and(|literals| literals.iter().any(|lit| lower.starts_with(lit.as_str())));
+        if (dynamic_class && same_class)
+            || prefixed
             || self
                 .scan
                 .class_refs
@@ -191,7 +207,7 @@ impl Judge<'_> {
     }
 
     /// A bizonyosság és az indok a kételyekből.
-    fn confidence(&self, cand: &Candidate<'_>, lang: Lang) -> (Confidence, String) {
+    fn confidence(&self, cand: &Candidate<'_>, lang: Lang) -> (Confidence, String, u32) {
         let graph = self.graph();
         let info = graph.node(cand.id);
         let lower = info.name.to_ascii_lowercase();
@@ -209,20 +225,39 @@ impl Judge<'_> {
             _ => crate::tfl!(lang, "public", "publikus"),
         };
         let call_note = crate::tfl!(lang, "class has __call", "az osztálynak van __call-ja");
+        let container = info.container.as_deref().unwrap_or("");
+        // dinamikus hívású osztály, amelyben egyetlen string-literál sincs: a célok nem látszanak
+        let blind = self
+            .scan
+            .dynamic_classes
+            .contains(&(cand.file, container.to_owned()))
+            && !self
+                .scan
+                .class_literals
+                .contains_key(&(cand.file, container.to_owned()));
+        let blind_note = crate::tfl!(
+            lang,
+            "dynamic calls in class",
+            "dinamikus hívás az osztályban"
+        );
         if !cand.public {
-            return if magic_call {
-                (Confidence::Medium, format!("{visibility}, {call_note}"))
+            let mut notes = vec![visibility];
+            if magic_call {
+                notes.push(call_note);
+            }
+            if blind {
+                notes.push(blind_note);
+            }
+            let doubts = notes.len() as u32 - 1;
+            let confidence = if doubts == 0 {
+                Confidence::High
             } else {
-                (Confidence::High, visibility)
+                Confidence::Medium
             };
+            return (confidence, notes.join(", "), doubts);
         }
         let name_only = self.scan.name_only.get(&lower).copied().unwrap_or(0);
         let in_string = self.scan.strings.contains_key(&lower);
-        let container = info.container.as_deref().unwrap_or("");
-        let dynamic_class = self
-            .scan
-            .dynamic_classes
-            .contains(&(cand.file, container.to_owned()));
         let mut notes: Vec<String> = Vec::new();
         let mut strong = 0;
         if name_only > 0 {
@@ -250,13 +285,9 @@ impl Judge<'_> {
             strong += 1;
             notes.push(call_note);
         }
-        if dynamic_class {
+        if blind {
             strong += 1;
-            notes.push(crate::tfl!(
-                lang,
-                "dynamic calls in class",
-                "dinamikus hívás az osztályban"
-            ));
+            notes.push(blind_note);
         }
         let common = is_common(&info.name);
         if common {
@@ -271,7 +302,8 @@ impl Judge<'_> {
         if confidence == Confidence::High {
             notes.truncate(1);
         }
-        (confidence, notes.join(", "))
+        let doubts = notes.len() as u32;
+        (confidence, notes.join(", "), doubts)
     }
 }
 
@@ -373,18 +405,38 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
             continue;
         }
         let info = graph.node(cand.id);
-        let (confidence, why) = judge.confidence(cand, lang);
+        let (confidence, why, doubts) = judge.confidence(cand, lang);
+        let name_only = judge
+            .scan
+            .name_only
+            .get(&info.name.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(0);
         rows.push(Row {
+            private: !cand.public,
+            doubts,
+            name_only,
             label: def_label(graph, cand.id),
             place: format!("{}:{}", project.file_rel(info.file), info.line),
             confidence,
             why,
         });
     }
+    // high: privát / védett elöl, fájl szerint; medium: kevesebb kétely, privát, kevesebb név szerinti hívó
     rows.sort_by(|a, b| {
-        a.confidence
-            .cmp(&b.confidence)
-            .then_with(|| a.place.cmp(&b.place))
+        a.confidence.cmp(&b.confidence).then_with(|| {
+            if a.confidence == Confidence::High {
+                (!a.private)
+                    .cmp(&!b.private)
+                    .then_with(|| a.place.cmp(&b.place))
+            } else {
+                a.doubts
+                    .cmp(&b.doubts)
+                    .then((!a.private).cmp(&!b.private))
+                    .then(a.name_only.cmp(&b.name_only))
+                    .then_with(|| a.place.cmp(&b.place))
+            }
+        })
     });
     tests_only.sort();
     tests_only.dedup();
@@ -439,29 +491,63 @@ fn render(
             dynamic
         )
     };
-    let shown: Vec<&Row> = rows
-        .iter()
-        .filter(|row| full || row.confidence != Confidence::Low)
-        .collect();
-    let cap = if full { shown.len() } else { MAX_ROWS };
-    for row in shown.iter().take(cap) {
+    let line = |row: &Row| {
         let name = match row.confidence {
             Confidence::High => crate::tfl!(lang, "high", "magas"),
             Confidence::Medium => crate::tfl!(lang, "medium", "közepes"),
             Confidence::Low => crate::tfl!(lang, "low", "alacsony"),
         };
-        text.push_str(&format!(
-            "{}  {}  ({}: {})\n",
-            row.label, row.place, name, row.why
-        ));
+        // a bizonytalan (nem `high`) sorok végén `?`
+        let mark = if row.confidence == Confidence::High {
+            ""
+        } else {
+            " ?"
+        };
+        format!(
+            "{}  {}  ({}: {}){}\n",
+            row.label, row.place, name, row.why, mark
+        )
+    };
+    let of = |wanted: Confidence| -> Vec<&Row> {
+        rows.iter().filter(|row| row.confidence == wanted).collect()
+    };
+    let (highs, mediums, lows) = (
+        of(Confidence::High),
+        of(Confidence::Medium),
+        of(Confidence::Low),
+    );
+    let cap = if full { highs.len() } else { MAX_ROWS };
+    for row in highs.iter().take(cap) {
+        text.push_str(&line(*row));
     }
-    if shown.len() > cap {
+    if highs.len() > cap {
         text.push_str(&crate::tfl!(
             lang,
             "+{} more (--full lists all)\n",
             "+{} további (--full: mind)\n",
-            shown.len() - cap
+            highs.len() - cap
         ));
+    }
+    let medium_cap = if full || mediums.len() <= MAX_MEDIUM {
+        mediums.len()
+    } else {
+        SHOWN_MEDIUM
+    };
+    for row in mediums.iter().take(medium_cap) {
+        text.push_str(&line(*row));
+    }
+    if mediums.len() > medium_cap {
+        text.push_str(&crate::tfl!(
+            lang,
+            "+{} medium (--full)\n",
+            "+{} közepes (--full)\n",
+            mediums.len() - medium_cap
+        ));
+    }
+    if full {
+        for row in &lows {
+            text.push_str(&line(*row));
+        }
     }
     if !tests_only.is_empty() {
         let limit = if full {

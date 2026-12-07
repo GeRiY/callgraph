@@ -221,6 +221,48 @@ fn a_string_with_the_method_name_in_the_same_class_is_dynamic() {
 }
 
 #[test]
+fn a_literal_prefix_in_a_dynamic_class_skips_methods_of_any_visibility() {
+    let mut builder = class_builder(
+        SERVICE,
+        "OrderService",
+        &[
+            ("exportCsv", Some("protected"), 10),
+            ("exportJson", Some("protected"), 20),
+            ("legacyTotal", None, 30),
+        ],
+    );
+    string_in(&mut builder, Some("OrderService"), "export", 5);
+    builder.call(
+        Call::new("method_call", "$method", "dynamic_call")
+            .at(6)
+            .within(Some("OrderService".to_owned()), Some("run2".to_owned())),
+    );
+    let out = report_of(&[(SERVICE.to_owned(), builder.build())], false);
+    assert!(!out.contains("exportCsv"), "{out}");
+    assert!(!out.contains("exportJson"), "{out}");
+    assert!(out.contains("dynamic 2"), "{out}");
+    // a literál miatt a dinamikus osztály többi metódusa nem csökken `medium`-ra
+    assert!(
+        out.contains("OrderService::legacyTotal  app/Services/OrderService.php:30  (high: public)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn medium_rows_end_with_a_question_mark_and_a_long_list_is_trimmed() {
+    let mut files = Vec::new();
+    for n in 0..10 {
+        let path = format!("/p/app/C{n}.php");
+        files.push(class(&path, &format!("C{n}"), &[("open", None, 5)]));
+    }
+    let out = report_of(&files, false);
+    assert!(out.contains("(medium: public, common name) ?"), "{out}");
+    assert!(out.contains("+5 medium (--full)"), "{out}");
+    let full = report_of(&files, true);
+    assert!(!full.contains("+5 medium"), "{full}");
+}
+
+#[test]
 fn a_class_at_method_string_in_config_keeps_the_method() {
     let discounts = "/p/app/Billing/Discounts.php";
     let mut config = FileGraphBuilder::new("/p/config/discounts.php");
@@ -398,7 +440,7 @@ fn a_method_named_in_a_comment_only_is_still_unused() {
 
 #[test]
 fn rows_beyond_the_cap_are_counted_and_full_lists_all() {
-    let defs: Vec<(String, u32)> = (0..20).map(|n| (format!("dead{n}x"), 10 + n * 4)).collect();
+    let defs: Vec<(String, u32)> = (0..25).map(|n| (format!("dead{n}x"), 10 + n * 4)).collect();
     let borrowed_defs: Vec<Def<'_>> = defs
         .iter()
         .map(|(name, line)| (name.as_str(), None, *line))
@@ -406,10 +448,10 @@ fn rows_beyond_the_cap_are_counted_and_full_lists_all() {
     let files = [class(SERVICE, "OrderService", &borrowed_defs)];
     let out = report_of(&files, false);
     assert!(out.contains("+5 more (--full lists all)"), "{out}");
-    assert!(out.lines().count() <= 18, "{out}");
+    assert!(out.lines().count() <= 23, "{out}");
     let full = report_of(&files, true);
     assert!(!full.contains("more (--full"), "{full}");
-    assert!(full.contains("dead19x"), "{full}");
+    assert!(full.contains("dead24x"), "{full}");
 }
 
 #[test]

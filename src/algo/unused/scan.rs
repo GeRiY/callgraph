@@ -66,6 +66,9 @@ pub(super) struct Scan {
     pub dynamic_classes: HashSet<(usize, String)>,
     /// A route-fájlokban van `Route::resource` / `apiResource` jellegű hívás.
     pub resource_routes: bool,
+    /// (fájl sorszáma, konténer) → az osztály legalább 3 karakteres, azonosító alakú string-literáljai (kisbetűvel);
+    /// a kulcs akkor is megvan, ha az osztályban van string, de egyik sem ilyen.
+    pub class_literals: HashMap<(usize, String), Vec<String>>,
 }
 
 /// A hívási cél utolsó azonosítója (`$o->total`, `Order::total`, `order.total` → `total`), kisbetűvel.
@@ -164,6 +167,17 @@ impl Scan {
             }
             for lit in &graph.strings {
                 let value = lit.value.trim();
+                if place == Place::Plain
+                    && let Some(container) = lit.container.as_deref()
+                {
+                    let list = scan
+                        .class_literals
+                        .entry((index, plain_name(container).to_owned()))
+                        .or_default();
+                    if value.len() >= 3 && identifier_like(value) && list.len() < 256 {
+                        list.push(value.to_ascii_lowercase());
+                    }
+                }
                 if let Some((class, method)) = class_reference(value)
                     && wanted.contains(&method)
                 {

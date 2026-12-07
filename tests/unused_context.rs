@@ -198,6 +198,23 @@ class OrderService
         }
     }
 
+    public function export(string $type)
+    {
+        $method = 'export' . ucfirst($type);
+
+        return $this->$method();
+    }
+
+    protected function exportCsv(): string
+    {
+        return '';
+    }
+
+    protected function exportJson(): string
+    {
+        return '';
+    }
+
     public function onlyDynamic(): void
     {
     }
@@ -434,6 +451,14 @@ fn dead_service_methods_are_found_and_dynamic_or_test_only_ones_are_not_reported
     assert!(out.contains("unused in app/Services: "), "{out}");
     // `$this->$method()` és `call_user_func([$this, 'x'])`: dinamikusan hívott
     assert!(!out.contains("OrderService::onlyDynamic"), "{out}");
+    // `'export' . ucfirst($type)` → `$this->$method()`: a név elejét adó literál minden láthatóságra
+    assert!(!out.contains("OrderService::exportCsv"), "{out}");
+    assert!(!out.contains("OrderService::exportJson"), "{out}");
+    assert!(
+        out.contains("OrderService::legacyTotal  app/Services/OrderService.php:")
+            && out.contains("(high: public)"),
+        "{out}"
+    );
     assert!(!out.contains("OrderService::callableTarget"), "{out}");
     // csak tesztből hívott: külön sor, nem „unused”
     assert!(
