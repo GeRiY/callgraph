@@ -25,6 +25,7 @@ pub(crate) enum OutlineFormat {
 pub(crate) enum SearchKind {
     Strings,
     Constants,
+    Uses,
 }
 
 // A framework-nézetek (a `show --format` framework-formátumai).
@@ -160,7 +161,7 @@ pub(crate) struct FindCallersParams {
 // `search`: string-literál vagy konstans keresése.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct SearchParams {
-    /// strings: string literals; constants: constant uses and definitions.
+    /// strings: string literals; constants: constant uses and definitions; uses: all touches of `x`, `Class.x`, `'key'` (PHP).
     pub kind: SearchKind,
     /// Substring; strings: regex if it has `| ^ $ ( ) [ ] \ * + ? {`.
     pub pattern: String,

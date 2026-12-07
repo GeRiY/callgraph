@@ -291,6 +291,7 @@ impl GoVisitor<'_, '_> {
         }
         let end = end_line(node);
         b.string(StringLit {
+            inline: false,
             container: scope.container.clone(),
             caller: Some(scope.caller.clone()),
             line: line(node),

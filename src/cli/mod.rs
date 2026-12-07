@@ -153,6 +153,14 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             to,
             crate::skill::SkillHome::from_env(),
         ))),
+        CliArgs::Touches {
+            target,
+            path,
+            project,
+            full,
+        } => Ok(Box::new(commands::TouchesCommand::new(
+            target, path, project, full,
+        ))),
         CliArgs::Field { target, project } => Ok(Box::new(commands::FieldCommand::new(
             target,
             project,

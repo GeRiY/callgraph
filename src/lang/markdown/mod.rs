@@ -95,6 +95,7 @@ impl Language for MdDocument {
                     let start = lines.line_of(range.start);
                     let close = lines.line_of(range.end.saturating_sub(1));
                     b.string(StringLit {
+                        inline: false,
                         container: Some(name.clone()),
                         caller: Some("__top__".into()),
                         line: start,

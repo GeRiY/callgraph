@@ -13,7 +13,6 @@ use crate::error::{CallgraphError, Result};
 use crate::graph::ProjectGraph;
 use crate::i18n::Lang;
 use crate::index::{CallerRow, DefinitionCallers, normalize_type, plain_name};
-use crate::io::FileWalker;
 use crate::model::{FileGraph, Method};
 use crate::project::{Project, ProjectLocator, ProjectStore};
 use crate::query::snippet::{self, SourceLines};
@@ -224,14 +223,7 @@ impl CallersOfCommand {
         let root = project.root();
         let store = ProjectStore::new(&project);
         store.ensure()?;
-        let analyzer = Analyzer::with_defaults();
-        let walk = crate::timing::span("walk");
-        let files = crate::graph::legacy_order(
-            analyzer.registry(),
-            FileWalker::for_registry(analyzer.registry())
-                .collect(&[root.to_path_buf()], &mut |_| {}),
-        );
-        drop(walk);
+        let analyzer = Analyzer::shared();
         let shared = crate::graph::shared(root);
         let mut guard = shared.as_ref().map(crate::graph::lock);
         let mut owned = None;
@@ -239,8 +231,9 @@ impl CallersOfCommand {
             Some(graph) => graph,
             None => owned.insert(ProjectGraph::open(store.dir().to_path_buf())),
         };
-        graph.refresh(&files, true, &analyzer)?;
-        graph.ensure_callers(&analyzer)?;
+        // meleg MCP-ben a változatlan projekten bejárás és bélyeg-ellenőrzés nélkül
+        crate::graph::project_files(graph, root, analyzer)?;
+        graph.ensure_callers(analyzer)?;
         // a sikertelen mentés (csak olvasható tároló) nem akasztja meg a választ
         let _ = graph.save();
         let graph: &ProjectGraph = graph;

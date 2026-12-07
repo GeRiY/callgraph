@@ -17,7 +17,6 @@ use crate::analysis::Analyzer;
 use crate::error::Result;
 use crate::graph::ProjectGraph;
 use crate::index::{CallerRow, Uncertain};
-use crate::io::FileWalker;
 use crate::lang::LanguageRole;
 use crate::project::ProjectStore;
 
@@ -230,10 +229,6 @@ fn analyse(
 ) -> Result<(Vec<FileReport>, Vec<String>)> {
     let store = ProjectStore::at_root(root);
     store.ensure()?;
-    let files = crate::graph::legacy_order(
-        analyzer.registry(),
-        FileWalker::for_registry(analyzer.registry()).collect(&[root.to_path_buf()], &mut |_| {}),
-    );
     let shared = crate::graph::shared(root);
     let mut guard = shared.as_ref().map(crate::graph::lock);
     let mut owned = None;
@@ -241,7 +236,8 @@ fn analyse(
         Some(graph) => graph,
         None => owned.insert(ProjectGraph::open(store.dir().to_path_buf())),
     };
-    graph.refresh(&files, true, analyzer)?;
+    // warm MCP: no walk and no stamp check on an unchanged project
+    crate::graph::project_files(graph, root, analyzer)?;
     graph.ensure_callers(analyzer)?;
     // a failed save (read-only store) does not stop the answer
     let _ = graph.save();
@@ -333,7 +329,7 @@ pub fn run(root: &Path, request: &Request, stdin: &mut dyn Read) -> Result<Strin
             _ => files.push(FileDiff::whole_file(path.clone(), 0)),
         }
     }
-    let analyzer = Analyzer::with_defaults();
+    let analyzer = Analyzer::shared();
     let mut code: Vec<FileDiff> = Vec::new();
     let mut other: Vec<String> = Vec::new();
     let mut deleted: Vec<String> = Vec::new();
@@ -353,7 +349,7 @@ pub fn run(root: &Path, request: &Request, stdin: &mut dyn Read) -> Result<Strin
     let (mut reports, unmapped) = if code.is_empty() {
         (Vec::new(), Vec::new())
     } else {
-        analyse(root, &analyzer, &code, depth)?
+        analyse(root, analyzer, &code, depth)?
     };
     other.extend(unmapped);
     // the framework tables (routes, pages, validation) once, after the graph lock is gone

@@ -223,6 +223,7 @@ bash $CG --project myapp app/Http/Controllers/X.php --lines 30-60    # any range
 bash $CG --project myapp package.json::scripts --body                # one JSON key with its exact lines (dot path: scripts.build, files.0)
 bash $CG --project myapp app --strings 'Order not found'             # where a string literal (error message, key) is
 bash $CG --project myapp app --const STATUS_ACTIVE                   # constant: definition, references, re-exports
+bash $CG --project myapp app --uses Order.status                   # PHP: def / write / read / call / key / const / tpl in one list; also `--uses status`, `--uses 'status'` (key only)
 bash $CG --project myapp app --grep cancel                          # a plain word = the whole name (cancel, x.cancel, T::cancel; not cancelAll); '.*cancel.*' = substring
 bash $CG --project myapp app --grep '(^|::|\.|->)cancel$'           # who calls it: EVERY call of the name, with the call line
 bash $CG --project myapp app --grep 'Order::cancel'                  # only calls resolved to Order (+ via interface / parent / trait)

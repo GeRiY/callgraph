@@ -149,6 +149,9 @@ fn squeeze(text: &str) -> String {
 impl Strings {
     fn collect(&self, matcher: &Matcher, rows: &[QueryResult]) -> Vec<Hit> {
         let mut hits = Vec::new();
+        // a forrásfájlok soronként, egyszer olvasva (csak az inline-HTML találatoknál)
+        let mut sources: std::collections::HashMap<String, Option<Vec<String>>> =
+            std::collections::HashMap::new();
         for row in rows {
             for s in row
                 .graph
@@ -162,11 +165,17 @@ impl Strings {
                     _ => "<file>".to_owned(),
                 };
                 let value: String = s.value.chars().take(160).collect();
+                // PHP-nézet HTML-szövege: a literál mellett a forrássor a hasznos környezet
+                let context = if s.inline {
+                    source_line(&mut sources, &row.graph.file, s.line)
+                } else {
+                    None
+                };
                 hits.push(Hit {
                     file: row.graph.file.clone(),
                     line: s.line,
                     caller: flatten(&caller),
-                    value: format!("\"{}\"", flatten(&value)),
+                    value: context.unwrap_or_else(|| format!("\"{}\"", flatten(&value))),
                 });
             }
         }
@@ -177,6 +186,30 @@ impl Strings {
         });
         hits
     }
+}
+
+/// A fájl `line`. sora (1-től) levágva, legfeljebb 100 karakter, a végén `…`; a fájlt egyszer olvassa be.
+fn source_line(
+    cache: &mut std::collections::HashMap<String, Option<Vec<String>>>,
+    file: &str,
+    line: u32,
+) -> Option<String> {
+    let lines = cache.entry(file.to_owned()).or_insert_with(|| {
+        crate::io::read_source_lossy(std::path::Path::new(file))
+            .ok()
+            .map(|text| text.lines().map(str::to_owned).collect())
+    });
+    let text = lines.as_ref()?.get(line.checked_sub(1)? as usize)?;
+    let text = flatten(text.trim());
+    if text.is_empty() {
+        return None;
+    }
+    if text.chars().count() > 100 {
+        let mut cut: String = text.chars().take(100).collect();
+        cut.push('…');
+        return Some(cut);
+    }
+    Some(text)
 }
 
 fn flatten(text: &str) -> String {

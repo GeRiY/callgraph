@@ -30,3 +30,4 @@ pub mod skill;
 pub mod stats;
 pub mod timing;
 pub mod update;
+pub mod uses;

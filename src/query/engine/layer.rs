@@ -18,12 +18,10 @@ impl QueryEngine {
             LayerScope::new(&self.root, filter, by_layer).map_err(CallgraphError::Usage)?;
         if let Some(shared) = self.project_graph() {
             let mut graph = crate::graph::lock(&shared);
-            let files = self.walk(std::slice::from_ref(&self.root));
             // mint a profilnál: a szűkített gráf (kód-jelek) is betöltve, különben a besorolás jel nélküli
-            let ready = graph
-                .refresh(&files, true, &self.analyzer)
-                .and_then(|()| graph.ensure_callers(&self.analyzer));
-            if ready.is_ok() {
+            let ready = crate::graph::project_files(&mut graph, &self.root, &self.analyzer)
+                .and_then(|files| graph.ensure_callers(&self.analyzer).map(|()| files));
+            if let Ok(files) = ready {
                 let _ = graph.save();
                 scope.settle_with(&files, &graph);
             }

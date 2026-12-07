@@ -94,8 +94,7 @@ impl QueryEngine {
                 .as_deref_mut()
                 .filter(|_| wanted.is_some() && whole_project)
             {
-                let files = self.walk(scope);
-                graph.refresh(&files, true, &self.analyzer)?;
+                crate::graph::project_files(graph, &self.root, &self.analyzer)?;
                 graph.ensure_callers(&self.analyzer)?;
                 let _ = graph.save();
                 let graph: &ProjectGraph = graph;
@@ -183,13 +182,12 @@ impl QueryEngine {
             // a 2. szinttől a teljes projektben keresünk: minden fájl bélyege ellenőrizve (csak a változottak
             // elemződnek), a hívók a `facts.bin`-ből — a packet csak a változott fájlokhoz kell olvasni; a
             // hívó-index a folyamatban megmarad, amíg nem változik semmi
-            let files = self.walk(scope);
-            graph.refresh(&files, true, &self.analyzer)?;
+            let files = crate::graph::project_files(graph, &self.root, &self.analyzer)?;
             graph.ensure_callers(&self.analyzer)?;
             let _ = graph.save();
             let graph: &ProjectGraph = graph;
             // a 2+. szint a teljes hatókört olvasta: a hibás fájlai is a záró sorba
-            for file in &files {
+            for file in files.iter() {
                 if let Some(stored) = graph.slim_graph(&file.to_string_lossy()) {
                     self.note_parse_issue(file, stored);
                 }

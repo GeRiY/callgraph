@@ -101,6 +101,7 @@ impl SwiftVisitor<'_, '_> {
         }
         let end = super::super::parser::end_line(node);
         b.string(StringLit {
+            inline: false,
             container: scope.container.clone(),
             caller: Some(scope.caller.clone()),
             line: line(node),

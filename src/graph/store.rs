@@ -12,6 +12,7 @@ use rayon::prelude::*;
 
 use super::codec::{self, ManifestEntry};
 use super::record::{FileFacts, FileStamp};
+use super::warm::{Warm, WatchState};
 use crate::analysis::Analyzer;
 use crate::error::Result;
 use crate::index::CallerIndex;
@@ -107,6 +108,8 @@ pub(crate) struct ProjectGraph {
     manifest_dirty: bool,
     facts_dirty: bool,
     stats: Stats,
+    /// A meleg MCP-index állapota (csak figyelt gyökéren; `warm::project_files`).
+    pub(super) warm: Option<Warm>,
 }
 
 impl ProjectGraph {
@@ -127,6 +130,7 @@ impl ProjectGraph {
             manifest_dirty: false,
             facts_dirty: false,
             stats: Stats::default(),
+            warm: None,
         };
         graph.stats.files_opened += 1;
         match codec::read_manifest(&graph.dir.join(MANIFEST_FILE)) {
@@ -152,6 +156,38 @@ impl ProjectGraph {
             }
         }
         graph
+    }
+
+    /// A gyökér fájlfigyelőjének bekötése: ettől a `warm::project_files` bejárás nélkül (csak az ismert fájlok
+    /// `stat`-jával) válaszol a változatlan fájllistán.
+    pub(crate) fn attach_watch(&mut self, state: std::sync::Arc<WatchState>) {
+        self.warm = Some(Warm::new(state));
+    }
+
+    /// A memóriában tartott adatok becsült mérete bájtban: a betöltött teljes rekordok és a `facts.bin`-keretek
+    /// kódolt hossza kétszerezve (a dekódolt alak nagyobb) — pontos mérés helyett olcsó becslés a pool keretéhez.
+    pub(crate) fn approx_bytes(&self) -> usize {
+        let loaded: usize = self
+            .loaded
+            .keys()
+            .map(|key| {
+                self.tracked
+                    .get(key)
+                    .map_or(0, |tracked| tracked.len as usize)
+            })
+            .sum();
+        let facts: usize = self.facts.as_ref().map_or(0, |entries| {
+            entries
+                .values()
+                .map(|entry| entry.frame.as_ref().map_or(0, Vec::len))
+                .sum()
+        });
+        (loaded + facts) * 2
+    }
+
+    /// A betöltött teljes rekordok eldobása (a packből újra betölthetők); a szűkített tények maradnak.
+    pub(crate) fn shed_loaded(&mut self) {
+        self.loaded.clear();
     }
 
     /// Az érvénytelen tároló eltakarítása (a `notes.jsonl` és a `.gitignore` marad).

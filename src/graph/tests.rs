@@ -707,3 +707,72 @@ fn a_large_cold_batch_keeps_only_slim_facts_and_writes_the_same_facts_file() {
     warm.save().unwrap();
     assert_eq!(fs::read(&facts).unwrap(), written);
 }
+
+// --- meleg MCP-index: bejárás-gyorsítótár és generációk ---
+
+/// Figyelt gyökéren a változatlan projekt nem jár be és nem elemez; a feljegyzett változás csak az érintett fájlt
+/// frissíti; egy új fájl (ismeretlen út) teljes bejárást kér.
+#[test]
+fn a_watched_graph_answers_warm_and_refreshes_only_recorded_paths() {
+    let dir = TempDir::new();
+    let analyzer = Analyzer::with_defaults();
+    let a = dir.write("a.php", ORDER);
+    let b = dir.write("src/b.php", "<?php\nfunction helper() {}\n");
+    let state = super::warm::WatchState::new();
+    state.set_active(true);
+    let mut graph = ProjectGraph::open(dir.store());
+    graph.attach_watch(std::sync::Arc::clone(&state));
+    // a friss mappa-mtime nem megbízható (a bejárással egy időben módosult): várunk, hogy a gyorsítótár stabil legyen
+    std::thread::sleep(Duration::from_millis(400));
+
+    let first = super::project_files(&mut graph, &dir.0, &analyzer).unwrap();
+    assert_eq!(first.len(), 2);
+    assert_eq!(analyzed(&graph), 2);
+
+    // változás feljegyzés nélkül (a figyelő még nem szólt): a lista találat (bejárás nélkül), de az ismert fájlok
+    // bélyege ellenőrzött, így a szerkesztés azonnal látszik
+    fs::write(&a, ORDER.replace("first", "secondName")).unwrap();
+    let hit = super::project_files(&mut graph, &dir.0, &analyzer).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first, &hit));
+    assert_eq!(analyzed(&graph), 3);
+
+    // a figyelő is jelzi: a fájllista változatlan, nincs újabb elemzés
+    state.record(vec![a.clone()], false);
+    let refreshed = super::project_files(&mut graph, &dir.0, &analyzer).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first, &refreshed));
+    assert_eq!(analyzed(&graph), 3);
+    graph.load_facts(&refreshed, &analyzer).unwrap();
+    assert!(
+        graph
+            .method_range(&key(&a), Some("Caller"), "secondName")
+            .is_some()
+    );
+
+    // új fájl a figyelő jelzése nélkül: a mappa mtime-ja változott, ezért teljes bejárás
+    let c = dir.write("src/c.php", "<?php\nclass Fresh { function fresh() {} }\n");
+    let full = super::project_files(&mut graph, &dir.0, &analyzer).unwrap();
+    assert_eq!(full.len(), 3);
+    assert!(full.contains(&c));
+    assert_eq!(analyzed(&graph), 4);
+
+    // törölt fájl jelzés nélkül: a bélyeg-ellenőrzés hibázik / a mappa változott → teljes bejárás, a fájl kikerül
+    fs::remove_file(&b).unwrap();
+    let gone = super::project_files(&mut graph, &dir.0, &analyzer).unwrap();
+    assert_eq!(gone.len(), 2);
+    assert!(!gone.contains(&b));
+}
+
+/// Futó figyelő nélkül minden hívás a régi úton fut: a változás azonnal látszik.
+#[test]
+fn without_a_running_watcher_every_call_checks_the_files() {
+    let dir = TempDir::new();
+    let analyzer = Analyzer::with_defaults();
+    let a = dir.write("a.php", ORDER);
+    let mut graph = ProjectGraph::open(dir.store());
+    graph.attach_watch(super::warm::WatchState::new());
+    let files = super::project_files(&mut graph, &dir.0, &analyzer).unwrap();
+    assert_eq!(files.len(), 1);
+    fs::write(&a, ORDER.replace("first", "secondName")).unwrap();
+    super::project_files(&mut graph, &dir.0, &analyzer).unwrap();
+    assert_eq!(analyzed(&graph), 2);
+}

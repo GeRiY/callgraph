@@ -993,3 +993,62 @@ fn top_level_body_lines_and_strings_regex_work_on_a_procedural_view() {
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `search` `kind: "uses"`: a séma ismeri, és a hívás ugyanazt a szöveget adja, mint a CLI `show --uses`.
+#[test]
+fn search_uses_kind_is_in_the_schema_and_matches_the_cli() {
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("callgraph-mcp-uses-{}-{id}", std::process::id()));
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    std::fs::write(
+        dir.join("app/Order.php"),
+        "<?php\nclass Order\n{\n    private string $status = 'new';\n    public function cancel() { $this->status = 'x'; }\n}\n",
+    )
+    .unwrap();
+    let dir = dir.canonicalize().unwrap();
+
+    let cli = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+        .args(["show", "--uses", "Order.status", "--project"])
+        .arg(&dir)
+        .current_dir(&dir)
+        .env("CALLGRAPH_LANG", "en")
+        .env("CALLGRAPH_STATS", "0")
+        .output()
+        .unwrap();
+    let cli = String::from_utf8(cli.stdout).unwrap();
+    assert!(cli.starts_with("uses Order.status"), "{cli}");
+
+    let mut s = Session::start_in(&dir);
+    s.send(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"}}}),
+    );
+    s.response(1);
+    s.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    s.send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    let list = s.response(2);
+    let search = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "search")
+        .unwrap();
+    let schema = serde_json::to_string(&search["inputSchema"]).unwrap();
+    assert!(schema.contains("\"uses\""), "{schema}");
+
+    let result = s.call(
+        3,
+        "search",
+        json!({"kind": "uses", "pattern": "Order.status"}),
+    );
+    assert_ne!(result["isError"], json!(true), "{result}");
+    for line in cli.lines() {
+        assert!(text(&result).contains(line), "{line}: {result}");
+    }
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}

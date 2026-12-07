@@ -15,7 +15,7 @@
 //! Nem Laravel-projektben, vagy ha az osztály nem Laravel-modell: általános PHP-osztály mód (`access::report`) — a mező
 //! deklarációja, írásai (`=`, `.=`, `[]=`, `++`, `unset` …) és olvasásai metódusonként.
 
-mod access;
+pub(crate) mod access;
 mod front;
 mod php;
 
@@ -60,6 +60,16 @@ pub(crate) struct Target {
 }
 
 impl Target {
+    /// A modell (osztály) rövid neve.
+    pub(crate) fn model(&self) -> &str {
+        &self.model
+    }
+
+    /// A mező (tag) neve.
+    pub(crate) fn field(&self) -> &str {
+        &self.field
+    }
+
     /// `Client.phone`, `Client::phone` vagy `App\Models\Client.phone`; más alak `None`.
     pub(crate) fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
@@ -87,17 +97,17 @@ fn is_ident_byte(b: u8) -> bool {
 /// Egy érintési hely egy fájlon belül: a sor, egy rövid címke (típus, szabály, `useForm` …), és hogy csak szöveg
 /// szerinti egyezés-e (`?`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Site {
-    line: u32,
-    label: String,
-    unsure: bool,
+pub(crate) struct Site {
+    pub(crate) line: u32,
+    pub(crate) label: String,
+    pub(crate) unsure: bool,
 }
 
 /// Egy fájl érintési helyei (legalább egy).
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Hit {
-    file: String,
-    sites: Vec<Site>,
+pub(crate) struct Hit {
+    pub(crate) file: String,
+    pub(crate) sites: Vec<Site>,
 }
 
 impl Hit {
@@ -208,7 +218,7 @@ fn name_owner(name: &str, model: &str, models: &[String]) -> Owner {
 
 /// A `dir` alatti fájlok a megadott kiterjesztésekkel (rekurzívan, út szerint rendezve); a rejtett és a függőség- /
 /// build-mappák nélkül. Nem létező mappára üres.
-fn files_under(dir: &Path, exts: &[&str]) -> Vec<PathBuf> {
+pub(crate) fn files_under(dir: &Path, exts: &[&str]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(current) = stack.pop() {
@@ -257,7 +267,7 @@ fn line_of(text: &str, offset: usize) -> u32 {
 }
 
 /// Az út a gyökérhez relatívan, `/` elválasztóval.
-fn rel_path(root: &Path, path: &Path) -> String {
+pub(crate) fn rel_path(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()

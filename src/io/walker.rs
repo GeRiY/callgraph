@@ -96,15 +96,29 @@ impl FileWalker {
     /// A bemenetek fájljai rendezve; a hozzáférhetetlen mappákról a `warn` kap üzenetet. A közvetlenül megadott
     /// fájl a `.gitignore`-tól függetlenül bekerül (a felhasználó maga kérte).
     pub fn collect(&self, inputs: &[PathBuf], warn: &mut dyn FnMut(String)) -> Vec<PathBuf> {
-        let mut files = self.collect_all(inputs, warn);
+        self.collect_with_dirs(inputs, warn).0
+    }
+
+    /// Mint a `collect`, a bejárt (nem kihagyott) mappák kanonikus útjaival együtt (a gyökeret is beleértve): a
+    /// mappák módosítási ideje jelzi, hogy új fájl került beléjük / kikerült belőlük (meleg MCP-gyorsítótár).
+    pub fn collect_with_dirs(
+        &self,
+        inputs: &[PathBuf],
+        warn: &mut dyn FnMut(String),
+    ) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        let (mut files, dirs) = self.collect_all(inputs, warn);
         // minden fájl egyszer: egy symlink (`out/link.php → src/A.php`) célja a kanonikus útjával kerül be,
         // ahogy maga a fájl is — az első előfordulás marad
         let mut seen = HashSet::new();
         files.retain(|file| seen.insert(file.clone()));
-        files
+        (files, dirs.into_iter().collect())
     }
 
-    fn collect_all(&self, inputs: &[PathBuf], warn: &mut dyn FnMut(String)) -> Vec<PathBuf> {
+    fn collect_all(
+        &self,
+        inputs: &[PathBuf],
+        warn: &mut dyn FnMut(String),
+    ) -> (Vec<PathBuf>, HashSet<PathBuf>) {
         let mut files = Vec::new();
         let mut visited = HashSet::new();
         let mut rules = IgnoreTree::new(self.gitignore);
@@ -123,7 +137,7 @@ impl FileWalker {
                 files.push(real);
             }
         }
-        files
+        (files, visited)
     }
 
     fn walk_dir(

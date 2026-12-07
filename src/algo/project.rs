@@ -124,13 +124,13 @@ pub(crate) type Ask<'a, R> = &'a dyn Fn(&Project<'_>) -> R;
 
 /// A projekt gráfja a jelentéshez; `None`, ha a projekt nem olvasható.
 pub(crate) fn open<R>(root: &Path, ask: Ask<'_, R>) -> Option<R> {
-    let analyzer = Analyzer::with_defaults();
+    let analyzer = Analyzer::shared();
     if std::env::var_os("CALLGRAPH_NO_GRAPH").is_none() {
         // teljes frissítés (a zárat a bejárás végén elengedi), utána a gráf-zár
-        let _ = ProjectSource::new(root, &analyzer).with_files(|_| ());
+        let _ = ProjectSource::new(root, analyzer).with_files(|_| ());
         if let Some(shared) = crate::graph::shared(root) {
             let mut guard = crate::graph::lock(&shared);
-            if guard.call_graph(&analyzer).is_ok() {
+            if guard.call_graph(analyzer).is_ok() {
                 let stored = &*guard;
                 if let Some(graph) = stored.built_call_graph() {
                     let facts: Vec<Facts<'_>> = stored.slim_graphs().collect();
@@ -140,7 +140,7 @@ pub(crate) fn open<R>(root: &Path, ask: Ask<'_, R>) -> Option<R> {
         }
     }
     // tároló nélkül (írásvédett projekt, `CALLGRAPH_NO_GRAPH=1`): a gráf egyszer, a fájlokból
-    ProjectSource::new(root, &analyzer)
+    ProjectSource::new(root, analyzer)
         .with_files(|files| {
             let owned: Vec<(String, &FileGraph)> = files
                 .iter()

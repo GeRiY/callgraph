@@ -139,7 +139,7 @@ impl ShowRunner {
     }
 
     fn registry(&self) -> Result<ProjectRegistry, String> {
-        ProjectRegistry::load(self.home.registry_file()).map_err(|e| e.to_string())
+        ProjectRegistry::load_cached(self.home.registry_file()).map_err(|e| e.to_string())
     }
 
     /// Alias → a registry gyökere; alias nélkül a munkakönyvtár.

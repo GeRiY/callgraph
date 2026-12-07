@@ -39,11 +39,6 @@ impl<'a> ProjectSource<'a> {
 
     /// A `visit` a projekt fájljaival (a bejárás sorrendjében); a gráfok kölcsönzöttek, a hívás idejére.
     pub(crate) fn with_files<R>(&self, visit: impl FnOnce(&[SourceFile<'_>]) -> R) -> Result<R> {
-        let registry = self.analyzer.registry();
-        let files = crate::graph::legacy_order(
-            registry,
-            FileWalker::for_registry(registry).collect(&[self.root.to_path_buf()], &mut |_| {}),
-        );
         let shared = if self.graph {
             crate::graph::shared(self.root)
         } else {
@@ -51,7 +46,8 @@ impl<'a> ProjectSource<'a> {
         };
         if let Some(shared) = shared {
             let mut graph = crate::graph::lock(&shared);
-            graph.refresh(&files, true, self.analyzer)?;
+            // meleg MCP-ben a változatlan projekten bejárás és bélyeg-ellenőrzés nélkül
+            let files = crate::graph::project_files(&mut graph, self.root, self.analyzer)?;
             graph.load_facts(&files, self.analyzer)?;
             // a mentés hibája (pl. közben írásvédetté vált tároló) nem akasztja meg a választ
             let _ = graph.save();
@@ -65,6 +61,11 @@ impl<'a> ProjectSource<'a> {
                 .collect();
             return Ok(visit(&rows));
         }
+        let registry = self.analyzer.registry();
+        let files = crate::graph::legacy_order(
+            registry,
+            FileWalker::for_registry(registry).collect(&[self.root.to_path_buf()], &mut |_| {}),
+        );
         let graphs: Vec<(&PathBuf, FileGraph)> = files
             .par_iter()
             .filter_map(|path| Some((path, self.analyzer.analyze_path(path).ok()?.graph)))

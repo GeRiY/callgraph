@@ -265,6 +265,7 @@ impl Emitter<'_> {
 
     fn string(&mut self, line: u32, value: String) {
         self.out.strings.push(StringLit {
+            inline: false,
             container: Some(self.container.to_string()),
             caller: Some("template".into()),
             line,

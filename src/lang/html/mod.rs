@@ -98,6 +98,7 @@ impl Language for HtmlDocument {
             let first = line(t.start);
             let last = line(t.end);
             b.string(StringLit {
+                inline: false,
                 container: Some(name.clone()),
                 caller: Some(caller_at(t.start)),
                 line: first,

@@ -176,6 +176,7 @@ impl ShowQuery {
         let flag = match p.kind {
             SearchKind::Strings => "--strings",
             SearchKind::Constants => "--const",
+            SearchKind::Uses => "--uses",
         };
         let path = p.path.unwrap_or_default();
         Ok(Self::new(p.project, path, p.full)
@@ -325,7 +326,7 @@ impl ShowQuery {
         if let Some(pattern) = value("--grep") {
             return Some(pattern.clone());
         }
-        ["--const", "--strings"]
+        ["--const", "--strings", "--uses"]
             .into_iter()
             .find_map(value)
             .and_then(|text| crate::stats::single_identifier(text.as_str()))
@@ -676,6 +677,23 @@ mod tests {
         })
         .unwrap();
         assert_eq!(q.to_args(&root()).unwrap(), s(&["--strings", "x", "."]));
+    }
+
+    #[test]
+    fn search_uses_maps_to_the_uses_flag() {
+        let q = ShowQuery::search(SearchParams {
+            kind: SearchKind::Uses,
+            pattern: "Order.status".into(),
+            path: None,
+            project: None,
+            layer: None,
+            full: true,
+        })
+        .unwrap();
+        assert_eq!(
+            q.to_args(&root()).unwrap(),
+            s(&["--full", "--uses", "Order.status", "."])
+        );
     }
 
     #[test]

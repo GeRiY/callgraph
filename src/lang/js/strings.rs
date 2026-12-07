@@ -39,6 +39,7 @@ struct StringVisitor<'c> {
 impl StringVisitor<'_> {
     fn push(&mut self, start: u32, value: &str) {
         self.found.push(StringLit {
+            inline: false,
             container: Some(self.scopes.container().to_string()),
             caller: Some(self.scopes.caller().to_string()),
             line: self.ctx.lines.line_of(start as usize),

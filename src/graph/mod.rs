@@ -10,6 +10,7 @@ mod pool;
 mod record;
 mod refresh;
 mod store;
+pub(crate) mod warm;
 pub(crate) mod watch;
 
 #[cfg(test)]
@@ -23,6 +24,7 @@ pub(crate) use pool::{SharedGraph, lock, shared};
 pub(crate) use record::FileStamp;
 pub(crate) use refresh::{RefreshLock, refresh_all, refresh_paths, within_root};
 pub(crate) use store::{ProjectGraph, Refreshed};
+pub(crate) use warm::project_files;
 
 /// A régi callgraph bejárási sorrendje: előbb a PHP-motor (fájlrendszer-sorrend), majd a JS-motor
 /// (`readdirSync().sort()`: mappánként név szerint, ami komponensenkénti összehasonlítás). A hívó-index élei, és

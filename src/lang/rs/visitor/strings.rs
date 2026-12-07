@@ -83,6 +83,7 @@ impl Collector<'_, '_> {
         }
         let (line, end) = (self.parsed.line(span), self.parsed.end_line(span));
         self.rows.push(StringLit {
+            inline: false,
             container: Some(location.container.clone()),
             caller: Some(location.caller.clone()),
             line,

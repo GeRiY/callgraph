@@ -23,14 +23,14 @@ const MAX_READ_FILES: usize = 3;
 const MAX_DECLARERS: usize = 6;
 
 /// Egy fájl elemzése: az út (a gyökérhez relatívan) és az eredmény.
-struct Parsed {
-    file: String,
-    classes: Vec<ClassDecl>,
-    sites: Vec<PropertySite>,
+pub(crate) struct Parsed {
+    pub file: String,
+    pub classes: Vec<ClassDecl>,
+    pub sites: Vec<PropertySite>,
 }
 
 /// A mező hozzáférései az osztály családjára szűrve.
-pub(super) struct Access {
+pub(crate) struct Access {
     /// Az osztály deklarációi: `fájl:sor`.
     pub classes: Vec<(String, u32)>,
     /// A deklaráció: `fájl:sor` és a típus / láthatóság.
@@ -41,10 +41,13 @@ pub(super) struct Access {
     pub read_count: usize,
     /// A mezőt deklaráló osztályok (név, `fájl:sor`) — a nem talált osztály válaszához.
     pub declarers: Vec<(String, String)>,
+    /// Az osztály családja (név szerint) és a családtagot deklaráló fájlok — a `uses` hívás-forrása használja.
+    pub family: HashSet<String>,
+    pub family_files: HashSet<String>,
 }
 
 /// A PHP-fájlok, amelyekben a mező vagy az osztály neve előfordul, elemezve.
-fn parse_all(root: &Path, class: &str, field: &str) -> Vec<Parsed> {
+pub(crate) fn parse_all(root: &Path, class: &str, field: &str) -> Vec<Parsed> {
     let files: Vec<PathBuf> = files_under(root, &["php"]);
     let mut parsed: Vec<Parsed> = files
         .par_iter()
@@ -72,7 +75,7 @@ fn memchr_contains(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 /// Az osztály családja: maga, ősei, leszármazottai (név szerint, a projektben) és a családtagok trait-jei.
-fn family(class: &str, all: &[&ClassDecl]) -> HashSet<String> {
+pub(crate) fn family(class: &str, all: &[&ClassDecl]) -> HashSet<String> {
     let parent: HashMap<&str, &str> = all
         .iter()
         .filter_map(|c| Some((c.name.as_str(), c.parent.as_deref()?)))
@@ -109,7 +112,7 @@ fn family(class: &str, all: &[&ClassDecl]) -> HashSet<String> {
 }
 
 /// A változó neve az osztályra utal-e: `$order`, `$newOrder`, `$order2` (`Order`).
-fn names_the_class(var: &str, class: &str) -> bool {
+pub(crate) fn names_the_class(var: &str, class: &str) -> bool {
     let var = var
         .trim_end_matches(|c: char| c.is_ascii_digit())
         .to_ascii_lowercase();
@@ -118,7 +121,7 @@ fn names_the_class(var: &str, class: &str) -> bool {
 }
 
 /// A `class.field` hozzáférései a `root` alatti PHP-fájlokban.
-pub(super) fn scan(root: &Path, class: &str, field: &str) -> Access {
+pub(crate) fn scan(root: &Path, class: &str, field: &str) -> Access {
     let parsed = parse_all(root, class, field);
     let all: Vec<&ClassDecl> = parsed.iter().flat_map(|p| p.classes.iter()).collect();
     let family = family(class, &all);
@@ -159,6 +162,11 @@ pub(super) fn scan(root: &Path, class: &str, field: &str) -> Access {
     // változón át biztos, ha a mezőt csak a család deklarálja, és nincs idegen mágikus osztály
     let unique = declared.is_some() && !outside && !magic;
 
+    let family_files: HashSet<String> = parsed
+        .iter()
+        .filter(|p| p.classes.iter().any(|c| family.contains(&c.name)))
+        .map(|p| p.file.clone())
+        .collect();
     let mut writes = Vec::new();
     let mut reads = Vec::new();
     let (mut write_count, mut read_count) = (0, 0);
@@ -247,6 +255,8 @@ pub(super) fn scan(root: &Path, class: &str, field: &str) -> Access {
         write_count,
         read_count,
         declarers,
+        family_files,
+        family,
     }
 }
 

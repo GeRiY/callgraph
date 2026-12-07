@@ -7,7 +7,6 @@ use crate::analysis::Analyzer;
 use crate::cli::Command;
 use crate::error::Result;
 use crate::graph::ProjectGraph;
-use crate::io::FileWalker;
 use crate::project::{Project, ProjectLocator, ProjectStore};
 
 /// Szintaktikai hibás fájl: gyökérhez relatív út és az első hiba sora.
@@ -79,14 +78,7 @@ impl CallersCommand {
     fn callers(&self, project: &Project) -> Result<Callers> {
         let store = ProjectStore::new(project);
         store.ensure()?;
-        let analyzer = Analyzer::with_defaults();
-        let walk = crate::timing::span("walk");
-        let files = crate::graph::legacy_order(
-            analyzer.registry(),
-            FileWalker::for_registry(analyzer.registry())
-                .collect(&[project.root().to_path_buf()], &mut |_| {}),
-        );
-        drop(walk);
+        let analyzer = Analyzer::shared();
         let shared = crate::graph::shared(project.root());
         let mut guard = shared.as_ref().map(crate::graph::lock);
         let mut owned = None;
@@ -94,8 +86,9 @@ impl CallersCommand {
             Some(graph) => graph,
             None => owned.insert(ProjectGraph::open(store.dir().to_path_buf())),
         };
-        graph.refresh(&files, true, &analyzer)?;
-        graph.ensure_callers(&analyzer)?;
+        // meleg MCP-ben a változatlan projekten bejárás és bélyeg-ellenőrzés nélkül
+        let files = crate::graph::project_files(graph, project.root(), analyzer)?;
+        graph.ensure_callers(analyzer)?;
         graph.save()?;
         let issues = files
             .iter()

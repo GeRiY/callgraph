@@ -171,7 +171,7 @@ impl<'a, 'arena> walker::Walker<'a, 'arena, State> for Collector<'a> {
             let newlines = text
                 .get(..t.start)
                 .map_or(0, |head| head.bytes().filter(|&b| b == b'\n').count());
-            push(state, t.value, first + newlines as u32);
+            push_kind(state, t.value, first + newlines as u32, true);
         }
     }
 }
@@ -231,12 +231,18 @@ fn add(
 
 /// Egy (már szűrt) érték felvétele a megadott sorral; 120 karakternél csonkít.
 fn push(state: &mut State, value: String, line: u32) {
+    push_kind(state, value, line, false);
+}
+
+/// Mint a `push`; `inline`: a `<?php ?>` körüli HTML szövege.
+fn push_kind(state: &mut State, value: String, line: u32, inline: bool) {
     let truncated = value.chars().count() > 120;
     let mut value: String = value.chars().take(120).collect();
     if truncated {
         value.push('…');
     }
     state.strings.push(StringLit {
+        inline,
         container: state.container.clone(),
         caller: Some(state.caller.as_deref().unwrap_or("__top__").to_string()),
         line,

@@ -48,26 +48,24 @@ const GRAPH_FRAMEWORKS: &[&str] = &[
 
 /// Csak a nevekből (mappák, fájlnevek, manifestek): gyors, elemzés nélkül — az MCP-kapcsolódáskor ez fut.
 pub(crate) fn quick(root: &Path) -> ProjectProfile {
-    let analyzer = Analyzer::with_defaults();
-    let files = walk(root, &analyzer);
+    let files = walk(root, Analyzer::shared());
     names_only(root, &files, false)
 }
 
 /// A teljes profil: a nevek és a projekt-gráf megerősítése, hívásiránya. `with_vendor`: a vendor-kód is számít
 /// (`profile --with-vendor`).
 pub(crate) fn with_graph(root: &Path, with_vendor: bool) -> ProjectProfile {
-    let analyzer = Analyzer::with_defaults();
-    let files = walk(root, &analyzer);
+    let analyzer = Analyzer::shared();
     let Some(shared) = crate::graph::shared(root) else {
-        return names_only(root, &files, with_vendor);
+        return names_only(root, &walk(root, analyzer), with_vendor);
     };
     let mut guard = crate::graph::lock(&shared);
-    let ready = guard
-        .refresh(&files, true, &analyzer)
-        .and_then(|()| guard.ensure_callers(&analyzer));
-    if ready.is_err() {
-        return names_only(root, &files, with_vendor);
-    }
+    // meleg MCP-ben a változatlan projekten bejárás és bélyeg-ellenőrzés nélkül
+    let ready = crate::graph::project_files(&mut guard, root, analyzer)
+        .and_then(|files| guard.ensure_callers(analyzer).map(|()| files));
+    let Ok(files) = ready else {
+        return names_only(root, &walk(root, analyzer), with_vendor);
+    };
     let _ = guard.save();
     let graph = &*guard;
     let classifier = Classifier::for_root(root);
@@ -77,7 +75,7 @@ pub(crate) fn with_graph(root: &Path, with_vendor: bool) -> ProjectProfile {
     let mut graphs: Vec<Option<&FileGraph>> = Vec::new();
     // a típus-hierarchia a kihagyott (vendor) fájlokból is: egy saját model őse lehet egy bemásolt alaposztály
     let mut every: Vec<&FileGraph> = Vec::new();
-    for file in &files {
+    for file in files.iter() {
         let Some(entry) = entry(root, file, &classifier) else {
             continue;
         };

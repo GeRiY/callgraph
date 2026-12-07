@@ -21,6 +21,13 @@ impl Analyzer {
         Self::new(LanguageRegistry::with_defaults())
     }
 
+    /// A folyamatban közös, alapértelmezett elemző (a nyelvek regisztrálása egyszer fut; az elemző állapotmentes,
+    /// a szálankénti állapot `thread_local`) — a hosszan futó MCP-szerver kérésenként nem építi újra.
+    pub(crate) fn shared() -> &'static Analyzer {
+        static SHARED: std::sync::OnceLock<Analyzer> = std::sync::OnceLock::new();
+        SHARED.get_or_init(Analyzer::with_defaults)
+    }
+
     pub fn registry(&self) -> &LanguageRegistry {
         &self.registry
     }

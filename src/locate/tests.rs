@@ -185,6 +185,7 @@ fn matcher_finds_every_kind_of_match() {
     ));
     let mut order = graph("app/Models/Order.php");
     order.strings.push(StringLit {
+        inline: false,
         container: Some("Order".into()),
         caller: None,
         line: 33,
@@ -405,6 +406,7 @@ fn reasons_merge_lines_and_prefer_new_terms() {
 
 fn string(line: u32, value: &str) -> StringLit {
     StringLit {
+        inline: false,
         container: None,
         caller: None,
         line,
@@ -534,6 +536,7 @@ fn an_identifier_joining_terms_counts_its_independent_terms() {
         .methods
         .push(method(Some("Podcast"), "episodes", 5, 8));
     model.strings.push(StringLit {
+        inline: false,
         container: Some("Podcast".into()),
         caller: None,
         line: 9,
@@ -925,6 +928,7 @@ fn page_term_gives_a_page_reason_at_the_render_site() {
     );
     let mut controller = graph("app/Http/Controllers/BoardController.php");
     controller.strings.push(StringLit {
+        inline: false,
         container: Some("BoardController".into()),
         caller: Some("show".into()),
         line: 23,

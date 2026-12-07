@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::error::{CallgraphError, Result};
 
+#[derive(Clone)]
 pub struct ProjectRegistry {
     file: PathBuf,
     map: Map<String, Value>,
@@ -32,6 +33,28 @@ impl ProjectRegistry {
             file: file.to_path_buf(),
             map,
         })
+    }
+
+    /// Mint a `load`, de a hosszan futó folyamatban (MCP) a beolvasott registry megmarad, amíg a fájl módosítási
+    /// ideje és mérete nem változik — kérésenként nincs fájlolvasás és JSON-elemzés. A hiba nem gyorsítótárazott.
+    pub fn load_cached(file: &Path) -> Result<Self> {
+        type Entry = (Option<(std::time::SystemTime, u64)>, ProjectRegistry);
+        static CACHE: std::sync::Mutex<Vec<(PathBuf, Entry)>> = std::sync::Mutex::new(Vec::new());
+        let stamp = std::fs::metadata(file)
+            .ok()
+            .map(|meta| (meta.modified().unwrap_or(std::time::UNIX_EPOCH), meta.len()));
+        let mut cache = CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, (cached, registry))) = cache.iter().find(|(path, _)| path == file)
+            && *cached == stamp
+        {
+            return Ok(registry.clone());
+        }
+        let registry = Self::load(file)?;
+        cache.retain(|(path, _)| path != file);
+        cache.push((file.to_path_buf(), (stamp, registry.clone())));
+        Ok(registry)
     }
 
     /// Létrehozza az üres (`{}`) fájlt, ha még nincs (a régi `projects.sh` viselkedése).

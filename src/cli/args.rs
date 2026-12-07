@@ -64,8 +64,8 @@ fn definition_target(target: &str, project: Option<&std::path::Path>) -> Option<
 
 fn show_usage() -> &'static str {
     crate::t!(
-        "callgraph show [--project <root>] [--label <name>] [--format <f>] [--body [--doc|--raw]|--lines <n>-<m>|--strings <pattern>|--const <pattern>] [--grep <pattern>] [--category <cat,...>] [--depth N] [--guess] [--compact] [--notes <pattern>] [--layer <name,...>] [--layers] [--by-layer] [--full] <path[::m]>...",
-        "callgraph show [--project <gyökér>] [--label <név>] [--format <f>] [--body [--doc|--raw]|--lines <n>-<m>|--strings <minta>|--const <minta>] [--grep <minta>] [--category <kat,...>] [--depth N] [--guess] [--compact] [--notes <minta>] [--layer <név,...>] [--layers] [--by-layer] [--full] <út[::m]>..."
+        "callgraph show [--project <root>] [--label <name>] [--format <f>] [--body [--doc|--raw]|--lines <n>-<m>|--strings <pattern>|--const <pattern>|--uses <X>] [--grep <pattern>] [--category <cat,...>] [--depth N] [--guess] [--compact] [--notes <pattern>] [--layer <name,...>] [--layers] [--by-layer] [--full] <path[::m]>...",
+        "callgraph show [--project <gyökér>] [--label <név>] [--format <f>] [--body [--doc|--raw]|--lines <n>-<m>|--strings <minta>|--const <minta>|--uses <X>] [--grep <minta>] [--category <kat,...>] [--depth N] [--guess] [--compact] [--notes <minta>] [--layer <név,...>] [--layers] [--by-layer] [--full] <út[::m]>..."
     )
 }
 
@@ -256,6 +256,13 @@ pub enum CliArgs {
     Field {
         target: String,
         project: Option<String>,
+    },
+    /// `show [<út>] --uses <X> [--full]`: minden, ami X-hez nyúl PHP-ban (`crate::uses`); a `path` üres = a gyökér.
+    Touches {
+        target: String,
+        path: Option<PathBuf>,
+        project: Option<PathBuf>,
+        full: bool,
     },
     /// `impact [--diff [<tartomány>|-]] [--staged] [--depth N] [--compact] [--format json]`: mit érint a jelenlegi
     /// változtatás (`crate::impact`); `project`: alias vagy gyökér-út.
@@ -519,6 +526,7 @@ impl CliArgs {
         let mut lines = None;
         let mut strings = None;
         let mut const_filter = None;
+        let mut touches = None;
         let mut body = false;
         let mut body_mode = BodyMode::Compact;
         let mut grep = None;
@@ -619,6 +627,14 @@ impl CliArgs {
                     strings = Some(x[10..].to_owned());
                     i += 1;
                 }
+                "--uses" if i + 1 < args.len() => {
+                    touches = Some(args[i + 1].clone());
+                    i += 2;
+                }
+                x if x.starts_with("--uses=") => {
+                    touches = Some(x[7..].to_owned());
+                    i += 1;
+                }
                 "--const" if i + 1 < args.len() => {
                     const_filter = Some(args[i + 1].clone());
                     i += 2;
@@ -657,6 +673,14 @@ impl CliArgs {
                 }
                 _ => return Err(CallgraphError::Usage(show_usage().into())),
             }
+        }
+        if let Some(target) = touches {
+            return Ok(Self::Touches {
+                target,
+                path: paths.into_iter().next(),
+                project,
+                full,
+            });
         }
         if paths.is_empty() {
             // réteg-kapcsolóhoz (`--layer`, `--layers`, `--by-layer`) út nélkül a projekt gyökere (mint a `profile`-nál)

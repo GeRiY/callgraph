@@ -1,0 +1,170 @@
+//! `callgraph show <út> --uses <X>` (MCP: `search` `kind: "uses"`): minden, ami egy névhez nyúl, PHP-ban, egy hívásban —
+//! deklaráció (`def`), írás (`write`), olvasás (`read`), metódus-hívás (`call`), tömb-kulcs / string-kulcs (`key`),
+//! osztály-konstans (`const`) és Blade-sablon (`tpl`). Fajtánként egy sor `fájl:sor` + rövid környezet, fájl szerint
+//! rendezve; a fajtánkénti sorok száma korlátos (`--full` oldja).
+//!
+//! Bemenet: `x` (név: mező / metódus / kulcs / konstans), `Osztály.x` vagy `Osztály::x` (az osztály családjának tagja:
+//! maga, ősei, leszármazottai, trait-jei, mint a `field`-nél), `'x'` (idézőjelben: csak string / tömb-kulcs).
+//! A mező írás/olvasás-forrása a `field` AST-szkennere (`crate::field::access`); a többi (hívás, kulcs, konstans, sablon)
+//! soronkénti szöveg-keresés a PHP-fájlokon. A nem biztos egyezés (a fogadó nem bizonyíthatóan az osztály) ` ?` jelet kap.
+
+mod access;
+mod render;
+mod text;
+
+use std::path::{Path, PathBuf};
+
+use crate::field::{Target, files_under, rel_path};
+
+/// Egy érintés fajtája (a kimenet sorrendje is).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Kind {
+    Def,
+    Write,
+    Read,
+    Call,
+    Key,
+    Const,
+    Tpl,
+}
+
+impl Kind {
+    pub(crate) const ALL: [Kind; 7] = [
+        Kind::Def,
+        Kind::Write,
+        Kind::Read,
+        Kind::Call,
+        Kind::Key,
+        Kind::Const,
+        Kind::Tpl,
+    ];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Kind::Def => "def",
+            Kind::Write => "write",
+            Kind::Read => "read",
+            Kind::Call => "call",
+            Kind::Key => "key",
+            Kind::Const => "const",
+            Kind::Tpl => "tpl",
+        }
+    }
+}
+
+/// Egy érintési hely.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Item {
+    pub kind: Kind,
+    pub file: String,
+    pub line: u32,
+    /// Rövid környezet (a sor szövege, vagy metódus-név + művelet).
+    pub text: String,
+    pub unsure: bool,
+}
+
+/// A kért név.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Query {
+    /// `x`: bármely osztály mezője / metódusa / konstansa, kulcs.
+    Bare(String),
+    /// `Osztály.x` / `Osztály::x`.
+    Member { class: String, name: String },
+    /// `'x'`: csak string-literál / tömb-kulcs.
+    Quoted(String),
+}
+
+impl Query {
+    pub(crate) fn parse(input: &str) -> Option<Self> {
+        let input = input.trim();
+        let quoted = input.len() > 2
+            && ((input.starts_with('\'') && input.ends_with('\''))
+                || (input.starts_with('"') && input.ends_with('"')));
+        if quoted {
+            let inner = &input[1..input.len() - 1];
+            return (!inner.contains(['\'', '"', '\n'])).then(|| Self::Quoted(inner.to_owned()));
+        }
+        if let Some(target) = Target::parse(input) {
+            return Some(Self::Member {
+                class: target.model().to_owned(),
+                name: target.field().to_owned(),
+            });
+        }
+        let bare = input.trim_start_matches('$');
+        let ident = !bare.is_empty()
+            && bare.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && !bare.starts_with(|c: char| c.is_ascii_digit());
+        ident.then(|| Self::Bare(bare.to_owned()))
+    }
+
+    /// A keresett név (osztály nélkül).
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Bare(n) | Self::Quoted(n) => n,
+            Self::Member { name, .. } => name,
+        }
+    }
+}
+
+/// A parancs használata.
+pub(crate) fn usage() -> &'static str {
+    crate::t!(
+        "callgraph show [<path>] --uses <X> [--full]  (everything touching X in PHP: def, write, read, call, key, const, tpl (Blade); X = name | Class.x | 'key'; ? = uncertain; --full lifts the per-kind caps)",
+        "callgraph show [<út>] --uses <X> [--full]  (minden, ami X-hez nyúl PHP-ban: def, write, read, call, key, const, tpl (Blade); X = név | Osztály.x | 'kulcs'; ? = bizonytalan; --full leveszi a fajtánkénti korlátot)"
+    )
+}
+
+/// A `root` projektben a `scope` (fájl vagy mappa) alatti érintések listája; mindig rövid szöveg.
+pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String {
+    let Some(query) = Query::parse(input) else {
+        return format!("{}\n", usage());
+    };
+    // a hatókör a gyökéren kívül: a hatókör maga a gyökér
+    let (root, scope_rel): (PathBuf, String) = match scope.strip_prefix(root) {
+        Ok(_) => (root.to_path_buf(), rel_path(root, scope)),
+        Err(_) => (
+            if scope.is_file() {
+                scope.parent().unwrap_or(scope).to_path_buf()
+            } else {
+                scope.to_path_buf()
+            },
+            String::new(),
+        ),
+    };
+    let scope_rel = if scope_rel == "." {
+        String::new()
+    } else {
+        scope_rel
+    };
+    let in_scope = |file: &str| {
+        scope_rel.is_empty()
+            || file == scope_rel
+            || file
+                .strip_prefix(scope_rel.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+
+    let mut items: Vec<Item> = Vec::new();
+    let mut family = None;
+    match &query {
+        Query::Member { class, name } => {
+            let found = access::member(&root, class, name);
+            if found.access.classes.is_empty() {
+                return access::not_found(&found.access, class, name);
+            }
+            items.extend(found.items);
+            family = Some(found.access);
+        }
+        Query::Bare(name) => items.extend(access::bare(&root, name)),
+        Query::Quoted(_) => {}
+    }
+    let files = files_under(&root, &["php"]);
+    items.extend(text::scan(&root, &files, &query, family.as_ref()));
+
+    items.retain(|item| in_scope(&item.file));
+    items.sort_by(|a, b| {
+        (a.kind, &a.file, a.line, a.unsure).cmp(&(b.kind, &b.file, b.line, b.unsure))
+    });
+    items.dedup_by(|b, a| a.kind == b.kind && a.file == b.file && a.line == b.line);
+    render::render(input.trim(), &items, full)
+}

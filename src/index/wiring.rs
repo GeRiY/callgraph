@@ -1250,6 +1250,7 @@ mod tests {
         caller: &str,
     ) -> crate::model::StringLit {
         crate::model::StringLit {
+            inline: false,
             container: Some(container.to_owned()),
             caller: Some(caller.to_owned()),
             line,

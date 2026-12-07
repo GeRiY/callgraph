@@ -38,12 +38,12 @@ pub(super) fn with_targets(
     ask: Ask<'_>,
     fallback: &dyn Fn() -> String,
 ) -> String {
-    let analyzer = Analyzer::with_defaults();
+    let analyzer = Analyzer::shared();
     let packages = crate::packages::open(root);
     let mut laravel = Laravel::detect(root, &packages);
     let base = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     // a route-tábla (a route-nevekhez, URI-khoz); a hívás a gráfot is frissíti, ha nincs Laravel, akkor is
-    let _ = ProjectSource::new(root, &analyzer).with_files(|files| {
+    let _ = ProjectSource::new(root, analyzer).with_files(|files| {
         if let Some(laravel) = laravel.as_mut() {
             let code = || {
                 files
@@ -89,12 +89,12 @@ pub(super) fn with_targets(
         && let Some(shared) = crate::graph::shared(root)
     {
         let mut guard = crate::graph::lock(&shared);
-        if let Ok(graph) = guard.call_graph(&analyzer) {
+        if let Ok(graph) = guard.call_graph(analyzer) {
             return resolve(graph);
         }
     }
     // tároló nélkül (írásvédett projekt, `CALLGRAPH_NO_GRAPH=1`): a gráf egyszer, a fájlokból
-    ProjectSource::new(root, &analyzer)
+    ProjectSource::new(root, analyzer)
         .with_files(|files| {
             let owned: Vec<(String, _)> = files
                 .iter()

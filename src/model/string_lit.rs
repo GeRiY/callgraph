@@ -11,4 +11,7 @@ pub struct StringLit {
     #[serde(rename = "endLine", default, skip_serializing_if = "Option::is_none")]
     pub end_line: Option<u32>,
     pub value: String,
+    /// PHP-nézet `<?php ?>` körüli HTML-szövege (nincs PHP-literál környezete): a `--strings` a forrássort is kiírja.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inline: bool,
 }

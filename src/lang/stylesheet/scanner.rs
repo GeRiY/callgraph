@@ -151,6 +151,7 @@ impl<'a> StylesheetScanner<'a> {
                     i += 1;
                 }
                 self.builder.string(StringLit {
+                    inline: false,
                     container: Some(self.container.clone()),
                     caller: None,
                     line: self.line(start),
@@ -623,6 +624,7 @@ impl<'a> StylesheetScanner<'a> {
             }
             let line = self.line(start + begin);
             self.builder.string(StringLit {
+                inline: false,
                 container: Some(self.container.clone()),
                 caller: None,
                 line,

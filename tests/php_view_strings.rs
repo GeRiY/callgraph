@@ -58,6 +58,25 @@ fn inline_html_heading_is_found_with_its_php_line() {
         let out = project.run(&["show", ".", "--strings", "Szállítási"], graph);
         assert!(out.contains("Szállítási cím"), "{graph}: {out}");
         assert!(out.contains("L3"), "{graph}: {out}");
+        // inline HTML: a literál helyett a levágott forrássor
+        assert!(
+            out.contains("L3 __top__ <h2>Szállítási cím</h2>"),
+            "{graph}: {out}"
+        );
+    }
+}
+
+/// A normál PHP-literál találata változatlan: idézett érték, nem forrássor.
+#[test]
+fn php_literal_match_still_prints_only_the_quoted_value() {
+    let project = Project::new("literal-unchanged");
+    for graph in [true, false] {
+        let out = project.run(&["show", ".", "--strings", "Rendelés"], graph);
+        assert!(
+            out.contains("L7 __top__ \"Rendelés: $row[status]\""),
+            "{graph}: {out}"
+        );
+        assert!(!out.contains("$msg ="), "{graph}: {out}");
     }
 }
 
