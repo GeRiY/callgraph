@@ -248,6 +248,7 @@ fn outline(
             }
         }
     }
+    super::outline_procedural::functions(row, &mut s);
     std_hidden_line(&mut s, hidden, lang);
     s
 }

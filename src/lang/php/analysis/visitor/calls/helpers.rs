@@ -1,6 +1,10 @@
 use super::state::State;
 use crate::lang::php::{
-    analysis::{NameResolver, type_tracker::TypeTracker},
+    analysis::{
+        NameResolver,
+        docblock::{class_type, doc_comment_before, element_class, var_tags},
+        type_tracker::TypeTracker,
+    },
     parser::ParsedFile,
     printer::{Printer, lossy, strip_expr as strip},
 };
@@ -281,6 +285,58 @@ impl Collector<'_, '_> {
         self.receiver_type(s, e)
     }
 
+    /// A paraméterek típusa: a natív osztály-hint (a promotált paraméter `this->` property-ként is), a hint nélkülieké
+    /// a `@param` docblock (`doc_at`: a deklaráció kezdő offsetje; closure-nél nincs).
+    pub(super) fn type_params(
+        &self,
+        s: &mut State,
+        list: &FunctionLikeParameterList<'_>,
+        doc_at: Option<u32>,
+    ) {
+        for p in list.parameters.iter() {
+            if let Some(h) = &p.hint {
+                let raw_text = self.parsed.text(h.span());
+                let raw = raw_text.trim().trim_start_matches('?');
+                if !raw.contains(['|', '&']) && !is_builtin(raw) {
+                    let ty = s.resolver.resolve_class(raw);
+                    let name = lossy(p.variable.name);
+                    s.tracker.set(name.clone(), ty.clone());
+                    if p.is_promoted_property() {
+                        s.tracker.set(format!("this->{name}"), ty.clone());
+                        s.tracker
+                            .set(format!("this->{}", name.trim_start_matches('$')), ty);
+                    }
+                }
+            }
+        }
+        // a natív típus nélküli paraméterek: `@param Book $book`
+        if let Some(start) = doc_at {
+            self.doc_param_types(s, list, start);
+        }
+    }
+
+    /// Closure / nyíl-függvény belépésekor: a paraméterek elfedik a külső azonos nevű változók típusát (a kilépéskor
+    /// `unshadow_params` állítja vissza), majd a paraméterek saját típusa felveszi.
+    pub(super) fn shadow_params(&self, s: &mut State, list: &FunctionLikeParameterList<'_>) {
+        let mut saved = Vec::new();
+        for p in list.parameters.iter() {
+            let name = lossy(p.variable.name);
+            saved.push((name.clone(), s.tracker.type_of(&name)));
+            s.tracker.remove(&name);
+        }
+        s.shadowed.push(saved);
+        self.type_params(s, list, None);
+    }
+
+    pub(super) fn unshadow_params(&self, s: &mut State) {
+        for (name, ty) in s.shadowed.pop().unwrap_or_default() {
+            match ty {
+                Some(ty) => s.tracker.set(name, ty),
+                None => s.tracker.remove(&name),
+            }
+        }
+    }
+
     pub(super) fn collect_properties(
         &self,
         members: &Sequence<'_, ClassLikeMember<'_>>,
@@ -293,43 +349,44 @@ impl Collector<'_, '_> {
             }) else {
                 continue;
             };
-            let Some(h) = &p.hint else { continue };
-            let raw = self
-                .parsed
-                .text(h.span())
-                .trim()
-                .trim_start_matches('?')
-                .to_string();
-            if raw.contains(['|', '&'])
-                || matches!(
-                    raw.to_ascii_lowercase().as_str(),
-                    "array"
-                        | "callable"
-                        | "bool"
-                        | "float"
-                        | "int"
-                        | "iterable"
-                        | "mixed"
-                        | "null"
-                        | "object"
-                        | "string"
-                        | "void"
-                )
-            {
-                continue;
-            }
-            let ty = s.resolver.resolve_class(&raw);
+            // natív hint: az osztálya (a skalár / unió / metszet nem ad típust)
+            let native = p.hint.as_ref().and_then(|h| {
+                let raw = self.parsed.text(h.span());
+                let raw = raw.trim().trim_start_matches('?');
+                (!raw.contains(['|', '&']) && !is_builtin(raw))
+                    .then(|| s.resolver.resolve_class(raw))
+            });
+            // `@var Foo` / `@var Foo[]` a property docblockjából
+            let doc = doc_comment_before(self.parsed, p.span().start.offset)
+                .map(|raw| var_tags(&raw))
+                .unwrap_or_default();
             for item in p.items.iter() {
                 let v = match item {
                     PropertyItem::Abstract(i) => &i.variable,
                     PropertyItem::Concrete(i) => &i.variable,
                 };
                 let name = lossy(v.name);
-                s.tracker.set(format!("this->{name}"), ty.clone());
-                s.tracker.set(
-                    format!("this->{}", name.trim_start_matches('$')),
-                    ty.clone(),
-                );
+                let bare = name.trim_start_matches('$').to_string();
+                let tags = || {
+                    doc.iter()
+                        .filter(|(_, var)| var.as_deref().is_none_or(|var| var == name))
+                };
+                // a `@var` típus csak natív hint nélkül számít
+                let ty = native.clone().or_else(|| {
+                    tags()
+                        .filter(|_| p.hint.is_none())
+                        .find_map(|(ty, _)| class_type(ty))
+                        .map(|ty| s.resolver.resolve_class(&ty))
+                });
+                if let Some(ty) = ty {
+                    s.tracker.set(format!("this->{name}"), ty.clone());
+                    s.tracker.set(format!("this->{bare}"), ty);
+                }
+                // iterálható típus: az elem osztálya a `this->név[]` kulcson (`foreach ($this->items as $i)`)
+                if let Some(element) = tags().find_map(|(ty, _)| element_class(ty)) {
+                    let element = s.resolver.resolve_class(&element);
+                    s.tracker.set(format!("this->{bare}[]"), element);
+                }
             }
         }
     }
@@ -362,4 +419,22 @@ impl Collector<'_, '_> {
         }
         (r, i)
     }
+}
+
+/// Beépített (nem osztály) típusnév: nem ad receiver-típust.
+fn is_builtin(raw: &str) -> bool {
+    matches!(
+        raw.to_ascii_lowercase().as_str(),
+        "array"
+            | "callable"
+            | "bool"
+            | "float"
+            | "int"
+            | "iterable"
+            | "mixed"
+            | "null"
+            | "object"
+            | "string"
+            | "void"
+    )
 }

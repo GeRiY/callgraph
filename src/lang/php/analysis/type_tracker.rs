@@ -19,6 +19,11 @@ impl TypeMap {
         self.types.insert(expr.into(), ty.into());
     }
 
+    /// Egy kifejezés típusának törlése (a closure paramétere elfedi a külső változót).
+    pub fn remove(&mut self, expr: &str) {
+        self.types.remove(expr);
+    }
+
     pub fn clear_locals(&mut self) {
         self.types.retain(|key, _| key.starts_with("this->"));
     }

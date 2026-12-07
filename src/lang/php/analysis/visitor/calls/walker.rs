@@ -1,4 +1,8 @@
-use super::{docs::ClassDocs, helpers::Collector, state::State};
+use super::{
+    docs::ClassDocs,
+    helpers::Collector,
+    state::{FnFrame, State},
+};
 use mago_span::HasSpan;
 use mago_syntax::cst::*;
 use mago_syntax::walker::Walker;
@@ -97,39 +101,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         self.register_callable_params(s, &n.parameter_list);
         s.tracker
             .set("__caller", s.caller.clone().unwrap_or_default());
-        for p in n.parameter_list.parameters.iter() {
-            if let Some(h) = &p.hint {
-                let raw_text = self.parsed.text(h.span());
-                let raw = raw_text.trim().trim_start_matches('?');
-                if !raw.contains(['|', '&'])
-                    && !matches!(
-                        raw.to_ascii_lowercase().as_str(),
-                        "array"
-                            | "callable"
-                            | "bool"
-                            | "float"
-                            | "int"
-                            | "iterable"
-                            | "mixed"
-                            | "null"
-                            | "object"
-                            | "string"
-                            | "void"
-                    )
-                {
-                    let ty = s.resolver.resolve_class(raw);
-                    let name = super::lossy(p.variable.name);
-                    s.tracker.set(name.clone(), ty.clone());
-                    if p.is_promoted_property() {
-                        s.tracker.set(format!("this->{name}"), ty.clone());
-                        s.tracker
-                            .set(format!("this->{}", name.trim_start_matches('$')), ty);
-                    }
-                }
-            }
-        }
-        // a natív típus nélküli paraméterek: `@param Book $book`
-        self.doc_param_types(s, n);
+        self.type_params(s, &n.parameter_list, Some(n.span().start.offset));
     }
     fn walk_in_assignment(&self, n: &Assignment<'arena>, s: &mut State) {
         self.register_local_closure(s, n);
@@ -155,22 +127,41 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         s.caller = None
     }
     fn walk_in_function(&self, n: &Function<'arena>, s: &mut State) {
-        s.callables.clear();
+        // a függvény saját hatókör: a hívó a függvény neve, a külső (top-level) típusok kilépéskor visszajönnek
+        s.fn_frames.push(FnFrame {
+            caller: s.caller.take(),
+            tracker: s.tracker.clone(),
+            callables: std::mem::take(&mut s.callables),
+        });
+        s.caller = Some(super::lossy(n.name.value));
+        s.tracker.clear_locals();
         self.register_callable_params(s, &n.parameter_list);
+        self.type_params(s, &n.parameter_list, Some(n.span().start.offset));
+    }
+    fn walk_out_function(&self, _: &Function<'arena>, s: &mut State) {
+        if let Some(frame) = s.fn_frames.pop() {
+            s.caller = frame.caller;
+            s.tracker = frame.tracker;
+            s.callables = frame.callables;
+        }
     }
     fn walk_in_closure(&self, n: &Closure<'arena>, s: &mut State) {
         self.register_callable_params(s, &n.parameter_list);
+        self.shadow_params(s, &n.parameter_list);
         s.closure_depth += 1;
     }
     fn walk_out_closure(&self, _: &Closure<'arena>, s: &mut State) {
         s.closure_depth = s.closure_depth.saturating_sub(1);
+        self.unshadow_params(s);
     }
     fn walk_in_arrow_function(&self, n: &ArrowFunction<'arena>, s: &mut State) {
         self.register_callable_params(s, &n.parameter_list);
+        self.shadow_params(s, &n.parameter_list);
         s.closure_depth += 1;
     }
     fn walk_out_arrow_function(&self, _: &ArrowFunction<'arena>, s: &mut State) {
         s.closure_depth = s.closure_depth.saturating_sub(1);
+        self.unshadow_params(s);
     }
     fn walk_in_function_call(&self, n: &FunctionCall<'arena>, s: &mut State) {
         if let Expression::Identifier(i) = super::strip(n.function) {

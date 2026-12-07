@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use mago_span::HasSpan;
 use mago_syntax::cst::cst::*;
 use mago_syntax::cst::sequence::Sequence;
-use mago_syntax::cst::{Identifier, Statement, TriviaKind};
+use mago_syntax::cst::{Block, Identifier, IfBody, Statement, TriviaKind};
 use mago_syntax::{cst, walker};
 
 use super::FileVisitor;
@@ -125,14 +125,8 @@ fn walk_statements(
                 walk_statements(parsed, ns.statements(), &mut inner, b);
             }
             Statement::Use(u) => collect_use(u, resolver, b),
-            Statement::Function(_) => {
-                let collector = AnonymousCollector {
-                    parsed,
-                    resolver: resolver.clone(),
-                    closure_depth: AtomicUsize::new(0),
-                    saw_anonymous: AtomicBool::new(false),
-                };
-                walker::walk_statement(&collector, st, b);
+            Statement::Function(_) | Statement::If(_) | Statement::Block(_) => {
+                nested_functions(parsed, st, resolver, b)
             }
             Statement::Class(c) => {
                 let (mut is_abstract, mut is_final) = (false, false);
@@ -213,6 +207,55 @@ fn walk_statements(
             }
             _ => {}
         }
+    }
+}
+
+/// A függvény-deklarációk (`function f() {}`) a fájl felső szintjén, névtérben és a `if (!function_exists('f')) { … }`
+/// jellegű blokkokban: konténer nélküli `function` metódusok (+ a bennük álló névtelen osztályok metódusai).
+fn nested_functions(
+    parsed: &ParsedFile<'_>,
+    st: &Statement<'_>,
+    resolver: &NameResolver,
+    b: &mut FileGraphBuilder,
+) {
+    match st {
+        Statement::Function(f) => {
+            b.method(function(parsed, f));
+            let collector = AnonymousCollector {
+                parsed,
+                resolver: resolver.clone(),
+                closure_depth: AtomicUsize::new(0),
+                saw_anonymous: AtomicBool::new(false),
+            };
+            walker::walk_statement(&collector, st, b);
+        }
+        Statement::Block(block) => {
+            for inner in block.statements.iter() {
+                nested_functions(parsed, inner, resolver, b);
+            }
+        }
+        Statement::If(i) => match &i.body {
+            IfBody::Statement(body) => {
+                nested_functions(parsed, body.statement, resolver, b);
+                for clause in body.else_if_clauses.iter() {
+                    nested_functions(parsed, clause.statement, resolver, b);
+                }
+                if let Some(clause) = &body.else_clause {
+                    nested_functions(parsed, clause.statement, resolver, b);
+                }
+            }
+            IfBody::ColonDelimited(body) => {
+                let groups = std::iter::once(&body.statements)
+                    .chain(body.else_if_clauses.iter().map(|c| &c.statements))
+                    .chain(body.else_clause.iter().map(|c| &c.statements));
+                for group in groups {
+                    for inner in group.iter() {
+                        nested_functions(parsed, inner, resolver, b);
+                    }
+                }
+            }
+        },
+        _ => {}
     }
 }
 
@@ -414,17 +457,45 @@ fn method(parsed: &ParsedFile<'_>, container: &str, m: &mago_syntax::cst::Method
             .map(|r| hint_text(parsed, &r.hint)),
         doc_types: doc_types_for(parsed, m.span()),
         doc: doc_for(parsed, m.span()),
-        body: body(parsed, m),
+        body: match &m.body {
+            MethodBody::Concrete(block) => block_body(parsed, block),
+            _ => None,
+        },
         kind: None,
+    }
+}
+
+/// A felső szintű `function f() {}` konténer nélküli metódusként (`kind: "function"`).
+fn function(parsed: &ParsedFile<'_>, f: &mago_syntax::cst::Function<'_>) -> Method {
+    let (line, end_line) = parsed.lines_of(f);
+    Method {
+        container: None,
+        name: text(f.name.value),
+        line,
+        end_line: Some(end_line),
+        visibility: None,
+        is_static: false,
+        is_abstract: false,
+        params: f
+            .parameter_list
+            .parameters
+            .iter()
+            .map(|p| param(parsed, p))
+            .collect(),
+        return_type: f
+            .return_type_hint
+            .as_ref()
+            .map(|r| hint_text(parsed, &r.hint)),
+        doc_types: doc_types_for(parsed, f.span()),
+        doc: doc_for(parsed, f.span()),
+        body: block_body(parsed, &f.body),
+        kind: Some("function".to_string()),
     }
 }
 
 /// A metódus törzse: az első és az utolsó statement sorai egészében (`extractMethodBody`);
 /// absztrakt vagy üres törzsnél `None`.
-fn body(parsed: &ParsedFile<'_>, m: &mago_syntax::cst::Method<'_>) -> Option<String> {
-    let MethodBody::Concrete(block) = &m.body else {
-        return None;
-    };
+fn block_body(parsed: &ParsedFile<'_>, block: &Block<'_>) -> Option<String> {
     if let (Some(first), Some(last)) = (block.statements.first(), block.statements.last()) {
         let mut end = last.span().end.offset;
         for trivia in parsed.program.trivia.iter() {

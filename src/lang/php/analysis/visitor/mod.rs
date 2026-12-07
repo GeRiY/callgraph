@@ -4,6 +4,8 @@ mod calls;
 mod comments;
 mod constants;
 mod context;
+#[cfg(test)]
+mod function_tests;
 mod if_else;
 mod match_switch;
 mod properties;

@@ -99,6 +99,12 @@ impl<'a, 'arena> walker::Walker<'a, 'arena, State> for Collector<'a> {
     fn walk_out_method(&self, _: &cst::Method<'arena>, state: &mut State) {
         state.ctx.leave_method();
     }
+    fn walk_in_function(&self, node: &cst::Function<'arena>, state: &mut State) {
+        state.ctx.enter_method(node.name.value);
+    }
+    fn walk_out_function(&self, _: &cst::Function<'arena>, state: &mut State) {
+        state.ctx.leave_method();
+    }
     fn walk_in_closure(&self, _: &cst::Closure<'arena>, state: &mut State) {
         state.ctx.enter_closure();
     }

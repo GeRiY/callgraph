@@ -11,6 +11,7 @@ use crate::lang::php::analysis::type_tracker::TypeTracker;
 use crate::lang::php::printer::{lossy, strip_expr as strip};
 use mago_span::HasSpan;
 use mago_syntax::cst::*;
+use mago_syntax::walker::Walker;
 use std::collections::{HashMap, HashSet};
 
 /// A Laravel `JsonResource` / `ResourceCollection` saját metódusai (kisbetűvel): a `@mixin` modell nem kapja meg.
@@ -39,6 +40,60 @@ const RESOURCE_OWN: &[&str] = &[
     "collection",
     "make",
 ];
+
+/// A metódus-törzs `return` utasításainak áttekintése (a beágyazott closure / függvény / névtelen osztály nem számít).
+#[derive(Default)]
+struct ReturnScan {
+    nested: usize,
+    returns: usize,
+    other: usize,
+}
+
+struct ReturnFinder;
+
+impl<'a, 'arena> Walker<'a, 'arena, ReturnScan> for ReturnFinder {
+    fn walk_in_closure(&self, _: &Closure<'arena>, s: &mut ReturnScan) {
+        s.nested += 1;
+    }
+    fn walk_out_closure(&self, _: &Closure<'arena>, s: &mut ReturnScan) {
+        s.nested -= 1;
+    }
+    fn walk_in_arrow_function(&self, _: &ArrowFunction<'arena>, s: &mut ReturnScan) {
+        s.nested += 1;
+    }
+    fn walk_out_arrow_function(&self, _: &ArrowFunction<'arena>, s: &mut ReturnScan) {
+        s.nested -= 1;
+    }
+    fn walk_in_function(&self, _: &Function<'arena>, s: &mut ReturnScan) {
+        s.nested += 1;
+    }
+    fn walk_out_function(&self, _: &Function<'arena>, s: &mut ReturnScan) {
+        s.nested -= 1;
+    }
+    fn walk_in_anonymous_class(&self, _: &AnonymousClass<'arena>, s: &mut ReturnScan) {
+        s.nested += 1;
+    }
+    fn walk_out_anonymous_class(&self, _: &AnonymousClass<'arena>, s: &mut ReturnScan) {
+        s.nested -= 1;
+    }
+    fn walk_in_statement(&self, n: &Statement<'arena>, s: &mut ReturnScan) {
+        let Statement::Return(r) = n else { return };
+        if s.nested > 0 {
+            return;
+        }
+        match r.value.map(strip) {
+            Some(Expression::Variable(Variable::Direct(v))) if v.name == b"$this" => s.returns += 1,
+            _ => s.other += 1,
+        }
+    }
+}
+
+/// Minden (nem beágyazott) `return` a `$this`, és van legalább egy.
+fn returns_only_this(m: &Method<'_>) -> bool {
+    let mut scan = ReturnScan::default();
+    mago_syntax::walker::walk_method(&ReturnFinder, m, &mut scan);
+    scan.returns > 0 && scan.other == 0
+}
 
 /// Az aktuális osztály docblock-ból és tagjaiból gyűjtött adatai.
 #[derive(Default)]
@@ -69,14 +124,15 @@ impl Collector<'_, '_> {
             };
             let name = lossy(m.name.value).to_ascii_lowercase();
             let ret = match &m.return_type_hint {
-                Some(r) => class_type(self.parsed.text(r.hint.span()).trim()),
+                Some(r) => self.return_class(s, self.parsed.text(r.hint.span()).trim()),
                 None => doc_comment_before(self.parsed, m.span().start.offset)
                     .and_then(|raw| return_tag(&raw))
-                    .and_then(|ty| class_type(&ty)),
+                    .and_then(|ty| self.return_class(s, &ty))
+                    // nincs típus: ha minden `return` a `$this`, a metódus önmagát adja vissza
+                    .or_else(|| returns_only_this(m).then(|| s.resolver.resolve_class("self"))),
             };
             if let Some(ty) = ret {
-                docs.returns
-                    .insert(name.clone(), s.resolver.resolve_class(&ty));
+                docs.returns.insert(name.clone(), ty);
             }
             docs.own.insert(name);
         }
@@ -115,21 +171,40 @@ impl Collector<'_, '_> {
         s.docs = docs;
     }
 
-    /// `@param Book $book` a metódus docblockjából a natív típus nélküli paraméterekhez.
-    pub(super) fn doc_param_types(&self, s: &mut State, n: &Method<'_>) {
-        if n.parameter_list.parameters.iter().all(|p| p.hint.is_some()) {
+    /// A visszatérési típus feloldott osztálya: `Book`, `?Book`, `Book|null`; a `self` / `static` / `$this` az aktuális
+    /// osztály (a `parent` és a beépített típus nem ad osztályt).
+    fn return_class(&self, s: &State, ty: &str) -> Option<String> {
+        let plain = ty
+            .split('|')
+            .map(|part| part.trim().trim_start_matches('?'))
+            .filter(|part| !part.eq_ignore_ascii_case("null"))
+            .collect::<Vec<_>>();
+        if let [only] = plain.as_slice()
+            && (only.eq_ignore_ascii_case("self")
+                || only.eq_ignore_ascii_case("static")
+                || only.eq_ignore_ascii_case("$this"))
+        {
+            return Some(s.resolver.resolve_class("self"));
+        }
+        class_type(ty).map(|ty| s.resolver.resolve_class(&ty))
+    }
+
+    /// `@param Book $book` a metódus / függvény docblockjából (a `start` a deklaráció kezdő offsetje) a natív
+    /// típus nélküli paraméterekhez.
+    pub(super) fn doc_param_types(
+        &self,
+        s: &mut State,
+        list: &FunctionLikeParameterList<'_>,
+        start: u32,
+    ) {
+        if list.parameters.iter().all(|p| p.hint.is_some()) {
             return;
         }
-        let Some(raw) = doc_comment_before(self.parsed, n.span().start.offset) else {
+        let Some(raw) = doc_comment_before(self.parsed, start) else {
             return;
         };
         let tags = param_tags(&raw);
-        for p in n
-            .parameter_list
-            .parameters
-            .iter()
-            .filter(|p| p.hint.is_none())
-        {
+        for p in list.parameters.iter().filter(|p| p.hint.is_none()) {
             let name = lossy(p.variable.name);
             let found = tags.iter().find(|(var, _)| *var == name);
             if let Some(ty) = found.and_then(|(_, ty)| class_type(ty)) {
@@ -158,14 +233,15 @@ impl Collector<'_, '_> {
         let Expression::Variable(Variable::Direct(v)) = strip(value) else {
             return;
         };
+        let value_name = lossy(v.name);
         let Some(raw) = doc_comment_before(self.parsed, n.span().start.offset) else {
+            self.property_element_type(s, n.expression, value_name);
             return;
         };
         let source = match strip(n.expression) {
             Expression::Variable(Variable::Direct(x)) => Some(lossy(x.name)),
             _ => None,
         };
-        let value_name = lossy(v.name);
         let mut found = None;
         for (ty, name) in var_tags(&raw) {
             let element = match name.as_deref() {
@@ -181,6 +257,26 @@ impl Collector<'_, '_> {
         }
         if let Some(ty) = found {
             s.tracker.set(value_name, s.resolver.resolve_class(&ty));
+        } else {
+            self.property_element_type(s, n.expression, value_name);
+        }
+    }
+
+    /// `foreach ($this->items as $i)`: az `$i` típusa a property `@var Item[]` elemtípusa (`this->items[]`).
+    fn property_element_type(&self, s: &mut State, expression: &Expression<'_>, value: String) {
+        let Expression::Access(Access::Property(p)) = strip(expression) else {
+            return;
+        };
+        let (Expression::Variable(Variable::Direct(v)), ClassLikeMemberSelector::Identifier(i)) =
+            (strip(p.object), &p.property)
+        else {
+            return;
+        };
+        if v.name != b"$this" {
+            return;
+        }
+        if let Some(ty) = s.tracker.type_of(&format!("this->{}[]", lossy(i.value))) {
+            s.tracker.set(value, ty);
         }
     }
 

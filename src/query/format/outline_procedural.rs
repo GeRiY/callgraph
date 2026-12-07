@@ -8,6 +8,32 @@ use crate::i18n::Lang;
 use crate::query::QueryResult;
 use crate::query::snippet::{self, SourceLines};
 
+/// A PHP-fájl felső szintű függvényei (`function f() {}`, konténer nélkül): `functions (N):` és soronként
+/// `név(paraméterek)  Lx-y`. Más nyelvnél, vagy ha nincs függvény, nem ír semmit.
+pub(super) fn functions(row: &QueryResult, s: &mut String) {
+    let g = &row.graph;
+    if !g.file.to_ascii_lowercase().ends_with(".php") {
+        return;
+    }
+    let mut list: Vec<_> = g
+        .methods
+        .iter()
+        .filter(|m| m.container.is_none() && m.kind.as_deref() == Some("function"))
+        .filter(|m| row.methods.as_ref().is_none_or(|ms| ms.contains(&m.name)))
+        .collect();
+    if list.is_empty() {
+        return;
+    }
+    list.sort_by_key(|m| m.line);
+    writeln!(s, "  functions ({}):", list.len()).unwrap();
+    for m in list {
+        let mut line = String::new();
+        super::outline::method_line(&mut line, m);
+        s.push_str("  ");
+        s.push_str(&line);
+    }
+}
+
 /// `source`: a `--grep` nézetben a sor + a forrássor (`L12  f │ f($x);`) a „hívások sorrendben” listában.
 /// `show_std` nélkül a szabványkönyvtári / beépített hívások (`native_*`) kimaradnak a kategória-sorokból és a
 /// „hívások sorrendben” listából; a végén egy `(+N std calls, --full)` sor jelzi a számukat.
@@ -31,6 +57,7 @@ pub(super) fn procedural(
         if let Some(keys) = keys {
             s.push_str(&keys);
         }
+        functions(row, s);
         return;
     }
     s.push_str(lang.pick(
@@ -40,6 +67,7 @@ pub(super) fn procedural(
     if let Some(keys) = keys {
         s.push_str(&keys);
     }
+    functions(row, s);
     let target = |c: &crate::model::Call| c.resolved.clone().unwrap_or_else(|| c.target.clone());
     // a csomaghoz rendelt külső hívások külön sorban, a csomag címkéjével (`guzzle: …`; csomagtérkép nélkül nincs)
     let mut groups: BTreeMap<(&str, Option<String>), BTreeSet<String>> = BTreeMap::new();

@@ -28,6 +28,17 @@ pub(super) struct State {
     pub(super) docs: ClassDocs,
     /// A fájl osztályainak `@property`-vel deklarált property-típusai: `kisbetűs\osztály::név` → feloldott osztály.
     pub(super) class_props: HashMap<String, String>,
+    /// A closure / nyíl-függvény belépésekor elfedett paraméter-típusok (kilépéskor visszaállnak).
+    pub(super) shadowed: Vec<Vec<(String, Option<String>)>>,
+    /// A függvény-deklaráció belépése előtti állapot: a hívó, a típusok és a hívható változók.
+    pub(super) fn_frames: Vec<FnFrame>,
+}
+
+/// A függvény-deklaráció (`function f() {}`) belépése előtti kontextus.
+pub(super) struct FnFrame {
+    pub(super) caller: Option<String>,
+    pub(super) tracker: TypeMap,
+    pub(super) callables: HashSet<String>,
 }
 
 impl Default for State {
@@ -46,6 +57,8 @@ impl Default for State {
             callables: HashSet::new(),
             docs: ClassDocs::default(),
             class_props: HashMap::new(),
+            shadowed: Vec::new(),
+            fn_frames: Vec::new(),
         }
     }
 }

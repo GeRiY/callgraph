@@ -123,6 +123,12 @@ impl<'ast, 'arena, 'p, 'a> Walker<'ast, 'arena, State<'p, 'a>> for Collector {
     fn walk_out_method(&self, _: &'ast Method<'arena>, s: &mut State<'p, 'a>) {
         s.method = None;
     }
+    fn walk_in_function(&self, n: &'ast Function<'arena>, s: &mut State<'p, 'a>) {
+        s.method = Some(String::from_utf8_lossy(n.name.value).into_owned());
+    }
+    fn walk_out_function(&self, _: &'ast Function<'arena>, s: &mut State<'p, 'a>) {
+        s.method = None;
+    }
 
     // A referencia a closure-mélységet a `Stmt\Expression(Closure)` és a `Closure` belépésnél
     // is növeli (a statement-szintű closure így 2-t számol).

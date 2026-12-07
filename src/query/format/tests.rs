@@ -486,3 +486,31 @@ fn page_outline_has_one_rendered_by_line() {
         "{hu}"
     );
 }
+
+#[test]
+fn php_outline_lists_top_level_functions() {
+    // procedurális fájl: a `functions (N):` szakasz a fejléc után, soronként `név()  Lx-y`
+    let script = "<?php\nfunction a(int $x): int\n{\n    return $x;\n}\nfunction b() {}\na(1);\n";
+    let en = render(Lang::En, "outline", &[row("src/fn.php", script)]);
+    assert!(
+        en.contains("(procedural file — no class/interface/trait)\n  functions (2):\n    a()  L2-5\n    b()  L6-6\n"),
+        "{en}"
+    );
+    // hívás nélküli, csak függvényes fájl is listázza őket
+    let only = render(
+        Lang::En,
+        "outline",
+        &[row("src/only.php", "<?php\nfunction a() {}\n")],
+    );
+    assert!(only.contains("  functions (1):\n    a()  L2-2\n"), "{only}");
+    // osztályos fájl: az osztály után
+    let mixed = "<?php\nfunction helper() {}\nclass A { function m() {} }\n";
+    let en = render(Lang::En, "outline", &[row("src/mixed.php", mixed)]);
+    assert!(
+        en.contains("class A  L3-3\n  m()  L3-3\n  functions (1):\n    helper()  L2-2\n"),
+        "{en}"
+    );
+    // függvény nélküli fájlnál nincs szakasz
+    let en = render(Lang::En, "outline", &[row("src/run.php", SCRIPT)]);
+    assert!(!en.contains("functions ("), "{en}");
+}

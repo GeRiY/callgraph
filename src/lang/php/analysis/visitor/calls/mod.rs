@@ -8,6 +8,8 @@ mod helpers;
 mod state;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod typing_tests;
 mod walker;
 
 use super::FileVisitor;
