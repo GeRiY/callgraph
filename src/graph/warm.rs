@@ -223,6 +223,12 @@ fn walk_with_dirs(
         .collect_with_dirs(&[root.to_path_buf()], &mut |_| {});
     let dirs = dirs
         .into_iter()
+        // a saját gyorsítótár-mappa (`.callgraph/…`) kimarad: a mentés minden hívásnál írja, a mtime-ja így mindig
+        // „változást” jelezne (kódfájl nincs benne)
+        .filter(|dir| {
+            !dir.components()
+                .any(|part| part.as_os_str() == ".callgraph")
+        })
         .map(|dir| {
             let stamp = dir_mtime(&dir).filter(|mtime| {
                 start
