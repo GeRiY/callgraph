@@ -1138,10 +1138,13 @@ fn a_small_constructor_group_shows_the_whole_cycle() {
         .lines()
         .find(|l| l.contains("ctor cycle"))
         .unwrap_or_else(|| panic!("{out}"));
-    assert!(
-        line.contains("OrderService → PaymentService → StockService → OrderService"),
-        "{out}"
-    );
+    // a kör bármelyik tagjától indulhat: a három forgatás bármelyike jó
+    let rotations = [
+        "OrderService → PaymentService → StockService → OrderService",
+        "PaymentService → StockService → OrderService → PaymentService",
+        "StockService → OrderService → PaymentService → StockService",
+    ];
+    assert!(rotations.iter().any(|r| line.contains(r)), "{out}");
     assert!(!line.contains("group of"), "{out}");
 }
 
