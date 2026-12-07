@@ -1,6 +1,7 @@
 //! callgraph: forráskód-elemző, ami fájlonként egy JSON-gráfot (JSONL sort) állít elő.
 //! Az architektúra: `ARCHITECTURE.md`.
 
+pub mod algo;
 pub mod analysis;
 pub mod cli;
 pub mod core;

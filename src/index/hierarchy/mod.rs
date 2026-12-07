@@ -260,6 +260,21 @@ impl TypeHierarchy {
         out
     }
 
+    /// A `key` típus leszármazottai (normalizált nevek), amelyek a `method` metódust (kisbetűvel) maguk definiálják:
+    /// az interfész / absztrakt metódus tényleges megvalósításai (a hívásgráf `Via` élei).
+    pub(crate) fn implementers(&self, key: &str, method: &str) -> Vec<String> {
+        let method = method.to_ascii_lowercase();
+        let mut out: Vec<String> = self
+            .descendants(key)
+            .into_iter()
+            .map(|at| &self.nodes[at])
+            .filter(|node| node.methods.contains(&method))
+            .map(|node| node.key.clone())
+            .collect();
+        out.sort();
+        out
+    }
+
     /// A típus metódusai, a hatókörbeli ősökben definiáltakkal (örökölt metódusok) együtt.
     fn methods_with_inherited(&self, at: usize) -> HashSet<String> {
         let mut methods = self.nodes[at].methods.clone();

@@ -1,0 +1,648 @@
+//! Előre-irányú hívásgráf CSR (tömör soros) alakban. Csomópont = definíció (metódus / függvény) vagy
+//! feloldatlan / külső cél (`Leaf`: `?::save`, `DB::table`); él = hívás a hívási hellyel és a bizonyossággal.
+//!
+//! A feloldás a `CallerIndex` útját követi (pontos kulcs → a hierarchia → keretrendszer-bekötés → név szerinti
+//! egyetlen családú jelölt), de attól függetlenül, azt nem módosítva épül: a `CallerIndex` a fordított
+//! lekérdezésre optimalizált, itt a hívó → hívott irány kell.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::index::{
+    DefShapes, LinkKind, PhpWiring, TypeHierarchy, UNKNOWN_RECEIVER, is_common, normalize_type,
+    plain_name, same_type, split_target, symbol_key,
+};
+use crate::locate::rank::is_test_path;
+use crate::model::{Call, FileGraph, KNOWN_CATEGORIES, category_language};
+
+/// Egy csomópont száma (definíció vagy `Leaf`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct NodeId(pub u32);
+
+impl NodeId {
+    fn at(self) -> usize {
+        self.0 as usize
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NodeKind {
+    /// A projektben definiált metódus / függvény.
+    Def,
+    /// Feloldatlan vagy külső cél (a `name` a cél szövege, a `category` a hívás kategóriája).
+    Leaf,
+}
+
+/// Az él bizonyossága; a sorrend erősségi (a duplikátumoknál az erősebb marad).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Certainty {
+    /// Feloldott cél.
+    Certain,
+    /// Közvetett: keretrendszer-bekötés (event → figyelő, observer, job, route → akció), vagy interfész / szülő
+    /// → megvalósítás.
+    Via,
+    /// Név szerinti találgatás: a nevet pontosan egy osztálycsalád deklarálja.
+    Guess,
+}
+
+/// Csomópont-jelzők (`Node::flags`).
+pub(crate) const FLAG_ABSTRACT: u8 = 1;
+pub(crate) const FLAG_TEST: u8 = 2;
+pub(crate) const FLAG_STATIC: u8 = 4;
+/// Nincs definíciója: a fájl szintű (`__top__`) hívóhely.
+pub(crate) const FLAG_SYNTHETIC: u8 = 8;
+
+#[derive(Debug, Clone)]
+pub(crate) struct Node {
+    pub kind: NodeKind,
+    /// A fájl sorszáma (`CallGraph::file`); `Leaf`-nél `u32::MAX`.
+    pub file: u32,
+    pub container: Option<Box<str>>,
+    /// Definíciónál a (`@L<sor>` nélküli) név, `Leaf`-nél a cél szövege.
+    pub name: Box<str>,
+    pub line: u32,
+    pub end_line: u32,
+    pub flags: u8,
+    /// `Leaf`-nél a hívás kategóriájának indexe (`category_name`); definíciónál 0, jelentés nélkül.
+    pub category: u8,
+}
+
+impl Node {
+    pub(crate) fn is_leaf(&self) -> bool {
+        self.kind == NodeKind::Leaf
+    }
+
+    pub(crate) fn has(&self, flag: u8) -> bool {
+        self.flags & flag != 0
+    }
+}
+
+/// Egy hívás-él (16 bájt): a hívó a `CallGraph::callees` kulcsa, itt a hívott.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Edge {
+    pub to: NodeId,
+    /// A hívási hely: (fájl sorszáma, sor).
+    pub call_site: (u32, u32),
+    pub certainty: Certainty,
+    /// Kategória-index (`category_name`).
+    pub category: u8,
+}
+
+/// A bekötés-élek kategóriái a `KNOWN_CATEGORIES` után.
+const WIRE_CATEGORIES: [&str; 5] = [
+    "wire_event",
+    "wire_observer",
+    "wire_job",
+    "wire_notification",
+    "wire_route",
+];
+pub(crate) const FIRST_WIRE: u8 = KNOWN_CATEGORIES.len() as u8;
+const OTHER_CATEGORY: u8 = FIRST_WIRE + WIRE_CATEGORIES.len() as u8;
+
+/// A kategória-index neve (`external_call`, `wire_event`, `other`).
+pub(crate) fn category_name(index: u8) -> &'static str {
+    let at = usize::from(index);
+    if at < KNOWN_CATEGORIES.len() {
+        KNOWN_CATEGORIES[at]
+    } else if let Some(name) = WIRE_CATEGORIES.get(at - KNOWN_CATEGORIES.len()) {
+        name
+    } else {
+        "other"
+    }
+}
+
+/// A bekötés-kategória indexe a link fajtájából.
+fn wire_category(kind: LinkKind) -> u8 {
+    FIRST_WIRE
+        + match kind {
+            LinkKind::Event => 0,
+            LinkKind::Observer => 1,
+            LinkKind::Job => 2,
+            LinkKind::Notification => 3,
+            LinkKind::Route => 4,
+        }
+}
+
+/// Egy interfész / absztrakt hívásnál legfeljebb ennyi megvalósításra (és örökölt ősre) fut ki a gráf.
+const MAX_VIA: usize = 6;
+
+/// Az előre-irányú hívásgráf: CSR a hívottakra és a hívókra.
+pub(crate) struct CallGraph {
+    nodes: Vec<Node>,
+    files: Vec<Box<str>>,
+    /// Szimbólum-kulcs (`App\X::run`) → a definíció (azonos kulcsnál az első).
+    keys: HashMap<String, NodeId>,
+    /// `fwd_edges[fwd_offsets[n]..fwd_offsets[n + 1]]` a `n` hívottjai (hívási hely szerint rendezve).
+    fwd_offsets: Vec<u32>,
+    fwd_edges: Vec<Edge>,
+    /// `back[back_offsets[n]..back_offsets[n + 1]]` a `n` hívói: (hívó, az él indexe a `fwd_edges`-ben).
+    back_offsets: Vec<u32>,
+    back: Vec<(NodeId, u32)>,
+}
+
+impl CallGraph {
+    /// A gráf a fájlok gráfjaiból (út, gráf) — ugyanazok a bemenetek, mint a `CallerIndex::build`-é.
+    pub(crate) fn build<'a>(graphs: impl IntoIterator<Item = (&'a str, &'a FileGraph)>) -> Self {
+        let records: Vec<(&str, &FileGraph)> = graphs.into_iter().collect();
+        let mut builder = Builder::new(&records);
+        builder.add_definitions(&records);
+        builder.add_calls(&records);
+        builder.add_wiring(&records);
+        builder.finish()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    pub(crate) fn edge_count(&self) -> usize {
+        self.fwd_edges.len()
+    }
+
+    pub(crate) fn node(&self, node: NodeId) -> &Node {
+        &self.nodes[node.at()]
+    }
+
+    /// A fájl útja a sorszámából (ismeretlen / `Leaf`: üres).
+    pub(crate) fn file(&self, index: u32) -> &str {
+        self.files.get(index as usize).map_or("", |path| path)
+    }
+
+    pub(crate) fn node_file(&self, node: NodeId) -> &str {
+        self.file(self.node(node).file)
+    }
+
+    /// A definíció csomópontja a szimbólum-kulcsából (`App\Models\User::save`, névtér nélkül `User::save`).
+    pub(crate) fn node_of(&self, key: &str) -> Option<NodeId> {
+        self.keys.get(key.trim_start_matches('\\')).copied()
+    }
+
+    /// Az összes csomópont azonosítója.
+    pub(crate) fn ids(&self) -> impl Iterator<Item = NodeId> + use<> {
+        let len = self.nodes.len() as u32;
+        (0..len).map(NodeId)
+    }
+
+    /// A csomópont hívottjai (hívási hely szerint rendezve).
+    pub(crate) fn callees(&self, node: NodeId) -> &[Edge] {
+        let from = self.fwd_offsets[node.at()] as usize;
+        let to = self.fwd_offsets[node.at() + 1] as usize;
+        &self.fwd_edges[from..to]
+    }
+
+    /// A csomópont hívói: (hívó, az él — `to` a csomópont maga).
+    pub(crate) fn callers(&self, node: NodeId) -> impl Iterator<Item = (NodeId, &Edge)> {
+        let from = self.back_offsets[node.at()] as usize;
+        let to = self.back_offsets[node.at() + 1] as usize;
+        self.back[from..to]
+            .iter()
+            .map(|&(caller, at)| (caller, &self.fwd_edges[at as usize]))
+    }
+}
+
+/// Az építés közbeni állapot. A `'a` a bemeneti gráfok élettartama (a fájlonkénti hívó-térképek kölcsönzik).
+struct Builder<'a> {
+    nodes: Vec<Node>,
+    /// A csomópontok típusa normalizálva (`app::x`), a `nodes`-szal párhuzamosan (csak az építés alatt él).
+    owners: Vec<Option<String>>,
+    files: Vec<Box<str>>,
+    file_at: HashMap<&'a str, u32>,
+    keys: HashMap<String, NodeId>,
+    /// PHP: a kis-/nagybetűre érzéketlen kulcs → definíció.
+    lower: HashMap<String, NodeId>,
+    /// (normalizált típus, kisbetűs metódusnév) → a definíciók (a hierarchia-keresés célja).
+    typed: HashMap<(String, String), Vec<NodeId>>,
+    leaves: HashMap<(u8, String), NodeId>,
+    /// Fájlonként: (konténer, nyers metódusnév) → definíció (a hívó azonosítása).
+    locals: Vec<HashMap<(Option<&'a str>, &'a str), NodeId>>,
+    categories: HashMap<&'static str, u8>,
+    hierarchy: TypeHierarchy,
+    shapes: DefShapes,
+    wiring: PhpWiring,
+    raw: Vec<(NodeId, Edge)>,
+}
+
+/// PHP-ban a névvel hívott, feloldatlan metódushívás-e (`$order->cancel()`): a fogadó ismeretlen típusú.
+fn php_name_only(call: &Call) -> bool {
+    call.resolved.is_none()
+        && call.on.is_some()
+        && matches!(call.kind.as_str(), "method_call" | "nullsafe_method_call")
+        && !call.target.is_empty()
+        && call.target.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+impl<'a> Builder<'a> {
+    fn new(records: &[(&'a str, &'a FileGraph)]) -> Self {
+        Self {
+            nodes: Vec::new(),
+            owners: Vec::new(),
+            files: records.iter().map(|&(path, _)| Box::from(path)).collect(),
+            file_at: records
+                .iter()
+                .enumerate()
+                .map(|(at, &(path, _))| (path, at as u32))
+                .collect(),
+            keys: HashMap::new(),
+            lower: HashMap::new(),
+            typed: HashMap::new(),
+            leaves: HashMap::new(),
+            locals: records.iter().map(|_| HashMap::new()).collect(),
+            categories: KNOWN_CATEGORIES
+                .iter()
+                .enumerate()
+                .map(|(at, &name)| (name, at as u8))
+                .collect(),
+            hierarchy: TypeHierarchy::from_graphs(records.iter().map(|(_, graph)| *graph)),
+            shapes: DefShapes::from_graphs(records.iter().copied(), None),
+            // Laravel-drótozás (event → figyelő, observer, job, route → akció); a `CallerIndex`-szel közös, drága
+            // rész: csak a gráf kérésekor épül
+            wiring: PhpWiring::build(records),
+            raw: Vec::new(),
+        }
+    }
+
+    fn category(&self, name: &str) -> u8 {
+        self.categories.get(name).copied().unwrap_or(OTHER_CATEGORY)
+    }
+
+    fn add_definitions(&mut self, records: &[(&'a str, &'a FileGraph)]) {
+        for (fi, &(path, graph)) in records.iter().enumerate() {
+            let namespace = graph.namespace.as_deref().unwrap_or("");
+            let test_file = is_test_path(path);
+            let php = path.ends_with(".php");
+            let interfaces: HashSet<&str> = graph
+                .containers
+                .iter()
+                .filter(|c| matches!(c.kind.as_str(), "interface" | "protocol"))
+                .map(|c| c.name.as_str())
+                .collect();
+            for method in &graph.methods {
+                let name = plain_name(&method.name);
+                let container = method.container.as_deref().map(plain_name);
+                let mut flags = 0;
+                let abstract_like = method.is_abstract
+                    || method
+                        .container
+                        .as_deref()
+                        .is_some_and(|c| interfaces.contains(c));
+                if abstract_like {
+                    flags |= FLAG_ABSTRACT;
+                }
+                if test_file || method.kind.as_deref() == Some("test") {
+                    flags |= FLAG_TEST;
+                }
+                if method.is_static {
+                    flags |= FLAG_STATIC;
+                }
+                let id = NodeId(self.nodes.len() as u32);
+                self.nodes.push(Node {
+                    kind: NodeKind::Def,
+                    file: fi as u32,
+                    container: container.map(Box::from),
+                    name: Box::from(name),
+                    line: method.line,
+                    end_line: method.end_line.unwrap_or(method.line),
+                    flags,
+                    category: 0,
+                });
+                let key = symbol_key(namespace, container, name);
+                if php {
+                    self.lower.entry(key.to_ascii_lowercase()).or_insert(id);
+                }
+                let owner = container.map(|c| normalize_type(&symbol_key(namespace, None, c)));
+                if let Some(owner) = &owner {
+                    self.typed
+                        .entry((owner.clone(), name.to_ascii_lowercase()))
+                        .or_default()
+                        .push(id);
+                }
+                self.owners.push(owner);
+                self.keys.entry(key).or_insert(id);
+                self.locals[fi]
+                    .entry((method.container.as_deref(), method.name.as_str()))
+                    .or_insert(id);
+            }
+        }
+    }
+
+    /// A hívó csomópontja; ha a fájl nem definiálja (`__top__`, ismeretlen), fájlonként egy szintetikus csomópont.
+    fn caller(
+        &mut self,
+        fi: usize,
+        container: Option<&'a str>,
+        name: &'a str,
+        line: u32,
+    ) -> NodeId {
+        if let Some(&id) = self.locals[fi].get(&(container, name)) {
+            return id;
+        }
+        let id = NodeId(self.nodes.len() as u32);
+        self.nodes.push(Node {
+            kind: NodeKind::Def,
+            file: fi as u32,
+            container: container.map(|c| Box::from(plain_name(c))),
+            name: Box::from(plain_name(name)),
+            line,
+            end_line: line,
+            flags: FLAG_SYNTHETIC,
+            category: 0,
+        });
+        self.owners.push(None);
+        self.locals[fi].insert((container, name), id);
+        id
+    }
+
+    fn leaf(&mut self, category: u8, text: &str) -> NodeId {
+        if let Some(&id) = self.leaves.get(&(category, text.to_owned())) {
+            return id;
+        }
+        let id = NodeId(self.nodes.len() as u32);
+        self.nodes.push(Node {
+            kind: NodeKind::Leaf,
+            file: u32::MAX,
+            container: None,
+            name: Box::from(text),
+            line: 0,
+            end_line: 0,
+            flags: 0,
+            category,
+        });
+        self.owners.push(None);
+        self.leaves.insert((category, text.to_owned()), id);
+        id
+    }
+
+    /// Pontos kulcs a definíciókra (PHP: kis-/nagybetű-függetlenül is).
+    fn exact(&self, key: &str, php: bool) -> Option<NodeId> {
+        let key = key.trim_start_matches('\\');
+        self.keys.get(key).copied().or_else(|| {
+            php.then(|| self.lower.get(&key.to_ascii_lowercase()).copied())
+                .flatten()
+        })
+    }
+
+    /// Az első definíció a (normalizált típus, kisbetűs metódus) párra.
+    fn typed_first(&self, ty: &str, method: &str) -> Option<NodeId> {
+        self.typed
+            .get(&(ty.to_owned(), method.to_owned()))
+            .and_then(|ids| ids.first().copied())
+    }
+
+    /// A `ty` (normalizált típus) `method` metódusának megvalósításai a leszármazottakban.
+    fn implementers(&self, ty: &str, method: &str) -> Vec<NodeId> {
+        self.hierarchy
+            .implementers(ty, method)
+            .into_iter()
+            .filter_map(|key| self.typed_first(&key, method))
+            .take(MAX_VIA)
+            .collect()
+    }
+
+    /// A rokon típusok (ős; nem felülíró leszármazott) azon definíciói, amelyek a metódust adják.
+    fn related(&self, ty: &str, method: &str) -> Vec<NodeId> {
+        self.hierarchy
+            .related(ty, method)
+            .into_iter()
+            .filter_map(|(key, _)| self.typed_first(&key, method))
+            .take(MAX_VIA)
+            .collect()
+    }
+
+    /// A névvel hívott PHP-metódus jelöltjei: a nevet pontosan egy osztálycsalád deklarálja, a családban nincs
+    /// `__call`, és a név nem közhelyes (a `CallerIndex` `≈` előléptetésének megfelelője).
+    fn guess(&self, name: &str) -> Vec<NodeId> {
+        if is_common(name) {
+            return Vec::new();
+        }
+        let declarers = self.shapes.declarers(name);
+        let Some((owner, _)) = declarers.first().and_then(|key| split_target(key)) else {
+            return Vec::new();
+        };
+        let family = self.hierarchy.family(&owner);
+        let inside = |key: &str| {
+            split_target(key)
+                .is_some_and(|(ty, _)| family.iter().any(|member| same_type(&ty, member)))
+        };
+        if declarers.len() > MAX_VIA
+            || !declarers.iter().all(|key| inside(key))
+            || self.shapes.declarers("__call").into_iter().any(inside)
+        {
+            return Vec::new();
+        }
+        declarers
+            .iter()
+            .filter_map(|key| self.keys.get(*key).copied())
+            .collect()
+    }
+
+    /// A pontos találat; absztrakt / interfész metódusnál a megvalósításai is (`Via`).
+    fn with_implementers(&self, id: NodeId) -> Vec<(NodeId, Certainty)> {
+        let mut out = vec![(id, Certainty::Certain)];
+        if self.nodes[id.at()].has(FLAG_ABSTRACT)
+            && let Some(owner) = &self.owners[id.at()]
+        {
+            let method = self.nodes[id.at()].name.to_ascii_lowercase();
+            out.extend(
+                self.implementers(owner, &method)
+                    .into_iter()
+                    .filter(|&other| other != id)
+                    .map(|other| (other, Certainty::Via)),
+            );
+        }
+        out
+    }
+
+    /// Egy hívás feloldott céljai; üres: nincs, a cél `Leaf`.
+    fn resolve(&self, ns: &str, call: &Call, php: bool) -> Vec<(NodeId, Certainty)> {
+        let target = call
+            .resolved
+            .as_deref()
+            .unwrap_or(&call.target)
+            .trim_start_matches('\\');
+        // Rust `x.név()` ismeretlen fogadóval, PHP `$order->név()`: csak a név ismert
+        let bare = target
+            .strip_prefix(UNKNOWN_RECEIVER)
+            .or_else(|| (php && php_name_only(call)).then_some(target));
+        if let Some(name) = bare {
+            // a találgatás csak PHP-ban (a `CallerIndex` `≈` szakaszának megfelelője)
+            return if php {
+                self.guess(name)
+                    .into_iter()
+                    .map(|id| (id, Certainty::Guess))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        }
+        // `$this->m()`: a hívó típusának (vagy öröklött ősének) metódusa
+        if php
+            && call.resolved.is_none()
+            && call.on.is_none()
+            && call.kind == "method_call"
+            && let Some(container) = call.container.as_deref()
+        {
+            let container = plain_name(container);
+            if let Some(id) = self.exact(&symbol_key(ns, Some(container), &call.target), php) {
+                return self.with_implementers(id);
+            }
+            let owner = normalize_type(&symbol_key(ns, None, container));
+            let method = call.target.to_ascii_lowercase();
+            return self
+                .related(&owner, &method)
+                .into_iter()
+                .map(|id| (id, Certainty::Via))
+                .collect();
+        }
+        // a feloldatlan belső segédfüggvény a hívó konténerében
+        let mut found = None;
+        if call.resolved.is_none() && call.category == "internal_helper" {
+            let container = call.container.as_deref().map(plain_name);
+            found = self.exact(&symbol_key(ns, container, &call.target), php);
+        }
+        if let Some(id) = found.or_else(|| self.exact(target, php)) {
+            return self.with_implementers(id);
+        }
+        let Some((ty, method)) = split_target(target) else {
+            return Vec::new();
+        };
+        if let Some(id) = self.typed_first(&ty, &method) {
+            return self.with_implementers(id);
+        }
+        self.related(&ty, &method)
+            .into_iter()
+            .map(|id| (id, Certainty::Via))
+            .collect()
+    }
+
+    fn push(
+        &mut self,
+        from: NodeId,
+        to: NodeId,
+        site: (u32, u32),
+        certainty: Certainty,
+        category: u8,
+    ) {
+        self.raw.push((
+            from,
+            Edge {
+                to,
+                call_site: site,
+                certainty,
+                category,
+            },
+        ));
+    }
+
+    fn add_calls(&mut self, records: &[(&'a str, &'a FileGraph)]) {
+        for (fi, &(path, graph)) in records.iter().enumerate() {
+            let namespace = graph.namespace.as_deref().unwrap_or("");
+            let php = path.ends_with(".php");
+            for call in &graph.calls {
+                // stíluslap / dokumentum hivatkozás, nem hívás
+                if category_language(&call.category).is_some() {
+                    continue;
+                }
+                let from = self.caller(
+                    fi,
+                    call.container.as_deref(),
+                    call.caller.as_deref().unwrap_or("__top__"),
+                    call.line,
+                );
+                let category = self.category(&call.category);
+                let site = (fi as u32, call.line);
+                let found = self.resolve(namespace, call, php);
+                if found.is_empty() {
+                    let target = call.resolved.as_deref().unwrap_or(&call.target);
+                    let text = if php && php_name_only(call) {
+                        format!("{UNKNOWN_RECEIVER}{target}")
+                    } else {
+                        target.trim_start_matches('\\').to_owned()
+                    };
+                    let to = self.leaf(category, &text);
+                    self.push(from, to, site, Certainty::Certain, category);
+                    continue;
+                }
+                for (to, certainty) in found {
+                    self.push(from, to, site, certainty, category);
+                }
+            }
+        }
+    }
+
+    /// A keretrendszer által hívott célok: a kiváltó hely `Via` éllel hívja őket.
+    fn add_wiring(&mut self, records: &[(&'a str, &'a FileGraph)]) {
+        let links = self.wiring.links().to_vec();
+        for link in &links {
+            let Some(&fi) = self.file_at.get(link.file.as_str()) else {
+                continue;
+            };
+            let graph: &'a FileGraph = records[fi as usize].1;
+            let found = graph
+                .methods
+                .iter()
+                .find(|m| m.container == link.container && m.name == link.caller);
+            let from = match found {
+                Some(method) => self.caller(
+                    fi as usize,
+                    method.container.as_deref(),
+                    &method.name,
+                    link.line,
+                ),
+                None => self.caller(fi as usize, None, "__top__", link.line),
+            };
+            let Some(to) = self.exact(&link.target, true) else {
+                continue;
+            };
+            self.push(
+                from,
+                to,
+                (fi, link.line),
+                Certainty::Via,
+                wire_category(link.kind),
+            );
+        }
+    }
+
+    fn finish(mut self) -> CallGraph {
+        let count = self.nodes.len();
+        // hívó, hívási hely, cél szerint; azonos (hívó, cél, hely) közül az erősebb bizonyosság marad
+        self.raw
+            .sort_by_key(|(from, edge)| (*from, edge.call_site, edge.to, edge.certainty));
+        self.raw
+            .dedup_by(|b, a| a.0 == b.0 && a.1.to == b.1.to && a.1.call_site == b.1.call_site);
+        let mut fwd_offsets = vec![0u32; count + 1];
+        for (from, _) in &self.raw {
+            fwd_offsets[from.at() + 1] += 1;
+        }
+        for at in 0..count {
+            fwd_offsets[at + 1] += fwd_offsets[at];
+        }
+        let fwd_edges: Vec<Edge> = self.raw.iter().map(|(_, edge)| *edge).collect();
+        let mut back_offsets = vec![0u32; count + 1];
+        for edge in &fwd_edges {
+            back_offsets[edge.to.at() + 1] += 1;
+        }
+        for at in 0..count {
+            back_offsets[at + 1] += back_offsets[at];
+        }
+        let mut cursor = back_offsets.clone();
+        let mut back = vec![(NodeId(0), 0u32); fwd_edges.len()];
+        for (index, (from, edge)) in self.raw.iter().enumerate() {
+            let slot = &mut cursor[edge.to.at()];
+            back[*slot as usize] = (*from, index as u32);
+            *slot += 1;
+        }
+        CallGraph {
+            nodes: self.nodes,
+            files: self.files,
+            keys: self.keys,
+            fwd_offsets,
+            fwd_edges,
+            back_offsets,
+            back,
+        }
+    }
+}

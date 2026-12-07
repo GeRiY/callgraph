@@ -101,6 +101,9 @@ pub(crate) struct ProjectGraph {
     fresh: HashMap<String, FactEntry>,
     callers: CallerIndex,
     callers_fresh: bool,
+    /// Az előre számított előre-irányú hívásgráf (`crate::algo`): lustán épül, a hívó-indexszel együtt évül el.
+    /// Nem kerül lemezre; a jelenlegi parancsok nem építik.
+    algo: Option<crate::algo::CallGraph>,
     manifest_dirty: bool,
     facts_dirty: bool,
     stats: Stats,
@@ -120,6 +123,7 @@ impl ProjectGraph {
             fresh: HashMap::new(),
             callers: CallerIndex::build(std::iter::empty()),
             callers_fresh: false,
+            algo: None,
             manifest_dirty: false,
             facts_dirty: false,
             stats: Stats::default(),
@@ -617,7 +621,24 @@ impl ProjectGraph {
         };
         self.callers = built;
         self.callers_fresh = true;
+        // a hívásgráf ugyanabból a tényből épül: a hívó-index újraépülésekor elavul
+        self.algo = None;
         Ok(())
+    }
+
+    /// A teljes projekt előre-irányú hívásgráfja: az első híváskor épül (a `facts.bin` tényeiből), és a hívó-indexszel
+    /// azonos frissességű. A mutex-et nem veszi föl: csak a `&mut self` gráfot használja.
+    #[allow(dead_code)] // a P1+ fázisok (`trace --effects` …) használják; addig csak a tesztek
+    pub(crate) fn call_graph(&mut self, analyzer: &Analyzer) -> Result<&crate::algo::CallGraph> {
+        self.ensure_callers(analyzer)?;
+        let order = &self.order;
+        let entries = &self.facts;
+        Ok(self.algo.get_or_insert_with(|| {
+            crate::algo::CallGraph::build(order.iter().filter_map(|path| {
+                let entry = entries.as_ref()?.get(path)?;
+                Some((path.as_str(), &entry.facts.graph))
+            }))
+        }))
     }
 
     /// A teljes projekt fordított hívó-indexe (az `ensure_callers` után naprakész).

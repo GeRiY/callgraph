@@ -1084,7 +1084,7 @@ fn own_target(edge: &Edge) -> Option<&str> {
     (edge.lookup != edge.row.target).then_some(edge.lookup.as_str())
 }
 
-pub(super) fn symbol_key(namespace: &str, container: Option<&str>, caller: &str) -> String {
+pub(crate) fn symbol_key(namespace: &str, container: Option<&str>, caller: &str) -> String {
     let prefix = if namespace.is_empty() {
         String::new()
     } else {
