@@ -69,7 +69,27 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   `1. OrderService::place  app/Services/OrderService.php:37`, majd `event OrderPlaced →`, majd
   `2. SendOrderConfirmation::handle  app/Listeners/SendOrderConfirmation.php:11`.
 
+- **A `show <dir> --format arch` kb. 25 sorban megmutatja a projekt architektúráját:** ugyanez az MCP `outline`
+  eszközben `format: "arch"` megadásával. Három részből áll. A `layers` rétegenként (controller, service,
+  repository, model, middleware, request, event, listener, job, mail, ...) kiírja a mappát és a metódusok számát,
+  majd a rétegek közti hívások számát (`calls: controller→service 4, service→repository 4, ...`; a service→listener
+  jellegű bekötés is benne van). A `violations` a rétegsorrendet átugró vagy ellene menő hívásokat sorolja fel,
+  például amikor egy controller közvetlenül repositoryt hív; ez akkor is működik, ha a hívás egy globális segédfüggvényen
+  megy át, ilyenkor a függvény definíciójának helye is látszik. Az események, listenerek, jobok, levelek és
+  értesítések sosem számítanak szabálysértésnek, a controller→repository átugrást pedig csak akkor jelzi, ha a
+  projektben legalább 3 service fájl van. A `cycles` a metódusszintű hívási köröket, az osztályszintű köröket és a
+  konstruktor-injektálási köröket sorolja fel a hívási vagy injektálási helyekkel; a kis csoportot egészében mutatja,
+  a nagyobbnál `group of N` szerepel, a csak öröklésből adódó kört (gyerek és szülő) nem jelzi. Példa:
+  `DashboardController::index → orders_by_status() (app/Support/helpers.php:4) → OrderRepository::findByStatus  (…:9, …:6)`
+  a `violations` alatt, és
+  `ctor cycle OrderService → PaymentService → StockService → OrderService (file:line, …)` a `cycles` alatt.
+
 ### Változás
+
+- **A `show <dir> --format hotspots` rangsorolja a projekt legközpontibb metódusait:** könyvtáron mostantól a hívási
+  gráf PageRank-je szerinti top 15 metódust listázza, soronként: `Class::method  file:L-L  pr:… in:… out:…`. A `pr`
+  0 és 1000 közötti pontszám; az `in` és az `out` a biztos hívók és hívottak száma. Egyetlen fájlon a kimenet
+  változatlan.
 
 - **A string nevű Laravel események összekötődnek a listenereikkel:** az `Event::listen('order.archived',
   [ArchiveAudit::class, 'onArchived'])`, az `Event::listen('x', Listener::class)` és a `$listen` tömb string kulcsai

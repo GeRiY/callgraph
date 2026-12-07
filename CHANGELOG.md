@@ -66,7 +66,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   `1. OrderService::place  app/Services/OrderService.php:37`, then `event OrderPlaced →`, then
   `2. SendOrderConfirmation::handle  app/Listeners/SendOrderConfirmation.php:11`.
 
+- **`show <dir> --format arch` shows the project's architecture in about 25 lines:** the same as the MCP `outline`
+  tool with `format: "arch"`. Three parts. `layers` lists each layer (controller, service, repository, model,
+  middleware, request, event, listener, job, mail, ...) with its folder and method count, then the layer-to-layer call
+  counts (`calls: controller→service 4, service→repository 4, ...`; wiring such as service→listener is included).
+  `violations` lists calls that skip or go against the layer order, for example a controller calling a repository
+  directly; this also works when the call goes through a global helper function, which is shown with its definition
+  site. Events, listeners, jobs, mails and notifications are never reported as violations, and controller→repository
+  skips are reported only when the project has at least 3 service files. `cycles` lists method-level call cycles,
+  class-level cycles and constructor-injection cycles, each with the call or injection sites; a small group is shown
+  whole, a bigger one notes `group of N`, and a loop that is only inheritance (child and parent) is not reported.
+  Example:
+  `DashboardController::index → orders_by_status() (app/Support/helpers.php:4) → OrderRepository::findByStatus  (…:9, …:6)`
+  under `violations`, and
+  `ctor cycle OrderService → PaymentService → StockService → OrderService (file:line, …)` under `cycles`.
+
 ### Changed
+
+- **`show <dir> --format hotspots` ranks the most central methods of a project:** on a directory it now lists the
+  top 15 methods by PageRank over the call graph, one line each: `Class::method  file:L-L  pr:… in:… out:…`. `pr` is
+  a score from 0 to 1000; `in` and `out` count the certain callers and callees. On a single file the output is
+  unchanged.
 
 - **String-named Laravel events are wired to their listeners:** `Event::listen('order.archived', [ArchiveAudit::class,
   'onArchived'])`, `Event::listen('x', Listener::class)` and string keys in the `$listen` array are linked to the
