@@ -69,11 +69,13 @@ impl CallersCommand {
         let store = ProjectStore::new(project);
         store.ensure()?;
         let analyzer = Analyzer::with_defaults();
+        let walk = crate::timing::span("walk");
         let files = crate::graph::legacy_order(
             analyzer.registry(),
             FileWalker::for_registry(analyzer.registry())
                 .collect(&[project.root().to_path_buf()], &mut |_| {}),
         );
+        drop(walk);
         let shared = crate::graph::shared(project.root());
         let mut guard = shared.as_ref().map(crate::graph::lock);
         let mut owned = None;

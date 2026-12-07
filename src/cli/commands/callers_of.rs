@@ -215,11 +215,13 @@ impl CallersOfCommand {
         let store = ProjectStore::new(&project);
         store.ensure()?;
         let analyzer = Analyzer::with_defaults();
+        let walk = crate::timing::span("walk");
         let files = crate::graph::legacy_order(
             analyzer.registry(),
             FileWalker::for_registry(analyzer.registry())
                 .collect(&[root.to_path_buf()], &mut |_| {}),
         );
+        drop(walk);
         let shared = crate::graph::shared(root);
         let mut guard = shared.as_ref().map(crate::graph::lock);
         let mut owned = None;
@@ -272,6 +274,7 @@ impl CallersOfCommand {
         let range = |file: &str, container: Option<&str>, name: &str| {
             graph.method_range(file, container, name)
         };
+        let _render = crate::timing::span("render");
         let mut text = String::new();
         for method in definitions {
             let found = graph

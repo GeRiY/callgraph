@@ -54,10 +54,12 @@ pub(crate) fn refresh_all(
     root: &Path,
     analyzer: &Analyzer,
 ) -> Result<Refreshed> {
+    let walk = crate::timing::span("walk");
     let files = super::legacy_order(
         analyzer.registry(),
         FileWalker::for_registry(analyzer.registry()).collect(&[root.to_path_buf()], &mut |_| {}),
     );
+    drop(walk);
     graph.update(&files, &[], true, analyzer)
 }
 

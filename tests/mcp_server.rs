@@ -130,7 +130,6 @@ fn initialize_list_and_call_outline() {
             "impact",
             "locate",
             "method_body",
-            "next",
             "notes",
             "outline",
             "package_usage",
@@ -699,6 +698,68 @@ fn locate_hit_rank_is_recorded_in_the_local_stats() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Az indulási token-keret (`tools/list` + `initialize.instructions`): a keret emelése a tulajdonosok jóváhagyását
+/// és CHANGELOG-bejegyzést kér (startup token budget). A mért méreteket kiírja (CI-napló), utána ellenőrzi.
+#[test]
+fn startup_token_budget_does_not_grow() {
+    // raising these needs the owners' sign-off and a CHANGELOG note (startup token budget)
+    const TOOLS_LIST_MAX_CHARS: usize = 15_800;
+    const INSTRUCTIONS_MAX_CHARS: usize = 3_200;
+    let mut s = Session::start();
+    s.send(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"}}}),
+    );
+    let init = s.response(1);
+    let instructions = init["result"]["instructions"].as_str().unwrap_or_default();
+    s.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    s.send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    let list = s.response(2);
+    let tools = serde_json::to_string(&list["result"]["tools"]).unwrap();
+    let (tools_len, instructions_len) = (tools.chars().count(), instructions.chars().count());
+    eprintln!(
+        "startup budget: tools/list {tools_len} chars, instructions {instructions_len} chars"
+    );
+    assert!(
+        tools_len <= TOOLS_LIST_MAX_CHARS,
+        "tools/list is {tools_len} chars (max {TOOLS_LIST_MAX_CHARS})"
+    );
+    assert!(
+        instructions_len <= INSTRUCTIONS_MAX_CHARS,
+        "instructions are {instructions_len} chars (max {INSTRUCTIONS_MAX_CHARS})"
+    );
+}
+
+/// A `next` eszköz csak `CALLGRAPH_NEXT=1`-gyel (`callgraph mcp --next`) van a listán.
+#[test]
+fn next_tool_is_listed_only_when_enabled() {
+    let names = |s: &mut Session| -> Vec<String> {
+        s.send(
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"}}}),
+        );
+        s.response(1);
+        s.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        s.send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+        s.response(2)["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let mut off = Session::start();
+    assert!(!names(&mut off).contains(&"next".to_owned()));
+    drop(off);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut on = Session::start_with(dir, &[("CALLGRAPH_NEXT", std::ffi::OsStr::new("1"))]);
+    let listed = names(&mut on);
+    assert!(listed.contains(&"next".to_owned()));
+    assert_eq!(listed.len(), 15);
+}
+
 /// A `generate` eszköz alapból nincs a listán (a lista változatlan, lásd fent); `CALLGRAPH_GENERATE=1`-gyel megjelenik,
 /// íróként annotált, és működik: `dry` kódot ad, `write` új fájlt hoz létre és egy sort ad vissza.
 #[test]
@@ -726,10 +787,10 @@ fn generate_tool_appears_only_when_enabled() {
         s.response(2)["result"]["tools"].as_array().unwrap().clone()
     };
 
-    // alapból: nincs `generate` (a meglévő tizenöt eszköz marad)
+    // alapból: nincs `generate` (és `next` sem: a meglévő tizennégy olvasó eszköz marad)
     let mut off = Session::start_in(&dir);
     let tools = list(&mut off);
-    assert_eq!(tools.len(), 15);
+    assert_eq!(tools.len(), 14);
     assert!(
         tools
             .iter()
@@ -739,7 +800,7 @@ fn generate_tool_appears_only_when_enabled() {
 
     let mut on = Session::start_with(&dir, &[("CALLGRAPH_GENERATE", std::ffi::OsStr::new("1"))]);
     let tools = list(&mut on);
-    assert_eq!(tools.len(), 18);
+    assert_eq!(tools.len(), 17);
     let rename = tools.iter().find(|t| t["name"] == "rename").unwrap();
     assert_eq!(
         rename["annotations"]["readOnlyHint"],

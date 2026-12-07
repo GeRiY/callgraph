@@ -43,6 +43,10 @@ impl CallgraphServer {
             tool_router.remove_route("rename");
             tool_router.remove_route("undo");
         }
+        // a `next` csak a javaslatokkal (`--next` / `CALLGRAPH_NEXT=1`) van értelme: nélkülük nincs a listán (indulási token)
+        if !crate::next::enabled() {
+            tool_router.remove_route("next");
+        }
         Self {
             runner,
             stats: Arc::new(stats),
@@ -113,7 +117,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "START HERE for any task: pass every name and domain term from the task in ONE call (function, class and file names, error messages; a plain sentence works too; translate non-English domain words, e.g. visszatérítés → refund) → the top 5 files, ranked, each with reasons (exact definition, file name, name part, string literal, call, `callers: N`). Replaces a chain of Grep calls; no file is read. Example: {\"terms\": [\"RefundController\", \"refund\", \"payment_status\"]}. `all: true` = every match. Next: `outline` of the top file. Exact text (log message, config value): Grep."
+        description = "START HERE: every name and domain term of the task in ONE call (identifiers, file names, error messages, a plain sentence; translate non-English words) → the top 5 files, ranked, each with reasons. Replaces a chain of Grep calls; reads no file. Example: {\"terms\": [\"RefundController\", \"refund\"]}. `all: true` = every match. Next: `outline` of the top file."
     )]
     async fn locate(&self, Parameters(p): Parameters<LocateParams>) -> CallToolResult {
         self.execute(CommandKind::Locate, ShowQuery::locate(p))
@@ -127,7 +131,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "What a file (or directory) contains, without reading it: classes / components, methods with line ranges, calls by category. Use after `locate`, instead of Read. `method` = that one method's callees, each classified (internal_helper, model_use, orm_relation, framework_use, external_call…); who calls it: `find_callers`; routes / events / validation: `framework_view`. Example: {\"path\": \"app/Order.php\", \"method\": \"cancel\"}. Pitfall: the method goes in `method`, not `path::method`; a large directory: `format: summary` or a subdirectory."
+        description = "Structure of a file or directory without reading it: classes, methods with line ranges, calls by category. Use after `locate`, instead of Read. `method` = that method's classified callees. Example: {\"path\": \"app/Order.php\", \"method\": \"cancel\"}. Big directory: `format: summary`."
     )]
     async fn outline(&self, Parameters(p): Parameters<OutlineParams>) -> CallToolResult {
         self.execute(CommandKind::Outline, ShowQuery::outline(p))
@@ -141,7 +145,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Line-numbered source of one or more methods / functions (compact: docblock and blank lines dropped, comments kept, numbers exact). Use instead of Read when you need the logic of a specific method; ask for the one or two you must read, never for a whole module. `doc: true` adds the docblock, `raw: true` = exact text (e.g. before editing). `__top__` = top-level code; `lines: \"a-b\"` = a line range. Example: {\"path\": \"app/Order.php\", \"method\": [\"cancel\", \"refund\"]}."
+        description = "Line-numbered source of one or more methods (compact, numbers exact). Use instead of Read for a method's logic: ask for one or two, never a whole module. `raw: true` = exact text, `__top__` = top-level code, `lines: \"a-b\"` = a range. Example: {\"path\": \"app/Order.php\", \"method\": [\"cancel\", \"refund\"]}."
     )]
     async fn method_body(&self, Parameters(p): Parameters<MethodBodyParams>) -> CallToolResult {
         self.execute(CommandKind::MethodBody, ShowQuery::method_body(p))
@@ -155,7 +159,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Who calls it / what breaks if it changes. Pattern `(^|::|\\.|->)name$` = every call of the name (also with an unknown / inherited receiver): use it first. Result: each caller's file, method, line range and the call line (`L25 │ code`); paths relative to the `root:` line. A plain word (`cancel`) matches the whole name (`x.cancel`, `T::cancel`), not `cancelAll`; `.*cancel.*` = substring. `Order::cancel` = only calls resolved to that type (`via <Type>` = through interface / parent / trait), so it can miss callers; `?::name` = name-only match. `depth` 2–5 = callers of callers (impact analysis), `compact: true` = file-grouped names + lines, no code; `guess` adds name-only matches (?). Know the definition? `path` (its file) + `method` instead of `pattern`: certain callers, then `?` ones. Example: {\"pattern\": \"(^|::|\\\\.|->)cancel$\", \"path\": \"app\"}."
+        description = "Who calls it / what breaks if it changes: caller file, method, line range, call line. `pattern` `(^|::|\\.|->)name$` = every call of the name, also with an unknown receiver (use it first); `Order::cancel` = only calls resolved to that type, can miss some. Know the definition? `path` + `method` instead: certain callers, then `?` ones (receiver unknown). `depth` 2–5 = callers of callers, `compact: true` = names + lines only. Example: {\"pattern\": \"(^|::|\\\\.|->)cancel$\", \"path\": \"app\"}."
     )]
     async fn find_callers(&self, Parameters(p): Parameters<FindCallersParams>) -> CallToolResult {
         self.execute(CommandKind::FindCallers, ShowQuery::find_callers(p))
@@ -169,7 +173,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Where a string literal (error message, key) or a constant is used/defined (substring; strings: regex if it has | ( [ …). Example: {\"kind\": \"strings\", \"pattern\": \"Order not found\"}. Calls of a function: `find_callers`; which files to start a task in: `locate`, not this."
+        description = "Where a string literal (error message, key) or a constant is used / defined (substring; strings: regex if it has | ( [ …). Example: {\"kind\": \"strings\", \"pattern\": \"Order not found\"}. Calls of a function: `find_callers`; where to start a task: `locate`."
     )]
     async fn search(&self, Parameters(p): Parameters<SearchParams>) -> CallToolResult {
         self.execute(CommandKind::Search, ShowQuery::search(p))
@@ -183,7 +187,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Framework wiring of the directory (or file) holding the definitions: which route → which controller, which event → which listener; also middleware, validation, jobs, providers, magic, di, views; inertia: page ← render site, props; ziggy: JS route('name') calls checked against the Laravel route table; forms: Inertia useForm fields checked against the controller validation rules; models: Eloquent models with their table columns (from migrations), fillable/casts and relations; i18n: translation keys missing per locale, unused keys, and $t()/__() calls whose key does not exist (a lang file with ::key shows where the key is used); classes: stylesheet classes and which templates use them, plus classes nothing uses; props: Vue component props passed by a parent checked against the child (missing required, unknown, unknown slots); livewire: components with view, uses, props, actions, events, rules; wire:click / wire:model names checked against the class; filament: resources with model, pages, form fields, table columns, actions, relation managers (names checked against the model), widgets, panels. Example: {\"view\": \"routes\", \"path\": \"routes\"}. Structure of a file or folder: `outline`."
+        description = "Framework wiring of a directory: routes, middleware, validation, jobs, events, providers, magic, di, views; Laravel + Inertia: inertia, ziggy, forms, models; any project: i18n, classes, props, livewire, filament (e.g. route → controller, event → listener, model → columns). Example: {\"view\": \"routes\", \"path\": \"routes\"}. What each view shows and checks: `guide` {\"topic\": \"reference\"}."
     )]
     async fn framework_view(
         &self,
@@ -200,7 +204,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Task slice of a route, controller action or page in <= 30 lines: route (verb, URI, name, file:line) -> middleware -> controller action -> FormRequest rules (* = required) -> models with table -> Inertia page, props, child components; a JS server route shows its client callers. Start here for \"work on this route/page\". Example: {\"target\": \"route::shelves.store\"}; also `GET:/shelves`, `ShelfController::store`, `Pages/Shelves/Browse.vue`, `livewire:counter`, `filament:posts`. Unknown target: the closest names."
+        description = "Task slice of a route, controller action or page in <= 30 lines: route → middleware → action → FormRequest rules → models → Inertia page, props. Start here for \"work on this route/page\". Example: {\"target\": \"route::shelves.store\"}; also `GET:/shelves`, `ShelfController::store`, `Pages/Shelves/Browse.vue`, `livewire:counter`."
     )]
     async fn trace(&self, Parameters(p): Parameters<TraceParams>) -> CallToolResult {
         self.execute(CommandKind::FrameworkView, ShowQuery::trace(p))
@@ -214,7 +218,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Where a PHP class field (property) is declared, written (=, .=, ??=, []=, ++, unset) and read, one file:line per site with the method (`?` = receiver not provably that class) — any PHP project. For a Laravel model also every touchpoint: migration column, model fillable / casts, validation rules, API Resource, factory, TS types, Vue forms; last line = what is missing. Use to find who sets a field, or to add / rename one. Example: {\"target\": \"Order.status\"}."
+        description = "Where a PHP class field is declared, written and read: `file:line` + method (`?` = receiver not provably that class). A Laravel model also gets migration, fillable, rules, Resource, factory, TS types, forms, and what is missing. Example: {\"target\": \"Order.status\"}."
     )]
     async fn field(&self, Parameters(p): Parameters<FieldParams>) -> CallToolResult {
         self.execute(CommandKind::FrameworkView, ShowQuery::field(p))
@@ -228,7 +232,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "What does my change affect? The git diff (default: working tree vs HEAD; `staged: true`; `diff`: `main...HEAD`, `HEAD~3`) → changed symbols with callers (`depth` 1–3, `?` = name-only), routes / pages / FormRequest of a changed controller method, and tests that call them. Call it after editing. Example: {\"diff\": \"main...HEAD\"}."
+        description = "After editing: the git diff's changed symbols with their callers (`depth` 1–3, `?` = name-only), routes / pages of a changed action, and the tests that call them. Example: {\"diff\": \"main...HEAD\"}; default = working tree vs HEAD."
     )]
     async fn impact(&self, Parameters(p): Parameters<ImpactParams>) -> CallToolResult {
         self.execute(CommandKind::FindCallers, ShowQuery::impact(p))
@@ -242,7 +246,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Notes (pilot) on files or methods by people/agents: `path[::method]  time  📝 text`, [orphaned] if the method is gone. Read-only (written with the CLI `callgraph note add`). Example: {\"pattern\": \"refund\", \"path\": \"app\"}; no `pattern`: all notes."
+        description = "Notes people / agents left on files or methods (read-only): `path[::method]  time  📝 text`. Example: {\"pattern\": \"refund\"}; no `pattern` = all."
     )]
     async fn notes(&self, Parameters(p): Parameters<NotesParams>) -> CallToolResult {
         self.execute(CommandKind::Notes, ShowQuery::notes(p)).await
@@ -255,7 +259,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Registered project aliases and their roots (for the `project` parameter). Call it when the server's working directory is not the project (e.g. Claude Desktop), then pass `project` to every tool."
+        description = "Registered project aliases and roots. Call it when the server's working directory is not the project, then pass `project` to every tool."
     )]
     async fn projects(&self) -> CallToolResult {
         let started = Instant::now();
@@ -273,7 +277,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Project profile from folder and file names, checked against the code graph (~15 lines): architecture (Laravel/Yii MVC, DDD/hexagonal, Vue/React, SwiftUI MVVM, Rust web), layers with folders and file counts, patterns, call direction between layers, unknown folders, notable packages with locked versions (`stack:`); `packages: true` lists every direct composer / npm dependency. Call it first in an unfamiliar project, then pass `layer` (e.g. \"service\") to `outline` / `search` / `find_callers`. Example: {} or {\"full\": true}. Pitfall: a layer name comes from this list (controller, service, repository, model, component, store…), not a folder path."
+        description = "Project profile (~15 lines): architecture, layers with folders and file counts, patterns, notable packages (`stack:`); `packages: true` = every direct dependency. Call it first in an unfamiliar project, then pass `layer` (e.g. \"service\") to `outline` / `search` / `find_callers`. Example: {} or {\"full\": true}."
     )]
     async fn project_profile(&self, Parameters(p): Parameters<ProfileParams>) -> CallToolResult {
         let started = Instant::now();
@@ -306,7 +310,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Where and how the code uses a composer / npm dependency: per API symbol the count, first file and +N; `calls: true` lists every call per file. Use before upgrading or replacing a package. Example: {\"package\": \"guzzle\"}."
+        description = "Where code uses a composer / npm dependency: per API symbol the count and first file; `calls: true` = every call. Use before upgrading a package. Example: {\"package\": \"guzzle\"}."
     )]
     async fn package_usage(&self, Parameters(p): Parameters<PackageUsageParams>) -> CallToolResult {
         let started = Instant::now();
@@ -420,7 +424,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "The core callgraph manual (SKILL.md): queries with CLI examples, formats, output limit. Call it once when the server instructions are not enough. `topic` returns one reference file instead: php, blade, js, jsx, vue, css, rust, swift, kotlin, python, go, gen, mcp, reference. Example: {\"topic\": \"php\"}."
+        description = "The callgraph manual. `topic` = one reference file instead: php, blade, livewire, filament, js, jsx, vue, css, rust, swift, kotlin, python, go, gen, mcp, reference. Example: {\"topic\": \"php\"}."
     )]
     async fn guide(&self, Parameters(p): Parameters<GuideParams>) -> CallToolResult {
         let started = Instant::now();

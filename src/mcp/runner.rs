@@ -161,6 +161,7 @@ impl ShowRunner {
 
 impl QueryRunner for ShowRunner {
     fn run(&self, query: &ShowQuery) -> Result<String, String> {
+        let _timing = crate::timing::span("mcp_call");
         let root = self.root(query.project.as_deref())?;
         let mut args = query.head(&root);
         args.extend(query.to_args(&root)?);

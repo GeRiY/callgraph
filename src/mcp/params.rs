@@ -53,23 +53,21 @@ pub(crate) enum FrameworkView {
 // `outline`: egy fájl / mappa szerkezete vagy egy metódus hívás-gráfja.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct OutlineParams {
-    /// File or directory, relative to the project root.
+    /// File or directory (project-relative).
     pub path: String,
-    /// Registered project alias (see `projects`); default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
-    /// outline (default): classes, methods with line ranges, calls by category; api: public surface;
-    /// flow: control branches; summary: one line per file; hotspots: most-called; stats: counts.
+    /// outline (default), api (public surface), flow (branches), summary (one line per file), hotspots, stats.
     #[serde(default)]
     pub format: Option<OutlineFormat>,
-    /// Only this method/function (file paths only).
+    /// Only this method / function (files only).
     #[serde(default)]
     pub method: Option<String>,
-    /// Only files of this layer (see `project_profile`), e.g. `service`, `service,repository`, or one ecosystem:
-    /// `controller:js`.
+    /// Only files of this layer (see `project_profile`), e.g. `service`, `controller:js`.
     #[serde(default)]
     pub layer: Option<String>,
-    /// Disable the 400-line output cap (use only when needed).
+    /// Lift the 400-line cap.
     #[serde(default)]
     pub full: bool,
 }
@@ -101,26 +99,24 @@ impl OneOrMany {
 // `method_body`: egy vagy több metódus forrása sorszámozva.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct MethodBodyParams {
-    /// File path, relative to the project root.
+    /// File (project-relative).
     pub path: String,
-    /// Method/function name (`"cancel"`), or an array of names (`["cancel", "refund"]`); `__top__` = the file's
-    /// top-level code. Optional with `lines`.
+    /// Method name or array of names; `__top__` = top-level code. Optional with `lines`.
     #[serde(default)]
     pub method: OneOrMany,
-    /// File line range `"a-b"`, `"a"` or `"a-"` (to the end). Without `method`: those raw numbered lines of the file;
-    /// with `method`: only the method body's lines inside the range (file line numbers).
+    /// File lines `a-b`, `a` or `a-`: those lines; with `method`: its body within the range.
     #[serde(default)]
     pub lines: Option<String>,
-    /// Registered project alias; default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
-    /// Also include the docblock / doc comments above each method.
+    /// Include the docblock.
     #[serde(default)]
     pub doc: bool,
-    /// Exact, unfiltered source (docblock and blank lines kept), e.g. before an exact edit.
+    /// Exact source (blank lines, docblock kept).
     #[serde(default)]
     pub raw: bool,
-    /// Disable the 400-line output cap.
+    /// Lift the 400-line cap.
     #[serde(default)]
     pub full: bool,
 }
@@ -128,38 +124,34 @@ pub(crate) struct MethodBodyParams {
 // `find_callers`: hívók / hatáselemzés.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct FindCallersParams {
-    /// Callee: a plain word `cancel` = the whole name; regex `(^|::|\.|->)cancel$`, `.*cancel.*` (substring); `Order::cancel` (resolved to that type); JS keys:
-    /// `useForm.js::submit`, `route::orders.show`. Not needed with `method`.
+    /// Callee: `cancel` (whole name), regex `(^|::|\.|->)cancel$`, `Order::cancel`; JS keys `useForm.js::submit`, `route::orders.show`. Not needed with `method`.
     #[serde(default)]
     pub pattern: String,
-    /// Search scope (file or directory) relative to the project root; default: the whole root. With `method`: the
-    /// file that defines it.
+    /// Scope (file / directory); default: whole root. With `method`: the defining file.
     #[serde(default)]
     pub path: Option<String>,
-    /// Instead of `pattern`: the callers of the method / function `method` (or `Type::method`, `Ns\Type::method`,
-    /// `name@L<line>`) defined in the file `path` — certain callers by level, then name-only (`?`) ones that can
-    /// call it (`x.m()` never matches a free function). Only `depth` and `full` apply.
+    /// Instead of `pattern`: callers of this method (`name`, `Type::method`, `name@L<line>`) defined in `path`. Only `depth`, `full` apply.
     #[serde(default)]
     pub method: Option<String>,
-    /// Registered project alias; default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
-    /// 1 (default) = direct callers; 2–5 = callers of callers (impact analysis).
+    /// 1 = direct callers; 2–5 = callers of callers.
     #[serde(default)]
     pub depth: Option<u8>,
-    /// Also follow name-only matches (marked `?`).
+    /// Also follow name-only matches (`?`).
     #[serde(default)]
     pub guess: bool,
-    /// Search only files of this layer (level 1), e.g. `controller`.
+    /// Only files of this layer, e.g. `controller`.
     #[serde(default)]
     pub layer: Option<String>,
-    /// Group callers by layer (closest to the callee first).
+    /// Group callers by layer.
     #[serde(default)]
     pub by_layer: bool,
-    /// With `depth` 2–5: file-grouped `Type::name()  L<start>` lines without code (far fewer tokens).
+    /// With `depth` 2–5: names + lines, no code.
     #[serde(default)]
     pub compact: bool,
-    /// Disable the 400-line output cap.
+    /// Lift the 400-line cap.
     #[serde(default)]
     pub full: bool,
 }
@@ -167,20 +159,20 @@ pub(crate) struct FindCallersParams {
 // `search`: string-literál vagy konstans keresése.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct SearchParams {
-    /// strings: string literals (messages, keys); constants: constant references and definitions.
+    /// strings: string literals; constants: constant uses and definitions.
     pub kind: SearchKind,
-    /// Text to look for (substring). strings: with `| ^ $ ( ) [ ] \ * + ? {` a case-insensitive regex (`a|b`).
+    /// Substring; strings: regex if it has `| ^ $ ( ) [ ] \ * + ? {`.
     pub pattern: String,
-    /// Search scope relative to the project root; default: the whole root.
+    /// Scope; default: whole root.
     #[serde(default)]
     pub path: Option<String>,
-    /// Registered project alias; default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
-    /// Only files of this layer, e.g. `service`.
+    /// Only files of this layer.
     #[serde(default)]
     pub layer: Option<String>,
-    /// Disable the 400-line output cap.
+    /// Lift the 400-line cap.
     #[serde(default)]
     pub full: bool,
 }
@@ -190,12 +182,12 @@ pub(crate) struct SearchParams {
 pub(crate) struct FrameworkViewParams {
     /// Which view.
     pub view: FrameworkView,
-    /// Directory (or file) relative to the project root, e.g. `routes`, `app`.
+    /// Directory or file, e.g. `routes`, `app`.
     pub path: String,
-    /// Registered project alias; default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
-    /// Disable the 400-line output cap.
+    /// Lift the 400-line cap.
     #[serde(default)]
     pub full: bool,
 }
@@ -203,9 +195,9 @@ pub(crate) struct FrameworkViewParams {
 // `trace`: egy route / controller-akció / oldal feladat-szelete.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct TraceParams {
-    /// `route::password.reset`, `route:GET:/events/{event}`, a URI, `EventController::show` or `Pages/Events/Show.vue`.
+    /// `route::password.reset`, `GET:/events/{event}`, `EventController::show` or `Pages/Events/Show.vue`.
     pub target: String,
-    /// Registered project alias; default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -215,7 +207,7 @@ pub(crate) struct TraceParams {
 pub(crate) struct FieldParams {
     /// `<Class>.<field>`, e.g. `Client.phone` or `Order.status`.
     pub target: String,
-    /// Registered project alias; default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -223,16 +215,16 @@ pub(crate) struct FieldParams {
 // `impact`: a git diff módosult szimbólumai a hívóikkal.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct ImpactParams {
-    /// Revision range, e.g. `main...HEAD` or `HEAD~3`; default: working tree + index vs HEAD.
+    /// Revision range, e.g. `main...HEAD`; default: working tree vs HEAD.
     #[serde(default)]
     pub diff: Option<String>,
-    /// Only the staged changes (the index vs HEAD).
+    /// Only staged changes.
     #[serde(default)]
     pub staged: bool,
-    /// Caller levels 1 (default) to 3.
+    /// Caller levels 1–3.
     #[serde(default)]
     pub depth: Option<u8>,
-    /// Registered project alias; default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -240,7 +232,7 @@ pub(crate) struct ImpactParams {
 // `guide`: az alap-útmutató, vagy egy téma (referencia-fájl).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct GuideParams {
-    /// One reference file instead of the core manual: php, blade, livewire, filament, js, jsx, vue, css, rust, swift, kotlin, python, go, gen, mcp or reference.
+    /// One reference file instead of the core manual (names in the description).
     #[serde(default)]
     pub topic: Option<String>,
 }
@@ -248,13 +240,13 @@ pub(crate) struct GuideParams {
 // `notes` (pilot): a fájlokhoz / metódusokhoz írt jegyzetek keresése (csak olvas).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct NotesParams {
-    /// Regex on the note text or its `path::method` anchor (case-insensitive); default: all notes.
+    /// Regex on note text or `path::method` (case-insensitive); default: all.
     #[serde(default)]
     pub pattern: Option<String>,
-    /// Only notes under this file or directory (relative to the project root); default: the whole root.
+    /// Only notes under this path.
     #[serde(default)]
     pub path: Option<String>,
-    /// Registered project alias; default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -262,15 +254,12 @@ pub(crate) struct NotesParams {
 // `locate`: kiindulópont-kereső — a feladat nevei és fogalmai egy hívásban.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct LocateParams {
-    /// The task's names and terms in code form (function / class / file names, columns, routes, English code names
-    /// of non-English words); a string works too. An element with spaces = one phrase matched against string
-    /// literals (a UI label); `route::events.show` = a route's definition and `route()` calls; `--orange-500` = a
-    /// CSS custom property.
+    /// The task's names and terms in code form (function / class / file names, columns, routes); a string works too. An element with spaces = a phrase matched against string literals; `route::events.show` = a route; `--orange-500` = a CSS property.
     pub terms: OneOrMany,
-    /// Registered project alias; default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
-    /// Every matching file instead of the top 5.
+    /// Every match, not just the top 5.
     #[serde(default)]
     pub all: bool,
 }
@@ -311,7 +300,7 @@ pub(crate) struct GenerateParams {
     /// With `replace`: refuse unless the replaced text still has this sha256 prefix.
     #[serde(default)]
     pub expect: Option<String>,
-    /// Registered project alias; default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -366,7 +355,7 @@ pub(crate) struct RenameParams {
     /// Class: keep the Eloquent table name (`protected $table`).
     #[serde(default)]
     pub keep_table: bool,
-    /// Registered project alias; default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -399,7 +388,7 @@ pub(crate) struct UndoParams {
     /// File to restore from its newest backup; default: the whole last change (all files of the last generate / rename).
     #[serde(default)]
     pub file: Option<String>,
-    /// Registered project alias; default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -420,7 +409,7 @@ pub(crate) struct NextParams {
     pub result_id: String,
     /// Which suggestion(s): `1`, `"1"`, `"1,3"` or `[1, 3]`.
     pub choice: Choice,
-    /// Registered project alias (the one the result came from); default: the server's working directory.
+    /// Project alias the result came from (default: cwd).
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -469,13 +458,13 @@ impl Choice {
 // `project_profile`: a projekt architektúrája, rétegei és mintái.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct ProfileParams {
-    /// Registered project alias; default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
-    /// Per-folder details, confidence counts and the call pairs between layers.
+    /// Per-folder details and layer call pairs.
     #[serde(default)]
     pub full: bool,
-    /// Also list every direct composer / npm dependency: installed and declared version, dev flag.
+    /// Also list every direct dependency with versions.
     #[serde(default)]
     pub packages: bool,
     /// Instead: probably unused, missing and dev-only composer / npm dependencies.
@@ -488,10 +477,10 @@ pub(crate) struct ProfileParams {
 pub(crate) struct PackageUsageParams {
     /// Package name or short name: `guzzlehttp/guzzle`, `guzzle`, `@vueuse/core`.
     pub package: String,
-    /// Every call line per file instead of the per-symbol summary.
+    /// Every call line per file.
     #[serde(default)]
     pub calls: bool,
-    /// Registered project alias; default: the server's working directory.
+    /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
 }

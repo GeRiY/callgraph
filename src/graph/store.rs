@@ -175,6 +175,7 @@ impl ProjectGraph {
         full: bool,
         analyzer: &Analyzer,
     ) -> Result<()> {
+        let _timing = crate::timing::span("refresh");
         let stamps: Vec<FileStamp> = files.par_iter().map(|file| FileStamp::of(file)).collect();
         let work: Vec<Work<'_>> = files
             .iter()
@@ -186,7 +187,10 @@ impl ProjectGraph {
             })
             .map(|(file, stamp)| (file.as_path(), stamp))
             .collect();
+        crate::timing::count("reparsed_files", work.len());
+        let analyze = crate::timing::span("analyze");
         self.analyze(&work, analyzer, work.len() <= KEEP_FULL_MAX)?;
+        drop(analyze);
         if full {
             let order: Vec<String> = files
                 .iter()
@@ -447,6 +451,7 @@ impl ProjectGraph {
     /// A megadott fájlok szűkített tényei naprakészen: a `facts.bin`-ből (egyetlen olvasás, párhuzamos dekódolás);
     /// a hiányzó / elavult fájloké a teljes rekordjukból (csak ezekhez kell a pack). A `refresh` után hívandó.
     pub(crate) fn load_facts(&mut self, files: &[PathBuf], analyzer: &Analyzer) -> Result<()> {
+        let _timing = crate::timing::span("load_facts");
         if self.facts.is_none() {
             self.facts = Some(self.read_facts());
         }
@@ -592,6 +597,7 @@ impl ProjectGraph {
         if self.callers_fresh {
             return Ok(());
         }
+        let _timing = crate::timing::span("ensure_callers");
         let files: Vec<PathBuf> = self.order.iter().map(PathBuf::from).collect();
         self.load_facts(&files, analyzer)?;
         if let Some(entries) = self.facts.as_mut() {
@@ -622,6 +628,7 @@ impl ProjectGraph {
     /// Kiírás, ha változott valami: ha a packben a holt terület a felénél több, előbb tömörítés (a pack
     /// újraírása); utána a manifest és a `facts.bin` — mind atomikusan.
     pub(crate) fn save(&mut self) -> Result<()> {
+        let _timing = crate::timing::span("save");
         if self.manifest_dirty {
             self.compact_if_needed();
             let mut entries: Vec<ManifestEntry> = self
