@@ -153,7 +153,10 @@ fn by_class(graph: &CallGraph, class: &str, method: &str) -> Vec<NodeId> {
 
 /// A metódus definíciói a fájl szerint (`app/Services/X.php`, vagy a végének egy `/`-határos darabja).
 fn by_file(graph: &CallGraph, file: &str, method: &str) -> Vec<NodeId> {
-    let suffix = format!("/{}", file.trim_start_matches("./"));
+    // Windowson a gráf útjai `\`-esek, a cél `/`-es (vagy fordítva): mindkettőt `/`-re hozzuk
+    let file = file.replace('\\', "/");
+    let file = file.trim_start_matches("./");
+    let suffix = format!("/{file}");
     graph
         .ids()
         .filter(|&id| {
@@ -161,7 +164,7 @@ fn by_file(graph: &CallGraph, file: &str, method: &str) -> Vec<NodeId> {
             if node.is_leaf() || node.has(crate::algo::FLAG_SYNTHETIC) || &*node.name != method {
                 return false;
             }
-            let path = graph.node_file(id);
+            let path = graph.node_file(id).replace('\\', "/");
             path == file || path.ends_with(&suffix)
         })
         .collect()
