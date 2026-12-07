@@ -25,6 +25,19 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   stderr-re (fájlbejárás, frissítés / elemzés, betöltés, index építése, mentés, megjelenítés; MCP-nél a hívás
   maga is). Lassú lekérdezés okának kereséséhez jó. Alapból ki van kapcsolva; a normál kimenet nem változik.
 
+- **A `callers` a PHP névegyezéseket valószínűre és bizonytalanra bontja:** PHP osztálymetódusnál a `callers
+  <fájl>::<metódus>` mostantól a biztos hívók és a `== bizonytalan (?)` szakasz között külön `== valószínű (≈) — név
+  szerinti egyezés: egy deklaráló osztály vagy róla elnevezett változó` szakaszt mutat. Az ismeretlen típusú fogadójú hívás
+  ide kerül, ha a fogadó változó vagy tulajdonság az osztályról van elnevezve (`$order->cancel()`,
+  `$this->order->cancel()`, `$orderItem` az `OrderItem`-hez), vagy ha a metódusnevet csak egy osztálycsalád (az
+  osztály, a szülei és a gyerekei) deklarálja, a név nem általános (`save` / `find` / `handle`), és a családban nincs
+  `__call`. A többi névegyezés marad a `?` alatt. Példa: `Ledger::post` és `WebhookClient::post` mellett a
+  `$ledger->post()` valószínű, a `$client->post()` bizonytalan marad.
+
+- **A `CALLGRAPH_DEBUG_UNRESOLVED=1` megmutatja, mi maradt feloldatlan:** hibakereséshez használható; stderr-re írja,
+  hány PHP metódushívást nem sikerült feloldani, a fogadó alakja szerint csoportosítva, példákkal. Alapból ki van
+  kapcsolva; a normál kimenet nem változik.
+
 - **A legfelső szintű PHP függvények definíciók:** egy procedurális fájl függvényei (névtéren belül és
   `if (!function_exists('x'))` őrök alatt is) megjelennek a fájl vázlatában egy `functions (N):` szakaszban, és
   rájuk működik a `--body file.php::fname` és a `callers file.php::fname`. A függvényen belüli hívások, stringek és

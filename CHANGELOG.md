@@ -23,6 +23,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   stderr (file walk, refresh / analyze, load, index build, save, render; for MCP also the call itself). Use it to find
   out why a query is slow. Off by default; the normal output does not change.
 
+- **`callers` sorts PHP name-only matches into probable and uncertain:** for a PHP class method, `callers
+  <file>::<method>` now shows a `== probable (≈) — name match: one declaring class or a variable named after it`
+  section between the certain callers and the `== uncertain (?)` section. A call whose receiver type is unknown
+  moves there when the receiver variable or property is named after the class (`$order->cancel()`,
+  `$this->order->cancel()`, `$orderItem` for `OrderItem`), or when only one class family (the class, its parents and
+  children) declares that method name, the name is not a common one like `save` / `find` / `handle`, and the family
+  has no `__call`. Other name-only matches stay under `?`. Example: with `Ledger::post` and `WebhookClient::post`,
+  `$ledger->post()` is probable and `$client->post()` stays uncertain.
+
+- **`CALLGRAPH_DEBUG_UNRESOLVED=1` shows what stayed unresolved:** a troubleshooting aid that prints to stderr how many
+  PHP method calls could not be resolved, grouped by receiver shape, with examples. Off by default; the normal output
+  does not change.
+
 - **Top-level PHP functions are definitions:** functions in a procedural file (also inside a namespace and inside
   `if (!function_exists('x'))` guards) are listed in the file outline in a `functions (N):` section, and
   `--body file.php::fname` and `callers file.php::fname` work for them. Calls, strings and branches inside a
