@@ -19,7 +19,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   MCP `field` tool description is updated. Before, `field` only worked in Laravel projects, and nothing found
   `->field =` writes (`--strings` finds string literals, `--grep` finds calls).
 
+- **`CALLGRAPH_TIMING=1` prints where the time goes:** set it and every project query writes a timing breakdown to
+  stderr (file walk, refresh / analyze, load, index build, save, render; for MCP also the call itself). Use it to find
+  out why a query is slow. Off by default; the normal output does not change.
+
 ### Changed
+
+- **MCP tool list is about 28% smaller:** the descriptions of the read-only tools and of their parameters (for example
+  `project`) are shorter, and the `next` tool is listed only when next suggestions are turned on (`--next` or
+  `CALLGRAPH_NEXT=1`; it behaves the same when on). The AI client loads about 1,500 fewer tokens at the start of every
+  session. The tools themselves behave the same.
 
 - **`--body <file>::<method> --lines a-b` returns the method's lines in that range:** the same applies to the MCP
   tool `method_body` with both `method` and `lines`. The header shows `· lines a-b`; a range outside the method says

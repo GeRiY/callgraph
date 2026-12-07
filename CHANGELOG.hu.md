@@ -21,7 +21,16 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   eszköz leírása frissült. Korábban a `field` csak Laravel projektben működött, és semmi sem találta meg a
   `->field =` írásokat (a `--strings` string literálokat keres, a `--grep` hívásokat).
 
+- **A `CALLGRAPH_TIMING=1` kiírja, hová megy az idő:** bekapcsolva minden projekt-lekérdezés időbontást ír az
+  stderr-re (fájlbejárás, frissítés / elemzés, betöltés, index építése, mentés, megjelenítés; MCP-nél a hívás
+  maga is). Lassú lekérdezés okának kereséséhez jó. Alapból ki van kapcsolva; a normál kimenet nem változik.
+
 ### Változás
+
+- **Az MCP eszközlista kb. 28%-kal kisebb:** a csak olvasó eszközök és a paramétereik (például a `project`) leírása
+  rövidebb, a `next` eszköz pedig csak akkor szerepel a listában, ha a next-javaslatok be vannak kapcsolva (`--next`
+  vagy `CALLGRAPH_NEXT=1`; bekapcsolva ugyanúgy működik). Az AI kliens minden munkamenet elején kb. 1500 tokennel
+  kevesebbet tölt be. Maguk az eszközök ugyanúgy működnek.
 
 - **A `--body <file>::<method> --lines a-b` a metódus sorait adja vissza az adott tartományban:** ugyanez igaz az
   MCP `method_body` eszközre, ha a `method` és a `lines` is meg van adva. A fejléc `· lines a-b` jelölést mutat; ha a

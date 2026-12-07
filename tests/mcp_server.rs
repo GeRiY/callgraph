@@ -703,7 +703,7 @@ fn locate_hit_rank_is_recorded_in_the_local_stats() {
 #[test]
 fn startup_token_budget_does_not_grow() {
     // raising these needs the owners' sign-off and a CHANGELOG note (startup token budget)
-    const TOOLS_LIST_MAX_CHARS: usize = 15_800;
+    const TOOLS_LIST_MAX_CHARS: usize = 15_500; // mért: 15 217 (2026-12-07, 14 eszköz)
     const INSTRUCTIONS_MAX_CHARS: usize = 3_200;
     let mut s = Session::start();
     s.send(
