@@ -518,7 +518,7 @@ fn render(
     );
     let cap = if full { highs.len() } else { MAX_ROWS };
     for row in highs.iter().take(cap) {
-        text.push_str(&line(*row));
+        text.push_str(&line(row));
     }
     if highs.len() > cap {
         text.push_str(&crate::tfl!(
@@ -534,7 +534,7 @@ fn render(
         SHOWN_MEDIUM
     };
     for row in mediums.iter().take(medium_cap) {
-        text.push_str(&line(*row));
+        text.push_str(&line(row));
     }
     if mediums.len() > medium_cap {
         text.push_str(&crate::tfl!(
@@ -546,7 +546,7 @@ fn render(
     }
     if full {
         for row in &lows {
-            text.push_str(&line(*row));
+            text.push_str(&line(row));
         }
     }
     if !tests_only.is_empty() {
