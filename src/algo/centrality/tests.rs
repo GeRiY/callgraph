@@ -11,8 +11,8 @@ fn sum(values: &[f64]) -> f64 {
 fn a_hub_outranks_its_leaves_and_the_ranks_sum_to_one() {
     // 1..=4 hívja a 0-t (hub), a hub hívja az 5, 6, 7 leveleket
     let mut out: Adjacency = vec![Vec::new(); 8];
-    for caller in 1..=4 {
-        out[caller].push((0, 1.0));
+    for edges in out.iter_mut().take(5).skip(1) {
+        edges.push((0, 1.0));
     }
     for leaf in 5..=7 {
         out[0].push((leaf, 1.0));
