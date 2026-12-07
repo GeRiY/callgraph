@@ -13,6 +13,7 @@
 //!
 //! Csak PHP-forrásra (a nem PHP nyelvek belépési pontjai — export, `pub fn` — túl sok álpozitívot adnának).
 
+mod classes;
 mod rules;
 mod scan;
 #[cfg(test)]
@@ -60,6 +61,14 @@ struct Row {
     /// A kételyek száma és a név szerinti hívók száma (a `medium` sorok rangsorához).
     doubts: u32,
     name_only: u32,
+    /// A metódus osztálya: (fájl sorszáma a `facts` listában, osztálynév).
+    class: (usize, String),
+    /// A fájl projekthez viszonyított útja.
+    rel: String,
+    /// Az egész osztályt összefoglaló sor: a metódusok száma.
+    whole: Option<usize>,
+    /// Az egész osztály sora fedi (csak `--full` listázza külön).
+    collapsed: bool,
 }
 
 /// A hívók: nem teszt kódból (`used`) és tesztből érkező biztos / közvetett hívások.
@@ -413,6 +422,13 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
             .copied()
             .unwrap_or(0);
         rows.push(Row {
+            class: (
+                cand.file,
+                info.container.as_deref().unwrap_or("").to_owned(),
+            ),
+            rel: project.file_rel(info.file).to_owned(),
+            whole: None,
+            collapsed: false,
             private: !cand.public,
             doubts,
             name_only,
@@ -422,11 +438,16 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
             why,
         });
     }
+    collapse_classes(project, &mut rows, lang);
     // high: privát / védett elöl, fájl szerint; medium: kevesebb kétely, privát, kevesebb név szerinti hívó
     rows.sort_by(|a, b| {
         a.confidence.cmp(&b.confidence).then_with(|| {
             if a.confidence == Confidence::High {
-                (!a.private)
+                // az egész osztály sorai elöl
+                a.whole
+                    .is_none()
+                    .cmp(&b.whole.is_none())
+                    .then((!a.private).cmp(&!b.private))
                     .cmp(&!b.private)
                     .then_with(|| a.place.cmp(&b.place))
             } else {
@@ -450,6 +471,93 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
     )
 }
 
+/// Az olyan osztály metódusai, amelyre sehonnan nincs hivatkozás, egyetlen sorba vonódnak (legalább 3 jelentett metódus).
+fn collapse_classes(project: &Project<'_>, rows: &mut Vec<Row>, lang: Lang) {
+    let mut groups: HashMap<(usize, String), usize> = HashMap::new();
+    for row in rows.iter() {
+        *groups.entry(row.class.clone()).or_default() += 1;
+    }
+    groups.retain(|_, count| *count >= 3);
+    if groups.is_empty() {
+        return;
+    }
+    let graph = project.graph;
+    let index: HashMap<&str, usize> = project
+        .facts
+        .iter()
+        .enumerate()
+        .map(|(at, (path, _))| (*path, at))
+        .collect();
+    // az osztály valamelyik metódusát hívják (nem teszt vagy teszt kódból)
+    let mut used: HashSet<(usize, String)> = HashSet::new();
+    for id in graph.ids() {
+        let info = graph.node(id);
+        let (Some(container), false) = (info.container.as_deref(), info.is_leaf()) else {
+            continue;
+        };
+        let Some(&file) = index.get(graph.file(info.file)) else {
+            continue;
+        };
+        let key = (file, container.to_owned());
+        if groups.contains_key(&key) && !used.contains(&key) {
+            let counts = inbound(graph, id);
+            if counts.used || counts.tests > 0 {
+                used.insert(key);
+            }
+        }
+    }
+    let classes: HashSet<String> = groups
+        .keys()
+        .map(|(_, class)| class.to_ascii_lowercase())
+        .collect();
+    let refs = classes::references(project, &classes);
+    let mut whole: Vec<Row> = Vec::new();
+    for (key, count) in &groups {
+        let (file, class) = key;
+        let referenced = refs
+            .get(&class.to_ascii_lowercase())
+            .is_some_and(|files| files.iter().any(|other| other != file));
+        let rel = rows
+            .iter()
+            .find(|row| row.class == *key)
+            .map(|row| row.rel.clone())
+            .unwrap_or_default();
+        let parents = project.facts[*file].1.containers.iter().any(|c| {
+            plain_name(&c.name) == class
+                && [&c.extends, &c.implements]
+                    .iter()
+                    .any(|list| list.as_ref().is_some_and(|names| !names.is_empty()))
+        });
+        if used.contains(key) || referenced || parents || rules::framework_folder(&rel) {
+            continue;
+        }
+        whole.push(Row {
+            label: class.clone(),
+            place: rel.clone(),
+            confidence: Confidence::High,
+            why: crate::tfl!(
+                lang,
+                "whole class unused: {} methods",
+                "az egész osztály nem használt: {} metódus",
+                count
+            ),
+            private: false,
+            doubts: 0,
+            name_only: 0,
+            class: key.clone(),
+            rel,
+            whole: Some(*count),
+            collapsed: false,
+        });
+    }
+    for row in rows.iter_mut() {
+        if whole.iter().any(|w| w.class == row.class) {
+            row.collapsed = true;
+        }
+    }
+    rows.extend(whole);
+}
+
 fn render(
     label: &str,
     rows: &[Row],
@@ -458,18 +566,36 @@ fn render(
     lang: Lang,
     full: bool,
 ) -> String {
-    let count = |wanted: Confidence| rows.iter().filter(|row| row.confidence == wanted).count();
-    let (high, medium, low) = (
-        count(Confidence::High),
-        count(Confidence::Medium),
-        count(Confidence::Low),
-    );
+    let count = |wanted: Confidence| {
+        rows.iter()
+            .filter(|row| row.confidence == wanted && row.whole.is_none())
+            .count()
+    };
+    let wholes = rows.iter().filter(|row| row.whole.is_some()).count();
+    let high_count = count(Confidence::High);
+    let high = match (wholes, high_count) {
+        (0, _) => crate::tfl!(lang, "{} high", "{} magas", high_count),
+        (1, _) => crate::tfl!(
+            lang,
+            "{} high (1 whole class)",
+            "{} magas (1 teljes osztály)",
+            high_count
+        ),
+        (_, _) => crate::tfl!(
+            lang,
+            "{} high ({} whole classes)",
+            "{} magas ({} teljes osztály)",
+            high_count,
+            wholes
+        ),
+    };
+    let (medium, low) = (count(Confidence::Medium), count(Confidence::Low));
     let (entry, dynamic) = skipped;
     let mut text = if full {
         crate::tfl!(
             lang,
-            "unused in {}: {} high · {} medium · {} low (tests-only {}) — skipped: entry points {}, dynamic {}\n",
-            "nem használt itt: {}: {} magas · {} közepes · {} alacsony (csak tesztből {}) — kihagyva: belépési pontok {}, dinamikus {}\n",
+            "unused in {}: {} · {} medium · {} low (tests-only {}) — skipped: entry points {}, dynamic {}\n",
+            "nem használt itt: {}: {} · {} közepes · {} alacsony (csak tesztből {}) — kihagyva: belépési pontok {}, dinamikus {}\n",
             label,
             high,
             medium,
@@ -481,8 +607,8 @@ fn render(
     } else {
         crate::tfl!(
             lang,
-            "unused in {}: {} high · {} medium (tests-only {}) — skipped: entry points {}, dynamic {}\n",
-            "nem használt itt: {}: {} magas · {} közepes (csak tesztből {}) — kihagyva: belépési pontok {}, dinamikus {}\n",
+            "unused in {}: {} · {} medium (tests-only {}) — skipped: entry points {}, dynamic {}\n",
+            "nem használt itt: {}: {} · {} közepes (csak tesztből {}) — kihagyva: belépési pontok {}, dinamikus {}\n",
             label,
             high,
             medium,
@@ -492,6 +618,9 @@ fn render(
         )
     };
     let line = |row: &Row| {
+        if row.whole.is_some() {
+            return format!("{}  {}  ({})\n", row.label, row.place, row.why);
+        }
         let name = match row.confidence {
             Confidence::High => crate::tfl!(lang, "high", "magas"),
             Confidence::Medium => crate::tfl!(lang, "medium", "közepes"),
@@ -509,7 +638,9 @@ fn render(
         )
     };
     let of = |wanted: Confidence| -> Vec<&Row> {
-        rows.iter().filter(|row| row.confidence == wanted).collect()
+        rows.iter()
+            .filter(|row| row.confidence == wanted && (full || !row.collapsed))
+            .collect()
     };
     let (highs, mediums, lows) = (
         of(Confidence::High),

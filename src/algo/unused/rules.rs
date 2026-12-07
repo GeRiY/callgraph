@@ -190,6 +190,13 @@ pub(super) fn framework_entry(name: &str, rel: &str, public: bool, resource: boo
         .any(|part| FRAMEWORK_DIRS.contains(&part.as_str()))
 }
 
+/// A mappa keretrendszer-felfedezésű (policy, observer, listener …): az osztályait nem kell hivatkozni.
+pub(super) fn framework_folder(rel: &str) -> bool {
+    segments(rel)
+        .iter()
+        .any(|part| FRAMEWORK_DIRS.contains(&part.as_str()))
+}
+
 /// A visszatérési típusból: Eloquent relation vagy `Attribute` (tulajdonságként hívott).
 pub(super) fn relation_type(return_type: Option<&str>) -> bool {
     let Some(text) = return_type else {

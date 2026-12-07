@@ -440,18 +440,73 @@ fn a_method_named_in_a_comment_only_is_still_unused() {
 
 #[test]
 fn rows_beyond_the_cap_are_counted_and_full_lists_all() {
-    let defs: Vec<(String, u32)> = (0..25).map(|n| (format!("dead{n}x"), 10 + n * 4)).collect();
-    let borrowed_defs: Vec<Def<'_>> = defs
-        .iter()
-        .map(|(name, line)| (name.as_str(), None, *line))
+    // 25 külön osztály, osztályonként egy holt metódus (3+ metódusú osztály egy sorba vonódna)
+    let files: Vec<(String, FileGraph)> = (0..25)
+        .map(|n| {
+            class(
+                &format!("/p/app/C{n}.php"),
+                &format!("C{n}"),
+                &[(format!("dead{n}x").as_str(), None, 10)],
+            )
+        })
         .collect();
-    let files = [class(SERVICE, "OrderService", &borrowed_defs)];
     let out = report_of(&files, false);
     assert!(out.contains("+5 more (--full lists all)"), "{out}");
     assert!(out.lines().count() <= 23, "{out}");
     let full = report_of(&files, true);
     assert!(!full.contains("more (--full"), "{full}");
     assert!(full.contains("dead24x"), "{full}");
+}
+
+const MEGA: &str = "/p/app/Reporting/MegaReport.php";
+
+fn mega() -> (String, FileGraph) {
+    class(
+        MEGA,
+        "MegaReport",
+        &[
+            ("buildA", None, 10),
+            ("buildB", None, 20),
+            ("buildC", None, 30),
+        ],
+    )
+}
+
+#[test]
+fn an_unreferenced_class_with_three_dead_methods_is_one_line() {
+    let out = report_of(&[mega()], false);
+    assert!(
+        out.contains("MegaReport  app/Reporting/MegaReport.php  (whole class unused: 3 methods)"),
+        "{out}"
+    );
+    assert!(!out.contains("MegaReport::buildA"), "{out}");
+    assert!(out.contains("3 high (1 whole class)"), "{out}");
+    // a whole-class sor az első
+    assert!(
+        out.lines().nth(1).unwrap().starts_with("MegaReport  "),
+        "{out}"
+    );
+    let full = report_of(&[mega()], true);
+    assert!(full.contains("(whole class unused: 3 methods)"), "{full}");
+    assert!(full.contains("MegaReport::buildA"), "{full}");
+}
+
+#[test]
+fn a_referenced_class_keeps_its_method_rows() {
+    let mut user = FileGraphBuilder::new("/p/app/Other.php");
+    user.namespace_if_unset(Some("App".to_owned()));
+    user.import(
+        "MegaReport".to_owned(),
+        "App\\Reporting\\MegaReport".to_owned(),
+    );
+    user.container(container("Other"));
+    let out = report_of(
+        &[mega(), ("/p/app/Other.php".to_owned(), user.build())],
+        false,
+    );
+    assert!(!out.contains("whole class unused"), "{out}");
+    assert!(out.contains("MegaReport::buildA"), "{out}");
+    assert!(out.contains("MegaReport::buildC"), "{out}");
 }
 
 #[test]
