@@ -58,7 +58,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **`trace <A> --to <B> [--depth N]` shows the call path between two targets:** one numbered line per step with the
   call site as `file:line`, up to depth N (default 6, at most 8). The targets take the same forms as `--effects`. A hop
   through an event → listener, a queued job, an observer, a notification or an interface implementation gets its own
-  line (for example `event OrderPlaced →`). Up to 2 alternative paths are shown, one line each. If there is no certain
+  line (for example `event OrderPlaced →`); for an explicitly registered listener the line also shows where it is
+  registered (`event OrderPlaced → (app/Providers/EventServiceProvider.php:13)`). Up to 2 alternative paths are shown, one line each. If there is no certain
   path, it tries name-only matches and marks those steps `?`; if there is still none, it says so, shows how far it got
   and gives a hint (`--depth` or `callers`). In MCP, the `trace` tool takes the new `to` parameter. Example:
   `callgraph.sh trace OrderService::place --to SendOrderConfirmation::handle` prints
@@ -66,6 +67,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   `2. SendOrderConfirmation::handle  app/Listeners/SendOrderConfirmation.php:11`.
 
 ### Changed
+
+- **String-named Laravel events are wired to their listeners:** `Event::listen('order.archived', [ArchiveAudit::class,
+  'onArchived'])`, `Event::listen('x', Listener::class)` and string keys in the `$listen` array are linked to the
+  `event('order.archived')` / `Event::dispatch('order.archived')` calls. So `callers ArchiveAudit::onArchived` finds
+  the dispatch, the `events` view lists these events, `trace --to` shows the hop as `event 'order.archived' →`, and
+  `trace --effects` lists the string event. A wildcard listener (`order.*`) is matched and marked `?`. Only names
+  containing `.`, `:` or `*` are recognized as event names.
 
 - **PHP calls on typed closure parameters, `@var` properties and fluent methods resolve:** typed parameters of
   closures, arrow functions and top-level functions resolve calls on them, so
@@ -94,6 +102,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   `value`) around `<?php ?>` / `<?= ?>` are searchable with the real PHP line, for example `<h2>Shipping
   address</h2>`; text inside a function belongs to that function. The first run after updating re-indexes the
   project once (this also covers the PHP changes above).
+
+### Fixed
+
+- **`Event::listen` and `$listen` link to the right listener:** `Event::listen(OrderPlaced::class, [Notify::class,
+  'handle'])` now links to `Notify::handle`; before, the method reference could be taken as the event. In the `$listen`
+  array, a listener listed under a string key is no longer attributed to the previous class event.
 
 ## [1.5.2] — 2026-12-01
 

@@ -60,7 +60,9 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **A `trace <A> --to <B> [--depth N]` megmutatja a hívási utat két cél között:** lépésenként egy számozott sor a
   hívási hellyel `file:line` formában, legfeljebb N mélységig (alapból 6, legfeljebb 8). A célok ugyanolyan alakúak,
   mint az `--effects`-nél. Az esemény → listener, a sorba állított job, az observer, az értesítés vagy az interfész
-  implementáció általi lépés külön sort kap (például `event OrderPlaced →`). Legfeljebb 2 alternatív utat mutat,
+  implementáció általi lépés külön sort kap (például `event OrderPlaced →`); a kifejezetten regisztrált listenernél a
+  sor azt is mutatja, hol van regisztrálva (`event OrderPlaced → (app/Providers/EventServiceProvider.php:13)`).
+  Legfeljebb 2 alternatív utat mutat,
   egyenként egy sorban. Ha nincs biztos út, név szerinti egyezéseket próbál, és az ilyen lépéseket `?` jelöli; ha így
   sincs, ezt kiírja, megmutatja, meddig jutott, és tippet ad (`--depth` vagy `callers`). MCP-ben a `trace` eszköz új
   `to` paramétert kap. Példa: a `callgraph.sh trace OrderService::place --to SendOrderConfirmation::handle` kiírja:
@@ -68,6 +70,14 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   `2. SendOrderConfirmation::handle  app/Listeners/SendOrderConfirmation.php:11`.
 
 ### Változás
+
+- **A string nevű Laravel események összekötődnek a listenereikkel:** az `Event::listen('order.archived',
+  [ArchiveAudit::class, 'onArchived'])`, az `Event::listen('x', Listener::class)` és a `$listen` tömb string kulcsai
+  az `event('order.archived')` / `Event::dispatch('order.archived')` hívásokhoz kapcsolódnak. Így a `callers
+  ArchiveAudit::onArchived` megtalálja a kiváltást, az `events` nézet kilistázza ezeket az eseményeket, a `trace
+  --to` a lépést `event 'order.archived' →` alakban mutatja, a `trace --effects` pedig felsorolja a string eseményt.
+  A wildcard listener (`order.*`) illeszkedik, és `?` jelölést kap. Eseménynévnek csak a `.`, `:` vagy `*` karaktert
+  tartalmazó nevek számítanak.
 
 - **A PHP hívások feloldódnak típusos closure-paraméteren, `@var` tulajdonságon és fluent metóduson:** a closure-ök,
   nyílfüggvények és legfelső szintű függvények típusos paraméterein történő hívások feloldódnak, így az
@@ -97,6 +107,13 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   körüli látható HTML-szöveg és a szöveges attribútumok (`title`, `alt`, `placeholder`, `aria-label`, `value`)
   kereshetők a valódi PHP-sorral, például `<h2>Shipping address</h2>`; a függvényen belüli szöveg a függvényhez
   tartozik. A frissítés utáni első futás egyszer újraindexeli a projektet (ez a fenti PHP változásokra is vonatkozik).
+
+### Javítás
+
+- **Az `Event::listen` és a `$listen` a helyes listenerre kötődik:** az `Event::listen(OrderPlaced::class,
+  [Notify::class, 'handle'])` mostantól a `Notify::handle`-re kapcsolódik; korábban a metódus-hivatkozást az
+  eseménynek vehette. A `$listen` tömbben a string kulcs alatt felsorolt listener már nem kerül az előző osztály
+  eseményéhez.
 
 ## [1.5.2] — 2026-12-01
 
