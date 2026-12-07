@@ -31,7 +31,9 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   ide kerül, ha a fogadó változó vagy tulajdonság az osztályról van elnevezve (`$order->cancel()`,
   `$this->order->cancel()`, `$orderItem` az `OrderItem`-hez), vagy ha a metódusnevet csak egy osztálycsalád (az
   osztály, a szülei és a gyerekei) deklarálja, a név nem általános (`save` / `find` / `handle`), és a családban nincs
-  `__call`. A többi névegyezés marad a `?` alatt. Példa: `Ledger::post` és `WebhookClient::post` mellett a
+  `__call`. A többi névegyezés marad a `?` alatt. Egy másik osztály privát metódusát a név szerinti egyezés sosem ajánlja,
+  az általános Collection / HTTP-válasz neveket (`reject`, `attach`, `pluck`, `json`, `status`, ...) pedig nem
+  találgatja, így kevesebb a téves `?` hívó és a kamu `--effects` sor. Példa: `Ledger::post` és `WebhookClient::post` mellett a
   `$ledger->post()` valószínű, a `$client->post()` bizonytalan marad.
 
 - **A `CALLGRAPH_DEBUG_UNRESOLVED=1` megmutatja, mi maradt feloldatlan:** hibakereséshez használható; stderr-re írja,
@@ -51,7 +53,9 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   `route:POST:/uri`, egy URI, `Controller::method`, `Class@method` vagy `file.php::method`. Az a hatás, amely csak
   név szerinti egyezésen át, vagy olyan listeneren át érhető el, amely nincs regisztrálva az eseményre, `?` jelölést
   kap; a lábléc megmondja, mit nem követett (név szerinti hívás, a mélységen túli metódusok). MCP-ben a `trace`
-  eszköz új `effects` és `depth` paramétert kap. Először Laravel / PHP; a JS `fetch` / `axios` hívások alapszinten
+  eszköz új `effects` és `depth` paramétert kap (`depth` 1-8). A Laravel HTTP kliens láncai, például a
+  `Http::timeout(10)->get($url)` vagy a `Http::withHeaders([...])->post($url)` (több sorban is), `http`-ként
+  jelennek meg. Először Laravel / PHP; a JS `fetch` / `axios` hívások alapszinten
   lefedettek. Példa: a `callgraph.sh trace OrderController::store --effects` kiírja:
   `effects of OrderController::store  (depth 4; 13 methods)`, majd például
   `queue      SyncInventory::handle  app/Services/OrderService.php:38` és
@@ -76,7 +80,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   jellegű bekötés is benne van). A `violations` a rétegsorrendet átugró vagy ellene menő hívásokat sorolja fel,
   például amikor egy controller közvetlenül repositoryt hív; ez akkor is működik, ha a hívás egy globális segédfüggvényen
   megy át, ilyenkor a függvény definíciójának helye is látszik. Az események, listenerek, jobok, levelek és
-  értesítések sosem számítanak szabálysértésnek, a controller→repository átugrást pedig csak akkor jelzi, ha a
+  értesítések sosem számítanak szabálysértésnek, a route / config / helper rétegekbe menő hívás sem, az `app/` alatti
+  PHP segédosztályokat pedig nem veszi `route` rétegnek; a `--full` minden szabálysértést és kört kilistáz. A controller→repository átugrást pedig csak akkor jelzi, ha a
   projektben legalább 3 service fájl van. A `cycles` a metódusszintű hívási köröket, az osztályszintű köröket és a
   konstruktor-injektálási köröket sorolja fel a hívási vagy injektálási helyekkel; a kis csoportot egészében mutatja,
   a nagyobbnál `group of N` szerepel, a csak öröklésből adódó kört (gyerek és szülő) nem jelzi. Példa:
@@ -84,11 +89,22 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   a `violations` alatt, és
   `ctor cycle OrderService → PaymentService → StockService → OrderService (file:line, …)` a `cycles` alatt.
 
+- **A `--strings` könyvtáron jelzi, ha gitignore-olt mappákat kihagyott:** hozzáteszi, hogy `(skipped N gitignored
+  dirs: ... — pass the path to include)`, így a hiányzó találat nem rejtély.
+
 ### Változás
+
+- **A többsoros láncban minden hívás a saját sorában szerepel:** a metódushívás a `->name(` sorát kapja, nem a lánc
+  első sorát. Ez minden olyan kimenetet érint, amely hívási sort mutat.
+
+- **A `callers Type::method` ugyanazt a szakaszolt szöveget írja, mint a `callers file.php::method`:** JSON sorok
+  csak `--format json` mellett jönnek; a `callers Type::method` JSON kimenetére támaszkodó szkriptek ezt a kapcsolót
+  igénylik.
 
 - **A `show <dir> --format hotspots` rangsorolja a projekt legközpontibb metódusait:** könyvtáron mostantól a hívási
   gráf PageRank-je szerinti top 15 metódust listázza, soronként: `Class::method  file:L-L  pr:… in:… out:…`. A `pr`
-  0 és 1000 közötti pontszám; az `in` és az `out` a biztos hívók és hívottak száma. Egyetlen fájlon a kimenet
+  0 és 1000 közötti pontszám; az `in` és az `out` a biztos hívók és hívottak száma, az öröklésen és a traiteken át érkező hívókkal együtt (a `$this->m()`
+  az osztályhierarchián át feloldva). Egyetlen fájlon a kimenet
   változatlan.
 
 - **A string nevű Laravel események összekötődnek a listenereikkel:** az `Event::listen('order.archived',
@@ -105,9 +121,10 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   nélküli closure-paraméter már nem örökli egy külső változó típusát. A csak docblock `@var Order` típusú
   tulajdonság típust ad a `$this->prop->m()` hívásnak, az `@var OrderItem[]`, `array<OrderItem>`,
   `list<OrderItem>` vagy `Collection<OrderItem>` pedig elemtípust a `foreach ($this->items as $i)` ciklushoz. Az a
-  metódus, amely `self`-et, `static`-ot vagy `$this`-t ad vissza (natív típus vagy `@return`), illetve csak
-  `return $this`-t tartalmaz, megőrzi az osztályt a következő hívásra, így az `$q = $this->scoped(); $q->m()` és az
-  olyan láncok, mint a `$this->a()->a()->b()`, feloldódnak.
+  metódus, amely `self`-et, `static`-ot vagy `$this`-t ad vissza (natív típus, `@return` vagy csak docblockos `@return $this`),
+  illetve csak `return $this`-t tartalmaz, megőrzi az osztályt a következő hívásra, így az
+  `$q = $this->scoped(); $q->m()` és az olyan láncok, mint a `$this->a()->a()->b()`, feloldódnak, fájlhatáron át is:
+  az `X::make('k')->id(1)->push()` biztos hívókat, útvonalakat és hatásokat ad.
 
 - **Az MCP eszközlista kb. 28%-kal kisebb:** a csak olvasó eszközök és a paramétereik (például a `project`) leírása
   rövidebb, a `next` eszköz pedig csak akkor szerepel a listában, ha a next-javaslatok be vannak kapcsolva (`--next`
@@ -121,14 +138,18 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **A `--strings` több helyen talál tömbkulcsokat:** a Blade sablonkifejezéseken belüli string literálok
   (`{{ $row['status'] }}`, direktívák) mostantól indexeltek, és a kétbetűs PHP literálok, például az `'id'` vagy a
   `'no'`, megmaradnak (korábban minden 3 karakternél rövidebb kiesett). A változót tartalmazó, idézőjeles PHP
-  stringek szövege is kereshető: az `"Order $id not found"` megtalálható a `--strings 'Order not found'` kereséssel
-  (a változós részek kimaradnak), az idézőjelek közti nyers kulcs, például a `"Status: $row[status]"`, pedig a
+  stringek szövege is kereshető: az `"Order $id not found"` megtalálható a `--strings 'Order not found'` kereséssel,
+  és a tárolt szöveg úgy őrzi a változókat, ahogy le vannak írva (`"done: $n keys"`), így a változót tartalmazó keresés is
+  talál, az idézőjelek közti nyers kulcs, például a `"Status: $row[status]"`, pedig a
   `--strings status` kereséssel, ahogy a `$row['status']`. A procedurális PHP nézetekben a `<?php ?>` / `<?= ?>`
   körüli látható HTML-szöveg és a szöveges attribútumok (`title`, `alt`, `placeholder`, `aria-label`, `value`)
   kereshetők a valódi PHP-sorral, például `<h2>Shipping address</h2>`; a függvényen belüli szöveg a függvényhez
   tartozik. A frissítés utáni első futás egyszer újraindexeli a projektet (ez a fenti PHP változásokra is vonatkozik).
 
 ### Javítás
+
+- **A `callgraph.sh callers` és a `setup` működik:** a skill wrapper mostantól a binárisnak továbbítja őket; korábban a
+  `callgraph.sh callers app/X.php::m` "Don't mix :: selector and plain file arguments" hibával leállt.
 
 - **Az `Event::listen` és a `$listen` a helyes listenerre kötődik:** az `Event::listen(OrderPlaced::class,
   [Notify::class, 'handle'])` mostantól a `Notify::handle`-re kapcsolódik; korábban a metódus-hivatkozást az

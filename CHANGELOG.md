@@ -29,7 +29,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   moves there when the receiver variable or property is named after the class (`$order->cancel()`,
   `$this->order->cancel()`, `$orderItem` for `OrderItem`), or when only one class family (the class, its parents and
   children) declares that method name, the name is not a common one like `save` / `find` / `handle`, and the family
-  has no `__call`. Other name-only matches stay under `?`. Example: with `Ledger::post` and `WebhookClient::post`,
+  has no `__call`. Other name-only matches stay under `?`. A private method of another class is never offered as a name-only match, and
+  common Collection / HTTP-response names (`reject`, `attach`, `pluck`, `json`, `status`, ...) are not guessed, so
+  there are fewer false `?` callers and fewer bogus `--effects` lines. Example: with `Ledger::post` and `WebhookClient::post`,
   `$ledger->post()` is probable and `$client->post()` stays uncertain.
 
 - **`CALLGRAPH_DEBUG_UNRESOLVED=1` shows what stayed unresolved:** a troubleshooting aid that prints to stderr how many
@@ -48,8 +50,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   (default 4, at most 8). The target is `route::name`, `route:POST:/uri`, a URI, `Controller::method`,
   `Class@method` or `file.php::method`. An effect reached only through a name-only match, or through a listener that
   is not registered for the event, is marked `?`; a footer line says what was not followed (name-only calls, methods
-  beyond the depth). In MCP, the `trace` tool takes the new `effects` and `depth` parameters. Laravel / PHP first;
-  JS `fetch` / `axios` calls are covered at the basic level. Example:
+  beyond the depth). In MCP, the `trace` tool takes the new `effects` and `depth` parameters (`depth` 1-8). Laravel HTTP client chains
+  such as `Http::timeout(10)->get($url)` or `Http::withHeaders([...])->post($url)` (also over several lines) show as
+  `http`. Laravel / PHP first; JS `fetch` / `axios` calls are covered at the basic level. Example:
   `callgraph.sh trace OrderController::store --effects` prints
   `effects of OrderController::store  (depth 4; 13 methods)`, then lines like
   `queue      SyncInventory::handle  app/Services/OrderService.php:38` and
@@ -72,7 +75,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   counts (`calls: controller→service 4, service→repository 4, ...`; wiring such as service→listener is included).
   `violations` lists calls that skip or go against the layer order, for example a controller calling a repository
   directly; this also works when the call goes through a global helper function, which is shown with its definition
-  site. Events, listeners, jobs, mails and notifications are never reported as violations, and controller→repository
+  site. Events, listeners, jobs, mails and notifications are never reported as violations, calls into route / config / helper
+  layers are not violations, PHP helper classes under `app/` are not taken for the `route` layer, `--full` lists every
+  violation and cycle, and controller→repository
   skips are reported only when the project has at least 3 service files. `cycles` lists method-level call cycles,
   class-level cycles and constructor-injection cycles, each with the call or injection sites; a small group is shown
   whole, a bigger one notes `group of N`, and a loop that is only inheritance (child and parent) is not reported.
@@ -81,11 +86,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   under `violations`, and
   `ctor cycle OrderService → PaymentService → StockService → OrderService (file:line, …)` under `cycles`.
 
+- **`--strings` on a directory says when it skipped gitignored folders:** it adds `(skipped N gitignored dirs: ... —
+  pass the path to include)`, so a missing hit is not a mystery.
+
 ### Changed
+
+- **A call in a multi-line chain is reported at its own line:** each method call is shown at the line of its
+  `->name(`, not at the first line of the chain. This affects every output that shows call lines.
+
+- **`callers Type::method` prints the same sectioned text as `callers file.php::method`:** JSON lines now come only
+  with `--format json`; scripts that read the JSON output of `callers Type::method` need that flag.
 
 - **`show <dir> --format hotspots` ranks the most central methods of a project:** on a directory it now lists the
   top 15 methods by PageRank over the call graph, one line each: `Class::method  file:L-L  pr:… in:… out:…`. `pr` is
-  a score from 0 to 1000; `in` and `out` count the certain callers and callees. On a single file the output is
+  a score from 0 to 1000; `in` and `out` count the certain callers and callees, including callers through inheritance and traits
+  (`$this->m()` resolved via the class hierarchy). On a single file the output is
   unchanged.
 
 - **String-named Laravel events are wired to their listeners:** `Event::listen('order.archived', [ArchiveAudit::class,
@@ -101,8 +116,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   untyped closure parameter no longer inherits the type of an outer variable. A property typed only by a docblock
   `@var Order` types `$this->prop->m()`, and `@var OrderItem[]`, `array<OrderItem>`, `list<OrderItem>` or
   `Collection<OrderItem>` give the element type for `foreach ($this->items as $i)`. A method that returns `self`,
-  `static` or `$this` (native type or `@return`), or only ever does `return $this`, keeps the class for the next
-  call, so `$q = $this->scoped(); $q->m()` and chains like `$this->a()->a()->b()` resolve.
+  `static` or `$this` (native type, `@return`, or docblock-only `@return $this`), or only ever does `return $this`,
+  keeps the class for the next call, so `$q = $this->scoped(); $q->m()` and chains like `$this->a()->a()->b()`
+  resolve, also across files: `X::make('k')->id(1)->push()` gives certain callers, paths and effects.
 
 - **MCP tool list is about 28% smaller:** the descriptions of the read-only tools and of their parameters (for example
   `project`) are shorter, and the `next` tool is listed only when next suggestions are turned on (`--next` or
@@ -116,14 +132,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **`--strings` finds array keys in more places:** string literals inside Blade template expressions
   (`{{ $row['status'] }}`, directives) are now indexed, and two-letter PHP literals such as `'id'` or `'no'` are
   kept (everything under 3 characters was dropped before). The text of double-quoted PHP strings with variables is
-  searchable too: `"Order $id not found"` is found by `--strings 'Order not found'` (the variable parts are left
-  out), and a bare key such as `"Status: $row[status]"` is found by `--strings status`, like `$row['status']`. In
+  searchable too: `"Order $id not found"` is found by `--strings 'Order not found'`, and the stored text keeps the
+  variables as written (`"done: $n keys"`), so a search with the variable matches too, and a bare key such as `"Status: $row[status]"` is found by `--strings status`, like `$row['status']`. In
   procedural PHP views the visible HTML text and the text attributes (`title`, `alt`, `placeholder`, `aria-label`,
   `value`) around `<?php ?>` / `<?= ?>` are searchable with the real PHP line, for example `<h2>Shipping
   address</h2>`; text inside a function belongs to that function. The first run after updating re-indexes the
   project once (this also covers the PHP changes above).
 
 ### Fixed
+
+- **`callgraph.sh callers` and `setup` work:** the skill wrapper now forwards them to the binary; before,
+  `callgraph.sh callers app/X.php::m` failed with "Don't mix :: selector and plain file arguments".
 
 - **`Event::listen` and `$listen` link to the right listener:** `Event::listen(OrderPlaced::class, [Notify::class,
   'handle'])` now links to `Notify::handle`; before, the method reference could be taken as the event. In the `$listen`
