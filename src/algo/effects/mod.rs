@@ -12,7 +12,7 @@ use super::graph::{CallGraph, Certainty, FIRST_WIRE, FLAG_TEST, NodeId, category
 use crate::i18n::Lang;
 use crate::index::UNKNOWN_RECEIVER;
 pub(crate) use rules::Effect;
-use rules::{classify, display, family_of};
+use rules::{classify, db_chain_write, display, family_of, is_db_table};
 
 /// Az alapértelmezett és a legnagyobb hívásmélység.
 pub(crate) const DEFAULT_DEPTH: usize = 4;
@@ -246,6 +246,27 @@ impl<'g> Walk<'g> {
                 continue;
             }
             if target.is_leaf() {
+                // `DB::table(..)->insert(..)` ugyanazon a soron: egy (biztos) db write, nem olvasás + találgatott írás
+                let chain_write = |site: (u32, u32)| {
+                    edges
+                        .iter()
+                        .filter(|other| other.call_site == site)
+                        .find_map(|other| db_chain_write(&graph.node(other.to).name))
+                };
+                if is_db_table(&target.name) {
+                    if let Some(verb) = chain_write(edge.call_site) {
+                        let label = format!("{}→{verb}", display(&target.name));
+                        self.hit(Effect::DbWrite, Source::Call, label, edge.call_site, unsure);
+                        continue;
+                    }
+                } else if db_chain_write(&target.name).is_some()
+                    && edges.iter().any(|other| {
+                        other.call_site == edge.call_site && is_db_table(&graph.node(other.to).name)
+                    })
+                {
+                    // a láncot a `DB::table` ága már felvette
+                    continue;
+                }
                 let family = family_of(graph.file(edge.call_site.0));
                 match classify(&target.name, category_name(edge.category), family) {
                     Some(verdict) => {
@@ -425,11 +446,19 @@ pub(crate) fn render(
     }
     if report.beyond > 0 {
         let n = report.beyond;
-        parts.push(crate::tfl!(
-            lang,
-            "{n} methods beyond depth {depth}",
-            "{n} metódus a {depth}. mélységen túl"
-        ));
+        parts.push(if n == 1 {
+            crate::tfl!(
+                lang,
+                "{n} method beyond depth {depth}",
+                "{n} metódus a {depth}. mélységen túl"
+            )
+        } else {
+            crate::tfl!(
+                lang,
+                "{n} methods beyond depth {depth}",
+                "{n} metódus a {depth}. mélységen túl"
+            )
+        });
     }
     if report.capped {
         parts.push(crate::tfl!(

@@ -131,6 +131,38 @@ const fn rule(
     }
 }
 
+/// A HTTP-kérést indító igék (kisbetűvel); a válasz metódusai (`failed`, `json`, `status` …) nem.
+const HTTP_VERBS: &[&str] = &[
+    "get",
+    "post",
+    "put",
+    "patch",
+    "delete",
+    "head",
+    "request",
+    "send",
+    "sendasync",
+    "requestasync",
+    "getasync",
+    "postasync",
+    "pool",
+];
+
+/// A `DB::table(..)->` lánc író igéi (kisbetűvel): ha ugyanazon a hívási helyen állnak, a lánc egy db write.
+const DB_CHAIN_WRITES: &[&str] = &[
+    "insert",
+    "insertgetid",
+    "insertorignore",
+    "insertusing",
+    "update",
+    "updateorinsert",
+    "upsert",
+    "delete",
+    "increment",
+    "decrement",
+    "truncate",
+];
+
 /// Statikus / homlokzat-hívások (`DB::table`, `Mail::to`): osztály-rövidnév szerint. A sorrend számít (az első
 /// találat nyer).
 const STATIC_RULES: &[Rule] = &[
@@ -156,23 +188,9 @@ const STATIC_RULES: &[Rule] = &[
     rule(Effect::Event, &["Event"], &["dispatch", "fire", "until"]),
     rule(Effect::Queue, &["Bus", "Queue"], &[]),
     rule(Effect::Mail, &["Mail", "Notification"], &[]),
-    rule(Effect::Http, &["Http"], &[]),
-    rule(
-        Effect::Http,
-        &["Client"],
-        &[
-            "request",
-            "get",
-            "post",
-            "put",
-            "patch",
-            "delete",
-            "send",
-            "requestasync",
-            "getasync",
-            "postasync",
-        ],
-    ),
+    // a `Http::` homlokzaton csak a kérés-igék hatás (a `failed` / `json` / `status` a válasz metódusa)
+    rule(Effect::Http, &["Http"], HTTP_VERBS),
+    rule(Effect::Http, &["Client"], HTTP_VERBS),
     rule(Effect::Cache, &["Cache"], &[]),
     rule(
         Effect::Files,
@@ -334,6 +352,17 @@ fn namespace_effect(class_path: &str) -> Option<Effect> {
         .iter()
         .find(|(segment, _)| segments.contains(segment))
         .map(|&(_, effect)| effect)
+}
+
+/// `DB::table` a levél szövege (névtér nélkül is, teljes névvel is).
+pub(crate) fn is_db_table(text: &str) -> bool {
+    matches!(split_text(text), (Some(class), method) if short(class) == "DB" && method.eq_ignore_ascii_case("table"))
+}
+
+/// A `?::név` levél neve, ha író ige a `DB::table` láncban (kisbetűs ige).
+pub(crate) fn db_chain_write(text: &str) -> Option<String> {
+    let name = text.strip_prefix(UNKNOWN_RECEIVER)?.to_ascii_lowercase();
+    DB_CHAIN_WRITES.contains(&name.as_str()).then_some(name)
 }
 
 /// A cél-szöveg `osztály-út` / `metódus` felbontása (`App\Models\Order::create`; `fetch` → nincs osztály).
@@ -577,6 +606,34 @@ mod tests {
         );
         assert_eq!(js("router.push", "external_call"), Some(Effect::Navigate));
         assert_eq!(js("items.map", "native_js"), None);
+    }
+
+    #[test]
+    fn http_response_methods_are_not_effects_and_the_db_chain_helpers_work() {
+        assert_eq!(
+            php(
+                "Illuminate\\Support\\Facades\\Http::failed",
+                "external_call"
+            ),
+            None
+        );
+        assert_eq!(php("Http::json", "external_call"), None);
+        assert_eq!(
+            php("Http::post", "external_call"),
+            Some((Effect::Http, false))
+        );
+        assert_eq!(
+            php("Http::pool", "external_call"),
+            Some((Effect::Http, false))
+        );
+        assert!(is_db_table("Illuminate\\Support\\Facades\\DB::table"));
+        assert!(!is_db_table("DB::select"));
+        assert_eq!(
+            db_chain_write("?::insertGetId").as_deref(),
+            Some("insertgetid")
+        );
+        assert_eq!(db_chain_write("?::get"), None);
+        assert_eq!(db_chain_write("DB::insert"), None);
     }
 
     #[test]

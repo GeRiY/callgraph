@@ -194,7 +194,7 @@ fn an_unknown_receiver_write_is_marked_as_a_guess() {
     );
     // a név szerinti, besorolatlan hívások (`->send`) a láblécben
     assert!(out.contains("? not followed: "), "{out}");
-    assert!(out.contains("name-only calls"), "{out}");
+    assert!(out.contains("name-only call"), "{out}");
     // a `file::method` alak ugyanazt adja
     let by_file = project.trace(&[
         "app/Http/Controllers/OrderController.php::store",
@@ -367,4 +367,73 @@ fn the_mcp_trace_tool_has_effects_and_depth_and_returns_the_cli_text() {
     );
     let slice = slice["content"][0]["text"].as_str().unwrap_or_default();
     assert!(!slice.starts_with("effects of"), "{slice}");
+}
+
+const REFUND_ROUTES: &str = "<?php\n\nuse App\\Http\\Controllers\\RefundController;\nuse Illuminate\\Support\\Facades\\Route;\n\nRoute::post('/refunds', [RefundController::class, 'store'])->name('refunds.store');\n";
+
+const REFUND_CONTROLLER: &str = "<?php
+
+namespace App\\Http\\Controllers;
+
+use App\\Events\\RefundRequested;
+
+class RefundController extends Controller
+{
+    public function store()
+    {
+        event(new RefundRequested());
+
+        return redirect('/');
+    }
+}
+";
+
+const REFUND_EVENT: &str = "<?php
+
+namespace App\\Events;
+
+class RefundRequested
+{
+}
+";
+
+/// A figyelő a `Listeners` névtérben van, de nem az `app/Listeners` alatt, és nincs regisztrálva.
+const REFUND_LISTENER: &str = "<?php
+
+namespace App\\Refunds\\Listeners;
+
+use App\\Events\\RefundRequested;
+use Illuminate\\Support\\Facades\\Log;
+
+class LogRefund
+{
+    public function handle(RefundRequested $event): void
+    {
+        Log::info('refund');
+    }
+}
+";
+
+#[test]
+fn a_listener_found_only_by_its_type_hint_outside_app_listeners_is_a_guess() {
+    let project = Project::laravel(&[
+        ("routes/web.php", REFUND_ROUTES),
+        (
+            "app/Http/Controllers/RefundController.php",
+            REFUND_CONTROLLER,
+        ),
+        ("app/Events/RefundRequested.php", REFUND_EVENT),
+        ("app/Refunds/Listeners/LogRefund.php", REFUND_LISTENER),
+    ]);
+    let out = project.trace(&["route::refunds.store", "--effects"]);
+    assert!(
+        line(&out, "event").contains(
+            "RefundRequested → LogRefund::handle  app/Http/Controllers/RefundController.php:11 ?"
+        ),
+        "{out}"
+    );
+    assert!(
+        line(&out, "log").contains("Log::info  app/Refunds/Listeners/LogRefund.php:12 ?"),
+        "{out}"
+    );
 }

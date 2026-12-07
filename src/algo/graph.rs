@@ -8,8 +8,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::index::{
-    DefShapes, LinkKind, PhpWiring, TypeHierarchy, UNKNOWN_RECEIVER, is_common, normalize_type,
-    plain_name, same_type, split_target, symbol_key,
+    DefShapes, Link, LinkKind, PhpWiring, TypeHierarchy, UNKNOWN_RECEIVER, is_common,
+    normalize_type, plain_name, same_type, split_target, symbol_key,
 };
 use crate::locate::rank::is_test_path;
 use crate::model::{Call, FileGraph, KNOWN_CATEGORIES, category_language};
@@ -228,7 +228,7 @@ struct Builder<'a> {
 /// PHP-ban a névvel hívott, feloldatlan metódushívás-e (`$order->cancel()`): a fogadó ismeretlen típusú.
 fn php_name_only(call: &Call) -> bool {
     call.resolved.is_none()
-        && call.on.is_some()
+        && call.on.as_deref().is_some_and(|on| on != "this")
         && matches!(call.kind.as_str(), "method_call" | "nullsafe_method_call")
         && !call.target.is_empty()
         && call.target.chars().all(|c| c.is_alphanumeric() || c == '_')
@@ -477,10 +477,10 @@ impl<'a> Builder<'a> {
                 Vec::new()
             };
         }
-        // `$this->m()`: a hívó típusának (vagy öröklött ősének) metódusa
+        // `$this->m()` (a frontend `on`-ja `this`): a hívó típusának (vagy öröklött ősének) metódusa
         if php
             && call.resolved.is_none()
-            && call.on.is_none()
+            && matches!(call.on.as_deref(), None | Some("this"))
             && call.kind == "method_call"
             && let Some(container) = call.container.as_deref()
         {
@@ -553,7 +553,15 @@ impl<'a> Builder<'a> {
                 );
                 let category = self.category(&call.category);
                 let site = (fi as u32, call.line);
-                let found = self.resolve(namespace, call, php);
+                // PHP: az Eloquent scope-hívás (`Shelf::query()->stocked()` → `scopeStocked`), mint a `CallerIndex`-ben
+                let scope = php
+                    .then(|| self.wiring.scope_target(path, call))
+                    .flatten()
+                    .and_then(|key| self.exact(&key, true));
+                let found = match scope {
+                    Some(id) => vec![(id, Certainty::Certain)],
+                    None => self.resolve(namespace, call, php),
+                };
                 if found.is_empty() {
                     let target = call.resolved.as_deref().unwrap_or(&call.target);
                     let text = if php && php_name_only(call) {
@@ -596,14 +604,39 @@ impl<'a> Builder<'a> {
             let Some(to) = self.exact(&link.target, true) else {
                 continue;
             };
+            // az event-figyelő, amelyet csak a `handle(Event $e)` típus-jelzés köt, és nem a `app/Listeners`
+            // auto-felismerési mappában van, nem biztos (a Laravel nem veszi fel): találgatás
+            let certainty = if link.kind == LinkKind::Event && self.undiscovered_listener(link) {
+                Certainty::Guess
+            } else {
+                Certainty::Via
+            };
             self.push(
                 from,
                 to,
                 (fi, link.line),
-                Certainty::Via,
+                certainty,
                 wire_category(link.kind),
             );
         }
+    }
+
+    /// A link célja olyan figyelő-e, amelyet csak a típus-jelzés (`handle(Event $e)`) fedez fel, és a fájlja nem az
+    /// `app/Listeners` alatt van (se kifejezett `Event::listen` / `$listen` regisztráció).
+    fn undiscovered_listener(&self, link: &Link) -> bool {
+        let Some(listener) = self.wiring.listeners().iter().find(|l| {
+            l.event == link.subject && format!("{}::{}", l.class, l.method) == link.target
+        }) else {
+            return false;
+        };
+        if !listener.via.ends_with(')') {
+            return false;
+        }
+        let Some(&id) = self.keys.get(link.target.as_str()) else {
+            return false;
+        };
+        let path = self.files[self.nodes[id.at()].file as usize].replace('\\', "/");
+        !(path.contains("/app/Listeners/") || path.starts_with("app/Listeners/"))
     }
 
     fn finish(mut self) -> CallGraph {

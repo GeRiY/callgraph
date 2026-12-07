@@ -303,7 +303,7 @@ fn render_shows_one_line_per_effect_with_a_footer_only_when_needed() {
     );
     assert_eq!(
         lines.last().copied(),
-        Some("? not followed: 1 name-only calls (--depth / callers to check)")
+        Some("? not followed: 1 name-only call (--depth / callers to check)")
     );
     let hu = render(&graph, &report, "Ctl::store", &rel, Lang::Hu);
     assert!(
@@ -360,5 +360,170 @@ fn many_targets_are_capped_with_a_count() {
     assert!(
         line.contains("A::create  app/Many.php:10 · B::create  :11"),
         "{line}"
+    );
+}
+
+/// Egy osztály több metódussal: (metódus, hívásai).
+fn class_with(
+    path: &str,
+    class_name: &str,
+    methods: &[(&str, &[Spec<'_>])],
+) -> (String, FileGraph) {
+    let mut builder = FileGraphBuilder::new(path);
+    builder.namespace_if_unset(Some("App".to_owned()));
+    builder.container(class(class_name));
+    for (at, (name, calls)) in methods.iter().enumerate() {
+        builder.method(method(class_name, name, 5 + 4 * at as u32));
+        for &(kind, category, target, resolved, on, line) in *calls {
+            builder.call(
+                Call::new(kind, target, category)
+                    .at(line)
+                    .within(Some(class_name.to_owned()), Some((*name).to_owned()))
+                    .resolved(resolved.map(str::to_owned))
+                    .on(on.map(str::to_owned)),
+            );
+        }
+    }
+    (path.to_owned(), builder.build())
+}
+
+fn graph_of(files: &[(String, FileGraph)]) -> CallGraph {
+    CallGraph::build(files.iter().map(|(path, graph)| (path.as_str(), graph)))
+}
+
+#[test]
+fn a_this_call_is_certain_and_so_are_the_effects_behind_it() {
+    // a frontend a `$this->b()` hívást `on = this`-szel, feloldás nélkül adja
+    let files = [class_with(
+        "/p/app/Own.php",
+        "Own",
+        &[
+            (
+                "a",
+                &[("method_call", "internal_helper", "b", None, Some("this"), 6)],
+            ),
+            (
+                "b",
+                &[(
+                    "static_call",
+                    "external_call",
+                    "Http::post",
+                    Some("Illuminate\\Support\\Facades\\Http::post"),
+                    None,
+                    10,
+                )],
+            ),
+        ],
+    )];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\Own::a"), 4);
+    let http = report.entries(Effect::Http);
+    assert_eq!(http.len(), 1);
+    assert!(!http[0].guess, "{http:?}");
+    assert_eq!(report.name_only, 0);
+}
+
+#[test]
+fn a_db_table_chain_with_a_write_verb_is_one_certain_db_write() {
+    let table = "Illuminate\\Support\\Facades\\DB::table";
+    let files = [class_with(
+        "/p/app/Repo.php",
+        "Repo",
+        &[(
+            "run",
+            &[
+                (
+                    "static_call",
+                    "external_call",
+                    "DB::table",
+                    Some(table),
+                    None,
+                    11,
+                ),
+                (
+                    "method_call",
+                    "external_call",
+                    "insertGetId",
+                    None,
+                    Some("<expr>"),
+                    11,
+                ),
+                (
+                    "static_call",
+                    "external_call",
+                    "DB::table",
+                    Some(table),
+                    None,
+                    12,
+                ),
+                (
+                    "method_call",
+                    "external_call",
+                    "get",
+                    None,
+                    Some("<expr>"),
+                    12,
+                ),
+            ],
+        )],
+    )];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\Repo::run"), 2);
+    let writes = report.entries(Effect::DbWrite);
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    assert_eq!(writes[0].label, "DB::table→insertgetid");
+    assert!(!writes[0].guess);
+    assert_eq!(writes[0].site.1, 11);
+    // a csak olvasó lánc db read, a `get` besorolatlan név szerinti hívás
+    let reads = report.entries(Effect::DbRead);
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].site.1, 12);
+}
+
+#[test]
+fn http_response_methods_are_not_effects() {
+    let files = [class_with(
+        "/p/app/Pay.php",
+        "Pay",
+        &[(
+            "run",
+            &[
+                (
+                    "static_call",
+                    "external_call",
+                    "Http::post",
+                    Some("Illuminate\\Support\\Facades\\Http::post"),
+                    None,
+                    6,
+                ),
+                (
+                    "static_call",
+                    "external_call",
+                    "Http::failed",
+                    Some("Illuminate\\Support\\Facades\\Http::failed"),
+                    None,
+                    7,
+                ),
+            ],
+        )],
+    )];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\Pay::run"), 1);
+    assert_eq!(labels(&report, Effect::Http), ["Http::post"]);
+}
+
+#[test]
+fn singular_counts_in_the_footer() {
+    let graph = project();
+    let report = Report {
+        depth: 4,
+        beyond: 1,
+        name_only: 1,
+        ..Report::default()
+    };
+    let text = render(&graph, &report, "x", &|p: &str| p.to_owned(), Lang::En);
+    assert!(
+        text.ends_with("? not followed: 1 name-only call, 1 method beyond depth 4 (--depth / callers to check)\n"),
+        "{text}"
     );
 }
