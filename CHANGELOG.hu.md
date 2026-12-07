@@ -8,6 +8,22 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ### Új
 
+- **A `show [<path>] --uses X [--full]` kilistáz minden helyet, ahol X előfordul:** egy lista, fajta szerint
+  csoportosítva, találatonként egy sor `file:line` formában rövid környezettel. Fajták: `def` (deklaráció), `write`
+  (`=`, `.=`, `??=`, `[]=`, `++`, `unset`), `read`, `call`, `key` (tömb- és string-kulcsok, például `$a['x']`,
+  `['x' => …]`, `request('x')`, `$request->input('x')`, validációs szabálykulcsok), `const` és `tpl` (Blade). Egy
+  Laravel modell tagjánál (`Order.status`) mindazt is kilistázza, amit a `field` mutat: `col` (migrációs oszlop a
+  típusával), `model` (fillable, casts, accessor), `rule` (validáció), `res` (API Resource), `fact` (factory /
+  seeder) és `fe` (frontend: TS típus, `useForm`, `v-model`). A bemenet `x` (puszta név), `Class.x` vagy `Class::x`
+  (tag, az osztálycsaláddal együtt) vagy `'x'` (csak string / kulcs). Fajtánként legfeljebb 4 hely látszik, utána
+  `+N in M files`; a `--full` mindet kilistázza. A bizonytalan receiverű helyet `?` jelöli. MCP-ben a `search`
+  eszköz `kind: "uses"` értékkel. Egyelőre PHP, Blade és a Laravel frontend érintési pontok. Példa: `uses
+  Order.status · col 1 · model 1 · rule 2 · res 1 · fact 2 · write 6 · read 8 · key 6 · tpl 4 · fe 3`, majd olyan
+  sorok, mint
+  `col   database/migrations/2024_01_02_000000_create_orders_table.php:14 string`,
+  `rule  app/Http/Requests/UpdateOrderRequest.php:12 required|in:new,paid,cancelled` és
+  `write app/Models/Order.php:49 cancel =`.
+
 - **A `field <Class>.<field>` bármilyen PHP projektben működik:** kilistázza, hol van deklarálva egy osztály
   tulajdonsága (láthatóság és típus), és hol írják vagy olvassák, találatonként egy `file:line` a metódus nevével.
   Írásnak számít az `=`, `.=`, `??=` és más összetett értékadás, a `[]=` (tömbelem vagy hozzáfűzés), a `++` / `--`,
@@ -94,6 +110,14 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ### Változás
 
+- **Az MCP szerver projektenként meleg indexet tart:** a projektszintű ismételt lekérdezés (`callers`, `impact`,
+  `locate`, `trace`, `arch`, `hotspots`, `profile`, grep a teljes projektben) változatlan projekten már nem járja
+  be a könyvtárfát, csak az ismert fájlok és mappák időbélyegét ellenőrzi, így a szerkesztéseket és az új vagy
+  törölt fájlokat azonnal látja. A fájlfigyelő eseményei csak azt frissítik, ami változott, a teljes újraellenőrzés
+  legfeljebb 60 másodpercenként fut (`CALLGRAPH_WARM_SAFETY_SECS`, `0` = kikapcsolva). Legfeljebb 3 projekt marad a
+  memóriában (`CALLGRAPH_POOL_ROOTS`), kb. 256 MB kerettel (`CALLGRAPH_POOL_MB`). A parancssori egyszeri futások
+  a régi módon működnek.
+
 - **A többsoros láncban minden hívás a saját sorában szerepel:** a metódushívás a `->name(` sorát kapja, nem a lánc
   első sorát. Ez minden olyan kimenetet érint, amely hívási sort mutat.
 
@@ -143,8 +167,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   talál, az idézőjelek közti nyers kulcs, például a `"Status: $row[status]"`, pedig a
   `--strings status` kereséssel, ahogy a `$row['status']`. A procedurális PHP nézetekben a `<?php ?>` / `<?= ?>`
   körüli látható HTML-szöveg és a szöveges attribútumok (`title`, `alt`, `placeholder`, `aria-label`, `value`)
-  kereshetők a valódi PHP-sorral, például `<h2>Shipping address</h2>`; a függvényen belüli szöveg a függvényhez
-  tartozik. A frissítés utáni első futás egyszer újraindexeli a projektet (ez a fenti PHP változásokra is vonatkozik).
+  kereshetők, és a találat a forrássort mutatja, nem csak az idézett szöveget (`L3 __top__ <h2>Shipping
+  address</h2>`); a függvényen belüli szöveg a függvényhez tartozik. A frissítés utáni első futás egyszer újraindexeli a projektet (ez a fenti PHP változásokra is vonatkozik).
 
 ### Javítás
 

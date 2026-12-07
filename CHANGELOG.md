@@ -7,6 +7,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ### Added
 
+- **`show [<path>] --uses X [--full]` lists every place that touches X:** one list, grouped by kind, one line per
+  site as `file:line` with a short context. Kinds: `def` (declaration), `write` (`=`, `.=`, `??=`, `[]=`, `++`,
+  `unset`), `read`, `call`, `key` (array and string keys such as `$a['x']`, `['x' => …]`, `request('x')`,
+  `$request->input('x')`, validation rule keys), `const` and `tpl` (Blade). For a Laravel model member
+  (`Order.status`) it also lists everything `field` reports: `col` (migration column with its type), `model`
+  (fillable, casts, accessor), `rule` (validation), `res` (API Resource), `fact` (factory / seeder) and `fe`
+  (frontend: TS type, `useForm`, `v-model`). The input is `x` (bare name), `Class.x` or `Class::x` (a member,
+  including the class family) or `'x'` (string / key only). Each kind shows at most 4 sites, then `+N in M files`;
+  `--full` lists all. A site with an uncertain receiver is marked `?`. In MCP, use the `search` tool with `kind:
+  "uses"`. PHP, Blade and the Laravel frontend touchpoints for now. Example: `uses Order.status · col 1 · model 1 ·
+  rule 2 · res 1 · fact 2 · write 6 · read 8 · key 6 · tpl 4 · fe 3`, then lines like
+  `col   database/migrations/2024_01_02_000000_create_orders_table.php:14 string`,
+  `rule  app/Http/Requests/UpdateOrderRequest.php:12 required|in:new,paid,cancelled` and
+  `write app/Models/Order.php:49 cancel =`.
+
 - **`field <Class>.<field>` works in any PHP project:** it lists where a class property is declared (visibility and
   type) and every place it is written or read, one `file:line` per site with the method name. Writes include `=`,
   `.=`, `??=` and other compound assignments, `[]=` (array element or append), `++` / `--`, `unset` and list
@@ -91,6 +106,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ### Changed
 
+- **The MCP server keeps a warm index per project:** a repeated project-wide query (`callers`, `impact`, `locate`,
+  `trace`, `arch`, `hotspots`, `profile`, grep across the project) on an unchanged project no longer walks the
+  directory tree. It only checks the timestamps of the known files and folders, so edits and new or deleted files
+  are still seen immediately. File-watcher events refresh only what changed, and a full re-check runs at most every
+  60 s (`CALLGRAPH_WARM_SAFETY_SECS`, `0` = off). At most 3 projects stay in memory (`CALLGRAPH_POOL_ROOTS`), within
+  a budget of about 256 MB (`CALLGRAPH_POOL_MB`). One-shot runs from the command line behave as before.
+
 - **A call in a multi-line chain is reported at its own line:** each method call is shown at the line of its
   `->name(`, not at the first line of the chain. This affects every output that shows call lines.
 
@@ -135,8 +157,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   searchable too: `"Order $id not found"` is found by `--strings 'Order not found'`, and the stored text keeps the
   variables as written (`"done: $n keys"`), so a search with the variable matches too, and a bare key such as `"Status: $row[status]"` is found by `--strings status`, like `$row['status']`. In
   procedural PHP views the visible HTML text and the text attributes (`title`, `alt`, `placeholder`, `aria-label`,
-  `value`) around `<?php ?>` / `<?= ?>` are searchable with the real PHP line, for example `<h2>Shipping
-  address</h2>`; text inside a function belongs to that function. The first run after updating re-indexes the
+  `value`) around `<?php ?>` / `<?= ?>` are searchable, and a match shows the source line instead of only the quoted
+  text (`L3 __top__ <h2>Shipping address</h2>`); text inside a function belongs to that function. The first run after updating re-indexes the
   project once (this also covers the PHP changes above).
 
 ### Fixed
