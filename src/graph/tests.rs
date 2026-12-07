@@ -730,12 +730,27 @@ fn a_watched_graph_answers_warm_and_refreshes_only_recorded_paths() {
     let first = super::project_files(&mut graph, &dir.0, &analyzer).unwrap();
     assert_eq!(first.len(), 2);
     assert_eq!(analyzed(&graph), 2);
+    // hibakereséshez: a bejárt mappák mtime-ja az első hívás után
+    let mtimes = || {
+        let mut out: Vec<String> = Vec::new();
+        for path in [dir.0.clone(), dir.0.join("src"), dir.store()] {
+            let stamp = fs::metadata(&path).and_then(|m| m.modified()).ok();
+            out.push(format!("{}={stamp:?}", path.display()));
+        }
+        out.join(" ")
+    };
+    let before = mtimes();
 
     // változás feljegyzés nélkül (a figyelő még nem szólt): a lista találat (bejárás nélkül), de az ismert fájlok
     // bélyege ellenőrzött, így a szerkesztés azonnal látszik
     fs::write(&a, ORDER.replace("first", "secondName")).unwrap();
+    let after = mtimes();
     let hit = super::project_files(&mut graph, &dir.0, &analyzer).unwrap();
-    assert!(std::sync::Arc::ptr_eq(&first, &hit));
+    assert!(
+        std::sync::Arc::ptr_eq(&first, &hit),
+        "before: {before}\nafter: {after}\nnow: {}",
+        mtimes()
+    );
     assert_eq!(analyzed(&graph), 3);
 
     // a figyelő is jelzi: a fájllista változatlan, nincs újabb elemzés
