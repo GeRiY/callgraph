@@ -125,9 +125,8 @@ fn certain_part(out: &str) -> &str {
 #[test]
 fn a_static_factory_chain_across_files_is_a_certain_caller() {
     let project = fluent_project();
-    let root = project.0.display().to_string().replace('\\', "/");
-    let target = format!("{root}/app/Support/Fluent.php::push");
-    let out = project.run("callers", &[&target]);
+    // a projekt gyökeréhez relatív út (Windowson az abszolút `\\?\\C:\\…` út nem keverhető `/`-rel)
+    let out = project.run("callers", &["app/Support/Fluent.php::push"]);
     assert!(
         certain_part(&out).contains("Runner::go()"),
         "the chained push() is a certain caller:\n{out}"
@@ -154,9 +153,7 @@ fn a_chain_has_a_certain_path_to_the_last_link() {
 #[test]
 fn a_private_method_is_not_a_name_only_caller_from_outside() {
     let project = fluent_project();
-    let root = project.0.display().to_string().replace('\\', "/");
-    let target = format!("{root}/app/Support/Fluent.php::secret");
-    let out = project.run("callers", &[&target]);
+    let out = project.run("callers", &["app/Support/Fluent.php::secret"]);
     // `$thing->secret()` egy másik osztályból: a privát metódus nem hívható kívülről
     assert!(!out.contains("Runner::other()"), "{out}");
     // a hívásgráf sem találgat: nincs út a privát metódushoz

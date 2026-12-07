@@ -66,6 +66,21 @@ pub fn doc_types_for(parsed: &ParsedFile<'_>, span: Span) -> Option<String> {
     doc_comment_before(parsed, span.start.offset).and_then(|raw| shape_tags(&raw))
 }
 
+/// A docblock `@return $this` / `@return static` / `@return self` (az osztályt visszaadó fluent metódus) — a
+/// `doc_types` ezt nem tartja meg (nem „pontosabb” típus), de a natív típus nélküli metódus lánc-feloldásához kell.
+pub fn doc_returns_self(parsed: &ParsedFile<'_>, span: Span) -> bool {
+    doc_comment_before(parsed, span.start.offset).is_some_and(|raw| {
+        logical_tags(&raw).iter().any(|tag| {
+            let (name, rest) = split_tag(tag);
+            let ty = type_token(rest).trim_start_matches('?');
+            name == "return"
+                && (ty == "$this"
+                    || ty.eq_ignore_ascii_case("static")
+                    || ty.eq_ignore_ascii_case("self"))
+        })
+    })
+}
+
 /// A docblock logikus tagjai: a `@`-sorral kezdődnek, a folytatósorok (többsoros shape) hozzáfűződnek.
 pub fn logical_tags(raw: &str) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();

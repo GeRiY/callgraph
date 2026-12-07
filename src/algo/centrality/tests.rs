@@ -1,7 +1,7 @@
 //! PageRank: kézzel épített szomszédsági listán és kis hívásgráfon.
 
 use super::*;
-use crate::algo::fixtures::{borrowed, child, class};
+use crate::algo::fixtures::{borrowed, class};
 
 fn sum(values: &[f64]) -> f64 {
     values.iter().sum()
@@ -94,13 +94,24 @@ fn the_ranking_puts_the_hub_first_and_skips_tests() {
 
 #[test]
 fn via_edges_count_in_the_caller_and_callee_numbers() {
-    // két osztály hívja a bázis `save`-et; a leszármazott felülírja: ahhoz közvetett (`Via`) él vezet
-    let files = vec![
-        class("/p/Repo.php", "Repo", &[("save", 3, &[])]),
-        child("/p/Sql.php", "Sql", "Repo", &[("save", 3, &[])]),
-        class("/p/A.php", "A", &[("go", 3, &[("App\\Repo::save", 4)])]),
-        class("/p/B.php", "B", &[("go", 3, &[("App\\Repo::save", 4)])]),
-    ];
+    // két leszármazott `$this->helper()`-rel hívja a szülő (pl. trait / bázis) metódusát: a feloldatlan
+    // `$this->m()` hívás a hierarchián át közvetett (`Via`) él — a hívószámba ez is beleszámít
+    let base = class("/p/Base.php", "Base", &[("helper", 3, &[])]);
+    let heir = |path: &str, name: &str| {
+        let mut builder = crate::model::FileGraphBuilder::new(path);
+        builder.namespace_if_unset(Some("App".to_owned()));
+        let mut declared = crate::algo::fixtures::container(name);
+        declared.extends = Some(vec!["App\\Base".to_owned()]);
+        builder.container(declared);
+        builder.method(crate::algo::fixtures::method(Some(name), "go", 3, &[]));
+        let mut call = crate::model::Call::new("method_call", "helper", "internal_helper")
+            .at(4)
+            .within(Some(name.to_owned()), Some("go".to_owned()));
+        call.on = Some("this".to_owned());
+        builder.call(call);
+        (path.to_owned(), builder.build())
+    };
+    let files = vec![base, heir("/p/A.php", "A"), heir("/p/B.php", "B")];
     let graph = CallGraph::build(borrowed(&files));
     let ranked = rank(&graph);
     let counts = |label: &str| {
@@ -110,7 +121,10 @@ fn via_edges_count_in_the_caller_and_callee_numbers() {
             .expect(label);
         (hit.incoming, hit.outgoing)
     };
-    assert_eq!(counts("Repo::save").0, 2);
-    assert_eq!(counts("Sql::save").0, 2, "a Via-élek is hívónak számítanak");
-    assert_eq!(counts("A::go").1, 2);
+    assert_eq!(
+        counts("Base::helper").0,
+        2,
+        "a Via-élek is hívónak számítanak"
+    );
+    assert_eq!(counts("A::go").1, 1);
 }

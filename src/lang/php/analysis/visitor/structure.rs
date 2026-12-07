@@ -2,14 +2,14 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use mago_span::HasSpan;
+use mago_span::{HasSpan, Span};
 use mago_syntax::cst::cst::*;
 use mago_syntax::cst::sequence::Sequence;
 use mago_syntax::cst::{Block, Identifier, IfBody, Statement, TriviaKind};
 use mago_syntax::{cst, walker};
 
 use super::FileVisitor;
-use crate::lang::php::analysis::docblock::{doc_for, doc_types_for};
+use crate::lang::php::analysis::docblock::{doc_for, doc_returns_self, doc_types_for};
 use crate::lang::php::analysis::{AnalysisContext, NameResolver};
 use crate::lang::php::parser::ParsedFile;
 use crate::model::{Container, FileGraphBuilder, Method};
@@ -455,7 +455,7 @@ fn method(parsed: &ParsedFile<'_>, container: &str, m: &mago_syntax::cst::Method
             .return_type_hint
             .as_ref()
             .map(|r| hint_text(parsed, &r.hint)),
-        doc_types: doc_types_for(parsed, m.span()),
+        doc_types: method_doc_types(parsed, m.return_type_hint.is_some(), m.span()),
         doc: doc_for(parsed, m.span()),
         body: match &m.body {
             MethodBody::Concrete(block) => block_body(parsed, block),
@@ -530,4 +530,18 @@ fn block_body(parsed: &ParsedFile<'_>, block: &Block<'_>) -> Option<String> {
                 )
         })
         .map(|t| parsed.full_lines(t.span.start.offset, t.span.end.offset))
+}
+
+/// A metódus `doc_types`-a; natív visszatérési típus nélkül a `@return $this` / `static` / `self` is bekerül
+/// (`@return $this`), hogy a fájlok közti lánc-feloldás (`X::make()->a()->b()`) a fluent metóduson át is menjen.
+fn method_doc_types(parsed: &ParsedFile<'_>, native: bool, span: Span) -> Option<String> {
+    let types = doc_types_for(parsed, span);
+    if native || !doc_returns_self(parsed, span) {
+        return types;
+    }
+    Some(match types {
+        Some(rest) if !rest.starts_with("@return ") => format!("@return $this; {rest}"),
+        Some(rest) => rest,
+        None => "@return $this".to_owned(),
+    })
 }
