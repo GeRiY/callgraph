@@ -588,8 +588,8 @@ fn render(view: &View<'_>) -> String {
     if !view.found.probable.is_empty() {
         out.push_str(pick(
             view.lang,
-            "== probable (≈) — matched by name: single declaring class, or the variable is named after the class\n",
-            "== valószínű (≈) — név szerinti egyezés: egyetlen deklaráló osztály, vagy az osztályról elnevezett változó\n",
+            "== probable (≈) — name match: one declaring class or a variable named after it\n",
+            "== valószínű (≈) — név szerinti egyezés: egy deklaráló osztály vagy róla elnevezett változó\n",
         ));
         let rows: Vec<&CallerRow> = view.found.probable.iter().collect();
         grouped(view, &rows, &mut out);
