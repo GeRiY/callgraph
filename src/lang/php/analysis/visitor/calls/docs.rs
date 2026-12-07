@@ -285,13 +285,19 @@ impl Collector<'_, '_> {
         let Expression::Call(Call::Method(c)) = strip(e) else {
             return None;
         };
-        let Expression::Variable(Variable::Direct(v)) = strip(c.object) else {
-            return None;
-        };
         let ClassLikeMemberSelector::Identifier(m) = &c.method else {
             return None;
         };
-        if v.name != b"$this" {
+        // a fogadó `$this`, vagy egy láncolt saját hívás, ami az osztályt adja vissza (`$this->a()->a()->b()`)
+        let on_self = match strip(c.object) {
+            Expression::Variable(Variable::Direct(v)) => v.name == b"$this",
+            inner @ Expression::Call(Call::Method(_)) => {
+                self.this_call_type(s, inner).as_deref()
+                    == Some(s.resolver.resolve_class("self").as_str())
+            }
+            _ => false,
+        };
+        if !on_self {
             return None;
         }
         s.docs
