@@ -208,6 +208,12 @@ fn a_string_with_the_method_name_in_the_same_class_is_dynamic() {
         ],
     );
     string_in(&mut builder, Some("OrderService"), "applyCoupon", 7);
+    // az osztályban callable-t váró hívás van: a névvel azonos string dinamikus hivatkozás
+    builder.call(
+        Call::new("func_call", "call_user_func", "native_php")
+            .at(7)
+            .within(Some("OrderService".to_owned()), Some("run2".to_owned())),
+    );
     let out = report_of(&[(SERVICE.to_owned(), builder.build())], false);
     assert!(!out.contains("applyCoupon"), "{out}");
     assert!(out.contains("OrderService::legacyTotal"), "{out}");
@@ -418,27 +424,32 @@ fn framework_names_and_dirs_are_entry_points() {
     assert!(rules::framework_entry(
         "viewAny",
         "app\\Policies\\OrderPolicy.php",
-        true
+        true,
+        false
     ));
     assert!(rules::framework_entry(
         "rules",
         "app/Http/Requests/X.php",
-        true
+        true,
+        false
     ));
     assert!(rules::framework_entry(
         "scopeActive",
         "app/Models/X.php",
-        true
+        true,
+        false
     ));
     assert!(rules::framework_entry(
         "getTotalAttribute",
         "app/Models/X.php",
-        true
+        true,
+        false
     ));
     assert!(!rules::framework_entry(
         "legacyTotal",
         "app/Services/X.php",
-        true
+        true,
+        false
     ));
     assert!(rules::relation_type(Some(
         "\\Illuminate\\Database\\Eloquent\\Relations\\HasMany"

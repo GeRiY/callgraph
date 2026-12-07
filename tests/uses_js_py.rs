@@ -183,7 +183,7 @@ fn a_ts_type_member_lists_the_vue_and_script_touches_of_typed_receivers_only() {
 fn a_bare_name_lists_plain_js_reads_and_object_keys() {
     let out = project().run(&["--uses", "status"]);
     assert!(out.contains("read  resources/js/api.js:2 save\n"), "{out}");
-    assert!(out.contains("key   resources/js/api.js:2\n"), "{out}");
+    assert!(out.contains("key   resources/js/api.js:2 save\n"), "{out}");
     assert!(
         out.contains("def   resources/js/types.ts:6 Ticket field\n"),
         "{out}"

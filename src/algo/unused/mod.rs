@@ -133,7 +133,7 @@ impl Judge<'_> {
                 let node = graph.node(*other);
                 let rel = self.project.file_rel(node.file);
                 if inbound(graph, *other).used
-                    || framework_entry(&node.name, rel, true)
+                    || framework_entry(&node.name, rel, true, self.scan.resource_routes)
                     || entry_kinds(graph, *other)
                         .iter()
                         .any(|kind| *kind != EntryKind::Test)
@@ -154,7 +154,7 @@ impl Judge<'_> {
         if entry_kinds(graph, cand.id)
             .iter()
             .any(|kind| *kind != EntryKind::Test)
-            || framework_entry(&info.name, rel, cand.public)
+            || framework_entry(&info.name, rel, cand.public, self.scan.resource_routes)
             || relation_type(cand.method.and_then(|m| m.return_type.as_deref()))
             || self.scan.relations.contains(&(
                 cand.file,
@@ -171,7 +171,13 @@ impl Judge<'_> {
         let same_class = occurrences
             .iter()
             .any(|at| at.file == cand.file && at.container.as_deref() == Some(container));
-        if same_class
+        // a névvel azonos string ugyanabban az osztályban csak akkor dinamikus hívás, ha az osztályban van
+        // dinamikus hívás / callable-t váró függvény; egyébként (pl. `return 'forgotten'`) csak kétely
+        let dynamic_class = self
+            .scan
+            .dynamic_classes
+            .contains(&(cand.file, container.to_owned()));
+        if (same_class && dynamic_class)
             || self
                 .scan
                 .class_refs
@@ -212,6 +218,11 @@ impl Judge<'_> {
         }
         let name_only = self.scan.name_only.get(&lower).copied().unwrap_or(0);
         let in_string = self.scan.strings.contains_key(&lower);
+        let container = info.container.as_deref().unwrap_or("");
+        let dynamic_class = self
+            .scan
+            .dynamic_classes
+            .contains(&(cand.file, container.to_owned()));
         let mut notes: Vec<String> = Vec::new();
         let mut strong = 0;
         if name_only > 0 {
@@ -238,6 +249,14 @@ impl Judge<'_> {
         if magic_call {
             strong += 1;
             notes.push(call_note);
+        }
+        if dynamic_class {
+            strong += 1;
+            notes.push(crate::tfl!(
+                lang,
+                "dynamic calls in class",
+                "dinamikus hívás az osztályban"
+            ));
         }
         let common = is_common(&info.name);
         if common {

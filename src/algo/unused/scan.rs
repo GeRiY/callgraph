@@ -30,6 +30,23 @@ pub(super) struct Occurrence {
     pub place: Place,
 }
 
+/// Callable-t (`[$this, 'név']`) váró függvények kisbetűs nevei.
+const CALLABLE_FUNCTIONS: &[&str] = &[
+    "call_user_func",
+    "call_user_func_array",
+    "array_map",
+    "array_filter",
+    "array_walk",
+    "array_reduce",
+    "usort",
+    "uasort",
+    "uksort",
+    "is_callable",
+    "method_exists",
+    "fromcallable",
+    "forward_static_call",
+];
+
 /// Egy előfordulási lista legfeljebb ennyi elemű (a névnek elég pár).
 const MAX_OCCURRENCES: usize = 64;
 
@@ -45,6 +62,10 @@ pub(super) struct Scan {
     pub template_calls: HashSet<String>,
     /// (fájl sorszáma, konténer, metódus): az `orm_relation` hívást tartalmazó metódusok.
     pub relations: HashSet<(usize, String, String)>,
+    /// (fájl sorszáma, konténer): az osztályban dinamikus hívás vagy callable-t váró függvény van.
+    pub dynamic_classes: HashSet<(usize, String)>,
+    /// A route-fájlokban van `Route::resource` / `apiResource` jellegű hívás.
+    pub resource_routes: bool,
 }
 
 /// A hívási cél utolsó azonosítója (`$o->total`, `Order::total`, `order.total` → `total`), kisbetűvel.
@@ -109,6 +130,21 @@ impl Scan {
                         scan.template_calls.insert(name);
                     }
                     continue;
+                }
+                let last = last_identifier(&call.target);
+                if (call.category == "dynamic_call" || CALLABLE_FUNCTIONS.contains(&last.as_str()))
+                    && let Some(container) = &call.container
+                {
+                    scan.dynamic_classes
+                        .insert((index, plain_name(container).to_owned()));
+                }
+                if place == Place::Route
+                    && matches!(
+                        last.as_str(),
+                        "resource" | "apiresource" | "resources" | "apiresources" | "singleton"
+                    )
+                {
+                    scan.resource_routes = true;
                 }
                 if call.category == "orm_relation"
                     && let (Some(container), Some(caller)) = (&call.container, &call.caller)

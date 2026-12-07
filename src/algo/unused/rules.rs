@@ -152,7 +152,7 @@ fn prefixed(name: &str, prefixes: &[&str]) -> bool {
 }
 
 /// A metódust a keretrendszer hívja-e (név, projekthez viszonyított út, publikus-e).
-pub(super) fn framework_entry(name: &str, rel: &str, public: bool) -> bool {
+pub(super) fn framework_entry(name: &str, rel: &str, public: bool, resource: bool) -> bool {
     let lower = name.to_ascii_lowercase();
     if lower.starts_with("__") || accessor(&lower) {
         return true;
@@ -178,7 +178,10 @@ pub(super) fn framework_entry(name: &str, rel: &str, public: bool) -> bool {
         return false;
     }
     let parts = segments(rel);
-    if parts.iter().any(|part| part == "controllers") && RESOURCE_ACTIONS.contains(&lower.as_str())
+    // a resource-akciók csak akkor belépők, ha a route-fájlokban van `Route::resource` / `apiResource`
+    if resource
+        && parts.iter().any(|part| part == "controllers")
+        && RESOURCE_ACTIONS.contains(&lower.as_str())
     {
         return true;
     }
