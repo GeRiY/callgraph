@@ -259,13 +259,27 @@ impl PhpWiring {
             for call in &graph.calls {
                 // 2. `Event::listen(E::class, L::class)`: a két `X::class` hivatkozás ugyanazon a soron
                 if call.kind == "static_call" && call.target.ends_with("Event::listen") {
-                    let refs = class_refs(graph, call);
+                    // a `[L::class, 'm']` tömb két hivatkozást ad: `L::m` (kezelő) és `L`; a sima osztályok az
+                    // event és a figyelő, a `X::m` alak a figyelő metódusa
+                    let all = class_refs(graph, call);
+                    let (methods, refs): (Vec<String>, Vec<String>) =
+                        all.into_iter().partition(|r| r.contains("::"));
+                    let method_of = |listener: &str| {
+                        methods
+                            .iter()
+                            .find_map(|m| {
+                                m.rsplit_once("::")
+                                    .filter(|(class, _)| *class == listener)
+                                    .map(|(_, name)| name.to_owned())
+                            })
+                            .unwrap_or_else(|| handler(listener))
+                    };
                     let registered = Some(((*path).to_owned(), call.line));
                     if let [event, listener, ..] = refs.as_slice() {
                         found.push(Listener {
                             event: event.clone(),
                             class: listener.clone(),
-                            method: handler(listener),
+                            method: method_of(listener),
                             via: format!("Event::listen L{}", call.line),
                             registered,
                         });
@@ -283,7 +297,7 @@ impl PhpWiring {
                                     .get(listener)
                                     .is_some_and(|i| i.methods.contains(**s))
                             })
-                            .map_or_else(|| handler(listener), |m| (*m).to_owned());
+                            .map_or_else(|| method_of(listener), |m| (*m).to_owned());
                         found.push(Listener {
                             event: (*event).to_owned(),
                             class: listener.clone(),
@@ -1254,6 +1268,11 @@ mod tests {
             Call::new("static_call", "Event::listen", "static_call").resolved(Some(
                 "Illuminate\\Support\\Facades\\Event::listen".to_owned(),
             )),
+        ));
+        // a PHP-elemző a `[L::class, 'm']` tömbből a `L::m` kezelőt is külön hivatkozásként adja
+        provider.calls.push(boot(
+            Call::new("class_ref", "ArchiveAudit::onArchived", "external_call")
+                .resolved(Some("App\\Listeners\\ArchiveAudit::onArchived".to_owned())),
         ));
         provider.calls.push(boot(
             Call::new("class_ref", "ArchiveAudit", "external_call")
