@@ -25,7 +25,23 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   stderr-re (fájlbejárás, frissítés / elemzés, betöltés, index építése, mentés, megjelenítés; MCP-nél a hívás
   maga is). Lassú lekérdezés okának kereséséhez jó. Alapból ki van kapcsolva; a normál kimenet nem változik.
 
+- **A legfelső szintű PHP függvények definíciók:** egy procedurális fájl függvényei (névtéren belül és
+  `if (!function_exists('x'))` őrök alatt is) megjelennek a fájl vázlatában egy `functions (N):` szakaszban, és
+  rájuk működik a `--body file.php::fname` és a `callers file.php::fname`. A függvényen belüli hívások, stringek és
+  elágazások mostantól a függvényhez tartoznak a `__top__` helyett, a `__top__` törzse pedig már nem tartalmazza a
+  függvények törzsét.
+
 ### Változás
+
+- **A PHP hívások feloldódnak típusos closure-paraméteren, `@var` tulajdonságon és fluent metóduson:** a closure-ök,
+  nyílfüggvények és legfelső szintű függvények típusos paraméterein történő hívások feloldódnak, így az
+  `$orders->each(fn (Order $o) => $o->cancel())` bizonytalan `?` névegyezés helyett `Order::cancel`-t ad; a típus
+  nélküli closure-paraméter már nem örökli egy külső változó típusát. A csak docblock `@var Order` típusú
+  tulajdonság típust ad a `$this->prop->m()` hívásnak, az `@var OrderItem[]`, `array<OrderItem>`,
+  `list<OrderItem>` vagy `Collection<OrderItem>` pedig elemtípust a `foreach ($this->items as $i)` ciklushoz. Az a
+  metódus, amely `self`-et, `static`-ot vagy `$this`-t ad vissza (natív típus vagy `@return`), illetve csak
+  `return $this`-t tartalmaz, megőrzi az osztályt a következő hívásra, így az `$q = $this->scoped(); $q->m()` és az
+  olyan láncok, mint a `$this->a()->a()->b()`, feloldódnak.
 
 - **Az MCP eszközlista kb. 28%-kal kisebb:** a csak olvasó eszközök és a paramétereik (például a `project`) leírása
   rövidebb, a `next` eszköz pedig csak akkor szerepel a listában, ha a next-javaslatok be vannak kapcsolva (`--next`
@@ -39,7 +55,7 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **A `--strings` több helyen talál tömbkulcsokat:** a Blade sablonkifejezéseken belüli string literálok
   (`{{ $row['status'] }}`, direktívák) mostantól indexeltek, és a kétbetűs PHP literálok, például az `'id'` vagy a
   `'no'`, megmaradnak (korábban minden 3 karakternél rövidebb kiesett). A frissítés utáni első futás egyszer
-  újraindexeli a projektet.
+  újraindexeli a projektet (ez a fenti PHP változásokra is vonatkozik).
 
 ## [1.5.2] — 2026-12-01
 

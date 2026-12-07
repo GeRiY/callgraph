@@ -23,7 +23,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   stderr (file walk, refresh / analyze, load, index build, save, render; for MCP also the call itself). Use it to find
   out why a query is slow. Off by default; the normal output does not change.
 
+- **Top-level PHP functions are definitions:** functions in a procedural file (also inside a namespace and inside
+  `if (!function_exists('x'))` guards) are listed in the file outline in a `functions (N):` section, and
+  `--body file.php::fname` and `callers file.php::fname` work for them. Calls, strings and branches inside a
+  function now belong to that function instead of `__top__`, and the `__top__` body no longer includes function
+  bodies.
+
 ### Changed
+
+- **PHP calls on typed closure parameters, `@var` properties and fluent methods resolve:** typed parameters of
+  closures, arrow functions and top-level functions resolve calls on them, so
+  `$orders->each(fn (Order $o) => $o->cancel())` gives `Order::cancel` instead of an uncertain `?` name match; an
+  untyped closure parameter no longer inherits the type of an outer variable. A property typed only by a docblock
+  `@var Order` types `$this->prop->m()`, and `@var OrderItem[]`, `array<OrderItem>`, `list<OrderItem>` or
+  `Collection<OrderItem>` give the element type for `foreach ($this->items as $i)`. A method that returns `self`,
+  `static` or `$this` (native type or `@return`), or only ever does `return $this`, keeps the class for the next
+  call, so `$q = $this->scoped(); $q->m()` and chains like `$this->a()->a()->b()` resolve.
 
 - **MCP tool list is about 28% smaller:** the descriptions of the read-only tools and of their parameters (for example
   `project`) are shorter, and the `next` tool is listed only when next suggestions are turned on (`--next` or
@@ -36,7 +51,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 - **`--strings` finds array keys in more places:** string literals inside Blade template expressions
   (`{{ $row['status'] }}`, directives) are now indexed, and two-letter PHP literals such as `'id'` or `'no'` are
-  kept (everything under 3 characters was dropped before). The first run after updating re-indexes the project once.
+  kept (everything under 3 characters was dropped before). The first run after updating re-indexes the project once
+  (this also covers the PHP changes above).
 
 ## [1.5.2] — 2026-12-01
 
