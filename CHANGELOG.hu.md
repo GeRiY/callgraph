@@ -44,6 +44,19 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   elágazások mostantól a függvényhez tartoznak a `__top__` helyett, a `__top__` törzse pedig már nem tartalmazza a
   függvények törzsét.
 
+- **A `trace <target> --effects [--depth N]` megmutatja, mit okozhat egy route vagy metódus:** mellékhatás-fajtánként
+  egy sor (`db write`, `db read`, `event` esemény → listener alakban, `queue`, `mail`, `http`, `cache`, `files`,
+  `log`), mindegyik az első hívási hellyel `file:line` formában. Követi a hívásokat a service-eken, az eseményeken /
+  listenereken és a jobokon át legfeljebb N mélységig (alapból 4, legfeljebb 8). A cél lehet `route::name`,
+  `route:POST:/uri`, egy URI, `Controller::method`, `Class@method` vagy `file.php::method`. Az a hatás, amely csak
+  név szerinti egyezésen át, vagy olyan listeneren át érhető el, amely nincs regisztrálva az eseményre, `?` jelölést
+  kap; a lábléc megmondja, mit nem követett (név szerinti hívás, a mélységen túli metódusok). MCP-ben a `trace`
+  eszköz új `effects` és `depth` paramétert kap. Először Laravel / PHP; a JS `fetch` / `axios` hívások alapszinten
+  lefedettek. Példa: a `callgraph.sh trace OrderController::store --effects` kiírja:
+  `effects of OrderController::store  (depth 4; 13 methods)`, majd például
+  `queue      SyncInventory::handle  app/Services/OrderService.php:38` és
+  `http       Http::post  app/Services/PaymentService.php:17` sorokat.
+
 ### Változás
 
 - **A PHP hívások feloldódnak típusos closure-paraméteren, `@var` tulajdonságon és fluent metóduson:** a closure-ök,

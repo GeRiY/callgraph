@@ -42,6 +42,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   function now belong to that function instead of `__top__`, and the `__top__` body no longer includes function
   bodies.
 
+- **`trace <target> --effects [--depth N]` shows what a route or method can cause:** one line per kind of side effect
+  (`db write`, `db read`, `event` as event → listener, `queue`, `mail`, `http`, `cache`, `files`, `log`), each with the
+  first call site as `file:line`. It follows calls through services, events / listeners and jobs up to depth N
+  (default 4, at most 8). The target is `route::name`, `route:POST:/uri`, a URI, `Controller::method`,
+  `Class@method` or `file.php::method`. An effect reached only through a name-only match, or through a listener that
+  is not registered for the event, is marked `?`; a footer line says what was not followed (name-only calls, methods
+  beyond the depth). In MCP, the `trace` tool takes the new `effects` and `depth` parameters. Laravel / PHP first;
+  JS `fetch` / `axios` calls are covered at the basic level. Example:
+  `callgraph.sh trace OrderController::store --effects` prints
+  `effects of OrderController::store  (depth 4; 13 methods)`, then lines like
+  `queue      SyncInventory::handle  app/Services/OrderService.php:38` and
+  `http       Http::post  app/Services/PaymentService.php:17`.
+
 ### Changed
 
 - **PHP calls on typed closure parameters, `@var` properties and fluent methods resolve:** typed parameters of
