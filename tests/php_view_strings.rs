@@ -10,8 +10,10 @@ const VIEW: &str = "<?php $row = load(); ?>\n<div class=\"order\">\n  <h2>Száll
 struct Project(PathBuf);
 
 impl Project {
-    fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("callgraph-phpview-{}", std::process::id()));
+    fn new(name: &str) -> Self {
+        // tesztenként külön mappa: a párhuzamos tesztek nem törlik egymás alól
+        let root =
+            std::env::temp_dir().join(format!("callgraph-phpview-{}-{name}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let project = Self(root.canonicalize().unwrap());
         fs::write(project.0.join("order.php"), VIEW).unwrap();
@@ -51,7 +53,7 @@ impl Drop for Project {
 
 #[test]
 fn inline_html_heading_is_found_with_its_php_line() {
-    let project = Project::new();
+    let project = Project::new("heading");
     for graph in [true, false] {
         let out = project.run(&["show", ".", "--strings", "Szállítási"], graph);
         assert!(out.contains("Szállítási cím"), "{graph}: {out}");
@@ -61,7 +63,7 @@ fn inline_html_heading_is_found_with_its_php_line() {
 
 #[test]
 fn interpolated_text_and_bare_key_are_found() {
-    let project = Project::new();
+    let project = Project::new("interpolated");
     for graph in [true, false] {
         let out = project.run(&["show", ".", "--strings", "status"], graph);
         assert!(out.contains("L7"), "{graph}: {out}");
