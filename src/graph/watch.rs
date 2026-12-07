@@ -58,6 +58,7 @@ pub(crate) fn enabled() -> bool {
 
 /// A gyökér figyelése egy háttérszálon (a figyelő is ott jön létre, így az indulása a lekérdezést nem lassítja).
 /// `false`, ha a szál nem indult el.
+#[cfg(test)]
 pub(crate) fn start(root: PathBuf, graph: SharedGraph) -> bool {
     start_with(root, graph, WatchState::new())
 }
