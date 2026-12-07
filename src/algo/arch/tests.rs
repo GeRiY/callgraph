@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::*;
-use crate::algo::fixtures::{borrowed, class, function, with_ctor};
+use crate::algo::fixtures::{borrowed, child, class, function, with_ctor};
 use crate::model::FileGraph;
 
 fn adjacency(count: usize, edges: &[(usize, usize)]) -> scc::Adjacency {
@@ -77,13 +77,115 @@ fn a_three_class_method_cycle_is_reported_with_its_call_sites() {
     assert!(out.contains("cycles (1):"), "{out}");
     let line = out
         .lines()
-        .find(|l| l.contains("3 methods:"))
+        .find(|l| l.contains("method cycle"))
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("A::x → B::y → C::z → A::x"), "{line}");
     assert!(
         line.contains("lib/A.php:4, lib/B.php:8, lib/C.php:12"),
         "{line}"
     );
+}
+
+#[test]
+fn a_small_component_gets_a_witness_through_every_member() {
+    // 0 ↔ 1 rövid kör, de a 0 → 1 → 2 → 0 mindhármat érinti
+    let adj = adjacency(3, &[(0, 1), (1, 0), (1, 2), (2, 0)]);
+    assert_eq!(scc::witness(&adj, &[0, 1, 2]), vec![0, 1, 2]);
+}
+
+#[test]
+fn a_ctor_group_with_a_direct_pair_shows_the_full_cycle_without_a_group_label() {
+    let files = vec![
+        with_ctor(
+            "/p/lib/OrderService.php",
+            "OrderService",
+            &["PaymentService $payments", "StockService $stock"],
+            &[],
+        ),
+        with_ctor(
+            "/p/lib/PaymentService.php",
+            "PaymentService",
+            &["StockService $stock"],
+            &[],
+        ),
+        with_ctor(
+            "/p/lib/StockService.php",
+            "StockService",
+            &["OrderService $orders"],
+            &[],
+        ),
+    ];
+    let out = arch(&files);
+    let line = out
+        .lines()
+        .find(|l| l.contains("ctor cycle"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        line.contains("OrderService → PaymentService → StockService → OrderService"),
+        "{line}"
+    );
+    assert!(!line.contains("group of"), "{line}");
+}
+
+#[test]
+fn a_method_cycle_covers_its_class_cycle_and_has_no_group_label() {
+    let out = arch(&three_cycle());
+    assert!(!out.contains("class cycle"), "{out}");
+    assert!(!out.contains("group of"), "{out}");
+}
+
+#[test]
+fn an_inheritance_only_loop_is_no_class_cycle() {
+    // Child::charge → Base::charge (parent::) → Child::send ($this->send(), felülírva)
+    let files = vec![
+        child(
+            "/p/lib/Child.php",
+            "Child",
+            "Base",
+            &[("charge", 3, &[("App\\Base::charge", 4)]), ("send", 8, &[])],
+        ),
+        class(
+            "/p/lib/Base.php",
+            "Base",
+            &[("charge", 3, &[("App\\Child::send", 5)])],
+        ),
+    ];
+    let out = arch(&files);
+    assert!(!out.contains("class cycle"), "{out}");
+}
+
+#[test]
+fn the_group_size_is_shown_only_when_larger_than_the_witness() {
+    // A ↔ B és B ↔ C osztály-szinten (a metódusok nem záródnak): a csoport 3, a tanú-kör 2
+    let files = vec![
+        class(
+            "/p/lib/A.php",
+            "A",
+            &[("x", 3, &[("App\\B::y", 4)]), ("w", 8, &[])],
+        ),
+        class(
+            "/p/lib/B.php",
+            "B",
+            &[
+                ("y", 3, &[]),
+                ("z", 8, &[("App\\A::w", 9)]),
+                ("p", 12, &[("App\\C::q", 13)]),
+                ("s", 16, &[]),
+            ],
+        ),
+        class(
+            "/p/lib/C.php",
+            "C",
+            &[("q", 3, &[]), ("r", 8, &[("App\\B::s", 9)])],
+        ),
+    ];
+    let out = arch(&files);
+    let line = out
+        .lines()
+        .find(|l| l.contains("class cycle"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(line.contains("A → B → A"), "{line}");
+    assert!(line.contains("; group of 3)"), "{line}");
 }
 
 #[test]
@@ -113,7 +215,7 @@ fn a_class_cycle_without_a_method_cycle_is_reported_at_class_level() {
         ),
     ];
     let out = arch(&files);
-    assert!(out.contains("2 classes: A → B → A"), "{out}");
+    assert!(out.contains("class cycle A → B → A"), "{out}");
     assert!(out.contains("lib/A.php:4, lib/B.php:9"), "{out}");
 }
 
@@ -127,7 +229,7 @@ fn constructor_injection_cycles_are_reported_with_the_parameter_line() {
     let out = arch(&files);
     let line = out
         .lines()
-        .find(|l| l.contains("ctor 3 classes:"))
+        .find(|l| l.contains("ctor cycle"))
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("A → B → C → A"), "{line}");
     assert!(line.contains("lib/A.php:5"), "{line}");
@@ -204,7 +306,9 @@ fn a_violation_through_a_global_helper_shows_the_whole_chain() {
         .find(|l| l.contains("OrderController::viaHelper"))
         .unwrap_or_else(|| panic!("{out}"));
     assert!(
-        line.contains("OrderController::viaHelper → fetch_order() → OrderRepository::find"),
+        line.contains(
+            "OrderController::viaHelper → fetch_order() (app/helpers.php:5) → OrderRepository::find"
+        ),
         "{line}"
     );
     assert!(

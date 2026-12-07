@@ -43,7 +43,7 @@ use std::path::Path;
 
 use crate::i18n::Lang;
 
-pub(crate) use build::{quick, with_graph};
+pub(crate) use build::{quick, settled_class, with_graph};
 pub(crate) use classify::Classifier;
 pub(crate) use format::{Tip, render, render_startup};
 pub(crate) use layer::{Layer, Mixed};

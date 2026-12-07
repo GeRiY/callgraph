@@ -19,10 +19,12 @@ mod violations;
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::graph::{CallGraph, Certainty, FLAG_SYNTHETIC, FLAG_TEST, NodeId};
+use super::graph::{CallGraph, Certainty, FIRST_WIRE, FLAG_SYNTHETIC, FLAG_TEST, NodeId};
 use super::project::{Project, Scope};
 use crate::i18n::Lang;
-use crate::profile::{Classifier, Layer, Mixed};
+use crate::index::TypeHierarchy;
+use crate::model::FileGraph;
+use crate::profile::{Classifier, Layer, Mixed, settled_class};
 
 /// Legfeljebb ennyi réteg-sor, hívás-pár és szabálysértés-sor.
 const MAX_LAYERS: usize = 8;
@@ -75,23 +77,22 @@ pub(crate) fn real(graph: &CallGraph, node: NodeId) -> bool {
     !info.is_leaf() && !info.has(FLAG_TEST) && !info.has(FLAG_SYNTHETIC)
 }
 
-/// A fájlok rétege az útjukból. A kód-jelet kívánó szerepek (`event`, `listener`, `job`…) csak a névből nem
-/// biztosak: ott a tartalék-besorolás számít (mint a profil, ha a gráf nem erősíti meg).
+/// A fájlok rétege a profillal azonos besorolással: az útjukból, a kód-jelet kívánó szerepeket (`event`,
+/// `listener`, `job`, `mail`, `notification`) a gráf kód-jele (öröklés, hívás) erősíti meg.
 fn file_layers(project: &Project<'_>, classifier: &Classifier) -> Vec<Option<FileLayer>> {
+    let hierarchy = TypeHierarchy::from_graphs(project.facts.iter().map(|(_, graph)| *graph));
+    let by_path: HashMap<&str, &FileGraph> = project.facts.iter().copied().collect();
     project
         .rels
         .iter()
-        .map(|rel| {
-            let class = classifier.classify(rel)?;
-            let chosen = match (class.role, &class.fallback) {
-                (Some(role), Some(fallback)) if role.needs_code_signal() => &**fallback,
-                (Some(role), None) if role.needs_code_signal() => return None,
-                _ => &class,
-            };
-            let layer = chosen.layer().filter(|layer| layer.role.in_flow())?;
+        .enumerate()
+        .map(|(at, rel)| {
+            let graph = by_path.get(project.graph.file(at as u32)).copied();
+            let class = settled_class(classifier, rel, graph, &hierarchy)?;
+            let layer = class.layer().filter(|layer| layer.role.in_flow())?;
             Some(FileLayer {
                 layer,
-                anchor: chosen.anchor.clone(),
+                anchor: class.anchor,
             })
         })
         .collect()
@@ -148,7 +149,10 @@ fn layers_section(ctx: &Ctx<'_>) -> Vec<String> {
             .entry(from.anchor.as_str())
             .or_default() += 1;
         for edge in graph.callees(id) {
-            if edge.certainty != Certainty::Certain || !real(graph, edge.to) {
+            // biztos hívás, vagy keretrendszer-bekötés (`Via`, wire_*: a kiváltó hely → event-figyelő / job), így az
+            // event / listener / job rétegek is szerepelnek (pl. `service→listener`)
+            let wired = edge.certainty == Certainty::Via && edge.category >= FIRST_WIRE;
+            if !(edge.certainty == Certainty::Certain || wired) || !real(graph, edge.to) {
                 continue;
             }
             if let Some(to) = ctx.layer_of(edge.to).filter(|to| to.layer != from.layer) {

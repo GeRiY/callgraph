@@ -230,7 +230,14 @@ pub(crate) fn section(ctx: &Ctx<'_>) -> Vec<String> {
                 if at == 0 || at == last {
                     def_label(graph, node)
                 } else {
-                    format!("{}()", def_label(graph, node))
+                    // a segédfüggvény definíciójának helye is látszik
+                    let info = graph.node(node);
+                    format!(
+                        "{}() ({}:{})",
+                        def_label(graph, node),
+                        ctx.project.file_rel(info.file),
+                        info.line
+                    )
                 }
             })
             .collect();

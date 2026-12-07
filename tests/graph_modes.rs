@@ -925,7 +925,7 @@ fn a_three_class_method_cycle_is_found_with_call_sites() {
     let out = cycle_project("Cyc", true).show(&["app", "--format", "arch"]);
     let line = out
         .lines()
-        .find(|l| l.contains("3 methods:"))
+        .find(|l| l.contains("method cycle"))
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("A::x → B::y → C::z → A::x"), "{out}");
     assert!(
@@ -962,7 +962,7 @@ fn a_constructor_injection_cycle_is_found() {
     let out = project.show(&["app", "--format", "arch"]);
     let line = out
         .lines()
-        .find(|l| l.contains("ctor 3 classes:"))
+        .find(|l| l.contains("ctor cycle"))
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("A → B → C → A"), "{out}");
     assert!(
@@ -1061,13 +1061,88 @@ fn a_violation_through_a_global_helper_function_is_found() {
         .find(|l| l.contains("ReportController::viaHelper"))
         .unwrap_or_else(|| panic!("{out}"));
     assert!(
-        line.contains("ReportController::viaHelper → fetch_report() → ReportRepository::find"),
+        line.contains("ReportController::viaHelper → fetch_report() (app/helpers.php:5) → ReportRepository::find"),
         "{out}"
     );
     assert!(
         line.contains("app/Http/Controllers/ReportController.php:16, app/helpers.php:7"),
         "{out}"
     );
+}
+
+const ORDER_PLACED: &str = "<?php
+
+namespace App\\Events;
+
+class OrderPlaced extends BaseEvent
+{
+    public function broadcastOn()
+    {
+    }
+}
+";
+
+const SEND_RECEIPT: &str = "<?php
+
+namespace App\\Refunds\\Listeners;
+
+use App\\Events\\OrderPlaced;
+
+class SendReceipt
+{
+    public function handle(OrderPlaced $event)
+    {
+    }
+}
+";
+
+#[test]
+fn event_and_listener_classes_are_layers_too() {
+    let project = Project::plain(&[
+        ("app/Events/OrderPlaced.php", ORDER_PLACED),
+        ("app/Refunds/Listeners/SendReceipt.php", SEND_RECEIPT),
+    ]);
+    let out = project.show(&["app", "--format", "arch"]);
+    let layer = |name: &str, folder: &str| {
+        out.lines()
+            .any(|l| l.trim_start().starts_with(name) && l.contains(folder))
+    };
+    assert!(layer("event ", "app/Events"), "{out}");
+    assert!(layer("listener ", "Listeners"), "{out}");
+}
+
+#[test]
+fn a_small_constructor_group_shows_the_whole_cycle() {
+    let ctor = |name: &str, deps: &[&str]| {
+        let params: Vec<String> = deps
+            .iter()
+            .map(|dep| format!("private {dep} $dep{dep}"))
+            .collect();
+        format!(
+            "<?php\n\nnamespace App\\Ctor;\n\nclass {name}\n{{\n    public function __construct({})\n    {{\n    }}\n}}\n",
+            params.join(", ")
+        )
+    };
+    let (o, p, s) = (
+        ctor("OrderService", &["PaymentService", "StockService"]),
+        ctor("PaymentService", &["StockService"]),
+        ctor("StockService", &["OrderService"]),
+    );
+    let project = Project::plain(&[
+        ("app/Ctor/OrderService.php", o.as_str()),
+        ("app/Ctor/PaymentService.php", p.as_str()),
+        ("app/Ctor/StockService.php", s.as_str()),
+    ]);
+    let out = project.show(&["app", "--format", "arch"]);
+    let line = out
+        .lines()
+        .find(|l| l.contains("ctor cycle"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        line.contains("OrderService → PaymentService → StockService → OrderService"),
+        "{out}"
+    );
+    assert!(!line.contains("group of"), "{out}");
 }
 
 #[test]

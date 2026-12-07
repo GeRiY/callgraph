@@ -70,9 +70,46 @@ pub(crate) fn components(adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
 /// Ennyi tagból próbálkozik a tanú-kör keresése (a legrövidebb nyer).
 const START_CANDIDATES: usize = 16;
 
+/// Ennyi csomópontig keresünk mindent érintő kört.
+const FULL_LIMIT: usize = 6;
+/// A mélységi keresés lépés-kerete.
+const STEP_CAP: usize = 5_000;
+
+/// Mélységi keresés a `path` folytatására úgy, hogy az összes tagot érintse és az elsőbe záródjon.
+fn extend(adj: &[Vec<usize>], members: &[usize], path: &mut Vec<usize>, steps: &mut usize) -> bool {
+    *steps += 1;
+    if *steps > STEP_CAP {
+        return false;
+    }
+    let Some(&last) = path.last() else {
+        return false;
+    };
+    if path.len() == members.len() {
+        return adj[last].contains(&path[0]);
+    }
+    for &next in &adj[last] {
+        if members.contains(&next) && !path.contains(&next) {
+            path.push(next);
+            if extend(adj, members, path, steps) {
+                return true;
+            }
+            path.pop();
+        }
+    }
+    false
+}
+
 /// Egy tanú-kör a komponensben: a csomópontok sorrendben, a záró él (az utolsóból az elsőbe) nincs megismételve.
 /// Üres, ha a `members` nem tartalmaz kört (nem komponens).
 pub(crate) fn witness(adj: &[Vec<usize>], members: &[usize]) -> Vec<usize> {
+    // kis komponensnél a minden csomópontot érintő kör (Hamilton) szemléletesebb, mint a legrövidebb
+    if (3..=FULL_LIMIT).contains(&members.len()) {
+        let mut path = vec![members[0]];
+        let mut steps = 0;
+        if extend(adj, members, &mut path, &mut steps) {
+            return path;
+        }
+    }
     let mut inside = vec![false; adj.len()];
     for &member in members {
         inside[member] = true;

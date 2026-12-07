@@ -14,7 +14,7 @@ use crate::io::FileWalker;
 use crate::model::FileGraph;
 use crate::packages::Packages;
 
-use super::classify::{Classifier, Reason};
+use super::classify::{Classification, Classifier, Reason};
 use super::confirm::{confirm, enum_only, kotlin_code_role, swift_code_role};
 use super::ecosystem::manifest_frameworks;
 use super::flow::{self, FlowFile};
@@ -180,6 +180,23 @@ pub(super) fn settle(
         entry.class.reason = Reason::Code(label);
         entry.confirmed = Some(label);
     }
+}
+
+/// Egy fájl besorolása a gráf kód-jeleivel megerősítve (mint a profilnál): az `arch` rétegei ezt használják.
+pub(crate) fn settled_class(
+    classifier: &Classifier,
+    rel: &str,
+    graph: Option<&FileGraph>,
+    hierarchy: &TypeHierarchy,
+) -> Option<Classification> {
+    let class = classifier.classify(rel)?;
+    let mut entry = FileEntry {
+        rel: rel.to_owned(),
+        class,
+        confirmed: None,
+    };
+    settle(&mut entry, graph, hierarchy, classifier);
+    Some(entry.class)
 }
 
 /// A réteg-kapcsolók (`--layer`, `--layers`, `--by-layer`, `callers --by-layer`) rétegei a profillal azonos

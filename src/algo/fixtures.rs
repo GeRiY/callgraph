@@ -60,6 +60,22 @@ pub(super) fn class(path: &str, name: &str, defs: &[Def<'_>]) -> (String, FileGr
     (path.to_owned(), builder.build())
 }
 
+/// Mint a `class`, de a `parent` (`App` névterű) osztályból származik.
+pub(super) fn child(path: &str, name: &str, parent: &str, defs: &[Def<'_>]) -> (String, FileGraph) {
+    let mut builder = FileGraphBuilder::new(path);
+    builder.namespace_if_unset(Some("App".to_owned()));
+    let mut declared = container(name);
+    declared.extends = Some(vec![format!("App\\{parent}")]);
+    builder.container(declared);
+    for (method_name, line, calls) in defs {
+        builder.method(method(Some(name), method_name, *line, &[]));
+        for (target, at) in *calls {
+            builder.call(call(Some(name), method_name, target, *at));
+        }
+    }
+    (path.to_owned(), builder.build())
+}
+
 /// Egy névtér nélküli, konténer nélküli függvény (globális segéd).
 pub(super) fn function(
     path: &str,

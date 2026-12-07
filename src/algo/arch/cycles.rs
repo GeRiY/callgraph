@@ -9,6 +9,7 @@ use super::scc::{self, Adjacency};
 use super::{Ctx, MAX_CYCLES, ctor, real};
 use crate::algo::effects::def_label;
 use crate::algo::graph::{Certainty, NodeId, category_name};
+use crate::index::{TypeHierarchy, normalize_type, same_type};
 
 /// A tanú-körből ennyi csomópontot írunk ki (a többi `…`).
 const SHOWN_NODES: usize = 7;
@@ -20,8 +21,15 @@ struct Entry {
     line: String,
 }
 
-/// A tanú-kör sora: `A → B → A  (hely, hely)`; hosszú körnél a közepe `…`.
-fn cycle_text(names: &[String], sites: &[String]) -> String {
+/// A kör sora: `method cycle A → B → A  (hely, hely; group of N)`; hosszú körnél a közepe `…`, a csoport-méret
+/// csak akkor áll ott, ha a komponens nagyobb, mint a tanú-kör.
+fn cycle_line(
+    lang: crate::i18n::Lang,
+    label: &str,
+    names: &[String],
+    sites: &[String],
+    group: usize,
+) -> String {
     let cut = names.len() > SHOWN_NODES + 1;
     let shown = if cut { SHOWN_NODES } else { names.len() };
     let mut text = names[..shown].join(" → ");
@@ -30,8 +38,41 @@ fn cycle_text(names: &[String], sites: &[String]) -> String {
     }
     text.push_str(" → ");
     text.push_str(&names[0]);
-    let places = sites[..shown.min(sites.len())].join(", ");
-    format!("{text}  ({places}{})", if cut { ", …" } else { "" })
+    let mut places = sites[..shown.min(sites.len())].join(", ");
+    if cut {
+        places.push_str(", …");
+    }
+    if group > names.len() {
+        places.push_str(&crate::tfl!(
+            lang,
+            "; group of {group}",
+            "; {group} tagú csoport"
+        ));
+    }
+    format!("{label} {text}  ({places})")
+}
+
+/// A két osztály ugyanabban a típus-családban van-e (ős / leszármazott / trait / interfész): az ilyen hívás
+/// öröklés, nem függőségi kör.
+pub(super) fn related(
+    hierarchy: &TypeHierarchy,
+    cache: &mut HashMap<String, Vec<String>>,
+    a: &str,
+    b: &str,
+) -> bool {
+    let (a, b) = (normalize_type(a), normalize_type(b));
+    let family = cache
+        .entry(a.clone())
+        .or_insert_with(|| hierarchy.family(&a));
+    family.iter().any(|member| same_type(member, &b))
+}
+
+/// Az osztály teljes (névtér + név) neve.
+pub(super) fn full_name(namespace: Option<&str>, name: &str) -> String {
+    match namespace {
+        Some(ns) if !ns.is_empty() => format!("{ns}\\{name}"),
+        _ => name.to_owned(),
+    }
 }
 
 /// A metódus tulajdonosa: (fájl, osztály) — a konténer nélküli függvény a fájlé.
@@ -117,16 +158,32 @@ fn methods_and_classes(ctx: &Ctx<'_>) -> Vec<Entry> {
         entries.push(Entry {
             classes: spread,
             size: list.len(),
-            line: crate::tfl!(
+            line: cycle_line(
                 lang,
-                "{} methods: {}",
-                "{} metódus: {}",
+                &crate::tfl!(lang, "method cycle", "metódus-kör"),
+                &names,
+                &places,
                 list.len(),
-                cycle_text(&names, &places)
             ),
         });
     }
     // osztály-szint: az osztály-hívások gráfja; csak az, amit a metódus-körök nem fednek le
+    let hierarchy = TypeHierarchy::from_graphs(ctx.project.facts.iter().map(|(_, g)| *g));
+    let namespaces: HashMap<&str, Option<&str>> = ctx
+        .project
+        .facts
+        .iter()
+        .map(|(path, g)| (*path, g.namespace.as_deref()))
+        .collect();
+    let class_names: Vec<String> = class_nodes
+        .iter()
+        .map(|&id| {
+            let info = graph.node(id);
+            let ns = namespaces.get(graph.file(info.file)).copied().flatten();
+            full_name(ns, info.container.as_deref().unwrap_or(""))
+        })
+        .collect();
+    let mut families: HashMap<String, Vec<String>> = HashMap::new();
     let mut cadj: Adjacency = vec![Vec::new(); class_nodes.len()];
     let mut csites: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
     for (from, tos) in adj.iter().enumerate() {
@@ -138,7 +195,10 @@ fn methods_and_classes(ctx: &Ctx<'_>) -> Vec<Entry> {
             else {
                 continue;
             };
-            if a != b && !cadj[a].contains(&b) {
+            if a != b
+                && !cadj[a].contains(&b)
+                && !related(&hierarchy, &mut families, &class_names[a], &class_names[b])
+            {
                 cadj[a].push(b);
                 csites.insert((a, b), (from, to));
             }
@@ -147,21 +207,19 @@ fn methods_and_classes(ctx: &Ctx<'_>) -> Vec<Entry> {
     let mut class_cycles: Vec<Vec<usize>> = scc::components(&cadj)
         .into_iter()
         .filter(|list| list.iter().any(|&c| ctx.in_scope(class_nodes[c])))
-        .filter(|list| {
-            let all: HashSet<usize> = list.iter().copied().collect();
-            let known = covered
-                .iter()
-                .filter(|(classes, _)| classes.is_subset(&all))
-                .map(|(_, spread)| *spread)
-                .max()
-                .unwrap_or(0);
-            list.len() > known
-        })
         .collect();
     class_cycles.truncate(MAX_CYCLES);
     for list in class_cycles {
         let cycle = scc::witness(&cadj, &list);
         if cycle.is_empty() {
+            continue;
+        }
+        // a tanú-kör osztályait már lefedi egy kiírt metódus-kör: nem ismételjük
+        let witnessed: HashSet<usize> = cycle.iter().copied().collect();
+        if covered
+            .iter()
+            .any(|(classes, _)| witnessed.is_subset(classes))
+        {
             continue;
         }
         let names: Vec<String> = cycle
@@ -186,12 +244,12 @@ fn methods_and_classes(ctx: &Ctx<'_>) -> Vec<Entry> {
         entries.push(Entry {
             classes: list.len(),
             size: list.len(),
-            line: crate::tfl!(
+            line: cycle_line(
                 lang,
-                "{} classes: {}",
-                "{} osztály: {}",
+                &crate::tfl!(lang, "class cycle", "osztály-kör"),
+                &names,
+                &places,
                 list.len(),
-                cycle_text(&names, &places)
             ),
         });
     }
@@ -200,7 +258,8 @@ fn methods_and_classes(ctx: &Ctx<'_>) -> Vec<Entry> {
 
 fn constructor_cycles(ctx: &Ctx<'_>) -> Vec<Entry> {
     let lang = ctx.lang;
-    let ctor = ctor::build(ctx.project.facts);
+    let hierarchy = TypeHierarchy::from_graphs(ctx.project.facts.iter().map(|(_, g)| *g));
+    let ctor = ctor::build(ctx.project.facts, &hierarchy);
     let mut entries = Vec::new();
     for (size, cycle) in ctor.cycles().into_iter().take(MAX_CYCLES) {
         let files: Vec<String> = cycle
@@ -222,11 +281,12 @@ fn constructor_cycles(ctx: &Ctx<'_>) -> Vec<Entry> {
         entries.push(Entry {
             classes: size,
             size,
-            line: crate::tfl!(
+            line: cycle_line(
                 lang,
-                "ctor {size} classes: {}",
-                "ctor {size} osztály: {}",
-                cycle_text(&names, &places)
+                &crate::tfl!(lang, "ctor cycle", "ctor-kör"),
+                &names,
+                &places,
+                size,
             ),
         });
     }

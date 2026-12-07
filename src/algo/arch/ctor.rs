@@ -4,8 +4,10 @@
 
 use std::collections::HashMap;
 
+use super::cycles::{full_name, related};
 use super::scc::{self, Adjacency};
 use crate::algo::project::Facts;
+use crate::index::TypeHierarchy;
 use crate::model::FileGraph;
 
 /// A konstruktor-függőségek gráfja: osztályok és a paraméter helye szerinti élek.
@@ -53,7 +55,8 @@ fn resolve(graph: &FileGraph, ty: &str) -> String {
 }
 
 /// A projekt PHP-fájljaiból: osztályok és a konstruktor-paraméterek élei.
-pub(crate) fn build(facts: &[Facts<'_>]) -> Ctor {
+pub(crate) fn build(facts: &[Facts<'_>], hierarchy: &TypeHierarchy) -> Ctor {
+    let mut families: HashMap<String, Vec<String>> = HashMap::new();
     let php = || facts.iter().filter(|(path, _)| path.ends_with(".php"));
     let mut ids: HashMap<String, usize> = HashMap::new();
     let mut classes: Vec<(String, String)> = Vec::new();
@@ -88,6 +91,14 @@ pub(crate) fn build(facts: &[Facts<'_>]) -> Ctor {
                     continue;
                 };
                 if to == from || adj[from].contains(&to) {
+                    continue;
+                }
+                // öröklés / interfész / trait: nem injektálási kör
+                let (a, b) = (
+                    full_name(graph.namespace.as_deref(), owner),
+                    full_name(None, &resolve(graph, &ty)),
+                );
+                if related(hierarchy, &mut families, &a, &b) {
                     continue;
                 }
                 adj[from].push(to);
