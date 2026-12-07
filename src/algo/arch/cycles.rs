@@ -312,15 +312,16 @@ pub(crate) fn section(ctx: &Ctx<'_>) -> Vec<String> {
     }
     entries.sort_by(|a, b| b.classes.cmp(&a.classes).then(b.size.cmp(&a.size)));
     let total = entries.len();
+    let shown = if ctx.full { total } else { MAX_CYCLES };
     let mut lines = vec![crate::tfl!(lang, "cycles ({total}):", "körök ({total}):")];
     lines.extend(
         entries
             .into_iter()
-            .take(MAX_CYCLES)
+            .take(shown)
             .map(|entry| format!("  {}", entry.line)),
     );
-    if total > MAX_CYCLES {
-        let more = total - MAX_CYCLES;
+    if total > shown {
+        let more = total - shown;
         lines.push(crate::tfl!(lang, "  +{more} more", "  +{more} további"));
     }
     lines

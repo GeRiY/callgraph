@@ -138,3 +138,52 @@ fn untyped_method_returning_only_this_counts_as_self() {
     let none = "class Q {\n  function where() { echo 1; }\n  function m() {}\n  function f() { $this->where()->m(); }\n}\n";
     assert_eq!(resolved(none, "m"), vec![unresolved()]);
 }
+
+const PENDING: &str = "Illuminate\\Http\\Client\\PendingRequest";
+
+#[test]
+fn http_facade_builder_chains_resolve_to_the_pending_request() {
+    let post = format!("{PENDING}::post");
+    // egysoros és többsoros lánc, importtal, import nélkül (globális álnév) és `\Http`-vel
+    let sources = [
+        "use Illuminate\\Support\\Facades\\Http;\nclass C { function f($u) {\n  Http::timeout(10)->post($u);\n} }\n",
+        "use Illuminate\\Support\\Facades\\Http;\nclass C { function f($u) {\n  Http::withHeaders(['a' => 'b'])\n    ->timeout(8)\n    ->post($u);\n} }\n",
+        "class C { function f($u) {\n  Http::asForm()->timeout(15)->post($u);\n} }\n",
+        "class C { function f($u) {\n  \\Http::acceptJson()->withToken('t')->post($u);\n} }\n",
+    ];
+    for src in sources {
+        assert_eq!(resolved(src, "post"), vec![post.clone()], "{src}");
+    }
+    // a változóba tett építő is `PendingRequest`; a kérés-ige után a válasz metódusa nem az
+    let var = "use Illuminate\\Support\\Facades\\Http;\nclass C { function f($u) {\n  $r = Http::timeout(5);\n  $r->get($u);\n  Http::get($u)->json();\n} }\n";
+    assert_eq!(resolved(var, "get"), vec![format!("{PENDING}::get")]);
+    assert_eq!(resolved(var, "json"), vec![unresolved()]);
+}
+
+#[test]
+fn an_unresolved_chain_keeps_a_deferred_receiver_type() {
+    let src =
+        "use App\\Support\\X;\nclass C { function f() {\n  X::make('k')->id(1)->push();\n} }\n";
+    let all = calls(src);
+    let on = |name: &str| {
+        all.iter()
+            .find(|c| c.target == name)
+            .and_then(|c| c.on.clone())
+    };
+    assert_eq!(on("id").as_deref(), Some("<expr>ret:App\\Support\\X::make"));
+    assert_eq!(
+        on("push").as_deref(),
+        Some("<expr>ret:App\\Support\\X::make>id")
+    );
+    assert!(
+        all.iter()
+            .filter(|c| c.target == "push")
+            .all(|c| c.on_expr())
+    );
+    // a fájlon belül feloldott fogadó nem késleltetett: `$this->a()->b()`
+    let known = "class Q {\n  function a(): static { return $this; }\n  function b() {}\n  function f() { $this->a()->b(); }\n}\n";
+    let all = calls(known);
+    let b = all.iter().find(|c| c.target == "b").unwrap();
+    assert_eq!(b.on.as_deref(), Some("<expr>"));
+    assert!(b.chain_ref().is_none());
+}

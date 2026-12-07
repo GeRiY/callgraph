@@ -32,6 +32,8 @@ fn run(project: &TempDir, depth: usize) -> Vec<serde_json::Value> {
     let args = CliArgs::parse([
         "callers".into(),
         "Order::saveTranslations".into(),
+        "--format".into(),
+        "json".into(),
         "--depth".into(),
         depth.to_string(),
         "--project".into(),
@@ -270,4 +272,44 @@ fn a_line_marked_js_definition_is_addressed_by_container_or_line() {
     let certain = certain_part(&module);
     assert!(certain.contains("  a.ts  a::g()  L10-10\n"), "{module}");
     assert!(!certain.contains("B::run()"), "{module}");
+}
+
+/// A skill-indító a `callers` alparancsot a binárisnak adja át (nem a `wrap`-nak, ami a `::` szelektort elutasítja).
+#[test]
+fn skill_wrapper_forwards_callers_to_the_binary() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/skill/callgraph.sh");
+    let script = std::fs::read_to_string(path).unwrap();
+    assert!(script.contains(r#""${1:-}" == callers"#), "{script}");
+    assert!(script.contains(r#"run_callgraph callers --project "$2""#));
+}
+
+/// `callers Típus::metódus` (fájl nélkül) ugyanazt a szakaszolt szöveget adja, mint a `<fájl>::<metódus>`;
+/// JSON-sor csak az explicit `--format json`-nal.
+#[test]
+fn callers_of_type_method_prints_sectioned_text_not_json() {
+    let project = TempDir::new();
+    let file = project.0.join("graph.php");
+    fs::write(
+        &file,
+        "<?php\nnamespace App;\nclass Order { function saveTranslations() {} }\nclass Caller { function first() { Order::saveTranslations(); } }",
+    )
+    .unwrap();
+    let root = project.0.to_string_lossy().into_owned();
+    let text = |target: String, extra: &[&str]| {
+        let mut argv: Vec<String> = vec!["callers".into(), target];
+        argv.extend(extra.iter().map(|a| a.to_string()));
+        argv.push("--project".into());
+        argv.push(root.clone());
+        let command = build_command(CliArgs::parse(argv).unwrap()).unwrap();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        assert_eq!(command.run(&mut out, &mut err).unwrap(), 0, "{err:?}");
+        String::from_utf8(out).unwrap()
+    };
+    let plain = text("Order::saveTranslations".into(), &[]);
+    assert!(!plain.trim_start().starts_with('{'), "{plain}");
+    assert!(plain.contains("first"), "{plain}");
+    let anchored = text(format!("{}::Order::saveTranslations", file.display()), &[]);
+    assert_eq!(plain, anchored);
+    let json = text("Order::saveTranslations".into(), &["--format", "json"]);
+    assert!(json.trim_start().starts_with('{'), "{json}");
 }

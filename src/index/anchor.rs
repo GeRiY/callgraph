@@ -264,6 +264,9 @@ impl CallerIndex {
         let (mut certain, demoted) =
             self.callers_judged(&pattern, depth, false, Uncertain::Drop, Some(judge))?;
         certain.retain(|row| !(row.level == 1 && own(row)));
+        // PHP: a privát metódust csak a saját osztály hívhatja — kívülről a név szerinti egyezés nem jelölt
+        let private = file.to_ascii_lowercase().ends_with(".php")
+            && method.visibility.as_deref() == Some("private");
         let uncertain = {
             let seen: HashSet<(&str, u32)> = certain
                 .iter()
@@ -275,6 +278,7 @@ impl CallerIndex {
                 .into_iter()
                 .chain(demoted)
                 .filter(|row| !own(row) && !seen.contains(&(row.file.as_str(), row.line)))
+                .filter(|row| !private || (row.file == file && row.container == method.container))
                 .filter(|row| anchor.generated || !generated(&row.file))
                 .collect();
             rows.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));

@@ -101,6 +101,16 @@ impl<'s> Wanted<'s> {
     }
 }
 
+/// Definiálja-e a fájl a `Konténer::név` szelektort (konténer nélküli névnél `false`: az minta-keresés marad).
+pub(crate) fn defines(graph: &FileGraph, selector: &str) -> bool {
+    let wanted = Wanted::parse(selector);
+    wanted.container.is_some()
+        && graph
+            .methods
+            .iter()
+            .any(|method| wanted.matches(graph, method))
+}
+
 /// Egy hívó metódus sortartománya (fájl, konténer, név), ha a gráf ismeri.
 type RangeOf<'a> = dyn Fn(&str, Option<&str>, &str) -> Option<(u32, u32)> + 'a;
 

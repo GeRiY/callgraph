@@ -56,7 +56,7 @@ fn chain(calls: &[Call], line: u32) -> &[Call] {
     let last = calls.len() - 1;
     let from = calls[..last]
         .iter()
-        .rposition(|c| c.line != line || c.on.as_deref() != Some("<expr>"))
+        .rposition(|c| c.line != line || !c.on_expr())
         .map_or(0, |p| p + 1);
     &calls[from..]
 }

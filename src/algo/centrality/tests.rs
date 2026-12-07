@@ -1,7 +1,7 @@
 //! PageRank: kézzel épített szomszédsági listán és kis hívásgráfon.
 
 use super::*;
-use crate::algo::fixtures::{borrowed, class};
+use crate::algo::fixtures::{borrowed, child, class};
 
 fn sum(values: &[f64]) -> f64 {
     values.iter().sum()
@@ -90,4 +90,27 @@ fn the_ranking_puts_the_hub_first_and_skips_tests() {
         .find(|r| def_label(&graph, r.node) == "Leaf::x")
         .expect("Leaf::x");
     assert!(leaf.score < ranked[0].score);
+}
+
+#[test]
+fn via_edges_count_in_the_caller_and_callee_numbers() {
+    // két osztály hívja a bázis `save`-et; a leszármazott felülírja: ahhoz közvetett (`Via`) él vezet
+    let files = vec![
+        class("/p/Repo.php", "Repo", &[("save", 3, &[])]),
+        child("/p/Sql.php", "Sql", "Repo", &[("save", 3, &[])]),
+        class("/p/A.php", "A", &[("go", 3, &[("App\\Repo::save", 4)])]),
+        class("/p/B.php", "B", &[("go", 3, &[("App\\Repo::save", 4)])]),
+    ];
+    let graph = CallGraph::build(borrowed(&files));
+    let ranked = rank(&graph);
+    let counts = |label: &str| {
+        let hit = ranked
+            .iter()
+            .find(|r| def_label(&graph, r.node) == label)
+            .expect(label);
+        (hit.incoming, hit.outgoing)
+    };
+    assert_eq!(counts("Repo::save").0, 2);
+    assert_eq!(counts("Sql::save").0, 2, "a Via-élek is hívónak számítanak");
+    assert_eq!(counts("A::go").1, 2);
 }

@@ -46,6 +46,8 @@ pub(crate) struct Ctx<'a> {
     pub layers: Vec<Option<FileLayer>>,
     pub scope: &'a Scope,
     pub lang: Lang,
+    /// `--full`: minden szabálysértés és kör, `+N további` sor nélkül.
+    pub full: bool,
 }
 
 impl Ctx<'_> {
@@ -77,6 +79,18 @@ pub(crate) fn real(graph: &CallGraph, node: NodeId) -> bool {
     !info.is_leaf() && !info.has(FLAG_TEST) && !info.has(FLAG_SYNTHETIC)
 }
 
+/// Útvonal-definíciós fájl-e: PHP-nál egy kisbetűs `routes` mappa alatt (`routes/web.php`, `config/routes/x.php`),
+/// minden más nyelvnél (JS / TS `routes`, `router`, Wayfinder / Ziggy generált) a név szerinti besorolás marad.
+/// A `\` és `/` elválasztó egyaránt jó.
+fn is_route_definition(rel: &str) -> bool {
+    if !rel.to_ascii_lowercase().ends_with(".php") {
+        return true;
+    }
+    let mut parts: Vec<&str> = rel.split(['/', '\\']).collect();
+    parts.pop();
+    parts.contains(&"routes")
+}
+
 /// A fájlok rétege a profillal azonos besorolással: az útjukból, a kód-jelet kívánó szerepeket (`event`,
 /// `listener`, `job`, `mail`, `notification`) a gráf kód-jele (öröklés, hívás) erősíti meg.
 fn file_layers(project: &Project<'_>, classifier: &Classifier) -> Vec<Option<FileLayer>> {
@@ -90,6 +104,10 @@ fn file_layers(project: &Project<'_>, classifier: &Classifier) -> Vec<Option<Fil
             let graph = by_path.get(project.graph.file(at as u32)).copied();
             let class = settled_class(classifier, rel, graph, &hierarchy)?;
             let layer = class.layer().filter(|layer| layer.role.in_flow())?;
+            // a `route` réteg csak útvonal-definíciós fájl; egy PHP-osztály (pl. `app/Support/Urls`) nem
+            if layer.role.name() == "route" && !is_route_definition(rel) {
+                return None;
+            }
             Some(FileLayer {
                 layer,
                 anchor: class.anchor,
@@ -104,12 +122,14 @@ pub(crate) fn report(
     scope: &Scope,
     classifier: &Classifier,
     lang: Lang,
+    full: bool,
 ) -> String {
     let ctx = Ctx {
         project,
         layers: file_layers(project, classifier),
         scope,
         lang,
+        full,
     };
     let mut lines = layers_section(&ctx);
     lines.extend(violations::section(&ctx));
@@ -120,9 +140,11 @@ pub(crate) fn report(
 }
 
 /// A belépő: a projekt megnyitása és a jelentés; `None`, ha a projekt nem olvasható.
-pub(crate) fn run(root: &Path, scope: &Scope, lang: Lang) -> Option<String> {
+pub(crate) fn run(root: &Path, scope: &Scope, lang: Lang, full: bool) -> Option<String> {
     let classifier = Classifier::for_root(root);
-    super::project::open(root, &|project| report(project, scope, &classifier, lang))
+    super::project::open(root, &|project| {
+        report(project, scope, &classifier, lang, full)
+    })
 }
 
 /// A réteg kiírt neve.

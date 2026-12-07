@@ -145,7 +145,12 @@ fn depth_search_finds_inherited_this_calls_in_subclasses() {
 #[test]
 fn callers_jsonl_lists_inherited_this_calls() {
     let project = Project::new();
-    let out = project.run(&["callers", "FrontendController::redirectToNewDashboard"]);
+    let out = project.run(&[
+        "callers",
+        "FrontendController::redirectToNewDashboard",
+        "--format",
+        "json",
+    ]);
     let rows: Vec<serde_json::Value> = out
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())

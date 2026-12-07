@@ -216,3 +216,36 @@ fn protect_lines_mark_files_without_excluding_them() {
     assert!(json.contains("\"protected\": true"), "{json}");
     assert!(!show(&["app/Shop.php", "--format", "json"]).contains("protected"));
 }
+
+/// `--strings` mappán: a `.gitignore` miatt kihagyott almappákról egysoros lábléc (legfeljebb 3 név); az explicit
+/// út bevonja őket, és nincs lábléc, ha nincs kihagyott mappa.
+#[test]
+fn strings_on_a_directory_names_the_skipped_gitignored_dirs() {
+    let project = Project::new();
+    project.write(".gitignore", "generated/\nlegacy/\n");
+    project.write("src/a.php", "<?php\n$a = 'needle in src';\n");
+    project.write(
+        "src/generated/b.php",
+        "<?php\n$b = 'needle in generated';\n",
+    );
+    project.write("src/legacy/c.php", "<?php\n$c = 'needle in legacy';\n");
+    let root = project.0.to_string_lossy().into_owned();
+    let out = project.run(&["show", "src", "--strings", "needle", "--project", &root]);
+    assert!(
+        out.contains("needle in src") && !out.contains("in generated"),
+        "{out}"
+    );
+    let footer =
+        "(skipped 2 gitignored dirs: src/generated, src/legacy — pass the path to include)";
+    assert!(out.contains(footer), "{out}");
+    let explicit = project.run(&[
+        "show",
+        "src/generated",
+        "--strings",
+        "needle",
+        "--project",
+        &root,
+    ]);
+    assert!(explicit.contains("needle in generated"), "{explicit}");
+    assert!(!explicit.contains("skipped"), "{explicit}");
+}

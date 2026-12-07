@@ -135,7 +135,31 @@ pub struct Call {
     pub from: Option<String>,
 }
 
+/// A `Call::on` jelölése a nem változó fogadónak (`foo()->m()`).
+pub const EXPR_RECEIVER: &str = "<expr>";
+
+/// A láncolt hívás fogadójának késleltetett típusa: `<expr>ret:Ns\\X::make>id>ga` — a lánc kezdete (a feloldott
+/// `Osztály::metódus`) és a rákövetkező metódusnevek (`>`-vel elválasztva); az index oldja fel a visszatérési típusokból.
+const CHAIN_MARK: &str = "<expr>ret:";
+
 impl Call {
+    /// A fogadó nem változó, hanem kifejezés (`foo()->m()`), a késleltetett lánc-típussal együtt is.
+    pub fn on_expr(&self) -> bool {
+        self.on
+            .as_deref()
+            .is_some_and(|on| on.starts_with(EXPR_RECEIVER))
+    }
+
+    /// A késleltetett lánc-típus (`Ns\\X::make>id>ga`), ha a frontend rögzítette.
+    pub fn chain_ref(&self) -> Option<&str> {
+        self.on.as_deref()?.strip_prefix(CHAIN_MARK)
+    }
+
+    /// Az `on` értéke egy késleltetett lánc-típussal.
+    pub fn chain_on(chain: &str) -> String {
+        format!("{CHAIN_MARK}{chain}")
+    }
+
     /// Új hívás: csak a fajta, a cél és a kategória kötelező, a többi mező üres (az alapértékek egy helyen vannak —
     /// új mező felvételekor a hívóhelyek nem módosulnak). A többit a láncolható építők töltik.
     pub fn new(

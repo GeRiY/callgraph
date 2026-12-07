@@ -69,6 +69,38 @@ pub(crate) const COMMON_NAMES: &[&str] = &[
     "id",
     "key",
     "data",
+    // Collection / HTTP-válasz metódusnevek: gyakran ütköznek a projekt saját metódusaival
+    "reject",
+    "attach",
+    "detach",
+    "pluck",
+    "put",
+    "pull",
+    "merge",
+    "sum",
+    "sort",
+    "sortby",
+    "groupby",
+    "keyby",
+    "flatten",
+    "collect",
+    "values",
+    "keys",
+    "contains",
+    "json",
+    "body",
+    "status",
+    "successful",
+    "failed",
+    "ok",
+    "throw",
+    "header",
+    "headers",
+    "last",
+    "only",
+    "except",
+    "forget",
+    "tojson",
 ];
 
 /// Közhelyes metódusnév-e (kis-/nagybetű-független).
@@ -104,7 +136,7 @@ fn shape_of(call: &Call) -> &'static str {
         return "static";
     }
     match call.on.as_deref() {
-        Some("<expr>") => "call()->m() chain",
+        Some(on) if on.starts_with("<expr>") => "call()->m() chain",
         Some(on) if on.starts_with("this->") => "$this->prop",
         Some(on) if on.starts_with('$') => "$var",
         // fogadó nélkül = `$this->m()`, amit a saját osztály nem deklarál (örökölt / keretrendszer-metódus)

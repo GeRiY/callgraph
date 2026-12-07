@@ -134,7 +134,7 @@ impl PhpWiring {
             return None;
         }
         match call.kind.as_str() {
-            "method_call" if call.on.as_deref() == Some("<expr>") => {
+            "method_call" if call.on_expr() => {
                 let key = (
                     path.to_owned(),
                     call.container.clone(),
@@ -808,7 +808,7 @@ fn route_is_bound(graph: &FileGraph, line: u32, class: &str, target: &str) -> bo
 }
 
 /// Az osztály teljes neve (`Ns\Osztály`).
-fn qualify(namespace: &str, name: &str) -> String {
+pub(super) fn qualify(namespace: &str, name: &str) -> String {
     if namespace.is_empty() {
         name.to_owned()
     } else {
@@ -861,7 +861,7 @@ fn static_parts(call: &Call) -> Option<(String, String)> {
 }
 
 /// A név teljes alakja a fájl névterében és `use`-aival.
-fn resolve(graph: &FileGraph, raw: &str) -> String {
+pub(super) fn resolve(graph: &FileGraph, raw: &str) -> String {
     let raw = raw.trim().trim_start_matches('?');
     if let Some(full) = raw.strip_prefix('\\') {
         return full.to_owned();

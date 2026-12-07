@@ -155,6 +155,8 @@ fn callers(sample: &Sample, pattern: &str) -> Vec<serde_json::Value> {
     let args = CliArgs::parse([
         "callers".to_owned(),
         pattern.to_owned(),
+        "--format".to_owned(),
+        "json".to_owned(),
         "--project".to_owned(),
         sample.0.to_string_lossy().into_owned(),
     ])

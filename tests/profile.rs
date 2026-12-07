@@ -316,7 +316,12 @@ fn by_layer_orders_callers_from_the_closest_layer() {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     };
-    let default_rows = rows(&project.run(&["callers", "UserRepositoryInterface::find"]));
+    let default_rows = rows(&project.run(&[
+        "callers",
+        "UserRepositoryInterface::find",
+        "--format",
+        "json",
+    ]));
     assert!(default_rows.iter().all(|row| row.get("layer").is_none()));
     let layered_rows =
         rows(&project.run(&["callers", "UserRepositoryInterface::find", "--by-layer"]));

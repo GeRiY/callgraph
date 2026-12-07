@@ -5,6 +5,7 @@ mod forms;
 mod hierarchy;
 mod probable;
 mod query;
+mod returns;
 #[cfg(test)]
 mod tests_depth;
 #[cfg(test)]
@@ -23,5 +24,6 @@ pub(crate) use query::CallerIndex;
 pub use query::CallerRow;
 pub(crate) use query::Uncertain;
 pub(crate) use query::symbol_key;
+pub(crate) use returns::ReturnTable;
 pub(crate) use uncertain::{UNKNOWN_RECEIVER, pattern_name, target_matches, uncertain_match};
 pub(crate) use wiring::{Link, LinkKind, Listener, PhpWiring};

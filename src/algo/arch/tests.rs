@@ -57,10 +57,20 @@ fn a_small_group_gets_a_witness_through_every_member() {
 }
 
 fn arch(files: &[(String, FileGraph)]) -> String {
+    arch_with(files, false)
+}
+
+fn arch_with(files: &[(String, FileGraph)], full: bool) -> String {
     let graph = CallGraph::build(borrowed(files));
     let facts = borrowed(files);
     let project = Project::new(&graph, &facts, Path::new("/p"));
-    report(&project, &Scope::all(), &Classifier::default(), Lang::En)
+    report(
+        &project,
+        &Scope::all(),
+        &Classifier::default(),
+        Lang::En,
+        full,
+    )
 }
 
 fn three_cycle() -> Vec<(String, FileGraph)> {
@@ -332,4 +342,55 @@ fn the_layers_section_lists_the_folders_and_the_certain_call_counts() {
     assert!(out.contains("Controllers"), "{out}");
     assert!(out.contains("calls: "), "{out}");
     assert!(out.lines().count() <= 25, "{out}");
+}
+
+#[test]
+fn full_lists_every_violation_without_a_more_line() {
+    let mut files = layered();
+    for at in 0..12 {
+        files.push(class(
+            &format!("/p/app/Http/Controllers/Extra{at}Controller.php"),
+            &format!("Extra{at}Controller"),
+            &[("direct", 10, &[("App\\OrderRepository::find", 12)])],
+        ));
+    }
+    let capped = arch(&files);
+    assert!(
+        capped.contains("more") || capped.contains("további"),
+        "{capped}"
+    );
+    assert!(!capped.contains("Extra11Controller::direct"), "{capped}");
+    let full = arch_with(&files, true);
+    assert!(!full.contains("  +"), "{full}");
+    for at in 0..12 {
+        assert!(
+            full.contains(&format!("Extra{at}Controller::direct")),
+            "{full}"
+        );
+    }
+}
+
+#[test]
+fn a_php_url_helper_class_is_no_route_layer_and_calling_it_is_no_violation() {
+    let mut files = layered();
+    files.push(class(
+        "/p/app/Support/Routes/UrlHelper.php",
+        "UrlHelper",
+        &[("to", 3, &[])],
+    ));
+    files.push(class(
+        "/p/app/Models/Order.php",
+        "Order",
+        &[("link", 5, &[("App\\UrlHelper::to", 6)])],
+    ));
+    let out = arch(&files);
+    assert!(!out.contains("route"), "{out}");
+    assert!(!out.contains("Order::link"), "{out}");
+    // a valódi útvonal-fájl és a nevek: a szabály csak a PHP-osztályokat érinti
+    assert!(super::is_route_definition("routes/web.php"));
+    assert!(super::is_route_definition("resources/js/routes/index.ts"));
+    assert!(!super::is_route_definition(
+        "app/Support/Routes/UrlHelper.php"
+    ));
+    assert!(!super::is_route_definition("app\\Helpers\\Route\\Url.php"));
 }

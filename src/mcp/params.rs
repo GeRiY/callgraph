@@ -206,6 +206,7 @@ pub(crate) struct TraceParams {
     pub effects: Option<bool>,
     /// With `effects`/`to`: call depth (default 4/6, max 8).
     #[serde(default)]
+    #[schemars(range(min = 1, max = 8))]
     pub depth: Option<u8>,
     /// Call path to this target (same forms).
     #[serde(default)]
@@ -600,6 +601,15 @@ mod tests {
             "{schema}"
         );
         assert!(!schema.contains("érintési"), "{schema}");
+    }
+
+    /// A trace `depth` sémája 1..8 (nem a `u8` 0..255).
+    #[test]
+    fn trace_depth_schema_is_one_to_eight() {
+        let schema = serde_json::to_string(&schemars::schema_for!(TraceParams)).unwrap();
+        assert!(schema.contains("\"maximum\":8"), "{schema}");
+        assert!(schema.contains("\"minimum\":1"), "{schema}");
+        assert!(!schema.contains("255"), "{schema}");
     }
 
     #[test]

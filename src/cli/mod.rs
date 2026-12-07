@@ -50,8 +50,11 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             depth,
             project,
             by_layer,
+            json,
         } => Ok(Box::new(
-            commands::CallersCommand::new(pattern, depth, project).by_layer(by_layer),
+            commands::CallersCommand::new(pattern, depth, project)
+                .by_layer(by_layer)
+                .json(json),
         )),
         CliArgs::CallersOf {
             file,

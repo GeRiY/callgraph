@@ -182,6 +182,8 @@ impl CallerIndex {
         let kotlin_routes = kotlin_routes(&records);
         // Laravel-drótozás: Eloquent scope-hívás, event → figyelő, observer, job / notification (csak PHP)
         let wiring = PhpWiring::build(&records);
+        // PHP: a láncolt hívások (`X::make()->id()->push()`) fogadó-típusa a visszatérési típusokból
+        let returns = super::ReturnTable::build(&records);
         let mut edges = Vec::new();
         for &(path, graph) in &records {
             let namespace = graph.namespace.as_deref().unwrap_or("");
@@ -202,6 +204,12 @@ impl CallerIndex {
                         // Kotlin: másik fájlban deklarált `composable(..)` útvonal (az `on` = `route:<arg>`)
                         (call.resolved.is_none() && path.ends_with(".kt"))
                             .then(|| route_target(&kotlin_routes, call.on.as_deref()?))
+                            .flatten()
+                    })
+                    .or_else(|| {
+                        // PHP: `X::make('k')->id()->push()` → `X::push` (a lánc a visszatérési típusokon át)
+                        path.ends_with(".php")
+                            .then(|| returns.chain_target(&hierarchy, call))
                             .flatten()
                     })
                     .or_else(|| {

@@ -131,25 +131,30 @@ impl<'a, 'arena> walker::Walker<'a, 'arena, State> for Collector<'a> {
         add(self.parsed, Some(&value), node, state);
         bare_keys(self.parsed, node.parts.iter(), state);
     }
-    /// Az interpolált `"Rendelés: $id {$x}"`: a literál részek összefűzve egy értékként.
+    /// Az interpolált `"Rendelés: $id {$x}"`: a nyers forrásszöveg az idézőjelek nélkül (a `$id` és a `{$x}` úgy,
+    /// ahogy le van írva, így `--strings 'Rendelés: $id'` is megtalálja); a változók nélküli alakra is illeszt a kereső.
     fn walk_in_interpolated_string(
         &self,
         node: &cst::InterpolatedString<'arena>,
         state: &mut State,
     ) {
-        let mut value: Vec<u8> = Vec::new();
-        for part in &node.parts {
-            if let cst::StringPart::Literal(part) = part {
-                // a kihagyott kifejezés helyén ne maradjon dupla szóköz: `"Order $id not found"` → `Order not found`
-                // (így a szokásos keresés is megtalálja)
-                for &b in part.value.unwrap_or(part.raw) {
-                    if !(b == b' ' && value.last() == Some(&b' ')) {
-                        value.push(b);
-                    }
+        let raw = self.parsed.text_of(node).and_then(|text| {
+            let quoted =
+                text.len() >= 2 && matches!(text[0], b'"' | b'`') && text.last() == text.first();
+            quoted.then(|| &text[1..text.len() - 1])
+        });
+        if let Some(raw) = raw {
+            add(self.parsed, Some(raw), node, state);
+        } else {
+            // nem idézőjeles forrás (nem várt alak): a literál részek összefűzve, mint korábban
+            let mut value: Vec<u8> = Vec::new();
+            for part in &node.parts {
+                if let cst::StringPart::Literal(part) = part {
+                    value.extend_from_slice(part.value.unwrap_or(part.raw));
                 }
             }
+            add(self.parsed, Some(&value), node, state);
         }
-        add(self.parsed, Some(&value), node, state);
         bare_keys(self.parsed, node.parts.iter(), state);
     }
     /// A `<?php ?>` körüli (nyers) HTML: a látható szövegek a PHP-fájl valódi sorszámával.
@@ -282,10 +287,11 @@ mod tests {
     #[test]
     fn interpolated_string_literal_parts_are_one_value() {
         let g = graph("<?php\n\n$a = \"Order $id not found\";\n$b = \"Állapot: {$x->y}\";\n");
-        let a = find(&g, "Order not found").expect("interpolated");
+        // a tárolt érték a nyers forrás az idézőjelek nélkül: a változók a helyükön maradnak
+        let a = find(&g, "Order $id not found").expect("interpolated");
         assert_eq!(a.line, 3);
         assert_eq!(a.caller.as_deref(), Some("__top__"));
-        assert_eq!(find(&g, "Állapot: ").expect("braced").line, 4);
+        assert_eq!(find(&g, "Állapot: {$x->y}").expect("braced").line, 4);
     }
 
     #[test]

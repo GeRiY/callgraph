@@ -63,10 +63,87 @@ impl Matcher {
     }
 
     /// A régi részlet-illesztés mindig érvényes marad (`price (USD)` szó szerint is találat); a regex ráadás.
+    /// Az interpolált PHP-sztring (`"Order $id not found"`) a változók nélküli, szóközöket összevont alakjára is
+    /// illeszt (`Order not found`).
     fn is_match(&self, value: &str) -> bool {
-        value.to_lowercase().contains(&self.needle)
-            || self.regex.as_ref().is_some_and(|re| re.is_match(value))
+        let found = |text: &str| {
+            text.to_lowercase().contains(&self.needle)
+                || self.regex.as_ref().is_some_and(|re| re.is_match(text))
+        };
+        if found(value) {
+            return true;
+        }
+        if !value.contains('$') {
+            return false;
+        }
+        let bare = strip_interpolations(value);
+        bare != value && (found(&bare) || bare.to_lowercase().contains(&squeeze(&self.needle)))
     }
+}
+
+/// Az interpolációk (`$n`, `$a[k]`, `$o->p`, `{$x->y}`) elhagyása és a szóközök összevonása: `kész: $n kulcs` →
+/// `kész: kulcs`.
+fn strip_interpolations(value: &str) -> String {
+    let chars: Vec<char> = value.chars().collect();
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(value.len());
+    let mut at = 0;
+    while at < chars.len() {
+        let c = chars[at];
+        if c == '{' && chars.get(at + 1) == Some(&'$') {
+            // `{$ ... }`: a záró kapcsos zárójelig (egymásba ágyazottan)
+            let mut depth = 0;
+            let mut end = at;
+            while end < chars.len() {
+                match chars[end] {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                end += 1;
+            }
+            at = end + 1;
+        } else if c == '$'
+            && chars
+                .get(at + 1)
+                .is_some_and(|n| n.is_alphabetic() || *n == '_')
+        {
+            at += 1;
+            while chars.get(at).is_some_and(|n| ident(*n)) {
+                at += 1;
+            }
+            // `$a[kulcs]` vagy `$o->tulajdonság`
+            if chars.get(at) == Some(&'[') {
+                if let Some(close) = chars[at..].iter().position(|n| *n == ']') {
+                    at += close + 1;
+                }
+            } else if chars.get(at) == Some(&'-')
+                && chars.get(at + 1) == Some(&'>')
+                && chars
+                    .get(at + 2)
+                    .is_some_and(|n| n.is_alphabetic() || *n == '_')
+            {
+                at += 2;
+                while chars.get(at).is_some_and(|n| ident(*n)) {
+                    at += 1;
+                }
+            }
+        } else {
+            out.push(c);
+            at += 1;
+        }
+    }
+    squeeze(&out)
+}
+
+/// A szóköz-sorozatok egy szóközzé vonása.
+fn squeeze(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl Strings {
@@ -161,6 +238,19 @@ mod tests {
         for pattern in ["a.b", "plain text", "a-b", "100%", "a/b"] {
             assert!(!looks_like_regex(pattern), "{pattern}");
         }
+    }
+
+    #[test]
+    fn interpolated_values_match_raw_and_without_the_variables() {
+        let value = "kész: $n kulcs és {$x->y} vége $a[k] $o->p.";
+        assert_eq!(strip_interpolations(value), "kész: kulcs és vége .");
+        for query in ["kész: $n", "kész: kulcs", "KÉSZ: kulcs és vége", "$a[k]"] {
+            assert!(Matcher::new(query).is_match(value), "{query}");
+        }
+        assert!(Matcher::new("Order not found").is_match("Order $id not found"));
+        assert!(!Matcher::new("Order found").is_match("Order $id not found"));
+        // `$` nélküli érték: változatlan
+        assert!(!Matcher::new("a  b").is_match("a b"));
     }
 
     #[test]

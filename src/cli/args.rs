@@ -34,8 +34,8 @@ fn prune_usage() -> &'static str {
 
 fn callers_usage() -> &'static str {
     crate::t!(
-        "callgraph callers <file>::<method> [--depth N] [--project <dir>] [--full]  (the callers of that definition: certain ones, then name-only \"?\"; <method> may be Type::method or name@L<line>) | callgraph callers <pattern> [--depth N] [--project <dir>] [--by-layer]  (JSON lines)",
-        "callgraph callers <fájl>::<metódus> [--depth N] [--project <mappa>] [--full]  (a definíció hívói: a biztosak, utána a csak név szerintiek \"?\"; a <metódus> Típus::metódus vagy név@L<sor> is lehet) | callgraph callers <minta> [--depth N] [--project <mappa>] [--by-layer]  (JSON-sorok)"
+        "callgraph callers <file>::<method> [--depth N] [--project <dir>] [--full]  (the callers of that definition: certain ones, then name-only \"?\"; <method> may be Type::method or name@L<line>) | callgraph callers <pattern> [--depth N] [--project <dir>] [--by-layer] [--format json]  (Type::method: sectioned text like <file>::<method>; other patterns, --by-layer, --format json: JSON lines)",
+        "callgraph callers <fájl>::<metódus> [--depth N] [--project <mappa>] [--full]  (a definíció hívói: a biztosak, utána a csak név szerintiek \"?\"; a <metódus> Típus::metódus vagy név@L<sor> is lehet) | callgraph callers <minta> [--depth N] [--project <mappa>] [--by-layer] [--format json]  (Típus::metódus: szakaszolt szöveg, mint a <fájl>::<metódus>; más minta, --by-layer, --format json: JSON-sorok)"
     )
 }
 
@@ -171,6 +171,8 @@ pub enum CliArgs {
         project: Option<PathBuf>,
         /// `--by-layer`: a hívók rétegek szerint rendezve, `layer` mezővel.
         by_layer: bool,
+        /// `--format json`: JSON-sorok (különben a `Típus::metódus` minta szakaszolt szöveget ad).
+        json: bool,
     },
     /// Definícióhoz horgonyzott hívó-keresés: `callers <fájl>::<metódus>` (a fájl létezik).
     CallersOf {
@@ -861,9 +863,18 @@ impl CliArgs {
         let mut by_layer = false;
         let mut definition = false;
         let mut full = false;
+        let mut json = false;
         let mut i = 0;
         while i < args.len() {
             match args[i].as_str() {
+                "--format" if i + 1 < args.len() => {
+                    match args[i + 1].as_str() {
+                        "json" => json = true,
+                        "text" => json = false,
+                        _ => return Err(CallgraphError::Usage(callers_usage().into())),
+                    }
+                    i += 2;
+                }
                 "--by-layer" => {
                     by_layer = true;
                     i += 1;
@@ -927,6 +938,7 @@ impl CliArgs {
                 depth,
                 project,
                 by_layer,
+                json,
             }),
         }
     }

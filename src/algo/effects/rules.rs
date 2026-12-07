@@ -191,6 +191,8 @@ const STATIC_RULES: &[Rule] = &[
     // a `Http::` homlokzaton csak a kérés-igék hatás (a `failed` / `json` / `status` a válasz metódusa)
     rule(Effect::Http, &["Http"], HTTP_VERBS),
     rule(Effect::Http, &["Client"], HTTP_VERBS),
+    // a `Http::timeout(10)->post($url)` lánc feloldott célja: a kérés-építő (`PendingRequest`) kérés-igéi
+    rule(Effect::Http, &["PendingRequest"], HTTP_VERBS),
     rule(Effect::Cache, &["Cache"], &[]),
     rule(
         Effect::Files,
@@ -520,6 +522,14 @@ mod tests {
             ("Illuminate\\Support\\Facades\\Http::post", Effect::Http),
             ("GuzzleHttp\\Client::request", Effect::Http),
             (
+                "Illuminate\\Http\\Client\\PendingRequest::post",
+                Effect::Http,
+            ),
+            (
+                "Illuminate\\Http\\Client\\PendingRequest::get",
+                Effect::Http,
+            ),
+            (
                 "Illuminate\\Support\\Facades\\Cache::remember",
                 Effect::Cache,
             ),
@@ -618,6 +628,21 @@ mod tests {
             None
         );
         assert_eq!(php("Http::json", "external_call"), None);
+        // a kérés-építő beállító metódusai és a válasz metódusai nem hatás
+        assert_eq!(
+            php(
+                "Illuminate\\Http\\Client\\PendingRequest::timeout",
+                "external_call"
+            ),
+            None
+        );
+        assert_eq!(
+            php(
+                "Illuminate\\Http\\Client\\PendingRequest::json",
+                "external_call"
+            ),
+            None
+        );
         assert_eq!(
             php("Http::post", "external_call"),
             Some((Effect::Http, false))

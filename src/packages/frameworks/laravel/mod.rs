@@ -205,9 +205,7 @@ fn php_reference_fn(call: &Call) -> Option<&'static str> {
             "to_route" => Some("to_route"),
             _ => None,
         },
-        "method_call" => {
-            (target == "route" && call.on.as_deref() == Some("<expr>")).then_some("route")
-        }
+        "method_call" => (target == "route" && call.on_expr()).then_some("route"),
         "static_call" => {
             let (class, method) = target.rsplit_once("::")?;
             let class = class.rsplit('\\').next()?;

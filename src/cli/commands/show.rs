@@ -280,6 +280,7 @@ impl Command for ShowCommand {
             let mut text = text;
             let trailer = parse_trailer(&engine, &rows, &text, false);
             text.push_str(&trailer);
+            text.push_str(&self.skipped_dirs_footer(engine.root(), &selectors));
             write!(out, "{}", engine.relativize(&text))?;
         }
         Ok(strict_code(&engine))
@@ -287,6 +288,63 @@ impl Command for ShowCommand {
 }
 
 impl ShowCommand {
+    /// `--strings` mappán: egysoros lábléc a `.gitignore` miatt kihagyott almappákról (a megadott út explicit
+    /// megadva bekerülne). Üres, ha nincs ilyen, nem `--strings`, vagy a keresés nem mappára szólt; legfeljebb 3 név.
+    fn skipped_dirs_footer(&self, root: &std::path::Path, selectors: &SelectorSet) -> String {
+        if self.strings.is_none() || self.body || self.lines.is_some() {
+            return String::new();
+        }
+        let walker = crate::io::FileWalker::for_extensions(Vec::new());
+        let mut skipped: Vec<String> = Vec::new();
+        for selector in &selectors.items {
+            let dir = if selector.file.is_dir() {
+                selector.file.clone()
+            } else {
+                root.join(&selector.file)
+            };
+            if selector.method.is_some() || !dir.is_dir() {
+                continue;
+            }
+            let base = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+            for found in walker.ignored_dirs(&dir) {
+                let shown = found.strip_prefix(&base).unwrap_or(&found);
+                skipped.push(shown.to_string_lossy().replace('\\', "/"));
+            }
+        }
+        skipped.sort();
+        skipped.dedup();
+        let count = skipped.len();
+        if count == 0 {
+            return String::new();
+        }
+        let mut names = skipped
+            .iter()
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if count > 3 {
+            names.push_str(", …");
+        }
+        let lang = crate::i18n::lang();
+        if count == 1 {
+            crate::tfl!(
+                lang,
+                "(skipped 1 gitignored dir: {} — pass the path to include)\n",
+                "(kihagyott 1 gitignore-olt mappa: {} — add meg az utat a bevonásához)\n",
+                names
+            )
+        } else {
+            crate::tfl!(
+                lang,
+                "(skipped {} gitignored dirs: {} — pass the path to include)\n",
+                "(kihagyott {} gitignore-olt mappa: {} — add meg az utat a bevonásához)\n",
+                count,
+                names
+            )
+        }
+    }
+
     /// A `--category` első ismeretlen neve hibaként (`Unknown category: … (known: …)`); az üres tagok (`a,,b`) kimaradnak.
     fn unknown_category(&self) -> Option<crate::error::CallgraphError> {
         let unknown = self.category.as_deref()?.iter().find(|name| {
@@ -319,7 +377,7 @@ impl ShowCommand {
         let files: Vec<PathBuf> = selectors.items.iter().map(|s| s.file.clone()).collect();
         let scope = crate::algo::project::Scope::from_paths(root, &files);
         match self.format.as_str() {
-            "arch" => Some(Ok(crate::algo::arch::run(root, &scope, lang)
+            "arch" => Some(Ok(crate::algo::arch::run(root, &scope, lang, self.full)
                 .unwrap_or_else(|| {
                     crate::tfl!(
                         lang,

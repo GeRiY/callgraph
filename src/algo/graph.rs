@@ -8,8 +8,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::index::{
-    DefShapes, Link, LinkKind, Listener, PhpWiring, TypeHierarchy, UNKNOWN_RECEIVER, is_common,
-    normalize_type, plain_name, same_type, split_target, symbol_key,
+    DefShapes, Link, LinkKind, Listener, PhpWiring, ReturnTable, TypeHierarchy, UNKNOWN_RECEIVER,
+    is_common, normalize_type, plain_name, same_type, split_target, symbol_key,
 };
 use crate::locate::rank::is_test_path;
 use crate::model::{Call, FileGraph, KNOWN_CATEGORIES, category_language};
@@ -246,6 +246,10 @@ struct Builder<'a> {
     hierarchy: TypeHierarchy,
     shapes: DefShapes,
     wiring: PhpWiring,
+    /// PHP: a metódusok osztály-visszatérései (a láncolt hívások fogadó-típusához).
+    returns: ReturnTable,
+    /// PHP: a nem publikus metódusok definíciói (`true`: privát, `false`: védett).
+    restricted: HashMap<NodeId, bool>,
     raw: Vec<(NodeId, Edge)>,
     wire_notes: HashMap<WireKey, WireNote>,
 }
@@ -285,6 +289,8 @@ impl<'a> Builder<'a> {
             // Laravel-drótozás (event → figyelő, observer, job, route → akció); a `CallerIndex`-szel közös, drága
             // rész: csak a gráf kérésekor épül
             wiring: PhpWiring::build(records),
+            returns: ReturnTable::build(records),
+            restricted: HashMap::new(),
             raw: Vec::new(),
             wire_notes: HashMap::new(),
         }
@@ -324,6 +330,15 @@ impl<'a> Builder<'a> {
                     flags |= FLAG_STATIC;
                 }
                 let id = NodeId(self.nodes.len() as u32);
+                match method.visibility.as_deref() {
+                    Some("private") if php => {
+                        self.restricted.insert(id, true);
+                    }
+                    Some("protected") if php => {
+                        self.restricted.insert(id, false);
+                    }
+                    _ => {}
+                }
                 self.nodes.push(Node {
                     kind: NodeKind::Def,
                     file: fi as u32,
@@ -439,11 +454,19 @@ impl<'a> Builder<'a> {
 
     /// A névvel hívott PHP-metódus jelöltjei: a nevet pontosan egy osztálycsalád deklarálja, a családban nincs
     /// `__call`, és a név nem közhelyes (a `CallerIndex` `≈` előléptetésének megfelelője).
-    fn guess(&self, name: &str) -> Vec<NodeId> {
+    ///
+    /// A `caller` a hívó osztály (normalizált típus): a privát metódust csak a saját osztály (és a trait-et használó),
+    /// a védettet csak a család hívhatja — kívülről a név szerinti találgatás nem jelölt.
+    fn guess(&self, name: &str, caller: Option<&str>) -> Vec<NodeId> {
         if is_common(name) {
             return Vec::new();
         }
-        let declarers = self.shapes.declarers(name);
+        let declarers: Vec<&str> = self
+            .shapes
+            .declarers(name)
+            .into_iter()
+            .filter(|key| self.visible(key, caller))
+            .collect();
         let Some((owner, _)) = declarers.first().and_then(|key| split_target(key)) else {
             return Vec::new();
         };
@@ -462,6 +485,34 @@ impl<'a> Builder<'a> {
             .iter()
             .filter_map(|key| self.keys.get(*key).copied())
             .collect()
+    }
+
+    /// A `key` definíció hívható-e a `caller` osztályból (a nem publikus metódus láthatósága).
+    fn visible(&self, key: &str, caller: Option<&str>) -> bool {
+        let Some(&id) = self.keys.get(key) else {
+            return true;
+        };
+        let Some(&private) = self.restricted.get(&id) else {
+            return true;
+        };
+        let (Some(owner), Some(caller)) = (self.owners[id.at()].as_deref(), caller) else {
+            return false;
+        };
+        if same_type(owner, caller) {
+            return true;
+        }
+        if private {
+            // csak a trait-használat: a trait a hívó őse
+            self.hierarchy
+                .ancestors(caller)
+                .iter()
+                .any(|(ancestor, _)| same_type(ancestor, owner))
+        } else {
+            self.hierarchy
+                .family(caller)
+                .iter()
+                .any(|member| same_type(member, owner))
+        }
     }
 
     /// A pontos találat; absztrakt / interfész metódusnál a megvalósításai is (`Via`).
@@ -494,8 +545,12 @@ impl<'a> Builder<'a> {
             .or_else(|| (php && php_name_only(call)).then_some(target));
         if let Some(name) = bare {
             // a találgatás csak PHP-ban (a `CallerIndex` `≈` szakaszának megfelelője)
+            let caller = call
+                .container
+                .as_deref()
+                .map(|container| normalize_type(&symbol_key(ns, None, plain_name(container))));
             return if php {
-                self.guess(name)
+                self.guess(name, caller.as_deref())
                     .into_iter()
                     .map(|id| (id, Certainty::Guess))
                     .collect()
@@ -579,11 +634,26 @@ impl<'a> Builder<'a> {
                 );
                 let category = self.category(&call.category);
                 let site = (fi as u32, call.line);
+                // PHP: a láncolt hívás (`X::make()->id()->push()`) célja a visszatérési típusokból, mint a `CallerIndex`-ben
+                let chained = php
+                    .then(|| self.returns.chain_target(&self.hierarchy, call))
+                    .flatten();
                 // PHP: az Eloquent scope-hívás (`Shelf::query()->stocked()` → `scopeStocked`), mint a `CallerIndex`-ben
-                let scope = php
+                let scope = (php && chained.is_none())
                     .then(|| self.wiring.scope_target(path, call))
                     .flatten()
                     .and_then(|key| self.exact(&key, true));
+                let patched;
+                let call = match chained {
+                    Some(target) => {
+                        patched = Call {
+                            resolved: Some(target),
+                            ..call.clone()
+                        };
+                        &patched
+                    }
+                    None => call,
+                };
                 let found = match scope {
                     Some(id) => vec![(id, Certainty::Certain)],
                     None => self.resolve(namespace, call, php),

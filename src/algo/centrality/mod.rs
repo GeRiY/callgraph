@@ -4,7 +4,7 @@
 //! rangja egyenletesen oszlik szét.
 //!
 //! A `show <mappa> --format hotspots` a legfontosabb 15 metódust írja ki: `pr` (0–1000, a legnagyobbhoz
-//! viszonyítva), a biztos hívók (`in`) és hívottak (`out`) száma, hely.
+//! viszonyítva), a biztos és közvetett (`Via`) hívók (`in`) és hívottak (`out`) száma, hely.
 
 use std::collections::HashMap;
 
@@ -103,10 +103,9 @@ pub(crate) fn rank(graph: &CallGraph) -> Vec<Ranked> {
                 Certainty::Guess => continue,
             };
             out[from].push((to, weight));
-            if edge.certainty == Certainty::Certain {
-                callees[from].push(to);
-                callers[to].push(from);
-            }
+            // a számlálóba a biztos és a közvetett (`Via`, pl. trait-metódus hívása `$this->m()`-ként) él is beleszámít
+            callees[from].push(to);
+            callers[to].push(from);
         }
     }
     let scores = pagerank(&out);
@@ -151,8 +150,8 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang) -> Option
     }
     let mut text = crate::tfl!(
         lang,
-        "hotspots by PageRank, top {} of {} (pr 0-1000; in/out = certain callers/callees)\n",
-        "hotspotok PageRank szerint, a {} legfontosabb a {}-ból (pr 0-1000; in/out = biztos hívók/hívottak)\n",
+        "hotspots by PageRank, top {} of {} (pr 0-1000; in/out = callers/callees, certain + via)\n",
+        "hotspotok PageRank szerint, a {} legfontosabb a {}-ból (pr 0-1000; in/out = hívók/hívottak, biztos + via)\n",
         shown.len().min(TOP),
         shown.len()
     );

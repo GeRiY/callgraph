@@ -72,3 +72,26 @@ fn interpolated_text_and_bare_key_are_found() {
         assert!(out.contains("L7"), "{graph}: {out}");
     }
 }
+
+/// Az interpolált sztring nyers forrásként van tárolva (`$row[status]` a helyén), és a változók nélküli alakkal
+/// is megtalálható.
+#[test]
+fn interpolated_text_is_found_raw_and_without_its_variables() {
+    let project = Project::new("interpolated-raw");
+    fs::write(
+        project.0.join("count.php"),
+        "<?php\n$n = 3;\n$msg = \"kész: $n kulcs\";\n$err = \"Order $n not found\";\n",
+    )
+    .unwrap();
+    for graph in [true, false] {
+        for query in ["kész: $n", "kész: kulcs"] {
+            let out = project.run(&["show", ".", "--strings", query], graph);
+            assert!(
+                out.contains("kész: $n kulcs") && out.contains("L3"),
+                "{graph}: {query}: {out}"
+            );
+        }
+        let out = project.run(&["show", ".", "--strings", "Order not found"], graph);
+        assert!(out.contains("Order $n not found"), "{graph}: {out}");
+    }
+}

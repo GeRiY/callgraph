@@ -198,7 +198,12 @@ fn depth_follows_the_ts_interface_upwards() {
 #[test]
 fn callers_jsonl_marks_ts_interface_matches() {
     let project = Project::new();
-    let out = project.run(&["callers", "PlaylistResolver::getPlayables"]);
+    let out = project.run(&[
+        "callers",
+        "PlaylistResolver::getPlayables",
+        "--format",
+        "json",
+    ]);
     let rows: Vec<serde_json::Value> = out
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())

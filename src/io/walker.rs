@@ -234,6 +234,49 @@ impl FileWalker {
         true
     }
 
+    /// A `dir` alatt a `.gitignore` / `.callgraphignore` miatt kihagyott mappák (a legkülső szintek, nem lépnek
+    /// beljebb; a beépítetten kihagyott nevek nem számítanak): csak mappákat olvas. A `dir`
+    /// maga mindig bekerül a bejárásba (a megadott út). Rendezett; kikapcsolt `.gitignore`-nál üres.
+    pub fn ignored_dirs(&self, dir: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        if !self.gitignore {
+            return found;
+        }
+        let Ok(root) = std::fs::canonicalize(dir) else {
+            return found;
+        };
+        let mut rules = IgnoreTree::new(self.gitignore);
+        let mut stack = vec![root];
+        let mut seen = HashSet::new();
+        while let Some(current) = stack.pop() {
+            if !seen.insert(current.clone()) {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&current) else {
+                continue;
+            };
+            for entry in entries.filter_map(|e| e.ok()) {
+                let Ok(file_type) = entry.file_type() else {
+                    continue;
+                };
+                let path = entry.path();
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if !file_type.is_dir() || self.skips(&current, name) {
+                    continue;
+                }
+                if rules.ignored(&current, &path, true) {
+                    found.push(path);
+                } else {
+                    stack.push(path);
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
     /// Név szerint kihagyott-e a `dir` mappa `name` bejegyzése: a beépített nevek, és Cargo-csomagban a `target/`.
     fn skips(&self, dir: &Path, name: &str) -> bool {
         // Cargo-csomag: a `target/` build-kimenet (generált .rs fájlokkal). Csak Cargo.toml mellett,

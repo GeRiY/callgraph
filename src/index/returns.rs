@@ -1,0 +1,313 @@
+//! PHP: a láncolt hívások (`X::make('k')->id(1)->push()`) fogadó-típusa a projekt metódusainak visszatérési
+//! típusaiból. A frontend a feloldatlan, kifejezésen hívott metódus `on` mezőjébe a lánc kezdetét és a metódusnevek
+//! sorát írja (`<expr>ret:App\X::make>id>ga`); itt, ahol minden fájl metódusa ismert, a láncot végigkövetjük:
+//! `X::make` → a visszatérési osztálya, azon `id` → … → a hívás célja `Osztály::push`. A `CallerIndex` (hívók) és a
+//! `CallGraph` (trace) ugyanezt a feloldót használja, így a kettő egyezik.
+
+use std::collections::HashMap;
+
+use crate::model::{Call, FileGraph, Method};
+
+use super::anchor::plain_name;
+use super::hierarchy::{TypeHierarchy, normalize};
+use super::wiring::{qualify, resolve};
+
+/// Legfeljebb ennyi láncszemet követünk (a kezdettel együtt).
+const MAX_LINKS: usize = 6;
+
+/// Egy metódus visszatérése.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Ret {
+    /// `static` / `$this`: a hívott példány osztálya (öröklésnél a leszármazott).
+    This,
+    /// Egy konkrét osztály teljes neve (`self` a deklaráló osztály).
+    Class(String),
+}
+
+/// A projekt PHP-metódusainak osztály-visszatérései: (normalizált típus, kisbetűs metódus) → visszatérés.
+#[derive(Debug, Default)]
+pub(crate) struct ReturnTable {
+    returns: HashMap<(String, String), Ret>,
+}
+
+impl ReturnTable {
+    /// A fájlok (út, gráf) PHP-metódusaiból; nem PHP fájl kimarad.
+    pub(crate) fn build(records: &[(&str, &FileGraph)]) -> Self {
+        let mut returns = HashMap::new();
+        for (path, graph) in records {
+            if !path.ends_with(".php") {
+                continue;
+            }
+            let namespace = graph.namespace.as_deref().unwrap_or("");
+            for method in &graph.methods {
+                let Some(container) = method.container.as_deref() else {
+                    continue;
+                };
+                let container = plain_name(container);
+                let in_trait = graph
+                    .containers
+                    .iter()
+                    .any(|c| c.name == container && c.kind == "trait");
+                let owner = qualify(namespace, container);
+                if let Some(ret) = method_return(graph, &owner, in_trait, method) {
+                    returns
+                        .entry((
+                            normalize(&owner),
+                            plain_name(&method.name).to_ascii_lowercase(),
+                        ))
+                        .or_insert(ret);
+                }
+            }
+        }
+        Self { returns }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.returns.is_empty()
+    }
+
+    /// A `class` osztály `method` metódusának visszatérési osztálya (örökölt metódusé is).
+    fn step(&self, hierarchy: &TypeHierarchy, class: &str, method: &str) -> Option<String> {
+        let ty = normalize(class);
+        let name = method.to_ascii_lowercase();
+        let found = self.returns.get(&(ty.clone(), name.clone())).or_else(|| {
+            hierarchy
+                .ancestors(&ty)
+                .into_iter()
+                .find_map(|(ancestor, _)| self.returns.get(&(ancestor, name.clone())))
+        })?;
+        Some(match found {
+            Ret::This => class.trim_start_matches('\\').to_owned(),
+            Ret::Class(class) => class.clone(),
+        })
+    }
+
+    /// A késleltetett lánc-típussal rendelkező hívás feloldott célja (`App\X::push`); nincs lánc, vagy a lánc
+    /// valamelyik szeme ismeretlen / nem osztályt ad: `None`.
+    pub(crate) fn chain_target(&self, hierarchy: &TypeHierarchy, call: &Call) -> Option<String> {
+        if self.is_empty() || call.resolved.is_some() {
+            return None;
+        }
+        let chain = call.chain_ref()?;
+        let mut links = chain.split('>');
+        let (class, method) = links.next()?.rsplit_once("::")?;
+        let mut class = self.step(hierarchy, class, method)?;
+        for (at, name) in links.enumerate() {
+            if at + 2 > MAX_LINKS {
+                return None;
+            }
+            class = self.step(hierarchy, &class, name)?;
+        }
+        Some(format!("{class}::{}", call.target))
+    }
+}
+
+/// A metódus visszatérése: a natív típus, ennek híján a docblock `@return` típusa.
+fn method_return(graph: &FileGraph, owner: &str, in_trait: bool, method: &Method) -> Option<Ret> {
+    let doc = method.doc_types.as_deref().and_then(|text| {
+        text.split(';')
+            .find_map(|part| part.trim().strip_prefix("@return "))
+    });
+    method
+        .return_type
+        .as_deref()
+        .and_then(|raw| class_return(graph, owner, in_trait, raw))
+        .or_else(|| doc.and_then(|raw| class_return(graph, owner, in_trait, raw)))
+}
+
+/// Egy típus-szöveg (`?self`, `static`, `Foo|null`, `\App\Foo`) osztály-visszatérése; beépített / összetett: `None`.
+fn class_return(graph: &FileGraph, owner: &str, in_trait: bool, raw: &str) -> Option<Ret> {
+    let parts: Vec<&str> = raw
+        .split('|')
+        .map(|part| part.trim().trim_start_matches('?'))
+        .filter(|part| !part.is_empty() && !part.eq_ignore_ascii_case("null"))
+        .collect();
+    let [only] = parts.as_slice() else {
+        return None;
+    };
+    if only.contains(['<', '[', '&', '(', '{', ' ']) {
+        return None;
+    }
+    if only.eq_ignore_ascii_case("static") || only.eq_ignore_ascii_case("$this") {
+        return Some(Ret::This);
+    }
+    if only.eq_ignore_ascii_case("self") {
+        // trait-ben a `self` a használó osztály
+        return Some(if in_trait {
+            Ret::This
+        } else {
+            Ret::Class(owner.to_owned())
+        });
+    }
+    let class_like = only
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_uppercase() || c == '\\');
+    class_like.then(|| Ret::Class(resolve(graph, only)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Container, FileGraphBuilder};
+
+    fn container(name: &str, extends: Option<&str>) -> Container {
+        Container {
+            kind: "class".to_owned(),
+            name: name.to_owned(),
+            line: 1,
+            end_line: 50,
+            is_abstract: None,
+            is_final: None,
+            extends: extends.map(|e| vec![e.to_owned()]),
+            implements: None,
+            traits: None,
+            doc: None,
+        }
+    }
+
+    fn method(class: &str, name: &str, ret: Option<&str>, doc: Option<&str>) -> Method {
+        Method {
+            container: Some(class.to_owned()),
+            name: name.to_owned(),
+            line: 3,
+            end_line: Some(4),
+            visibility: Some("public".to_owned()),
+            is_static: false,
+            is_abstract: false,
+            kind: None,
+            params: Vec::new(),
+            return_type: ret.map(str::to_owned),
+            doc_types: doc.map(str::to_owned),
+            doc: None,
+            body: None,
+        }
+    }
+
+    fn file(
+        path: &str,
+        namespace: &str,
+        class: Container,
+        methods: Vec<Method>,
+        imports: &[(&str, &str)],
+    ) -> (String, FileGraph) {
+        let mut builder = FileGraphBuilder::new(path);
+        builder.namespace_if_unset(Some(namespace.to_owned()));
+        for (alias, full) in imports {
+            builder.import((*alias).to_owned(), (*full).to_owned());
+        }
+        builder.container(class);
+        for m in methods {
+            builder.method(m);
+        }
+        (path.to_owned(), builder.build())
+    }
+
+    fn chain_call(chain: &str, target: &str) -> Call {
+        let mut call = Call::new("method_call", target, "external_call");
+        call.on = Some(Call::chain_on(chain));
+        call
+    }
+
+    fn table(files: &[(String, FileGraph)]) -> (ReturnTable, TypeHierarchy) {
+        let records: Vec<(&str, &FileGraph)> = files.iter().map(|(p, g)| (p.as_str(), g)).collect();
+        (
+            ReturnTable::build(&records),
+            TypeHierarchy::from_graphs(files.iter().map(|(_, g)| g)),
+        )
+    }
+
+    #[test]
+    fn a_fluent_chain_resolves_through_self_and_static_returns() {
+        let x = file(
+            "/p/app/X.php",
+            "App\\Support",
+            container("X", None),
+            vec![
+                method("X", "make", Some("self"), None),
+                method("X", "id", Some("static"), None),
+                method("X", "ga", None, Some("@return $this")),
+                method("X", "push", Some("void"), None),
+            ],
+            &[],
+        );
+        let (returns, hierarchy) = table(&[x]);
+        let call = chain_call("App\\Support\\X::make>id>ga", "push");
+        assert_eq!(
+            returns.chain_target(&hierarchy, &call).as_deref(),
+            Some("App\\Support\\X::push")
+        );
+        // egy ismeretlen szem: nincs feloldás
+        let unknown = chain_call("App\\Support\\X::make>nothing", "push");
+        assert_eq!(returns.chain_target(&hierarchy, &unknown), None);
+    }
+
+    #[test]
+    fn a_class_return_is_resolved_with_the_imports_of_the_declaring_file() {
+        let x = file(
+            "/p/app/X.php",
+            "App\\Support",
+            container("X", None),
+            vec![method("X", "make", Some("?Builder"), None)],
+            &[("Builder", "App\\Other\\Builder")],
+        );
+        let b = file(
+            "/p/app/Other/Builder.php",
+            "App\\Other",
+            container("Builder", None),
+            vec![method("Builder", "build", Some("static"), None)],
+            &[],
+        );
+        let (returns, hierarchy) = table(&[x, b]);
+        let call = chain_call("App\\Support\\X::make>build", "go");
+        assert_eq!(
+            returns.chain_target(&hierarchy, &call).as_deref(),
+            Some("App\\Other\\Builder::go")
+        );
+    }
+
+    #[test]
+    fn an_inherited_static_return_is_the_receiver_class() {
+        let base = file(
+            "/p/app/Base.php",
+            "App",
+            container("Base", None),
+            vec![method("Base", "make", Some("static"), None)],
+            &[],
+        );
+        let child = file(
+            "/p/app/Child.php",
+            "App",
+            container("Child", Some("App\\Base")),
+            vec![method("Child", "push", None, None)],
+            &[],
+        );
+        let (returns, hierarchy) = table(&[base, child]);
+        let call = chain_call("App\\Child::make", "push");
+        assert_eq!(
+            returns.chain_target(&hierarchy, &call).as_deref(),
+            Some("App\\Child::push")
+        );
+    }
+
+    #[test]
+    fn builtin_and_generic_returns_are_not_classes() {
+        let x = file(
+            "/p/app/X.php",
+            "App",
+            container("X", None),
+            vec![
+                method("X", "a", Some("int"), None),
+                method("X", "b", Some("array"), Some("@return Foo[]")),
+                method("X", "c", None, Some("@return Collection<int, Foo>")),
+                method("X", "d", Some("A|B"), None),
+            ],
+            &[],
+        );
+        let (returns, hierarchy) = table(&[x]);
+        for name in ["a", "b", "c", "d"] {
+            let call = chain_call(&format!("App\\X::{name}"), "go");
+            assert_eq!(returns.chain_target(&hierarchy, &call), None, "{name}");
+        }
+    }
+}

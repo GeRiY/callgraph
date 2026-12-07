@@ -198,6 +198,9 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
             } else if let Some(target) = self.this_method_target(s, n.object, &name) {
                 // `@method`-dal deklarált, vagy a `@mixin` osztályra továbbított `$this->m()`
                 s.calls[x].resolved = Some(target);
+            } else {
+                // `X::make()->id()`: a fogadó típusa másik fájl visszatérési típusából derül ki (index-időben)
+                self.defer_chain(s, x, n.object);
             }
             s.calls[x].args = self.args(&n.argument_list);
             self.dynamic_container_make(s, n, n.object, m.value, &n.argument_list);
@@ -247,6 +250,8 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
             });
             if let Some(ty) = self.set_receiver_type(s, n.object) {
                 s.calls[x].resolved = Some(format!("{ty}::{}", super::lossy(m.value)));
+            } else {
+                self.defer_chain(s, x, n.object);
             }
             s.calls[x].args = self.args(&n.argument_list)
         } else {

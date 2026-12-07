@@ -24,8 +24,12 @@ const UP_LIMIT: u8 = 3;
 const MIN_SERVICES: usize = 3;
 /// A `skip` szabály hívó szerepei (a felület-közeli rétegek).
 const FRONT: [&str; 5] = ["controller", "page", "handler", "view", "component"];
-/// Hívott szerepek, amelyeket bárhonnan szabad hívni (eseményszerű / keretrendszer által kötött).
-const OPEN: [&str; 9] = [
+/// Hívott szerepek, amelyeket bárhonnan szabad hívni (eseményszerű / keretrendszer által kötött, vagy segéd:
+/// URL-segédek, konfiguráció, util — ezek hívása nem rétegsértés).
+const OPEN: [&str; 12] = [
+    "route",
+    "config",
+    "util",
     "event",
     "listener",
     "observer",
@@ -220,7 +224,12 @@ pub(crate) fn section(ctx: &Ctx<'_>) -> Vec<String> {
         "szabálysértések ({}):",
         found.items.len()
     )];
-    for violation in found.items.iter().take(MAX_VIOLATIONS) {
+    let shown = if ctx.full {
+        found.items.len()
+    } else {
+        MAX_VIOLATIONS
+    };
+    for violation in found.items.iter().take(shown) {
         let last = violation.chain.len() - 1;
         let names: Vec<String> = violation
             .chain
@@ -258,7 +267,7 @@ pub(crate) fn section(ctx: &Ctx<'_>) -> Vec<String> {
             sites.join(", ")
         ));
     }
-    let more = found.items.len().saturating_sub(MAX_VIOLATIONS);
+    let more = found.items.len().saturating_sub(shown);
     if more > 0 {
         lines.push(crate::tfl!(lang, "  +{more} more", "  +{more} további"));
     }

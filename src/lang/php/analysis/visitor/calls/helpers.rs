@@ -172,8 +172,78 @@ impl Collector<'_, '_> {
             // `app(Foo::class)->bar()`, `resolve(Foo::class)->bar()`: a konténerből kért példány
             Expression::Call(_) => self
                 .container_type(s, e)
-                .or_else(|| self.this_call_type(s, e)),
+                .or_else(|| self.this_call_type(s, e))
+                .or_else(|| self.builtin_return_type(s, e)),
             _ => None,
+        }
+    }
+
+    /// A jól ismert Laravel homlokzatok / építők beépített visszatérési típusa: az `Http` homlokzat építő-hívásai
+    /// (`Http::timeout(10)`, `Http::withHeaders([...])`) és a `PendingRequest` építő-metódusai a `PendingRequest`-et adják,
+    /// így a lánc végi `->post($url)` a `PendingRequest::post`-ra oldódik (a kérés-ige, nem a válasz metódusa).
+    pub(super) fn builtin_return_type(&self, s: &State, e: &Expression<'_>) -> Option<String> {
+        match strip(e) {
+            Expression::Call(AstCall::StaticMethod(c)) => {
+                let ClassLikeMemberSelector::Identifier(m) = &c.method else {
+                    return None;
+                };
+                (self.is_facade(s, c.class, HTTP_FACADE) && is_pending_builder(&lossy(m.value)))
+                    .then(|| PENDING_REQUEST.to_owned())
+            }
+            Expression::Call(AstCall::Method(c)) => {
+                let ClassLikeMemberSelector::Identifier(m) = &c.method else {
+                    return None;
+                };
+                let ty = self.receiver_type(s, c.object)?;
+                (ty.trim_start_matches('\\') == PENDING_REQUEST
+                    && is_pending_builder(&lossy(m.value)))
+                .then(|| PENDING_REQUEST.to_owned())
+            }
+            _ => None,
+        }
+    }
+
+    /// A láncolt hívás fogadójának késleltetett típusa: a lánc kezdete `Ns\X::make`, utána a metódusnevek
+    /// (`Ns\X::make>id>ga`). A visszatérési típusokat az index oldja fel (a deklaráló fájl lehet másik).
+    pub(super) fn chain_ref(&self, s: &State, e: &Expression<'_>) -> Option<String> {
+        match strip(e) {
+            Expression::Call(AstCall::StaticMethod(c)) => {
+                let ClassLikeMemberSelector::Identifier(m) = &c.method else {
+                    return None;
+                };
+                let class = self.class(c.class)?;
+                Some(format!(
+                    "{}::{}",
+                    s.resolver.resolve_class(&class),
+                    lossy(m.value)
+                ))
+            }
+            Expression::Call(AstCall::Method(c)) => {
+                let ClassLikeMemberSelector::Identifier(m) = &c.method else {
+                    return None;
+                };
+                let name = lossy(m.value);
+                if let Some(ty) = self.receiver_type(s, c.object) {
+                    return Some(format!("{ty}::{name}"));
+                }
+                if matches!(strip(c.object), Expression::Variable(Variable::Direct(v)) if v.name == b"$this")
+                {
+                    return Some(format!("{}::{name}", s.resolver.resolve_class("self")));
+                }
+                let base = self.chain_ref(s, c.object)?;
+                Some(format!("{base}>{name}"))
+            }
+            _ => None,
+        }
+    }
+
+    /// A feloldatlan, kifejezésen hívott metódus (`X::make()->id()`) fogadója: az `on` a késleltetett lánc-típus.
+    pub(super) fn defer_chain(&self, s: &mut State, at: usize, object: &Expression<'_>) {
+        if s.calls[at].resolved.is_some() || s.calls[at].on.as_deref() != Some("<expr>") {
+            return;
+        }
+        if let Some(chain) = self.chain_ref(s, object) {
+            s.calls[at].on = Some(crate::model::Call::chain_on(&chain));
         }
     }
 
@@ -249,13 +319,18 @@ impl Collector<'_, '_> {
     /// Az `App` homlokzat: `Illuminate\Support\Facades\App` (importtal vagy teljes névvel), vagy import nélkül a
     /// globális `App` álnév.
     fn is_app_facade(&self, s: &State, class: &Expression<'_>) -> bool {
-        const FACADE: &str = "Illuminate\\Support\\Facades\\App";
+        self.is_facade(s, class, "Illuminate\\Support\\Facades\\App")
+    }
+
+    /// A `full` nevű homlokzat (teljes névvel, importtal, vagy import nélkül a globális álnévvel: `Http`, `\Http`).
+    fn is_facade(&self, s: &State, class: &Expression<'_>, full: &str) -> bool {
         let Some(raw) = self.class(class) else {
             return false;
         };
-        raw.eq_ignore_ascii_case(FACADE)
-            || s.resolver.resolve_class(&raw).eq_ignore_ascii_case(FACADE)
-            || (raw.trim_start_matches('\\') == "App" && !s.imports.contains("App"))
+        let short = full.rsplit('\\').next().unwrap_or(full);
+        raw.eq_ignore_ascii_case(full)
+            || s.resolver.resolve_class(&raw).eq_ignore_ascii_case(full)
+            || (raw.trim_start_matches('\\') == short && !s.imports.contains(short))
     }
 
     /// Az `ast_graph.php` `resolveTypedExpr()` tükre: csak `Class::m()`, `new Class` és az
@@ -269,6 +344,9 @@ impl Collector<'_, '_> {
         if let Some(ty) = self.this_call_type(s, e) {
             return Some(ty);
         }
+        if let Some(ty) = self.builtin_return_type(s, e) {
+            return Some(ty);
+        }
         match strip(e) {
             Expression::Instantiation(i) => {
                 self.class(i.class).map(|x| s.resolver.resolve_class(&x))
@@ -276,7 +354,13 @@ impl Collector<'_, '_> {
             Expression::Call(AstCall::StaticMethod(c)) => {
                 self.class(c.class).map(|x| s.resolver.resolve_class(&x))
             }
-            Expression::Call(AstCall::Method(c)) => self.typed_expr(s, c.object),
+            Expression::Call(AstCall::Method(c)) => {
+                // a `PendingRequest` nem építő metódusa (`->get()`) választ ad: a fogadó típusa nem a változóé
+                if self.builtin_return_type(s, c.object).is_some() {
+                    return None;
+                }
+                self.typed_expr(s, c.object)
+            }
             _ => None,
         }
     }
@@ -422,6 +506,52 @@ impl Collector<'_, '_> {
 }
 
 /// Beépített (nem osztály) típusnév: nem ad receiver-típust.
+/// A `Http` homlokzat teljes neve.
+const HTTP_FACADE: &str = "Illuminate\\Support\\Facades\\Http";
+
+/// A Laravel HTTP-kliens kérés-építője.
+const PENDING_REQUEST: &str = "Illuminate\\Http\\Client\\PendingRequest";
+
+/// A `PendingRequest` építő-metódusai (kisbetűvel): önmagát adják vissza, a lánc folytatódik.
+const PENDING_BUILDERS: &[&str] = &[
+    "timeout",
+    "connecttimeout",
+    "retry",
+    "withheaders",
+    "withheader",
+    "withtoken",
+    "withbasicauth",
+    "withdigestauth",
+    "withoptions",
+    "withquerystring",
+    "withqueryparameters",
+    "asform",
+    "asjson",
+    "asmultipart",
+    "acceptjson",
+    "accept",
+    "withbody",
+    "attach",
+    "withuseragent",
+    "withoutverifying",
+    "baseurl",
+    "throw",
+    "throwif",
+    "withmiddleware",
+    "sink",
+    "contenttype",
+    "beforesending",
+    "withcookies",
+    "maxredirects",
+    "withoutredirecting",
+    "dd",
+    "dump",
+];
+
+fn is_pending_builder(method: &str) -> bool {
+    PENDING_BUILDERS.contains(&method.to_ascii_lowercase().as_str())
+}
+
 fn is_builtin(raw: &str) -> bool {
     matches!(
         raw.to_ascii_lowercase().as_str(),

@@ -33,6 +33,13 @@ impl<'a> ParsedFile<'a> {
         }
     }
 
+    /// Egy node nyers forrásszövege (üres / érvénytelen sávnál `None`).
+    pub fn text_of(&self, node: &impl HasSpan) -> Option<&'a [u8]> {
+        let span = node.span();
+        self.source
+            .get(span.start.offset as usize..span.end.offset as usize)
+    }
+
     /// 1-alapú sorszám egy bájt-offsethez.
     pub fn line_of(&self, offset: u32) -> u32 {
         self.file.line_number(offset) + 1

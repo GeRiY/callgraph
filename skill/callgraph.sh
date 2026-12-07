@@ -9,6 +9,7 @@
 # `callgraph.sh locate <term>… [--all] [--project alias]` lists where to start with a task (ranked files + reasons;
 # forwarded to `callgraph locate`).
 # `callgraph.sh profile [--project alias] [--full]` prints the project profile (forwarded to `callgraph profile`).
+# `callgraph.sh callers <file>::<method>|<Type>::<method> [--depth N] [--full] [--project alias]` lists who calls a definition (forwarded to `callgraph callers`).
 # `callgraph.sh uses <package> [--calls] [--project alias]` shows where the code uses a dependency (forwarded to `callgraph uses`).
 # `callgraph.sh trace <target> [--project alias]` prints the task slice of a route / controller action / page (forwarded to `callgraph trace`).
 # `callgraph.sh field <Class>.<field> [--project alias]` lists where a PHP class field is written / read (a Laravel model field: every touchpoint) (forwarded to `callgraph field`).
@@ -104,6 +105,14 @@ if [[ "${1:-}" == --project && "${3:-}" == deps ]]; then
     run_callgraph deps --project "$2" "${@:4}"
 fi
 if [[ "${1:-}" == deps ]]; then
+    run_callgraph "$@"
+fi
+# hívók: `callgraph.sh [--project alias] callers <fájl>::<metódus> | <Típus>::<metódus> [--depth N] [--full]` → `callgraph callers …`;
+# MCP / kliens-beállítás: `callgraph.sh setup …` → `callgraph setup …`
+if [[ "${1:-}" == --project && "${3:-}" == callers ]]; then
+    run_callgraph callers --project "$2" "${@:4}"
+fi
+if [[ "${1:-}" == callers || "${1:-}" == setup ]]; then
     run_callgraph "$@"
 fi
 # helyi használati statisztika: `callgraph.sh stats [--days N]` → `callgraph stats …` (hálózat nincs);

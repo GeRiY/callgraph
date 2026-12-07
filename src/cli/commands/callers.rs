@@ -18,6 +18,8 @@ type Callers = (
     Vec<crate::index::CallerRow>,
     Vec<BrokenFile>,
     Option<crate::profile::LayerScope>,
+    // a `Típus::metódus` minta definíciós fájljai (szöveges kimenethez; üres: JSON-sorok)
+    Vec<PathBuf>,
 );
 
 /// A projekten belüli, minta szerinti hívókat JSONL-ként írja ki.
@@ -27,6 +29,8 @@ pub struct CallersCommand {
     project: Option<PathBuf>,
     /// `--by-layer`: szintenként rétegek szerint rendezve (a hívotthoz legközelebbi réteg elöl), `layer` mezővel.
     by_layer: bool,
+    /// `--format json`: mindig JSON-sorok (különben a `Típus::metódus` minta szakaszolt szöveget ad).
+    json: bool,
 }
 
 /// Egy sor a `--by-layer` kimenetben: a szokásos mezők és a hívó fájl szerepe (ismeretlennél nincs `layer`).
@@ -45,7 +49,14 @@ impl CallersCommand {
             depth,
             project,
             by_layer: false,
+            json: false,
         }
+    }
+
+    /// A `--format json` kapcsoló.
+    pub fn json(mut self, on: bool) -> Self {
+        self.json = on;
+        self
     }
 
     /// A `--by-layer` kapcsoló (alapból ki: a kimenet változatlan).
@@ -101,10 +112,22 @@ impl CallersCommand {
         } else {
             None
         };
+        // `Típus::metódus` (nincs fájl): a definíciót tartalmazó fájlok, hogy a kimenet a `<fájl>::<metódus>`
+        // szakaszolt szövege legyen; `--by-layer` / `--format json` mellett marad a JSON
+        let defining = if self.json || self.by_layer {
+            Vec::new()
+        } else {
+            graph
+                .slim_graphs()
+                .filter(|(_, file_graph)| super::callers_of::defines(file_graph, &self.pattern))
+                .map(|(key, _)| PathBuf::from(key))
+                .collect()
+        };
         Ok((
             graph.caller_index().callers(&self.pattern, self.depth)?,
             issues,
             scope,
+            defining,
         ))
     }
 }
@@ -112,10 +135,23 @@ impl CallersCommand {
 impl Command for CallersCommand {
     fn run(&self, out: &mut dyn Write, _err: &mut dyn Write) -> Result<i32> {
         let project = self.root();
-        let (mut rows, issues, scope) = self.callers(&project)?;
+        let (mut rows, issues, scope, defining) = self.callers(&project)?;
         // a JSONL-kimenet gépi: a szintaktikai hibás fájlok figyelmeztetése a hibakimenetre megy (kilépési kód: 0)
         let warning = crate::query::format::parse_trailer(&issues, crate::i18n::lang());
         _err.write_all(warning.as_bytes())?;
+        if !defining.is_empty() {
+            // legfeljebb 5 definíciós fájl (egy névnek több osztály is lehet gazdája): mind külön szakasz
+            for file in defining.into_iter().take(5) {
+                let command = super::CallersOfCommand::new(
+                    file,
+                    self.pattern.clone(),
+                    self.depth,
+                    Some(project.root().to_path_buf()),
+                );
+                command.run(&mut *out, &mut *_err)?;
+            }
+            return Ok(0);
+        }
         let Some(scope) = scope else {
             for row in rows {
                 serde_json::to_writer(&mut *out, &row)?;
