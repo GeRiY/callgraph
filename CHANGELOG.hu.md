@@ -17,7 +17,11 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   seeder) és `fe` (frontend: TS típus, `useForm`, `v-model`). A bemenet `x` (puszta név), `Class.x` vagy `Class::x`
   (tag, az osztálycsaláddal együtt) vagy `'x'` (csak string / kulcs). Fajtánként legfeljebb 4 hely látszik, utána
   `+N in M files`; a `--full` mindet kilistázza. A bizonytalan receiverű helyet `?` jelöli. MCP-ben a `search`
-  eszköz `kind: "uses"` értékkel. Egyelőre PHP, Blade és a Laravel frontend érintési pontok. Példa: `uses
+  eszköz `kind: "uses"` értékkel. Lefedi a PHP-t, a Bladet, a Laravel frontend érintési pontokat, a JS / TS / Vue-t és a Pythont. JS / TS /
+  Vue-ban megtalálja a TS interface / type tagokat, az osztálymezőket, a Vue `defineProps`-t, a sablonbeli olvasást
+  (`{{ order.status }}`), a `v-model` írást és az objektumkulcsokat. Pythonban a `self.x` írást és olvasást, az
+  osztályattribútumokat, a dataclass mezőket és a dict kulcsokat. A `Class.x` esetén csak az az osztályra (vagy
+  családjára) típusozott receiver biztos; a többi, az osztályt említő fájlban `?` jelölést kap. Példa: `uses
   Order.status · col 1 · model 1 · rule 2 · res 1 · fact 2 · write 6 · read 8 · key 6 · tpl 4 · fe 3`, majd olyan
   sorok, mint
   `col   database/migrations/2024_01_02_000000_create_orders_table.php:14 string`,
@@ -104,6 +108,22 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   `DashboardController::index → orders_by_status() (app/Support/helpers.php:4) → OrderRepository::findByStatus  (…:9, …:6)`
   a `violations` alatt, és
   `ctor cycle OrderService → PaymentService → StockService → OrderService (file:line, …)` a `cycles` alatt.
+
+- **A `show <dir> --format unused [--full]` kilistázza azokat a PHP metódusokat, amelyeket senki nem hív:** ugyanez
+  az MCP `outline` eszköz `format: "unused"` értékkel. Nem jelzi: a route actionöket és az invokable controllereket /
+  actionöket, a mágikus metódusokat, a listener, job, middleware, mail és notification hookokat, az Eloquent
+  kapcsolatokat, az accessorokat / mutatorokat, a scope-okat, a Blade vagy Vue sablonból hívott metódusokat, azokat
+  az interfész-implementációkat, amelyeknél az interfész metódusát használják, és a dinamikusan hívott metódusokat
+  (`$this->$method()` az osztályban stringből épített névvel, például `'export' . ucfirst($type)`,
+  `call_user_func([$this, 'x'])`, `[$this, 'x']`, `'Class@method'` config stringek). A docblockbeli említés nem
+  számít használatnak. A csak tesztekből hívott metódusok külön szerepelnek (`tests only`). Minden sornak van
+  megbízhatósága, `high` vagy `medium`; a medium sorok `?`-lel végződnek. Az az osztály, amelyre senki nem hivatkozik,
+  egy sor (`MegaReport … (whole class unused: 141 methods)`); a `--full` mindent kilistáz.
+
+- **A `trace <target> --budget [N]` kb. N tokenben megmutatja, mi kell X módosításához:** az alapérték 600. A kimenet a
+  metódus törzse (vágva), a hívói a hívási sorokkal, a hívottak szignatúrái, az event / listener és job átmenetek és
+  a tesztbeli hívók. A legfontosabb sorok vannak elöl (központiság és távolság szerint), a lábléc pedig jelzi, mennyi
+  maradt ki. MCP-ben a `trace` eszköz új `budget` paramétert kap.
 
 - **A `--strings` könyvtáron jelzi, ha gitignore-olt mappákat kihagyott:** hozzáteszi, hogy `(skipped N gitignored
   dirs: ... — pass the path to include)`, így a hiányzó találat nem rejtély.

@@ -16,7 +16,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   (frontend: TS type, `useForm`, `v-model`). The input is `x` (bare name), `Class.x` or `Class::x` (a member,
   including the class family) or `'x'` (string / key only). Each kind shows at most 4 sites, then `+N in M files`;
   `--full` lists all. A site with an uncertain receiver is marked `?`. In MCP, use the `search` tool with `kind:
-  "uses"`. PHP, Blade and the Laravel frontend touchpoints for now. Example: `uses Order.status · col 1 · model 1 ·
+  "uses"`. Covers PHP, Blade, the Laravel frontend touchpoints, JS / TS / Vue and Python. In JS / TS / Vue it
+  finds TS interface / type members, class fields, Vue `defineProps`, template reads (`{{ order.status }}`),
+  `v-model` writes and object keys. In Python it finds `self.x` writes and reads, class attributes, dataclass fields
+  and dict keys. For `Class.x`, only receivers typed as that class (or its family) are certain; other receivers in
+  files that mention the class are marked `?`. Example: `uses Order.status · col 1 · model 1 ·
   rule 2 · res 1 · fact 2 · write 6 · read 8 · key 6 · tpl 4 · fe 3`, then lines like
   `col   database/migrations/2024_01_02_000000_create_orders_table.php:14 string`,
   `rule  app/Http/Requests/UpdateOrderRequest.php:12 required|in:new,paid,cancelled` and
@@ -100,6 +104,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   `DashboardController::index → orders_by_status() (app/Support/helpers.php:4) → OrderRepository::findByStatus  (…:9, …:6)`
   under `violations`, and
   `ctor cycle OrderService → PaymentService → StockService → OrderService (file:line, …)` under `cycles`.
+
+- **`show <dir> --format unused [--full]` lists PHP methods nobody calls:** the same as the MCP `outline` tool with
+  `format: "unused"`. Not reported: route actions and invokable controllers / actions, magic methods, listener, job,
+  middleware, mail and notification hooks, Eloquent relations, accessors / mutators, scopes, methods called from
+  Blade or Vue templates, interface implementations whose interface method is used, and methods called dynamically
+  (`$this->$method()` with a name built from a string in the class such as `'export' . ucfirst($type)`,
+  `call_user_func([$this, 'x'])`, `[$this, 'x']`, `'Class@method'` config strings). A mention in a docblock does not
+  count as use. Methods called only from tests are listed separately (`tests only`). Each row has a confidence,
+  `high` or `medium`; medium rows end with `?`. A class nobody references at all is one line
+  (`MegaReport … (whole class unused: 141 methods)`); `--full` lists everything.
+
+- **`trace <target> --budget [N]` shows what you need to change X, in about N tokens:** the default is 600. The
+  output has the method's body (clipped), its callers with the call lines, its callees' signatures, event / listener
+  and job hops, and test callers. The most important lines come first (by centrality and distance), and a footer says
+  how much was left out. In MCP, the `trace` tool takes the new `budget` parameter.
 
 - **`--strings` on a directory says when it skipped gitignored folders:** it adds `(skipped N gitignored dirs: ... —
   pass the path to include)`, so a missing hit is not a mystery.
