@@ -243,10 +243,10 @@ impl Walk<'_> {
                             }
                         }
                     }
-                    "function_definition" => {
-                        if self.field_text(candidate, "name").as_deref() == Some(self.name) {
-                            self.def(candidate, class, "method");
-                        }
+                    "function_definition"
+                        if self.field_text(candidate, "name").as_deref() == Some(self.name) =>
+                    {
+                        self.def(candidate, class, "method");
                     }
                     _ => {}
                 }
