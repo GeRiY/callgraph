@@ -319,9 +319,8 @@ impl PhpWiring {
                 items.sort_by_key(|(line, is_class, _)| (*line, *is_class));
                 let mut event: Option<String> = None;
                 for (line, is_class, name) in items {
-                    if !is_class {
-                        event = Some(name);
-                    } else if name.split('\\').any(|part| part == "Events") {
+                    // sztring-kulcs vagy `Events` névtérbeli osztály: új esemény kezdődik
+                    if !is_class || name.split('\\').any(|part| part == "Events") {
                         event = Some(name);
                     } else if let Some(event) = &event {
                         found.push(Listener {
