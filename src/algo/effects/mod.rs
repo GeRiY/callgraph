@@ -438,11 +438,11 @@ pub(crate) fn render(
     let mut parts: Vec<String> = Vec::new();
     if report.name_only > 0 {
         let n = report.name_only;
-        parts.push(crate::tfl!(
-            lang,
-            "{n} name-only calls",
-            "{n} név szerinti hívás"
-        ));
+        parts.push(if n == 1 {
+            crate::tfl!(lang, "{n} name-only call", "{n} név szerinti hívás")
+        } else {
+            crate::tfl!(lang, "{n} name-only calls", "{n} név szerinti hívás")
+        });
     }
     if report.beyond > 0 {
         let n = report.beyond;
