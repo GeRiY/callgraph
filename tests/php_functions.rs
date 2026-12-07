@@ -78,8 +78,8 @@ fn outline_lists_the_functions_of_a_procedural_file() {
 #[test]
 fn body_of_a_function_nested_in_function_exists_works() {
     let project = Project::new();
-    let target = format!("{}/helpers.php::shout", project.0.to_string_lossy());
-    let out = project.run("show", &[target.as_str(), "--body"]);
+    // a projekt gyökeréhez relatív út (Windowson a `\\?\C:\…` + `/` vegyes abszolút út nem oldódik fel)
+    let out = project.run("show", &["helpers.php::shout", "--body"]);
     assert!(out.contains("<file>::shout"), "{out}");
     assert!(out.contains("strtoupper($s)"), "{out}");
 }
