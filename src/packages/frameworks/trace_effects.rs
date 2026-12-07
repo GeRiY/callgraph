@@ -26,13 +26,16 @@ pub(crate) fn run(root: &Path, target: &str, depth: usize, lang: Lang) -> String
     )
 }
 
+/// A gráfra kérdező függvény: (gráf, célonkénti kezdő metódusok, útvonal-relativizáló) → kimenet.
+pub(super) type Ask<'a> = &'a dyn Fn(&CallGraph, &[Vec<NodeId>], &dyn Fn(&str) -> String) -> String;
+
 /// A célok feloldása és a hívásgráf megszerzése; az `ask` a gráfot és a célonkénti kezdő metódusokat kapja (a
 /// `targets` sorrendjében, üres is lehet), a `fallback` akkor fut, ha a projekt nem olvasható. Az `--effects` és a
 /// `--to` közös belépője.
 pub(super) fn with_targets(
     root: &Path,
     targets: &[&str],
-    ask: &dyn Fn(&CallGraph, &[Vec<NodeId>], &dyn Fn(&str) -> String) -> String,
+    ask: Ask<'_>,
     fallback: &dyn Fn() -> String,
 ) -> String {
     let analyzer = Analyzer::with_defaults();
