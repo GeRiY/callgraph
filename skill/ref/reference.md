@@ -166,6 +166,7 @@ An empty or wrong result comes with a hint (`no call target matches …`, `Did y
 - **Work on a route / page (Laravel, Inertia, Vue, JS server routes):** `callgraph.sh trace route::events.show` first (also
   `Ctrl::method`, a URI, `Pages/X.vue`): the whole chain in <= 30 lines (route, middleware, action, rules, models, page + props).
   `trace <route|Ctrl::method> --effects [--depth N]` = what side effects it can cause (db, event → listener, queue, mail, http, cache, files, log) with `file:line`; `?` = name-only.
+  `trace A --to B [--depth N]` = the call path A → B (steps with call-site `file:line`, event → listener hops, `alt:` routes; none: nearest reached methods).
 - **"What does my current change affect":** `callgraph.sh impact` after editing (the git diff → changed symbols, callers, routes, pages, tests to run).
 - **"Who calls this / what does it affect if I change it":** `callgraph.sh <dir> --grep '(^|::|\.|->)name$' --depth 2`
   (the name pattern catches every call) → `callgraph.sh <caller file>::<caller method> --body`.

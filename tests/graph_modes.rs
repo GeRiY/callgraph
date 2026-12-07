@@ -1,4 +1,4 @@
-//! Gráf-módok: `trace <cél> --effects [--depth N]` (mellékhatások a hívásgráfból) a CLI-n és az MCP `trace`
+//! Gráf-módok: `trace <cél> --effects` (mellékhatások) és `trace <A> --to <B>` (hívás-út) a CLI-n és az MCP `trace`
 //! eszközén. A fixture a `tests/fixtures/web/laravel_app` másolata + extra fájlok (a fixtúrát nem módosítjuk).
 
 use std::fs;
@@ -435,5 +435,181 @@ fn a_listener_found_only_by_its_type_hint_outside_app_listeners_is_a_guess() {
     assert!(
         line(&out, "log").contains("Log::info  app/Refunds/Listeners/LogRefund.php:12 ?"),
         "{out}"
+    );
+}
+
+// --- `trace <A> --to <B>`: hívás-út ---
+
+#[test]
+fn a_certain_path_through_a_service_shows_the_call_sites() {
+    let project = orders();
+    let out = project.trace(&["OrderController::store", "--to", "LoanDesk::checkout"]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines[0], "path OrderController::store → LoanDesk::checkout  (1 hop)",
+        "{out}"
+    );
+    // a hívó sora a hívási hely (a controller 14. sora), a végén a definíció sora
+    assert!(
+        lines[1].starts_with("1. OrderController::store ")
+            && lines[1].ends_with("app/Http/Controllers/OrderController.php:14"),
+        "{out}"
+    );
+    assert!(
+        lines[2].starts_with("2. LoanDesk::checkout ")
+            && lines[2].ends_with("app/Services/LoanDesk.php:10"),
+        "{out}"
+    );
+    assert!(!out.contains(" ?"), "{out}");
+    // a route-név ugyanarra a kezdőpontra oldódik fel
+    let by_route = project.trace(&["route::orders.store", "--to", "LoanDesk::checkout"]);
+    assert_eq!(by_route, out);
+}
+
+#[test]
+fn a_path_through_an_event_shows_the_wiring_hop() {
+    let project = orders();
+    let out = project.trace(&["route::orders.store", "--to", "SendLoanReceipt::handle"]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines[0], "path OrderController::store → SendLoanReceipt::handle  (2 hops)",
+        "{out}"
+    );
+    assert!(
+        lines[2].starts_with("2. LoanDesk::checkout ")
+            && lines[2].ends_with("app/Services/LoanDesk.php:15"),
+        "{out}"
+    );
+    assert_eq!(lines[3], "   event BookLoaned →", "{out}");
+    assert!(
+        lines[4].ends_with("app/Listeners/SendLoanReceipt.php:9"),
+        "{out}"
+    );
+    assert!(lines.len() <= 10, "{out}");
+}
+
+#[test]
+fn a_listener_found_only_by_its_type_hint_gives_a_guess_path_marked_with_a_question_mark() {
+    let project = Project::laravel(&[
+        ("routes/web.php", REFUND_ROUTES),
+        (
+            "app/Http/Controllers/RefundController.php",
+            REFUND_CONTROLLER,
+        ),
+        ("app/Events/RefundRequested.php", REFUND_EVENT),
+        ("app/Refunds/Listeners/LogRefund.php", REFUND_LISTENER),
+    ]);
+    let out = project.trace(&["route::refunds.store", "--to", "LogRefund::handle"]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(
+        lines[0].starts_with("path RefundController::store → LogRefund::handle  (1 hop; ? = "),
+        "{out}"
+    );
+    assert!(
+        lines[1].ends_with("app/Http/Controllers/RefundController.php:11 ?"),
+        "{out}"
+    );
+    assert_eq!(lines[2], "   event RefundRequested →", "{out}");
+}
+
+#[test]
+fn without_a_path_one_line_and_the_nearest_reached_methods_are_shown() {
+    let project = orders();
+    // fordítva nincs hívás: a checkout-ból a controllerbe nem vezet út
+    let out = project.trace(&["LoanDesk::checkout", "--to", "OrderController::store"]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines[0], "? no path LoanDesk::checkout → OrderController::store within depth 6",
+        "{out}"
+    );
+    assert!(
+        lines[1].starts_with("reached: ") && lines[1].contains("SendLoanReceipt::print"),
+        "{out}"
+    );
+    assert!(
+        lines[1].ends_with("(--depth 8 / callers OrderController::store)"),
+        "{out}"
+    );
+    assert_eq!(lines.len(), 2, "{out}");
+}
+
+#[test]
+fn the_depth_limit_cuts_the_path() {
+    let project = orders();
+    let shallow = project.trace(&[
+        "OrderController::store",
+        "--to",
+        "SendLoanReceipt::handle",
+        "--depth",
+        "1",
+    ]);
+    assert!(
+        shallow.starts_with(
+            "? no path OrderController::store → SendLoanReceipt::handle within depth 1"
+        ),
+        "{shallow}"
+    );
+    let deep = project.trace(&[
+        "OrderController::store",
+        "--to=SendLoanReceipt::handle",
+        "--depth=2",
+    ]);
+    assert!(deep.contains("(2 hops)"), "{deep}");
+}
+
+#[test]
+fn to_and_effects_exclude_each_other_and_an_unknown_end_is_one_line() {
+    let project = orders();
+    let clash = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+        .args([
+            "trace",
+            "OrderController::store",
+            "--to",
+            "LoanDesk::checkout",
+            "--effects",
+            "--project",
+        ])
+        .arg(&project.0)
+        .current_dir(&project.0)
+        .env("CALLGRAPH_LANG", "en")
+        .env("CALLGRAPH_UPDATE_CHECK", "0")
+        .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
+        .output()
+        .unwrap();
+    assert!(!clash.status.success());
+    let stderr = String::from_utf8_lossy(&clash.stderr);
+    assert!(stderr.contains("--to <B>"), "{stderr}");
+    let unknown = project.trace(&["OrderController::store", "--to", "Nope::missing"]);
+    assert_eq!(unknown.lines().count(), 1, "{unknown}");
+    assert!(
+        unknown.starts_with("? unknown target 'Nope::missing'"),
+        "{unknown}"
+    );
+}
+
+#[test]
+fn the_mcp_trace_tool_has_a_to_parameter_and_returns_the_path() {
+    let project = orders();
+    let mut session = Session::start(&project.0);
+    let list = session.request(2, "tools/list", json!({}));
+    let trace = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "trace")
+        .expect("trace tool");
+    assert!(
+        trace["inputSchema"]["properties"].get("to").is_some(),
+        "{trace}"
+    );
+    let result = session.request(
+        3,
+        "tools/call",
+        json!({"name": "trace", "arguments": {"target": "route::orders.store", "to": "SendLoanReceipt::handle", "depth": 3}}),
+    );
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(
+        text.starts_with("path OrderController::store → SendLoanReceipt::handle  (2 hops)"),
+        "{result}"
     );
 }

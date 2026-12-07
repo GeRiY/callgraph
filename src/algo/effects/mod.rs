@@ -310,20 +310,7 @@ impl<'g> Walk<'g> {
 
     /// Az eseményt hordozó osztály rövid neve a hívási helyen (a `new E` / `E::dispatch` levele), ha van.
     fn event_name(&self, edges: &[super::graph::Edge], site: (u32, u32)) -> String {
-        for edge in edges.iter().filter(|e| e.call_site == site) {
-            let target = self.graph.node(edge.to);
-            if !target.is_leaf() {
-                continue;
-            }
-            let text = target.name.as_ref();
-            let class = text.rsplit_once("::").map_or(text, |(class, _)| class);
-            let mut segments: Vec<&str> = class.split('\\').collect();
-            let name = segments.pop().unwrap_or("");
-            if segments.contains(&"Events") && !name.is_empty() {
-                return name.to_owned();
-            }
-        }
-        "event".to_owned()
+        event_name_at(self.graph, edges, site)
     }
 
     fn hit(
@@ -352,8 +339,31 @@ impl<'g> Walk<'g> {
     }
 }
 
+/// Az eseményt hordozó osztály rövid neve a hívási helyen (a `new E` / `E::dispatch` levele), ha van; különben
+/// `event`. A `trace --to` is ezt használja a bekötés-ugrás kiírásához.
+pub(crate) fn event_name_at(
+    graph: &CallGraph,
+    edges: &[super::graph::Edge],
+    site: (u32, u32),
+) -> String {
+    for edge in edges.iter().filter(|e| e.call_site == site) {
+        let target = graph.node(edge.to);
+        if !target.is_leaf() {
+            continue;
+        }
+        let text = target.name.as_ref();
+        let class = text.rsplit_once("::").map_or(text, |(class, _)| class);
+        let mut segments: Vec<&str> = class.split('\\').collect();
+        let name = segments.pop().unwrap_or("");
+        if segments.contains(&"Events") && !name.is_empty() {
+            return name.to_owned();
+        }
+    }
+    "event".to_owned()
+}
+
 /// A definíció `Osztály::metódus` címkéje (konténer nélkül csak a név).
-fn def_label(graph: &CallGraph, node: NodeId) -> String {
+pub(crate) fn def_label(graph: &CallGraph, node: NodeId) -> String {
     let info = graph.node(node);
     match &info.container {
         Some(container) => format!("{container}::{}", info.name),

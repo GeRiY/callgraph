@@ -8,21 +8,22 @@ use super::CliArgs;
 /// The command usage (shared by the CLI and the error message).
 pub(crate) fn trace_usage() -> &'static str {
     crate::t!(
-        "callgraph trace <target> [--effects [--depth N]] [--project <alias|dir>]  (one compact chain, at most 30 lines: route -> middleware -> controller action -> FormRequest rules -> models -> Inertia page and its props -> child components; target: route::name, route:GET:/uri, a URI, Controller::method, file::method, Pages/X.vue, livewire:counter or filament:posts; --effects: the side effects the target can cause (db, event, queue, mail, http, cache, files, log) with file:line, depth 4 by default, at most 8)",
-        "callgraph trace <cél> [--effects [--depth N]] [--project <alias|mappa>]  (egy tömör lánc, legfeljebb 30 sor: route -> middleware -> controller-akció -> FormRequest-szabályok -> modellek -> Inertia-oldal és props-ai -> gyerek-komponensek; cél: route::név, route:GET:/uri, egy URI, Controller::metódus, fájl::metódus, Pages/X.vue, livewire:counter vagy filament:posts; --effects: a cél mellékhatásai (db, event, queue, mail, http, cache, files, log) fájl:sorral, alapból 4 mély, legfeljebb 8)"
+        "callgraph trace <target> [--effects | --to <B>] [--depth N] [--project <alias|dir>]  (one compact chain, at most 30 lines: route -> middleware -> controller action -> FormRequest rules -> models -> Inertia page and its props -> child components; target: route::name, route:GET:/uri, a URI, Controller::method, file::method, Pages/X.vue, livewire:counter or filament:posts; --effects: the side effects the target can cause (db, event, queue, mail, http, cache, files, log) with file:line, depth 4 by default, at most 8; --to <B>: the call path from the target to B with file:line per step, alternatives and the nearest reached methods if none, depth 6 by default, at most 8)",
+        "callgraph trace <cél> [--effects | --to <B>] [--depth N] [--project <alias|mappa>]  (egy tömör lánc, legfeljebb 30 sor: route -> middleware -> controller-akció -> FormRequest-szabályok -> modellek -> Inertia-oldal és props-ai -> gyerek-komponensek; cél: route::név, route:GET:/uri, egy URI, Controller::metódus, fájl::metódus, Pages/X.vue, livewire:counter vagy filament:posts; --effects: a cél mellékhatásai (db, event, queue, mail, http, cache, files, log) fájl:sorral, alapból 4 mély, legfeljebb 8; --to <B>: a hívás-út a céltól B-ig lépésenként fájl:sorral, alternatívákkal, út híján a legközelebb elért metódusokkal, alapból 6 mély, legfeljebb 8)"
     )
 }
 
-/// A `--effects` hívásmélysége: alapértelmezett és felső határ.
+/// A `--effects` hívásmélysége: alapértelmezett és felső határ (a `--to`-é: `crate::algo::path`).
 const DEFAULT_DEPTH: usize = 4;
 const MAX_DEPTH: usize = 8;
 
-/// `trace <target> [--effects [--depth N]] [--project <alias|dir>]`.
+/// `trace <target> [--effects | --to <B>] [--depth N] [--project <alias|dir>]`.
 pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
     let usage = || CallgraphError::Usage(trace_usage().into());
     let mut target: Option<String> = None;
     let mut project = None;
     let mut effects = false;
+    let mut to: Option<String> = None;
     let mut depth: Option<usize> = None;
     let mut i = 0;
     while i < args.len() {
@@ -33,6 +34,13 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
             }
             x if x.starts_with("--project=") => project = Some(x["--project=".len()..].to_owned()),
             "--effects" => effects = true,
+            "--to" if i + 1 < args.len() && to.is_none() => {
+                to = Some(args[i + 1].trim().to_owned());
+                i += 1;
+            }
+            x if x.starts_with("--to=") && to.is_none() => {
+                to = Some(x["--to=".len()..].trim().to_owned());
+            }
             "--depth" if i + 1 < args.len() => {
                 depth = Some(args[i + 1].parse().map_err(|_| usage())?);
                 i += 1;
@@ -52,15 +60,29 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
     if project.as_deref().is_some_and(str::is_empty) {
         return Err(usage());
     }
-    // a `--depth` csak a `--effects`-hez tartozik; a 0 értelmetlen, a túl nagy a felső határra szorul
-    if depth.is_some() && !effects || depth == Some(0) {
+    // a `--to` és az `--effects` kizárják egymást; a `--depth` valamelyikhez tartozik; a 0 értelmetlen, a túl
+    // nagy a felső határra szorul
+    if to.as_deref().is_some_and(str::is_empty)
+        || to.is_some() && effects
+        || depth.is_some() && !effects && to.is_none()
+        || depth == Some(0)
+    {
         return Err(usage());
     }
     let effects = effects.then(|| depth.unwrap_or(DEFAULT_DEPTH).min(MAX_DEPTH));
+    let to = to.map(|b| {
+        (
+            b,
+            depth
+                .unwrap_or(crate::algo::path::DEFAULT_DEPTH)
+                .min(crate::algo::path::MAX_DEPTH),
+        )
+    });
     Ok(CliArgs::Trace {
         target,
         project,
         effects,
+        to,
     })
 }
 
@@ -79,7 +101,8 @@ mod tests {
             CliArgs::Trace {
                 target: "route::password.reset".into(),
                 project: None,
-                effects: None
+                effects: None,
+                to: None
             }
         );
         assert_eq!(
@@ -87,7 +110,8 @@ mod tests {
             CliArgs::Trace {
                 target: "EventController::show".into(),
                 project: Some("/x".into()),
-                effects: None
+                effects: None,
+                to: None
             }
         );
         for bad in [
@@ -98,6 +122,10 @@ mod tests {
             &["a", "--depth", "3"],
             &["a", "--effects", "--depth", "0"],
             &["a", "--effects", "--depth", "x"],
+            &["a", "--to"],
+            &["a", "--to", "b", "--effects"],
+            &["a", "--to", "b", "--depth", "0"],
+            &["a", "--to="],
             &[" "],
         ] {
             assert!(parse_trace(&s(bad)).is_err(), "{bad:?}");
@@ -113,5 +141,25 @@ mod tests {
         assert_eq!(depth(&["X::y", "--effects"]), Some(4));
         assert_eq!(depth(&["X::y", "--effects", "--depth", "2"]), Some(2));
         assert_eq!(depth(&["--depth=99", "X::y", "--effects"]), Some(8));
+    }
+
+    #[test]
+    fn to_parses_the_second_endpoint_with_depth_six_by_default_capped_at_eight() {
+        let to = |args: &[&str]| match parse_trace(&s(args)).unwrap() {
+            CliArgs::Trace { to, effects, .. } => {
+                assert_eq!(effects, None);
+                to
+            }
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(to(&["A::x", "--to", "B::y"]), Some(("B::y".into(), 6)));
+        assert_eq!(
+            to(&["A::x", "--to=B::y", "--depth", "3"]),
+            Some(("B::y".into(), 3))
+        );
+        assert_eq!(
+            to(&["--depth=99", "A::x", "--to", "B::y"]),
+            Some(("B::y".into(), 8))
+        );
     }
 }

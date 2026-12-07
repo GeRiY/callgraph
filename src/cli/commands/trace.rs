@@ -13,6 +13,8 @@ pub struct TraceCommand {
     project: Option<String>,
     /// `--effects [--depth N]`: a hívásmélység (a cél mellékhatásai a feladat-szelet helyett).
     effects: Option<usize>,
+    /// `--to <B> [--depth N]`: a másik végpont és a hívásmélység (hívás-út a cél és a B között).
+    to: Option<(String, usize)>,
     home: SkillHome,
 }
 
@@ -21,12 +23,14 @@ impl TraceCommand {
         target: String,
         project: Option<String>,
         effects: Option<usize>,
+        to: Option<(String, usize)>,
         home: SkillHome,
     ) -> Self {
         Self {
             target,
             project,
             effects,
+            to,
             home,
         }
     }
@@ -36,11 +40,14 @@ impl Command for TraceCommand {
     fn run(&self, out: &mut dyn Write, _err: &mut dyn Write) -> Result<i32> {
         let root = super::project_root(&self.home, self.project.as_deref())?;
         let lang = crate::i18n::lang();
-        let text = match self.effects {
-            Some(depth) => {
+        let text = match (&self.to, self.effects) {
+            (Some((to, depth)), _) => {
+                crate::packages::frameworks::trace_path::run(&root, &self.target, to, *depth, lang)
+            }
+            (None, Some(depth)) => {
                 crate::packages::frameworks::trace_effects::run(&root, &self.target, depth, lang)
             }
-            None => crate::packages::frameworks::trace::run(&root, &self.target, lang),
+            (None, None) => crate::packages::frameworks::trace::run(&root, &self.target, lang),
         };
         out.write_all(text.as_bytes())?;
         Ok(0)

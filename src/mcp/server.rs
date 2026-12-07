@@ -277,7 +277,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Project profile (~15 lines): architecture, layers with folders and file counts, patterns, notable packages (`stack:`); `packages: true` = every direct dependency. Call it first in an unfamiliar project, then pass `layer` (e.g. \"service\") to `outline` / `search` / `find_callers`. Example: {} or {\"full\": true}."
+        description = "Project profile (~15 lines): architecture, layers with folders and file counts, patterns, notable packages (`stack:`); `packages: true` = every direct dependency. Call it first in an unfamiliar project, then pass `layer` (e.g. \"service\") to `outline` / `search` / `find_callers`."
     )]
     async fn project_profile(&self, Parameters(p): Parameters<ProfileParams>) -> CallToolResult {
         let started = Instant::now();
@@ -332,7 +332,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Run a suggested next step by number instead of composing the call: some results end with `↪ r7 possible next: [1] … [2] …` (server run with `--next`). Use it only if a suggestion fits your task; else ignore the line. Example: {\"result_id\": \"r7\", \"choice\": [1, 3]}. Ids are per project and expire after 24 hours."
+        description = "Run a suggested next step by number: some results end with `↪ r7 possible next: [1] … [2] …` (server run with `--next`). Ignore it if no suggestion fits. Example: {\"result_id\": \"r7\", \"choice\": [1, 3]}. Ids expire after 24 hours."
     )]
     async fn next(&self, Parameters(p): Parameters<NextParams>) -> CallToolResult {
         let started = Instant::now();

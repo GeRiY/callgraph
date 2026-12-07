@@ -6,6 +6,7 @@
 pub(crate) mod effects;
 mod entry;
 mod graph;
+pub(crate) mod path;
 #[cfg(test)]
 mod tests;
 

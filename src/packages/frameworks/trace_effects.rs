@@ -18,6 +18,23 @@ use crate::locate::ProjectSource;
 /// A cél mellékhatásai `depth` hívásnyira; mindig rövid szöveg (ismeretlen célnál egy sor).
 pub(crate) fn run(root: &Path, target: &str, depth: usize, lang: Lang) -> String {
     let target = target.trim();
+    with_targets(
+        root,
+        &[target],
+        &|graph, starts, rel| answer(graph, &starts[0], target, depth, rel, lang),
+        &|| unknown_line(target, lang),
+    )
+}
+
+/// A célok feloldása és a hívásgráf megszerzése; az `ask` a gráfot és a célonkénti kezdő metódusokat kapja (a
+/// `targets` sorrendjében, üres is lehet), a `fallback` akkor fut, ha a projekt nem olvasható. Az `--effects` és a
+/// `--to` közös belépője.
+pub(super) fn with_targets(
+    root: &Path,
+    targets: &[&str],
+    ask: &dyn Fn(&CallGraph, &[Vec<NodeId>], &dyn Fn(&str) -> String) -> String,
+    fallback: &dyn Fn() -> String,
+) -> String {
     let analyzer = Analyzer::with_defaults();
     let packages = crate::packages::open(root);
     let mut laravel = Laravel::detect(root, &packages);
@@ -35,28 +52,42 @@ pub(crate) fn run(root: &Path, target: &str, depth: usize, lang: Lang) -> String
             laravel.load_psr4(&DiskProjectFiles);
         }
     });
-    let actions: Vec<(String, String)> = laravel
-        .as_ref()
-        .map(|laravel| {
+    let actions: Vec<Vec<(String, String)>> = targets
+        .iter()
+        .map(|target| {
             laravel
-                .find_routes(target)
-                .iter()
-                .filter_map(|route| match &route.action {
-                    Action::Controller { class, method } => Some((class.clone(), method.clone())),
-                    _ => None,
+                .as_ref()
+                .map(|laravel| {
+                    laravel
+                        .find_routes(target)
+                        .iter()
+                        .filter_map(|route| match &route.action {
+                            Action::Controller { class, method } => {
+                                Some((class.clone(), method.clone()))
+                            }
+                            _ => None,
+                        })
+                        .collect()
                 })
-                .collect()
+                .unwrap_or_default()
         })
-        .unwrap_or_default();
+        .collect();
     let rel =
         |path: &str| relative(Path::new(path), root, &base).unwrap_or_else(|| path.to_owned());
-    let ask = |graph: &CallGraph| answer(graph, &actions, target, depth, &rel, lang);
+    let resolve = |graph: &CallGraph| -> String {
+        let starts: Vec<Vec<NodeId>> = targets
+            .iter()
+            .zip(&actions)
+            .map(|(target, actions)| find_starts(graph, actions, target))
+            .collect();
+        ask(graph, &starts, &rel)
+    };
     if std::env::var_os("CALLGRAPH_NO_GRAPH").is_none()
         && let Some(shared) = crate::graph::shared(root)
     {
         let mut guard = crate::graph::lock(&shared);
         if let Ok(graph) = guard.call_graph(&analyzer) {
-            return ask(graph);
+            return resolve(graph);
         }
     }
     // tároló nélkül (írásvédett projekt, `CALLGRAPH_NO_GRAPH=1`): a gráf egyszer, a fájlokból
@@ -68,28 +99,27 @@ pub(crate) fn run(root: &Path, target: &str, depth: usize, lang: Lang) -> String
                 .map(|file| (file.path.to_string_lossy().into_owned(), file.graph))
                 .collect();
             let graph = CallGraph::build(owned.iter().map(|(path, graph)| (path.as_str(), *graph)));
-            ask(&graph)
+            resolve(&graph)
         })
-        .unwrap_or_else(|_| unknown_line(target, lang))
+        .unwrap_or_else(|_| fallback())
 }
 
 fn answer(
     graph: &CallGraph,
-    actions: &[(String, String)],
+    starts: &[NodeId],
     target: &str,
     depth: usize,
     rel: &dyn Fn(&str) -> String,
     lang: Lang,
 ) -> String {
-    let starts = find_starts(graph, actions, target);
     if starts.is_empty() {
         return unknown_line(target, lang);
     }
-    let report = effects::analyze(graph, &starts, depth);
+    let report = effects::analyze(graph, starts, depth);
     effects::render(
         graph,
         &report,
-        &effects::start_label(graph, &starts),
+        &effects::start_label(graph, starts),
         rel,
         lang,
     )

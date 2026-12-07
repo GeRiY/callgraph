@@ -1,0 +1,414 @@
+//! `trace <A> --to <B>`: hívás-út két pont között. A hívásgráfon (`CallGraph`) hátrafelé szélességi bejárás a cél
+//! metódus(ok)ból (`dist`: hány hívásnyira van a célhoz), majd mélységi keresés az `A`-ból, amely csak a
+//! `dist`-tel még beférő éleken megy: a legrövidebb és (legfeljebb eggyel hosszabb) közel-legrövidebb egyszerű
+//! utak, legfeljebb `MAX_PATHS` különböző. Előbb csak biztos (`Certain` + `Via`) élekkel; ha úgy nincs út, a
+//! név szerinti találgatással (`Guess`) is, és az ilyen ugrás `?`-es. Ha így sincs út, a „határ”: a bejárás
+//! legmélyebb csomópontjai közül a célhoz legközelebbiek.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use super::effects::{def_label, event_name_at};
+use super::graph::{CallGraph, Certainty, Edge, FIRST_WIRE, FLAG_TEST, NodeId};
+use crate::i18n::Lang;
+
+/// Az alapértelmezett és a legnagyobb hívásmélység (ugrás).
+pub(crate) const DEFAULT_DEPTH: usize = 6;
+pub(crate) const MAX_DEPTH: usize = 8;
+/// A bejárt csomópontok felső határa (a végtelen szétágazás ellen).
+const NODE_CAP: usize = 5000;
+/// Legfeljebb ennyi különböző utat mutat.
+const MAX_PATHS: usize = 3;
+/// A mélységi keresés összes lépés-kerete, és a begyűjtött jelöltek határa a rendezés előtt.
+const DFS_BUDGET: usize = 50_000;
+const MAX_CANDIDATES: usize = 24;
+/// A határ legfeljebb ennyi csomópontja.
+const MAX_FRONTIER: usize = 3;
+/// A bekötés-kategóriák sorszáma a `FIRST_WIRE` után: event 0, observer 1, job 2, notification 3, route 4.
+const WIRE_ROUTE: u8 = 4;
+const WIRE_KINDS: u8 = 5;
+
+/// Egy megtalált út: `nodes.len() == edges.len() + 1`, az `edges[i]` a `nodes[i]` → `nodes[i + 1]` hívás.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Found {
+    pub nodes: Vec<NodeId>,
+    pub edges: Vec<Edge>,
+}
+
+impl Found {
+    /// Az ugrások száma.
+    pub(crate) fn hops(&self) -> usize {
+        self.edges.len()
+    }
+
+    /// A név szerinti (`Guess`) ugrások száma.
+    pub(crate) fn guesses(&self) -> usize {
+        self.edges
+            .iter()
+            .filter(|e| e.certainty == Certainty::Guess)
+            .count()
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum Outcome {
+    /// Legalább egy út; a `guess` igaz, ha csak a találgatással együtt lett út.
+    Paths { paths: Vec<Found>, guess: bool },
+    /// Nincs út: a határ csomópontjai, és hogy a csomópont-határ miatt állt-e meg a bejárás.
+    Missing { frontier: Vec<NodeId>, capped: bool },
+}
+
+/// Követhető-e a hívás-él: definícióra mutat, nem útvonal-bekötés, és (biztos módban) nem találgatás.
+fn follow(graph: &CallGraph, edge: &Edge, guess: bool) -> bool {
+    !graph.node(edge.to).is_leaf()
+        && edge.category != FIRST_WIRE + WIRE_ROUTE
+        && (guess || edge.certainty != Certainty::Guess)
+}
+
+/// A célokból hátrafelé: minden csomópont legkisebb hívás-távolsága a célhoz (legfeljebb `depth`). Teszt-metódus
+/// közbülső csomópont nem lehet (kivéve a kezdők). A második érték: a csomópont-határ miatt állt-e meg.
+fn distances_to(
+    graph: &CallGraph,
+    starts: &HashSet<NodeId>,
+    targets: &[NodeId],
+    depth: usize,
+    guess: bool,
+) -> (HashMap<NodeId, usize>, bool) {
+    let mut dist: HashMap<NodeId, usize> = targets.iter().map(|&t| (t, 0)).collect();
+    let mut queue: VecDeque<NodeId> = targets.iter().copied().collect();
+    while let Some(node) = queue.pop_front() {
+        let at = dist[&node];
+        if at >= depth {
+            continue;
+        }
+        if dist.len() > NODE_CAP {
+            return (dist, true);
+        }
+        for (caller, edge) in graph.callers(node) {
+            if !follow(graph, edge, guess)
+                || dist.contains_key(&caller)
+                || (graph.node(caller).has(FLAG_TEST) && !starts.contains(&caller))
+            {
+                continue;
+            }
+            dist.insert(caller, at + 1);
+            queue.push_back(caller);
+        }
+    }
+    (dist, false)
+}
+
+/// A mélységi keresés állapota.
+struct Dfs<'g> {
+    graph: &'g CallGraph,
+    dist: &'g HashMap<NodeId, usize>,
+    targets: &'g HashSet<NodeId>,
+    guess: bool,
+    /// A megengedett legnagyobb úthossz (ugrás).
+    limit: usize,
+    budget: usize,
+    found: Vec<Found>,
+}
+
+impl Dfs<'_> {
+    fn walk(&mut self, nodes: &mut Vec<NodeId>, edges: &mut Vec<Edge>) {
+        let node = *nodes.last().expect("az út nem üres");
+        if self.targets.contains(&node) {
+            let path = Found {
+                nodes: nodes.clone(),
+                edges: edges.clone(),
+            };
+            if !self.found.contains(&path) {
+                self.found.push(path);
+            }
+            return;
+        }
+        if edges.len() >= self.limit || self.budget == 0 || self.found.len() >= MAX_CANDIDATES {
+            return;
+        }
+        self.budget -= 1;
+        // csomópontonként a legerősebb (legbiztosabb) él; azonos erősségnél a korábbi hívási hely
+        let mut best: Vec<Edge> = Vec::new();
+        for edge in self.graph.callees(node) {
+            if !follow(self.graph, edge, self.guess) {
+                continue;
+            }
+            match best.iter_mut().find(|b| b.to == edge.to) {
+                Some(old) if edge.certainty < old.certainty => *old = *edge,
+                Some(_) => {}
+                None => best.push(*edge),
+            }
+        }
+        for edge in best {
+            let Some(&rest) = self.dist.get(&edge.to) else {
+                continue;
+            };
+            if edges.len() + 1 + rest > self.limit || nodes.contains(&edge.to) {
+                continue;
+            }
+            nodes.push(edge.to);
+            edges.push(edge);
+            self.walk(nodes, edges);
+            edges.pop();
+            nodes.pop();
+        }
+    }
+}
+
+/// Utak egy módban (biztos / találgatással): a legrövidebb és az eggyel hosszabb egyszerű utak, rendezve.
+fn paths_in_mode(
+    graph: &CallGraph,
+    starts: &[NodeId],
+    targets: &[NodeId],
+    depth: usize,
+    guess: bool,
+) -> (Vec<Found>, bool) {
+    let start_set: HashSet<NodeId> = starts.iter().copied().collect();
+    let (dist, capped) = distances_to(graph, &start_set, targets, depth, guess);
+    let Some(shortest) = starts.iter().filter_map(|s| dist.get(s)).min().copied() else {
+        return (Vec::new(), capped);
+    };
+    let target_set: HashSet<NodeId> = targets.iter().copied().collect();
+    let mut dfs = Dfs {
+        graph,
+        dist: &dist,
+        targets: &target_set,
+        guess,
+        limit: shortest,
+        budget: DFS_BUDGET,
+        found: Vec::new(),
+    };
+    // előbb a legrövidebbek; ha kevés, az eggyel hosszabbak is (a mélységen belül)
+    for limit in shortest..=(shortest + 1).min(depth) {
+        dfs.limit = limit;
+        for &start in starts {
+            if dist.get(&start).is_some_and(|&d| d <= limit) {
+                dfs.walk(&mut vec![start], &mut Vec::new());
+            }
+        }
+        if dfs.found.len() >= MAX_PATHS {
+            break;
+        }
+    }
+    let mut paths = dfs.found;
+    // rövidebb előbb, azon belül a kevesebb találgatás; a rendezés stabil
+    paths.sort_by_key(|p| (p.hops(), p.guesses()));
+    paths.truncate(MAX_PATHS);
+    (paths, capped)
+}
+
+/// A kezdő metódusokból a célok egyikébe vezető utak `depth` ugrásnyira (1..=`MAX_DEPTH`). A kezdők és a célok
+/// nem lehetnek közösek (a hívó kezeli).
+pub(crate) fn find(
+    graph: &CallGraph,
+    starts: &[NodeId],
+    targets: &[NodeId],
+    depth: usize,
+) -> Outcome {
+    let depth = depth.clamp(1, MAX_DEPTH);
+    let mut capped = false;
+    for guess in [false, true] {
+        let (paths, hit_cap) = paths_in_mode(graph, starts, targets, depth, guess);
+        capped |= hit_cap;
+        if !paths.is_empty() {
+            return Outcome::Paths { paths, guess };
+        }
+    }
+    let (frontier, hit_cap) = frontier(graph, starts, targets, depth);
+    Outcome::Missing {
+        frontier,
+        capped: capped || hit_cap,
+    }
+}
+
+/// A két fájl-út közös, egymás utáni elemeinek száma (a célhoz közelebbi fájl nagyobb).
+fn closeness(a: &str, b: &str) -> usize {
+    a.split('/')
+        .zip(b.split('/'))
+        .take_while(|(x, y)| x == y)
+        .count()
+}
+
+/// A határ: az előre-bejárás (találgatással együtt) legmélyebb csomópontjai közül a célhoz fájl-úton legközelebbi
+/// legfeljebb `MAX_FRONTIER`; kevés legmélyebb esetén a feljebbi rétegekből egészül ki.
+fn frontier(
+    graph: &CallGraph,
+    starts: &[NodeId],
+    targets: &[NodeId],
+    depth: usize,
+) -> (Vec<NodeId>, bool) {
+    let mut at: HashMap<NodeId, usize> = starts.iter().map(|&s| (s, 0)).collect();
+    let mut queue: VecDeque<NodeId> = starts.iter().copied().collect();
+    let mut capped = false;
+    while let Some(node) = queue.pop_front() {
+        let d = at[&node];
+        if d >= depth {
+            continue;
+        }
+        if at.len() > NODE_CAP {
+            capped = true;
+            break;
+        }
+        for edge in graph.callees(node) {
+            if follow(graph, edge, true)
+                && !graph.node(edge.to).has(FLAG_TEST)
+                && !at.contains_key(&edge.to)
+            {
+                at.insert(edge.to, d + 1);
+                queue.push_back(edge.to);
+            }
+        }
+    }
+    let score = |node: NodeId| {
+        targets
+            .iter()
+            .map(|&t| closeness(graph.node_file(node), graph.node_file(t)))
+            .max()
+            .unwrap_or(0)
+    };
+    let mut ranked: Vec<(NodeId, usize)> = at.into_iter().collect();
+    // legmélyebb réteg előbb, azon belül a célhoz közelebbi fájl; a végén a sorszám (determinisztikus)
+    ranked.sort_by_key(|&(node, d)| (std::cmp::Reverse(d), std::cmp::Reverse(score(node)), node));
+    let frontier = ranked
+        .into_iter()
+        .map(|(node, _)| node)
+        .take(MAX_FRONTIER)
+        .collect();
+    (frontier, capped)
+}
+
+/// A hívási hely kiírása: `út:sor`.
+fn place(graph: &CallGraph, rel: &dyn Fn(&str) -> String, site: (u32, u32)) -> String {
+    format!("{}:{}", rel(graph.file(site.0)), site.1)
+}
+
+/// A keretrendszer-bekötés ugrásának felirata (`event OrderPlaced →`), ha az él ilyen.
+fn wire_text(graph: &CallGraph, from: NodeId, edge: &Edge, lang: Lang) -> Option<String> {
+    let kind = edge
+        .category
+        .checked_sub(FIRST_WIRE)
+        .filter(|&w| w < WIRE_KINDS);
+    Some(match kind {
+        Some(0) => {
+            let name = event_name_at(graph, graph.callees(from), edge.call_site);
+            crate::tfl!(lang, "event {name} →", "esemény {name} →")
+        }
+        Some(1) => "observer →".to_owned(),
+        Some(2) => "job →".to_owned(),
+        Some(3) => crate::tfl!(lang, "notification →", "értesítés →"),
+        // interfész / szülő → megvalósítás
+        None if edge.certainty == Certainty::Via => {
+            crate::tfl!(lang, "implementation →", "megvalósítás →")
+        }
+        _ => return None,
+    })
+}
+
+/// A válasz szövege. A `names` a megadott két cél neve (a „nincs út” sorhoz), a `rel` a fájl útját a projekthez
+/// viszonyítja.
+pub(crate) fn render(
+    graph: &CallGraph,
+    outcome: &Outcome,
+    names: (&str, &str),
+    depth: usize,
+    rel: &dyn Fn(&str) -> String,
+    lang: Lang,
+) -> String {
+    let (a, b) = names;
+    let depth = depth.clamp(1, MAX_DEPTH);
+    let mut lines: Vec<String> = Vec::new();
+    match outcome {
+        Outcome::Paths { paths, guess } => {
+            let first = &paths[0];
+            let from = def_label(graph, first.nodes[0]);
+            let to = def_label(graph, first.nodes[first.nodes.len() - 1]);
+            let hops = first.hops();
+            let count = if hops == 1 {
+                crate::tfl!(lang, "{hops} hop", "{hops} ugrás")
+            } else {
+                crate::tfl!(lang, "{hops} hops", "{hops} ugrás")
+            };
+            let note = if *guess {
+                crate::tfl!(
+                    lang,
+                    "; ? = name-only guess",
+                    "; ? = név szerinti találgatás"
+                )
+            } else {
+                String::new()
+            };
+            lines.push(format!("path {from} → {to}  ({count}{note})"));
+            let labels: Vec<String> = first.nodes.iter().map(|&n| def_label(graph, n)).collect();
+            let width = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            for (i, &node) in first.nodes.iter().enumerate() {
+                let label = &labels[i];
+                let n = i + 1;
+                if let Some(edge) = first.edges.get(i) {
+                    let mark = if edge.certainty == Certainty::Guess {
+                        " ?"
+                    } else {
+                        ""
+                    };
+                    let site = place(graph, rel, edge.call_site);
+                    lines.push(format!("{n}. {label:<width$} {site}{mark}"));
+                    if let Some(text) = wire_text(graph, node, edge, lang) {
+                        lines.push(format!("   {text}"));
+                    }
+                } else {
+                    let site = format!("{}:{}", rel(graph.node_file(node)), graph.node(node).line);
+                    lines.push(format!("{n}. {label:<width$} {site}"));
+                }
+            }
+            for other in &paths[1..] {
+                let chain: Vec<String> = other.nodes.iter().map(|&n| def_label(graph, n)).collect();
+                let mark = if other.guesses() > 0 { " ?" } else { "" };
+                lines.push(format!("alt: {}{mark}", chain.join(" → ")));
+            }
+        }
+        Outcome::Missing { frontier, capped } => {
+            let stop = if *capped {
+                crate::tfl!(
+                    lang,
+                    ", stopped at {NODE_CAP} methods",
+                    ", {NODE_CAP} metódusnál megállt"
+                )
+            } else {
+                String::new()
+            };
+            lines.push(crate::tfl!(
+                lang,
+                "? no path {a} → {b} within depth {depth}{stop}",
+                "? nincs út {a} → {b} között {depth} mélységen belül{stop}"
+            ));
+            let hint = if depth < MAX_DEPTH {
+                format!("--depth {MAX_DEPTH} / callers {b}")
+            } else {
+                format!("callers {b}")
+            };
+            if frontier.is_empty() {
+                lines.push(format!("({hint})"));
+            } else {
+                let reached: Vec<String> = frontier
+                    .iter()
+                    .map(|&node| {
+                        format!(
+                            "{} {}:{}",
+                            def_label(graph, node),
+                            rel(graph.node_file(node)),
+                            graph.node(node).line
+                        )
+                    })
+                    .collect();
+                let reached = reached.join(" · ");
+                lines.push(crate::tfl!(
+                    lang,
+                    "reached: {reached}  ({hint})",
+                    "eddig jutott: {reached}  ({hint})"
+                ));
+            }
+        }
+    }
+    format!("{}\n", lines.join("\n"))
+}
+
+#[cfg(test)]
+mod tests;

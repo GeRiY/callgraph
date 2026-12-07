@@ -241,11 +241,13 @@ pub enum CliArgs {
         project: Option<String>,
     },
     /// `trace <cél>`: a feladat-szelet egy route-ra, controller-akcióra vagy oldalra (egy tömör lánc); `project`:
-    /// alias vagy gyökér-út; `effects`: `--effects [--depth N]`, a hívásmélység (a cél mellékhatásai a szelet helyett).
+    /// alias vagy gyökér-út; `effects`: `--effects [--depth N]`, a hívásmélység (a cél mellékhatásai a szelet helyett);
+    /// `to`: `--to <B> [--depth N]`, a másik végpont és a hívásmélység (hívás-út a cél és a B között).
     Trace {
         target: String,
         project: Option<String>,
         effects: Option<usize>,
+        to: Option<(String, usize)>,
     },
     /// `field <Osztály>.<mező>`: egy PHP-osztály mezőjének írásai / olvasásai, Laravel-modellnél minden érintési pontja (`crate::field`); `project`: alias vagy
     /// gyökér-út.

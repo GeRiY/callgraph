@@ -233,12 +233,19 @@ impl ShowQuery {
         let mut query = Self::new(p.project, String::new(), false);
         query.command = Subcommand::Trace;
         query.flags.push(target);
+        let to = p.to.as_deref().map(str::trim).filter(|to| !to.is_empty());
+        if let Some(to) = to {
+            query.flags.push("--to".into());
+            query.flags.push(to.to_owned());
+        }
         if p.effects == Some(true) {
             query.flags.push("--effects".into());
-            if let Some(depth) = p.depth {
-                query.flags.push("--depth".into());
-                query.flags.push(depth.to_string());
-            }
+        }
+        if (p.effects == Some(true) || to.is_some())
+            && let Some(depth) = p.depth
+        {
+            query.flags.push("--depth".into());
+            query.flags.push(depth.to_string());
         }
         Ok(query)
     }

@@ -200,12 +200,15 @@ pub(crate) struct TraceParams {
     /// Project alias (default: cwd; see `projects`).
     #[serde(default)]
     pub project: Option<String>,
-    /// List the side effects reachable from the target: db, event, queue, mail, http, cache, files.
+    /// Side effects reachable from the target (db, event, queue, mail, http, cache, files).
     #[serde(default)]
     pub effects: Option<bool>,
-    /// With `effects`: call depth (default 4, max 8).
+    /// With `effects`/`to`: call depth (default 4/6, max 8).
     #[serde(default)]
     pub depth: Option<u8>,
+    /// Call path to this target (same forms).
+    #[serde(default)]
+    pub to: Option<String>,
 }
 
 // `field`: egy Laravel modell-mező érintési pontjai.
@@ -346,7 +349,7 @@ impl GenerateParams {
 // (Típus-szintű `//` komment: a `///` a sémába kerülne.)
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct RenameParams {
-    /// `route` (Laravel route name; `a.*` renames a prefix), `class` (PHP FQCN or unique short name), `method` (`Class::method`), `term` (a word in all spellings: `post` `article` renames Post/posts/post_id/PostController, files and a migration).
+    /// `route` (Laravel route name; `a.*` renames a prefix), `class` (PHP FQCN or unique short name), `method` (`Class::method`), `term` (a word in all spellings: `post` renames Post/posts/post_id/PostController, files, migration).
     pub kind: String,
     /// Current name.
     pub old: String,

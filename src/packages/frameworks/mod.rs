@@ -15,6 +15,7 @@ pub(crate) mod laravel;
 mod targeted;
 pub(crate) mod trace;
 pub(crate) mod trace_effects;
+pub(crate) mod trace_path;
 
 use std::path::Path;
 use std::sync::Arc;
