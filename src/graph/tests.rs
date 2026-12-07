@@ -720,6 +720,8 @@ fn a_watched_graph_answers_warm_and_refreshes_only_recorded_paths() {
     let b = dir.write("src/b.php", "<?php\nfunction helper() {}\n");
     let state = super::warm::WatchState::new();
     state.set_active(true);
+    // a gyorsítótár-mappa már létezik (élesben az első futás óta): a létrehozása a gyökér mtime-ját változtatná
+    fs::create_dir_all(dir.store()).unwrap();
     let mut graph = ProjectGraph::open(dir.store());
     graph.attach_watch(std::sync::Arc::clone(&state));
     // a friss mappa-mtime nem megbízható (a bejárással egy időben módosult): várunk, hogy a gyorsítótár stabil legyen
