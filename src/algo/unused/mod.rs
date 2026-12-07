@@ -448,7 +448,6 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
                     .is_none()
                     .cmp(&b.whole.is_none())
                     .then((!a.private).cmp(&!b.private))
-                    .cmp(&!b.private)
                     .then_with(|| a.place.cmp(&b.place))
             } else {
                 a.doubts
