@@ -57,6 +57,16 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   `queue      SyncInventory::handle  app/Services/OrderService.php:38` és
   `http       Http::post  app/Services/PaymentService.php:17` sorokat.
 
+- **A `trace <A> --to <B> [--depth N]` megmutatja a hívási utat két cél között:** lépésenként egy számozott sor a
+  hívási hellyel `file:line` formában, legfeljebb N mélységig (alapból 6, legfeljebb 8). A célok ugyanolyan alakúak,
+  mint az `--effects`-nél. Az esemény → listener, a sorba állított job, az observer, az értesítés vagy az interfész
+  implementáció általi lépés külön sort kap (például `event OrderPlaced →`). Legfeljebb 2 alternatív utat mutat,
+  egyenként egy sorban. Ha nincs biztos út, név szerinti egyezéseket próbál, és az ilyen lépéseket `?` jelöli; ha így
+  sincs, ezt kiírja, megmutatja, meddig jutott, és tippet ad (`--depth` vagy `callers`). MCP-ben a `trace` eszköz új
+  `to` paramétert kap. Példa: a `callgraph.sh trace OrderService::place --to SendOrderConfirmation::handle` kiírja:
+  `1. OrderService::place  app/Services/OrderService.php:37`, majd `event OrderPlaced →`, majd
+  `2. SendOrderConfirmation::handle  app/Listeners/SendOrderConfirmation.php:11`.
+
 ### Változás
 
 - **A PHP hívások feloldódnak típusos closure-paraméteren, `@var` tulajdonságon és fluent metóduson:** a closure-ök,

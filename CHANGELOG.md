@@ -55,6 +55,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   `queue      SyncInventory::handle  app/Services/OrderService.php:38` and
   `http       Http::post  app/Services/PaymentService.php:17`.
 
+- **`trace <A> --to <B> [--depth N]` shows the call path between two targets:** one numbered line per step with the
+  call site as `file:line`, up to depth N (default 6, at most 8). The targets take the same forms as `--effects`. A hop
+  through an event → listener, a queued job, an observer, a notification or an interface implementation gets its own
+  line (for example `event OrderPlaced →`). Up to 2 alternative paths are shown, one line each. If there is no certain
+  path, it tries name-only matches and marks those steps `?`; if there is still none, it says so, shows how far it got
+  and gives a hint (`--depth` or `callers`). In MCP, the `trace` tool takes the new `to` parameter. Example:
+  `callgraph.sh trace OrderService::place --to SendOrderConfirmation::handle` prints
+  `1. OrderService::place  app/Services/OrderService.php:37`, then `event OrderPlaced →`, then
+  `2. SendOrderConfirmation::handle  app/Listeners/SendOrderConfirmation.php:11`.
+
 ### Changed
 
 - **PHP calls on typed closure parameters, `@var` properties and fluent methods resolve:** typed parameters of
