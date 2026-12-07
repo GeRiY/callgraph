@@ -282,7 +282,12 @@ impl CallersOfCommand {
                 .definition_callers(&key, file_graph, method, self.depth)?;
             // a hívás-sorok a projekt-gráfból (a fájlok újraolvasása nélkül)
             let mut source = SourceLines::default();
-            for row in found.certain.iter().chain(&found.uncertain) {
+            for row in found
+                .certain
+                .iter()
+                .chain(&found.probable)
+                .chain(&found.uncertain)
+            {
                 if let Some(snippets) = graph.snippets(&row.file) {
                     source.remember(&row.file, snippets);
                 }
@@ -580,6 +585,15 @@ fn render(view: &View<'_>) -> String {
             out.push_str(&site_line(view, row));
         }
     }
+    if !view.found.probable.is_empty() {
+        out.push_str(pick(
+            view.lang,
+            "== probable (≈) — matched by name: single declaring class, or the variable is named after the class\n",
+            "== valószínű (≈) — név szerinti egyezés: egyetlen deklaráló osztály, vagy az osztályról elnevezett változó\n",
+        ));
+        let rows: Vec<&CallerRow> = view.found.probable.iter().collect();
+        grouped(view, &rows, &mut out);
+    }
     if !view.found.uncertain.is_empty() {
         out.push_str(pick(
             view.lang,
@@ -670,6 +684,44 @@ mod tests {
         );
         // a puszta `rank(files)` hívás a szabad függvényé: a metódusnál nem szerepel
         assert!(!out.contains("rank::run()"), "{out}");
+    }
+
+    #[test]
+    fn a_probable_caller_gets_its_own_section_before_the_uncertain_one() {
+        let php = |path: &str, text: &str| {
+            crate::lang::php::PhpBackend::with_defaults()
+                .analyze_source(path, text.as_bytes())
+                .graph
+        };
+        let order = php(
+            "/p/app/Order.php",
+            "<?php\nclass Order {\n    public function tidyUp() {}\n}\n",
+        );
+        let svc = php(
+            "/p/app/Svc.php",
+            "<?php\nclass Svc {\n    public function run($x) {\n        $x->tidyUp();\n    }\n}\n",
+        );
+        let index = CallerIndex::build([("/p/app/Order.php", &order), ("/p/app/Svc.php", &svc)]);
+        let method = &order.methods[0];
+        let found = index
+            .definition_callers("/p/app/Order.php", &order, method, 1)
+            .unwrap();
+        let range = |_: &str, _: Option<&str>, _: &str| -> Option<(u32, u32)> { None };
+        let out = render(&View {
+            root: Path::new("/p"),
+            file: "/p/app/Order.php",
+            graph: &order,
+            method,
+            language: Some("php"),
+            depth: 1,
+            found: &found,
+            range: &range,
+            source: &SourceLines::default(),
+            lang: Lang::En,
+        });
+        assert!(out.contains("== probable (≈) — "), "{out}");
+        assert!(out.contains("app/Svc.php  Svc::run()"), "{out}");
+        assert!(!out.contains("uncertain (?)"), "{out}");
     }
 
     #[test]

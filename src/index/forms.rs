@@ -186,6 +186,14 @@ impl DefShapes {
         (seen.len(), own)
     }
 
+    /// A `name` nevű definíciók kulcsai (`Névtér\Konténer::név`): a név deklaráló típusai.
+    pub(crate) fn declarers(&self, name: &str) -> Vec<&str> {
+        self.by_name
+            .get(&name.to_ascii_lowercase())
+            .map(|defs| defs.iter().map(|def| def.key.as_str()).collect())
+            .unwrap_or_default()
+    }
+
     /// Illeszkedhet-e név szerint a `file` fájl `form` alakú, `name` nevű hívása a `pattern` mintára: a mintára
     /// illeszkedő kulcsú, a hívás nyelvén írt, `name` nevű definíciók közül legalább egy hívható így. Ha nincs
     /// ilyen ismert definíció, a válasz igen (nincs adat: a régi viselkedés).

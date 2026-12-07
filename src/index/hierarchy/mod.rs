@@ -218,6 +218,18 @@ impl TypeHierarchy {
         out
     }
 
+    /// A típus családja: maga, az összes őse és az összes leszármazottja (normalizált nevek).
+    pub(crate) fn family(&self, key: &str) -> Vec<String> {
+        let mut out = vec![key.to_owned()];
+        out.extend(self.ancestors(key).into_iter().map(|(name, _)| name));
+        out.extend(
+            self.descendants(key)
+                .into_iter()
+                .map(|at| self.nodes[at].key.clone()),
+        );
+        out
+    }
+
     /// A `key` típus `method` metódusának rokon típusai (normalizált név, rövid címke): az ősök (interfész,
     /// absztrakt / szülő-osztály, trait — a hatókörön kívüliek is), és a leszármazottak, amelyek a metódust nem
     /// definiálják felül (rajtuk át hívva ugyanez a metódus fut). A testvér-implementációk nem rokonok.

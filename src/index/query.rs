@@ -68,6 +68,8 @@ pub(super) struct Edge {
     pub(super) rewritten: bool,
     /// A hívás szintaktikai alakja (`x.m()` / `m()` / `Type::m()`): a név szerinti illesztés szűrője.
     form: CallForm,
+    /// PHP: a feloldatlan metódushívás fogadója (`Call::on`: `$order`, `this->order`) — a `≈` előléptetéshez.
+    receiver: Option<Box<str>>,
     /// A hívó sorszáma: az egymást követő, azonos hívójú (fájl, konténer, hívó, kulcs, típus) élek közös száma.
     /// Azonos szám ⇒ azonos hívó, így a hívó szülő-élei (a `callbacks` kivételével) csak ettől függnek. Ugyanannak
     /// a hívónak nem szomszédos élei kaphatnak más számot: az csak kevesebb megosztás, nem hiba.
@@ -164,6 +166,15 @@ impl CallerIndex {
     /// holtversenyei (azonos fájl és sor) ezt a sorrendet követik, ezért a hívó a bejárás sorrendjét adja.
     pub(crate) fn build<'a>(graphs: impl IntoIterator<Item = (&'a str, &'a FileGraph)>) -> Self {
         let records: Vec<(&str, &FileGraph)> = graphs.into_iter().collect();
+        // rejtett diagnosztika: a feloldatlan metódushívások a fogadó alakja szerint (STDERR; kikapcsolva nulla költség)
+        if super::probable::debug_enabled() {
+            let found = super::probable::breakdown(
+                records
+                    .iter()
+                    .flat_map(|&(path, graph)| graph.calls.iter().map(move |call| (path, call))),
+            );
+            eprint!("{}", super::probable::render(&found));
+        }
         let hierarchy = TypeHierarchy::from_graphs(records.iter().map(|(_, graph)| *graph));
         let shapes = DefShapes::from_graphs(records.iter().copied(), None);
         let properties = property_types(&records);
@@ -254,6 +265,9 @@ impl CallerIndex {
                     wire: (call.kind == "wire")
                         .then_some((call.line, call.end_line.unwrap_or(call.line))),
                     form: call.form(),
+                    receiver: (call.resolved.is_none() && path.ends_with(".php"))
+                        .then(|| call.on.as_deref().map(Box::from))
+                        .flatten(),
                     group: 0,
                 });
             }
@@ -287,6 +301,7 @@ impl CallerIndex {
                 wire: None,
                 rewritten: true,
                 form: CallForm::Unknown,
+                receiver: None,
                 group: 0,
             });
         }
@@ -555,6 +570,27 @@ impl CallerIndex {
                     && self.shapes.allows_name(&edge.row.file, name, edge.form)
             })
             .map(|edge| edge.row.clone())
+            .collect()
+    }
+
+    /// A `sites` (fájl, sor) helyek közül azok, ahol a `name` nevű hívás fogadója az osztály nevét viseli
+    /// (`$order->név()`, `$this->order->név()` az `Order` osztálynál): a `≈` előléptetés (a) szabálya.
+    pub(super) fn sites_naming_class(
+        &self,
+        name: &str,
+        class_short: &str,
+        sites: &HashSet<(&str, u32)>,
+    ) -> HashSet<(String, u32)> {
+        self.edges
+            .iter()
+            .filter(|edge| {
+                edge.receiver
+                    .as_deref()
+                    .is_some_and(|on| super::probable::names_class(on, class_short))
+                    && edge.row.target.eq_ignore_ascii_case(name)
+                    && sites.contains(&(edge.row.file.as_str(), edge.row.line))
+            })
+            .map(|edge| (edge.row.file.clone(), edge.row.line))
             .collect()
     }
 

@@ -8,6 +8,7 @@ use std::collections::HashSet;
 
 use super::forms::same_family;
 use super::hierarchy::{normalize, same_type, split_target};
+use super::probable;
 use super::query::{CallerIndex, CallerRow, Edge, Uncertain, Verdict, symbol_key};
 use crate::error::Result;
 use crate::model::{FileGraph, Method};
@@ -17,6 +18,9 @@ use crate::packages::frameworks::laravel::wayfinder;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct DefinitionCallers {
     pub certain: Vec<CallerRow>,
+    /// Név szerint illeszkedő, de valószínű (`≈`) hívók (PHP: a fogadó az osztály nevét viseli, vagy a metódusnevet
+    /// egyetlen osztálycsalád deklarálja); mind 1. szintű, `guessed`. Nincs átfedés az `uncertain` listával.
+    pub probable: Vec<CallerRow>,
     pub uncertain: Vec<CallerRow>,
 }
 
@@ -157,6 +161,50 @@ impl<'a> Anchor<'a> {
             && !self.kin.iter().any(|key| same_type(&ty, key))
     }
 
+    /// A név szerinti (`?`) sorok szétválasztása: (valószínű `≈`, bizonytalan `?`). Csak PHP-definíciónál, osztály
+    /// metódusánál. Valószínű a sor, ha a hívás fogadója az osztály nevét viseli (`$order->név()`), vagy a nevet
+    /// egyetlen osztálycsalád deklarálja (nem közhelyes név, a családban nincs `__call`).
+    fn promote(
+        &self,
+        index: &CallerIndex,
+        name: &str,
+        rows: Vec<CallerRow>,
+    ) -> (Vec<CallerRow>, Vec<CallerRow>) {
+        let Some(owner) = self.kin.first() else {
+            return (Vec::new(), rows);
+        };
+        if !self.file.to_ascii_lowercase().ends_with(".php") || rows.is_empty() {
+            return (Vec::new(), rows);
+        }
+        let unique = !probable::is_common(name) && self.single_family(owner, name);
+        let sites: HashSet<(&str, u32)> = rows
+            .iter()
+            .map(|row| (row.file.as_str(), row.line))
+            .collect();
+        let named = if unique {
+            HashSet::new()
+        } else {
+            index.sites_naming_class(name, &self.container, &sites)
+        };
+        let (likely, other): (Vec<CallerRow>, Vec<CallerRow>) = rows
+            .into_iter()
+            .partition(|row| unique || named.contains(&(row.file.clone(), row.line)));
+        (likely, other)
+    }
+
+    /// A `name` metódust pontosan egy osztálycsalád (az `owner` típusa, őse és leszármazottja) deklarálja, és a
+    /// családban nincs `__call`. (A `@method` / `@mixin` docblock nem ismert: nem vizsgáljuk.)
+    fn single_family(&self, owner: &str, name: &str) -> bool {
+        let shapes = self.index.shapes();
+        let family = self.index.hierarchy().family(owner);
+        let inside = |key: &str| {
+            split_target(key)
+                .is_some_and(|(ty, _)| family.iter().any(|member| same_type(&ty, member)))
+        };
+        shapes.declarers(name).into_iter().all(inside)
+            && !shapes.declarers("__call").into_iter().any(inside)
+    }
+
     /// Egy 1. szintű, a mintára illeszkedő él sorsa.
     fn judge(&self, edge: &Edge) -> Verdict {
         let caller_file = edge.row.file.as_str();
@@ -233,7 +281,12 @@ impl CallerIndex {
             rows.dedup_by(|a, b| a.file == b.file && a.line == b.line);
             rows
         };
-        Ok(DefinitionCallers { certain, uncertain })
+        let (probable, uncertain) = anchor.promote(self, name, uncertain);
+        Ok(DefinitionCallers {
+            certain,
+            probable,
+            uncertain,
+        })
     }
 }
 
@@ -432,5 +485,113 @@ mod tests {
             .unwrap();
         assert!(found.certain.is_empty(), "{:?}", found.certain);
         assert!(found.uncertain.is_empty(), "{:?}", found.uncertain);
+    }
+
+    /// PHP-osztály `name` néven a megadott metódusokkal és szülővel.
+    fn php_class(name: &str, parent: Option<&str>, methods: &[&str]) -> (String, FileGraph) {
+        let path = format!("/p/app/{name}.php");
+        let mut builder = FileGraphBuilder::new(&path);
+        let mut class = container("class", name);
+        class.extends = parent.map(|p| vec![p.to_owned()]);
+        builder.container(class);
+        for (at, method_name) in methods.iter().enumerate() {
+            builder.method(method(name, method_name, 3 + at as u32));
+        }
+        (path, builder.build())
+    }
+
+    /// A `Svc::run` hívó: `(fogadó, sor)` párok `method` nevű, feloldatlan fogadójú hívásai.
+    fn php_caller(method_name: &str, receivers: &[(&str, u32)]) -> (String, FileGraph) {
+        let path = "/p/app/Svc.php".to_owned();
+        let mut builder = FileGraphBuilder::new(&path);
+        builder.container(container("class", "Svc"));
+        builder.method(method("Svc", "run", 5));
+        for (on, line) in receivers {
+            let mut call = Call::new("method_call", method_name, "external_call")
+                .at(*line)
+                .within(Some("Svc".to_owned()), Some("run".to_owned()));
+            call.on = Some((*on).to_owned());
+            builder.call(call);
+        }
+        (path, builder.build())
+    }
+
+    /// Az `Order` definíciójának (valószínű, bizonytalan) hívó-sorai (sorszámok).
+    fn split(
+        classes: &[(String, FileGraph)],
+        caller: &(String, FileGraph),
+        method_name: &str,
+    ) -> (Vec<u32>, Vec<u32>) {
+        let mut all: Vec<(&str, &FileGraph)> =
+            classes.iter().map(|(p, g)| (p.as_str(), g)).collect();
+        all.push((caller.0.as_str(), &caller.1));
+        let index = CallerIndex::build(all);
+        let order = &classes[0];
+        let target = order
+            .1
+            .methods
+            .iter()
+            .find(|m| m.name == method_name)
+            .unwrap();
+        let found = index
+            .definition_callers(&order.0, &order.1, target, 1)
+            .unwrap();
+        let lines = |rows: &[CallerRow]| -> Vec<u32> { rows.iter().map(|row| row.line).collect() };
+        (lines(&found.probable), lines(&found.uncertain))
+    }
+
+    #[test]
+    fn a_receiver_named_after_the_class_is_probable() {
+        // `cancel` két, egymással nem rokon osztályban is van: csak a fogadó neve dönt
+        let classes = [
+            php_class("Order", None, &["cancel"]),
+            php_class("Invoice", None, &["cancel"]),
+        ];
+        let caller = php_caller("cancel", &[("$order", 8), ("this->order", 9), ("$x", 10)]);
+        let (probable, uncertain) = split(&classes, &caller, "cancel");
+        assert_eq!(probable, [8, 9]);
+        assert_eq!(uncertain, [10]);
+    }
+
+    #[test]
+    fn a_name_declared_by_one_family_is_probable() {
+        let classes = [
+            php_class("Order", Some("Base"), &["tidy"]),
+            php_class("Base", None, &["tidy"]),
+        ];
+        let caller = php_caller("tidy", &[("$x", 8)]);
+        let (probable, uncertain) = split(&classes, &caller, "tidy");
+        assert_eq!(probable, [8]);
+        assert!(uncertain.is_empty());
+    }
+
+    #[test]
+    fn a_common_name_stays_uncertain() {
+        let classes = [php_class("Order", None, &["save"])];
+        let caller = php_caller("save", &[("$x", 8)]);
+        let (probable, uncertain) = split(&classes, &caller, "save");
+        assert!(probable.is_empty());
+        assert_eq!(uncertain, [8]);
+    }
+
+    #[test]
+    fn two_unrelated_declaring_classes_stay_uncertain() {
+        let classes = [
+            php_class("Order", None, &["tidy"]),
+            php_class("Invoice", None, &["tidy"]),
+        ];
+        let caller = php_caller("tidy", &[("$x", 8)]);
+        let (probable, uncertain) = split(&classes, &caller, "tidy");
+        assert!(probable.is_empty());
+        assert_eq!(uncertain, [8]);
+    }
+
+    #[test]
+    fn a_family_with_call_magic_stays_uncertain() {
+        let classes = [php_class("Order", None, &["tidy", "__call"])];
+        let caller = php_caller("tidy", &[("$x", 8)]);
+        let (probable, uncertain) = split(&classes, &caller, "tidy");
+        assert!(probable.is_empty());
+        assert_eq!(uncertain, [8]);
     }
 }
