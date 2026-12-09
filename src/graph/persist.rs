@@ -58,15 +58,13 @@ impl Fingerprint {
 /// A tartalom ellenőrző összege (8 bájtos lépésekben: a több MB-os tartalmon is ezredmásodperc alatt).
 fn checksum(bytes: &[u8]) -> u64 {
     let mut hash = FNV_OFFSET ^ bytes.len() as u64;
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
-        let mut word = [0u8; 8];
-        word.copy_from_slice(chunk);
-        hash = (hash ^ u64::from_le_bytes(word))
+    let (words, rest) = bytes.as_chunks::<8>();
+    for word in words {
+        hash = (hash ^ u64::from_le_bytes(*word))
             .wrapping_mul(FNV_PRIME)
             .rotate_left(23);
     }
-    for &byte in chunks.remainder() {
+    for &byte in rest {
         hash = (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
     }
     hash

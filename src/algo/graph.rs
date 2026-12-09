@@ -217,7 +217,7 @@ fn this_prefix(target: &str) -> Option<&str> {
     let rest = target.strip_prefix("$this->{")?.trim_start();
     let quote = rest.chars().next().filter(|&c| matches!(c, '\'' | '"'))?;
     let rest = &rest[1..];
-    let end = rest.find(|c: char| c == quote || c == '{' || c == '$')?;
+    let end = rest.find([quote, '{', '$'])?;
     let prefix = &rest[..end];
     let named = !prefix.is_empty()
         && prefix

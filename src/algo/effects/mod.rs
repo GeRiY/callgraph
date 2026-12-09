@@ -798,7 +798,7 @@ fn dynamic_lines(
         }
         text
     };
-    let (followed, open): (Vec<(u32, u32)>, Vec<(u32, u32)>) = report
+    let (followed, open): (Vec<_>, Vec<_>) = report
         .dynamic
         .iter()
         .copied()
