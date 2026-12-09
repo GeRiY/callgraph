@@ -4,6 +4,12 @@
 //! mail, http, cache, files, exec, log, JS: emit / navigate / storage). A bizonytalanság terjed: a név szerinti
 //! találgatás (`Guess`) élen vagy `?::név` célon át elért hatás `?`-es. Teszt-metódusba nem lép be.
 //!
+//! Ha a hatás nem a kezdő metódusban és nem is annak közvetlen hívottjában van (a hordozó metódus mélysége ≥ 2), a
+//! sor első ilyen célja megkapja a belépő hívás helyét is (`← OrderService.php:32`): a hívás, amelyiken át a bejárás
+//! a hordozó metódusba ért (a keretrendszer-bekötésen át elért figyelőnél / jobnál nincs: az a hely az event / queue
+//! sorban áll). A `trace --to` ebből a modulból veszi a cél közvetlen hatásait ([`direct_line`]) és a
+//! hatás-fajta célpontjait ([`holders`], [`parse_kind`]).
+//!
 //! Amit a bejárás nem lát, azt a kimenet kimondja: a dinamikus hívás (`app($class)->{$method}()`) helye a láblécbe
 //! kerül, és ha a bejárt fájlok nyelvére nincs szabály-tábla, a „nincs mellékhatás” helyett ez áll.
 
@@ -22,7 +28,7 @@ use rules::{
 };
 
 /// Az alapértelmezett és a legnagyobb hívásmélység.
-pub(crate) const DEFAULT_DEPTH: usize = 4;
+pub(crate) const DEFAULT_DEPTH: usize = 5;
 pub(crate) const MAX_DEPTH: usize = 8;
 /// A bejárt metódusok felső határa (a végtelen szétágazás ellen).
 const NODE_CAP: usize = 2000;
@@ -34,6 +40,10 @@ const MAX_DYNAMIC_SITES: usize = 3;
 const WIRE_KINDS: u8 = 5;
 /// A kezdő metódusok felső határa (egy URI sok route-ra is illeszkedhet).
 pub(crate) const MAX_STARTS: usize = 6;
+/// A belépő hívás helye csak akkor kerül a sorba, ha a hatást hordozó metódus legalább ilyen mélyen van.
+const HOP_FROM_DEPTH: usize = 2;
+/// A `trace --to` záró sorában (a cél közvetlen hatásai) legfeljebb ennyi cél, a többi `… +N`.
+const MAX_DIRECT: usize = 6;
 
 /// Honnan jön a találat; a megjelenített címkét ez dönti el, ha egy hívási helyen több is van.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +65,10 @@ struct Hit {
     site: (u32, u32),
     /// Bizonytalan: Guess élen vagy `?::` célon át ért el.
     guess: bool,
+    /// A metódus, amelyikben a hívási hely van (a hatás hordozója).
+    holder: NodeId,
+    /// A hívás helye, amelyiken át a bejárás a hordozóba ért; csak `HOP_FROM_DEPTH` mélységtől.
+    hop: Option<(u32, u32)>,
 }
 
 /// A bejárás eredménye (a kiírás előtt).
@@ -82,13 +96,26 @@ pub(crate) struct Entry {
     pub label: String,
     pub site: (u32, u32),
     pub guess: bool,
+    /// A metódus, amelyikben a hívási hely van.
+    pub holder: NodeId,
+    /// A belépő hívás helye (`← OrderService.php:32`), ha a hordozó elég mélyen van.
+    pub hop: Option<(u32, u32)>,
 }
 
 impl Report {
     /// Egy hatás céljai: hívási helyenként összevonva (a bekötés a hívást és a példányosítást elnyomja, a hívás a
     /// példányosítást a címkéjébe fűzi), majd címkénként egyszer, a bejárás sorrendjében.
     pub(crate) fn entries(&self, effect: Effect) -> Vec<Entry> {
-        let hits: Vec<&Hit> = self.hits.iter().filter(|h| h.effect == effect).collect();
+        self.entries_in(effect, None)
+    }
+
+    /// Mint az [`Report::entries`], de csak a `holder` metódusban lévő hívási helyekre (ha meg van adva).
+    fn entries_in(&self, effect: Effect, holder: Option<NodeId>) -> Vec<Entry> {
+        let hits: Vec<&Hit> = self
+            .hits
+            .iter()
+            .filter(|h| h.effect == effect && holder.is_none_or(|id| h.holder == id))
+            .collect();
         let mut sites: Vec<(u32, u32)> = Vec::new();
         for hit in &hits {
             if !sites.contains(&hit.site) {
@@ -114,6 +141,8 @@ impl Report {
                         label: hit.label.clone(),
                         site,
                         guess: hit.guess,
+                        holder: hit.holder,
+                        hop: hit.hop,
                     });
                 }
                 continue;
@@ -131,6 +160,8 @@ impl Report {
                 label: labels.join(" "),
                 site,
                 guess: here.iter().all(|h| h.guess),
+                holder: here[0].holder,
+                hop: here.iter().find_map(|h| h.hop),
             });
         }
         out
@@ -152,6 +183,12 @@ struct Walk<'g> {
     seen: HashMap<(Effect, (u32, u32), String), usize>,
     /// A számolt név szerinti hívások (hívási hely, cél): egyszer.
     name_only: HashSet<((u32, u32), NodeId)>,
+    /// (csomópont) → a hívás helye, amelyiken át a legjobb elérése történt; a bekötésen (event → figyelő, job) át
+    /// elért csomópontnak nincs (a bekötés helye a saját hatás-sorában áll).
+    via: HashMap<NodeId, (u32, u32)>,
+    /// Az éppen kibontott metódus és a belépő hívásának helye (a találatokba kerül).
+    holder: NodeId,
+    hop: Option<(u32, u32)>,
 }
 
 /// A kezdő metódusokból `depth` hívásnyira elérhető mellékhatások. A `depth` 1 és `MAX_DEPTH` közé szorul.
@@ -167,6 +204,9 @@ pub(crate) fn analyze(graph: &CallGraph, starts: &[NodeId], depth: usize) -> Rep
         queue: VecDeque::new(),
         seen: HashMap::new(),
         name_only: HashSet::new(),
+        via: HashMap::new(),
+        holder: NodeId(0),
+        hop: None,
     };
     for &start in starts {
         walk.best.insert(start, (0, false));
@@ -224,6 +264,12 @@ impl<'g> Walk<'g> {
     fn expand(&mut self, node: NodeId, at: usize, guess: bool) {
         let graph = self.graph;
         let edges = graph.callees(node);
+        self.holder = node;
+        self.hop = if at >= HOP_FROM_DEPTH {
+            self.via.get(&node).copied()
+        } else {
+            None
+        };
         for edge in edges {
             let target = graph.node(edge.to);
             let unsure = guess || edge.certainty == Certainty::Guess;
@@ -260,7 +306,8 @@ impl<'g> Walk<'g> {
                     4 => continue,
                     _ => {}
                 }
-                self.step(edge.to, at, unsure);
+                // a bekötés helye már ott van az event / queue / mail sorban: belépő helyként nem ismételjük
+                self.step(edge.to, at, unsure, None);
                 continue;
             }
             if target.is_leaf() {
@@ -319,12 +366,12 @@ impl<'g> Walk<'g> {
                 }
                 continue;
             }
-            self.step(edge.to, at, unsure);
+            self.step(edge.to, at, unsure, Some(edge.call_site));
         }
     }
 
     /// A következő metódus beütemezése (teszt-metódusba nem lépünk; a már látott csak biztosabb eléréssel).
-    fn step(&mut self, to: NodeId, at: usize, unsure: bool) {
+    fn step(&mut self, to: NodeId, at: usize, unsure: bool, site: Option<(u32, u32)>) {
         if self.graph.node(to).has(FLAG_TEST) {
             return;
         }
@@ -333,6 +380,10 @@ impl<'g> Walk<'g> {
             _ => {}
         }
         self.best.insert(to, (at + 1, unsure));
+        match site {
+            Some(site) => self.via.insert(to, site),
+            None => self.via.remove(&to),
+        };
         self.queue.push_back((to, at + 1, unsure));
     }
 
@@ -358,6 +409,8 @@ impl<'g> Walk<'g> {
             label,
             site,
             guess,
+            holder: self.holder,
+            hop: self.hop,
         });
     }
 }
@@ -430,6 +483,89 @@ fn site_text(
     }
 }
 
+/// A belépő hívás helye röviden: a fájl neve (mappa nélkül) és a sor (`OrderService.php:32`).
+fn hop_text(graph: &CallGraph, rel: &dyn Fn(&str) -> String, site: (u32, u32)) -> String {
+    let path = rel(graph.file(site.0));
+    // Windowson a gráf útjai `\`-esek
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+    format!("{name}:{}", site.1)
+}
+
+/// A hatás-fajta a `trace --to <fajta>` céljából (`http`, `mail`, `"db write"`, `db-write`, `db_read`); a kis- és
+/// nagybetű nem számít. Ami nem fajta-név, az `None` (akkor a cél metódus).
+pub(crate) fn parse_kind(text: &str) -> Option<Effect> {
+    let wanted = text.trim().to_ascii_lowercase().replace(['-', '_'], " ");
+    let wanted = wanted.split_whitespace().collect::<Vec<_>>().join(" ");
+    Effect::ALL
+        .into_iter()
+        .find(|effect| effect.label() == wanted)
+}
+
+/// A fajta hatásait hordozó metódusok a kezdőkből `depth` hívásnyira, a bejárás sorrendjében (a közelebbi előbb);
+/// metódusonként a fajta céljai (címke, hívási hely). A `trace --to <fajta>` célpontjai.
+pub(crate) fn holders(
+    graph: &CallGraph,
+    starts: &[NodeId],
+    depth: usize,
+    effect: Effect,
+) -> Vec<(NodeId, Vec<Entry>)> {
+    let report = analyze(graph, starts, depth);
+    // a hordozók a találatok sorrendjében, egyszer; a célok metódusonként (a címke-összevonás is metóduson belüli)
+    let mut ids: Vec<NodeId> = Vec::new();
+    for hit in report.hits.iter().filter(|h| h.effect == effect) {
+        if !ids.contains(&hit.holder) {
+            ids.push(hit.holder);
+        }
+    }
+    ids.into_iter()
+        .map(|holder| (holder, report.entries_in(effect, Some(holder))))
+        .collect()
+}
+
+/// Egy fajta céljai egy metóduson belül, a `trace --to <fajta>` záró sorához: `http Http::post :17 · Http::get :21`.
+pub(crate) fn kind_text(effect: Effect, entries: &[Entry]) -> String {
+    let shown: Vec<String> = entries
+        .iter()
+        .map(|entry| {
+            let mark = if entry.guess { " ?" } else { "" };
+            format!("{} :{}{mark}", entry.label, entry.site.1)
+        })
+        .collect();
+    format!("{} {}", effect.label(), shown.join(" · "))
+}
+
+/// A metódus közvetlen (saját törzsében kiváltott) hatásai egy sorban, a `trace --to` záró sorához:
+/// `mail Mail::to OrderConfirmationMail :13 · log Log::info :15`; a sorszám a metódus fájljában értendő. Ha nincs
+/// közvetlen hatása, `None`.
+pub(crate) fn direct_line(graph: &CallGraph, node: NodeId) -> Option<String> {
+    let report = analyze(graph, &[node], 1);
+    let mut parts: Vec<String> = Vec::new();
+    let mut total = 0;
+    for effect in Effect::ALL {
+        let entries = report.entries(effect);
+        total += entries.len();
+        let room = MAX_DIRECT.saturating_sub(parts.len());
+        for (i, entry) in entries.iter().take(room).enumerate() {
+            let mark = if entry.guess { " ?" } else { "" };
+            // a fajta neve csak a fajta első céljánál
+            let kind = if i == 0 {
+                format!("{} ", effect.label())
+            } else {
+                String::new()
+            };
+            parts.push(format!("{kind}{} :{}{mark}", entry.label, entry.site.1));
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let mut line = parts.join(" · ");
+    if total > parts.len() {
+        line.push_str(&format!(" … +{}", total - parts.len()));
+    }
+    Some(line)
+}
+
 /// A dinamikus hívások lábléc-sora a helyekkel (`? 1 dynamic call not followed (app/Workflow/Dispatcher.php:13)`);
 /// ha nincs ilyen hívás, `None`.
 fn dynamic_line(
@@ -498,13 +634,22 @@ pub(crate) fn render(
             continue;
         }
         let mut previous: Option<u32> = None;
+        // a belépő hívás helye soronként egyszer: az első célnál, amelyiknek van
+        let mut hop_shown = false;
         let shown: Vec<String> = entries
             .iter()
             .take(MAX_TARGETS)
             .map(|entry| {
                 let place = site_text(graph, rel, entry.site, &mut previous);
                 let mark = if entry.guess { " ?" } else { "" };
-                format!("{}  {place}{mark}", entry.label)
+                let hop = match entry.hop {
+                    Some(site) if !hop_shown => {
+                        hop_shown = true;
+                        format!(" ← {}", hop_text(graph, rel, site))
+                    }
+                    _ => String::new(),
+                };
+                format!("{}  {place}{mark}{hop}", entry.label)
             })
             .collect();
         let mut line = format!("{:<10} {}", effect.label(), shown.join(" · "));

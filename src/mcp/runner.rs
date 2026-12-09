@@ -119,6 +119,28 @@ impl ShowRunner {
         Ok(text)
     }
 
+    /// `find_callers` fájlnak látszó mintával (`app/X.php::m`), amelynek a fájlja nincs meg a gyökér alatt: a CLI
+    /// `callers` parancsának őszinte hibája (`Not found: … (and no call target matches '…')`, alatta a leghasonlóbb
+    /// indexelt fájlok: `Did you mean …`). Ha a `callers` nem hibázik (a mintára mégis van hívás-cél), vagy a fájl
+    /// megvan, `None`: a szokásos `--grep` válasz megy tovább. A fájl-rész a gyökérre ellenőrzött (kívül eső út:
+    /// `None`, azt a `--grep` ág utasítja el vagy keresi mintaként).
+    fn missing_file(query: &ShowQuery, root: &ProjectRoot) -> Option<String> {
+        let (file, method, depth) = query.file_target()?;
+        let relative = root.resolve(file).ok()?;
+        if root.root().join(&relative).is_file() {
+            return None;
+        }
+        let args = vec![
+            "callers".to_owned(),
+            "--project".to_owned(),
+            root.root().display().to_string(),
+            "--depth".to_owned(),
+            depth.to_owned(),
+            format!("{relative}::{method}"),
+        ];
+        Self::execute_plain(args).err()
+    }
+
     fn execute_plain(args: Vec<String>) -> Result<String, String> {
         let command = CliArgs::parse(args)
             .and_then(build_command)
@@ -163,6 +185,9 @@ impl QueryRunner for ShowRunner {
     fn run(&self, query: &ShowQuery) -> Result<String, String> {
         let _timing = crate::timing::span("mcp_call");
         let root = self.root(query.project.as_deref())?;
+        if let Some(message) = Self::missing_file(query, &root) {
+            return Err(message);
+        }
         let mut args = query.head(&root);
         args.extend(query.to_args(&root)?);
         Self::execute(args, &root)

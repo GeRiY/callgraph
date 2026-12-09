@@ -162,7 +162,7 @@ pub(crate) struct FindCallersParams {
 // `search`: string-literál vagy konstans keresése.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct SearchParams {
-    /// strings: string literals; constants: constant uses and definitions; uses: every touch of `x`, `Class.x`, `'key'` (def / write / read / call / key).
+    /// strings: string literals; constants: constant uses and definitions; uses: every touch of `x`, `Class.x`, `'key'`, PHP `Class`, `config.key` (def / write / read / call / key).
     pub kind: SearchKind,
     /// Substring; strings: regex if it has `| ^ $ ( ) [ ] \ * + ? {`.
     pub pattern: String,
@@ -206,11 +206,11 @@ pub(crate) struct TraceParams {
     /// Side effects reachable from the target.
     #[serde(default)]
     pub effects: Option<bool>,
-    /// With `effects`/`to`: call depth (default 4/6, max 8).
+    /// With `effects`/`to`: call depth (default 5/6, max 8).
     #[serde(default)]
     #[schemars(range(min = 1, max = 8))]
     pub depth: Option<u8>,
-    /// Call path to this target (same forms).
+    /// Call path to this target (same forms) or effect kind (`http`, `mail`, `db write`).
     #[serde(default)]
     pub to: Option<String>,
     /// Tokens of context to change the target (body, callers, callees, tests).

@@ -257,5 +257,121 @@ fn clip_and_dedent() {
     assert_eq!(text::clip("abcdef", 4), "abc…");
     assert_eq!(text::clip("abc", 4), "abc");
     let lines = vec!["    a".to_owned(), "      b".to_owned(), String::new()];
-    assert_eq!(text::dedent(&lines), vec!["a".to_owned(), "  b".to_owned()]);
+    assert_eq!(
+        text::numbered(&lines, 9),
+        vec![" 9 │ a".to_owned(), "10 │   b".to_owned()]
+    );
+}
+
+#[test]
+fn the_body_lines_carry_their_file_line_numbers_within_the_budget() {
+    let out = context(&project(), &sources(), DEFAULT_BUDGET);
+    // a sorszám a fájlé (az 5. sortól), jobbra igazítva; a behúzás a deklarációhoz viszonyított
+    assert!(
+        out.contains("== body\n 5 │ public function place(Order $order): Order {\n"),
+        "{out}"
+    );
+    assert!(out.contains("\n 8 │     $this->settle($order);\n"), "{out}");
+    assert!(out.contains("\n10 │ }\n"), "{out}");
+    // a számozott törzs is a kereten belül marad
+    for budget in [60, 100, 200] {
+        let out = context(&project(), &sources(), budget);
+        assert!(out.contains("== body\n 5 │ "), "{budget}: {out}");
+        assert!(
+            out.len() <= (budget * 4).max(320) + 80,
+            "{budget}: {} bytes\n{out}",
+            out.len()
+        );
+    }
+}
+
+#[test]
+fn numbered_skips_blank_lines_but_keeps_the_real_numbers() {
+    let lines = vec![
+        "  fn a() {".to_owned(),
+        String::new(),
+        "      b();".to_owned(),
+        "  }".to_owned(),
+    ];
+    assert_eq!(
+        text::numbered(&lines, 98),
+        vec![
+            " 98 │ fn a() {".to_owned(),
+            "100 │     b();".to_owned(),
+            "101 │ }".to_owned()
+        ]
+    );
+}
+
+#[test]
+fn the_owner_kind_comes_from_the_declaration_line() {
+    let lines = |text: &[&str]| text.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>();
+    let php = lines(&[
+        "<?php",
+        "use App\\Contracts\\Gateway;",
+        "// interface Gateway is elsewhere",
+        "abstract class BaseGateway implements Gateway",
+        "{",
+        "    use HasAudit;",
+    ]);
+    assert_eq!(text::owner_kind(&php, "BaseGateway"), text::Owner::Abstract);
+    assert_eq!(text::owner_kind(&php, "Missing"), text::Owner::Other);
+    assert_eq!(
+        text::owner_kind(&lines(&["interface Gateway", "{"]), "Gateway"),
+        text::Owner::Interface
+    );
+    assert_eq!(
+        text::owner_kind(&lines(&["trait HasAudit", "{"]), "HasAudit"),
+        text::Owner::Trait
+    );
+    assert_eq!(
+        text::owner_kind(&lines(&["pub trait Store {"]), "Store"),
+        text::Owner::Trait
+    );
+    assert_eq!(
+        text::owner_kind(&lines(&["type Reader interface {"]), "Reader"),
+        text::Owner::Interface
+    );
+    assert_eq!(
+        text::owner_kind(&lines(&["final class Card extends BaseGateway"]), "Card"),
+        text::Owner::Other
+    );
+}
+
+#[test]
+fn a_trait_callee_is_labelled_as_a_trait_and_a_plain_class_is_not() {
+    const AUDIT: &str = "/p/app/HasAudit.php";
+    let mut files = project();
+    files[0] = file(
+        SERVICE,
+        "OrderService",
+        &[("place", 5, 10), ("settle", 12, 13)],
+        &[
+            ("place", "App\\Order::addItem", 7),
+            ("place", "App\\HasAudit::log", 8),
+        ],
+    );
+    files.push(file(AUDIT, "HasAudit", &[("log", 4, 5)], &[]));
+    let mut texts = sources();
+    texts.insert(
+        AUDIT.to_owned(),
+        [
+            "<?php",
+            "trait HasAudit",
+            "{",
+            "    protected function log(string $event): void {",
+            "    }",
+            "}",
+        ]
+        .join("\n"),
+    );
+    let out = context(&files, &texts, DEFAULT_BUDGET);
+    assert!(
+        out.contains("HasAudit::log(string $event): void  app/HasAudit.php:4 (trait)\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Order::addItem(Item $item): static  app/Order.php:4\n"),
+        "{out}"
+    );
 }

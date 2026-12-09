@@ -4,6 +4,11 @@
 //! A feloldás a `CallerIndex` útját követi (pontos kulcs → a hierarchia → keretrendszer-bekötés → név szerinti
 //! egyetlen családú jelölt), de attól függetlenül, azt nem módosítva épül: a `CallerIndex` a fordított
 //! lekérdezésre optimalizált, itt a hívó → hívott irány kell.
+//!
+//! A nem PHP nyelveknél a cél fájl szerint is feloldódik (`file_target`): a JS / TS / Vue import-cél fájl-kulcsú
+//! (`resources/js/api/refunds.ts::requestRefund`), a Python / Go / Swift / Kotlin modul-szintű függvénye pedig az
+//! import, a csomag-mappa vagy az egyedi név alapján. A kliens-oldali HTTP-kérés (`axios.post('/api/refunds')`) egy
+//! szintetikus útvonal-csomóponton (`POST /api/refunds`, a route sorában) át éri el a controller-akciót (`wire_http`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -100,12 +105,13 @@ pub(crate) struct WireNote {
 type WireKey = (NodeId, NodeId, (u32, u32));
 
 /// A bekötés-élek kategóriái a `KNOWN_CATEGORIES` után.
-const WIRE_CATEGORIES: [&str; 5] = [
+const WIRE_CATEGORIES: [&str; 6] = [
     "wire_event",
     "wire_observer",
     "wire_job",
     "wire_notification",
     "wire_route",
+    "wire_http",
 ];
 pub(crate) const FIRST_WIRE: u8 = KNOWN_CATEGORIES.len() as u8;
 const OTHER_CATEGORY: u8 = FIRST_WIRE + WIRE_CATEGORIES.len() as u8;
@@ -131,7 +137,65 @@ fn wire_category(kind: LinkKind) -> u8 {
             LinkKind::Job => 2,
             LinkKind::Notification => 3,
             LinkKind::Route => 4,
+            LinkKind::Http => 5,
         }
+}
+
+/// A fájl nyelv-családja a fájl szerinti feloldáshoz (a kiterjesztéséből).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Family {
+    /// JS / TS / Vue: az import-cél fájl-kulcsú (`resources/js/api/refunds.ts::requestRefund`).
+    Js,
+    Python,
+    Go,
+    Swift,
+    Kotlin,
+    /// PHP, Rust és minden más: a szimbólum-kulcs útja változatlan.
+    Other,
+}
+
+fn family_of(path: &str) -> Family {
+    let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+    match extension.to_ascii_lowercase().as_str() {
+        "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" | "vue" => Family::Js,
+        "py" => Family::Python,
+        "go" => Family::Go,
+        "swift" => Family::Swift,
+        "kt" | "kts" => Family::Kotlin,
+        _ => Family::Other,
+    }
+}
+
+/// A (`/`-es) út mappája; mappa nélkül üres.
+fn dir_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// A Python-fájl a pontozott modulnév-e (`pkg.util.helpers` ↔ `…/pkg/util/helpers.py` vagy `…/helpers/__init__.py`);
+/// a relatív import kezdő pontjai nem számítanak.
+fn is_python_module(path: &str, module: &str) -> bool {
+    let wanted = module.trim_start_matches('.').replace('.', "/");
+    let Some(stem) = path.strip_suffix(".py") else {
+        return false;
+    };
+    let stem = stem.strip_suffix("/__init__").unwrap_or(stem);
+    !wanted.is_empty() && (stem == wanted || stem.ends_with(&format!("/{wanted}")))
+}
+
+/// A Go-fájl mappája az importált csomag-e (`example.com/app/util` ↔ `…/app/util/x.go`): a mappa és az import-út
+/// vége egyezik — domain-es modulnévnél elég az utolsó szegmens, anélkül (a `net/http` is ilyen) kettő kell.
+fn is_go_package(path: &str, import: &str) -> bool {
+    let dir: Vec<&str> = dir_of(path).split('/').filter(|s| !s.is_empty()).collect();
+    let wanted: Vec<&str> = import.split('/').filter(|s| !s.is_empty()).collect();
+    let common = dir
+        .iter()
+        .rev()
+        .zip(wanted.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let domain = wanted.first().is_some_and(|first| first.contains('.'));
+    let needed = if domain { 1 } else { 2 };
+    wanted.len() >= 2 && common >= needed
 }
 
 /// Egy interfész / absztrakt hívásnál legfeljebb ennyi megvalósításra (és örökölt ősre) fut ki a gráf.
@@ -161,6 +225,7 @@ impl CallGraph {
         builder.add_definitions(&records);
         builder.add_calls(&records);
         builder.add_wiring(&records);
+        builder.add_http(&records);
         builder.finish()
     }
 
@@ -235,6 +300,17 @@ struct Builder<'a> {
     files: Vec<Box<str>>,
     file_at: HashMap<&'a str, u32>,
     keys: HashMap<String, NodeId>,
+    /// A fájlok útja `/`-rel és a nyelv-családjuk, a `files`-szal párhuzamosan (Windowson a gráf útjai `\`-esek).
+    unix: Vec<String>,
+    families: Vec<Family>,
+    /// A fájl kulcsa a fájl-kulcsú célokban: JS-nél a `module` (a projekthez relatív út), különben a `/`-es út.
+    file_keys: Vec<String>,
+    /// Nem PHP: `fájl-kulcs::név` (modul-szintű függvény) és `fájl-kulcs::Osztály.név` → definíció.
+    by_file: HashMap<String, NodeId>,
+    /// Python / Go / Swift / Kotlin: név → a modul-szintű függvények (a fájlok közti feloldáshoz).
+    module_fns: HashMap<String, Vec<NodeId>>,
+    /// Az útvonal-csomópontok: (a route-fájl sorszáma, sor, címke) → csomópont.
+    route_nodes: HashMap<(u32, u32, String), NodeId>,
     /// PHP: a kis-/nagybetűre érzéketlen kulcs → definíció.
     lower: HashMap<String, NodeId>,
     /// (normalizált típus, kisbetűs metódusnév) → a definíciók (a hierarchia-keresés célja).
@@ -275,6 +351,18 @@ impl<'a> Builder<'a> {
                 .map(|(at, &(path, _))| (path, at as u32))
                 .collect(),
             keys: HashMap::new(),
+            unix: records
+                .iter()
+                .map(|&(path, _)| path.replace('\\', "/"))
+                .collect(),
+            families: records.iter().map(|&(path, _)| family_of(path)).collect(),
+            file_keys: records
+                .iter()
+                .map(|&(path, graph)| graph.module.as_deref().unwrap_or(path).replace('\\', "/"))
+                .collect(),
+            by_file: HashMap::new(),
+            module_fns: HashMap::new(),
+            route_nodes: HashMap::new(),
             lower: HashMap::new(),
             typed: HashMap::new(),
             leaves: HashMap::new(),
@@ -311,6 +399,14 @@ impl<'a> Builder<'a> {
                 .filter(|c| matches!(c.kind.as_str(), "interface" | "protocol"))
                 .map(|c| c.name.as_str())
                 .collect();
+            // a fájl-szintű konténerek (JS modul, Vue komponens; Python / Go / Swift / Kotlin: a fájl neve)
+            let modules: HashSet<&str> = graph
+                .containers
+                .iter()
+                .filter(|c| matches!(c.kind.as_str(), "module" | "component"))
+                .map(|c| c.name.as_str())
+                .collect();
+            let family = self.families[fi];
             for method in &graph.methods {
                 let name = plain_name(&method.name);
                 let container = method.container.as_deref().map(plain_name);
@@ -362,6 +458,24 @@ impl<'a> Builder<'a> {
                 }
                 self.owners.push(owner);
                 self.keys.entry(key).or_insert(id);
+                if family != Family::Other {
+                    let top = method
+                        .container
+                        .as_deref()
+                        .is_none_or(|c| modules.contains(c));
+                    let file_key = &self.file_keys[fi];
+                    let key = match container {
+                        Some(container) if !top => format!("{file_key}::{container}.{name}"),
+                        _ => format!("{file_key}::{name}"),
+                    };
+                    // az osztály-metódus fájl-kulcsa csak a JS import-céljaihoz kell
+                    if top || family == Family::Js {
+                        self.by_file.entry(key).or_insert(id);
+                    }
+                    if top && family != Family::Js {
+                        self.module_fns.entry(name.to_owned()).or_default().push(id);
+                    }
+                }
                 self.locals[fi]
                     .entry((method.container.as_deref(), method.name.as_str()))
                     .or_insert(id);
@@ -533,7 +647,14 @@ impl<'a> Builder<'a> {
     }
 
     /// Egy hívás feloldott céljai; üres: nincs, a cél `Leaf`.
-    fn resolve(&self, ns: &str, call: &Call, php: bool) -> Vec<(NodeId, Certainty)> {
+    fn resolve(
+        &self,
+        ns: &str,
+        call: &Call,
+        php: bool,
+        fi: usize,
+        graph: &FileGraph,
+    ) -> Vec<(NodeId, Certainty)> {
         let target = call
             .resolved
             .as_deref()
@@ -586,6 +707,9 @@ impl<'a> Builder<'a> {
         if let Some(id) = found.or_else(|| self.exact(target, php)) {
             return self.with_implementers(id);
         }
+        if let Some(id) = self.file_target(fi, graph, call, target) {
+            return vec![(id, Certainty::Certain)];
+        }
         let Some((ty, method)) = split_target(target) else {
             return Vec::new();
         };
@@ -596,6 +720,121 @@ impl<'a> Builder<'a> {
             .into_iter()
             .map(|id| (id, Certainty::Via))
             .collect()
+    }
+
+    /// A nem PHP hívás fájl szerinti célja. Feloldott célnál a JS / TS / Vue fájl-kulcs (`rel/út.ts::név`,
+    /// `…::Osztály.név`, a névtér-import `…::ns.név`-je, `new` esetén a konstruktor); feloldatlannál a hívó fájljának
+    /// modul-szintű függvénye, majd Pythonban az import modulja, Góban a saját vagy az importált csomag mappája,
+    /// Swiftben / Kotlinban az egyetlen ilyen nevű globális függvény. Több jelölt: nincs találat.
+    fn file_target(
+        &self,
+        fi: usize,
+        graph: &FileGraph,
+        call: &Call,
+        target: &str,
+    ) -> Option<NodeId> {
+        let family = self.families[fi];
+        if family == Family::Other {
+            return None;
+        }
+        if call.resolved.is_some() {
+            let (file, name) = target.rsplit_once("::")?;
+            if family != Family::Js || !file.contains('.') {
+                return None;
+            }
+            let file = file.replace('\\', "/");
+            let key = |name: &str| self.by_file.get(&format!("{file}::{name}")).copied();
+            if call.kind == "new" {
+                return key(&format!("{name}.constructor"));
+            }
+            return key(name).or_else(|| {
+                // `import * as lib` → `lib.sum`; `useStore().send` → a modul `send` függvénye
+                let (head, last) = name.rsplit_once('.')?;
+                let namespace = graph
+                    .imports
+                    .get(head)
+                    .is_some_and(|full| full.ends_with("::*"));
+                (namespace || head.ends_with("()"))
+                    .then(|| key(last))
+                    .flatten()
+            });
+        }
+        let name = call.target.as_str();
+        let here = self.unix[fi].as_str();
+        match call.kind.as_str() {
+            "func_call" => {
+                let own = format!("{}::{name}", self.file_keys[fi]);
+                if let Some(&id) = self.by_file.get(&own) {
+                    return Some(id);
+                }
+                match family {
+                    Family::Python => {
+                        // `from pkg.util.helpers import slug` → `pkg.util.helpers.slug`
+                        let (module, function) = graph.imports.get(name)?.rsplit_once('.')?;
+                        self.module_fn(function, |path| is_python_module(path, module))
+                    }
+                    Family::Go => self.module_fn(name, |path| {
+                        path.ends_with(".go") && dir_of(path) == dir_of(here)
+                    }),
+                    Family::Swift => self.module_fn(name, |path| path.ends_with(".swift")),
+                    Family::Kotlin => {
+                        self.module_fn(name, |path| family_of(path) == Family::Kotlin)
+                    }
+                    Family::Js | Family::Other => None,
+                }
+            }
+            "method_call" => {
+                let (head, function) = name.rsplit_once('.')?;
+                let import = graph.imports.get(head)?;
+                match family {
+                    Family::Python => {
+                        self.module_fn(function, |path| is_python_module(path, import))
+                    }
+                    Family::Go => self.module_fn(function, |path| {
+                        path.ends_with(".go") && is_go_package(path, import)
+                    }),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// A `name` nevű modul-szintű függvény, ha pontosan egy olyan fájlban van, amelyre a `fits` igaz.
+    fn module_fn(&self, name: &str, fits: impl Fn(&str) -> bool) -> Option<NodeId> {
+        let mut found = None;
+        for &id in self.module_fns.get(name)? {
+            if fits(self.unix[self.nodes[id.at()].file as usize].as_str()) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(id);
+            }
+        }
+        found
+    }
+
+    /// Az útvonal csomópontja (`POST /api/refunds` a route-fájl sorában): a kliens-oldali kérés ide mutat, innen
+    /// megy tovább az él a controller-akcióra. Szintetikus (nincs definíciója), route-onként egy.
+    fn route_node(&mut self, fi: u32, line: u32, label: &str) -> NodeId {
+        let key = (fi, line, label.to_owned());
+        if let Some(&id) = self.route_nodes.get(&key) {
+            return id;
+        }
+        let id = NodeId(self.nodes.len() as u32);
+        self.nodes.push(Node {
+            kind: NodeKind::Def,
+            file: fi,
+            container: None,
+            name: Box::from(label),
+            line,
+            end_line: line,
+            flags: FLAG_SYNTHETIC,
+            category: 0,
+        });
+        self.owners.push(None);
+        self.route_nodes.insert(key, id);
+        id
     }
 
     fn push(
@@ -656,7 +895,7 @@ impl<'a> Builder<'a> {
                 };
                 let found = match scope {
                     Some(id) => vec![(id, Certainty::Certain)],
-                    None => self.resolve(namespace, call, php),
+                    None => self.resolve(namespace, call, php, fi, graph),
                 };
                 if found.is_empty() {
                     let target = call.resolved.as_deref().unwrap_or(&call.target);
@@ -680,22 +919,12 @@ impl<'a> Builder<'a> {
     fn add_wiring(&mut self, records: &[(&'a str, &'a FileGraph)]) {
         let links = self.wiring.links().to_vec();
         for link in &links {
-            let Some(&fi) = self.file_at.get(link.file.as_str()) else {
+            // a kliens-oldali kérés az útvonal-csomópontján át köt (`add_http`)
+            if link.kind == LinkKind::Http {
                 continue;
-            };
-            let graph: &'a FileGraph = records[fi as usize].1;
-            let found = graph
-                .methods
-                .iter()
-                .find(|m| m.container == link.container && m.name == link.caller);
-            let from = match found {
-                Some(method) => self.caller(
-                    fi as usize,
-                    method.container.as_deref(),
-                    &method.name,
-                    link.line,
-                ),
-                None => self.caller(fi as usize, None, "__top__", link.line),
+            }
+            let Some((fi, from)) = self.link_caller(records, link) else {
+                continue;
             };
             let Some(to) = self.exact(&link.target, true) else {
                 continue;
@@ -730,6 +959,62 @@ impl<'a> Builder<'a> {
                 );
             }
             self.push(from, to, site, certainty, wire_category(link.kind));
+        }
+    }
+
+    /// A link hívó csomópontja és fájljának sorszáma: a hívó metódus, különben a fájl `__top__`-ja.
+    fn link_caller(
+        &mut self,
+        records: &[(&'a str, &'a FileGraph)],
+        link: &Link,
+    ) -> Option<(u32, NodeId)> {
+        let fi = *self.file_at.get(link.file.as_str())?;
+        let graph: &'a FileGraph = records[fi as usize].1;
+        let found = graph
+            .methods
+            .iter()
+            .find(|m| m.container == link.container && m.name == link.caller);
+        let from = match found {
+            Some(method) => self.caller(
+                fi as usize,
+                method.container.as_deref(),
+                &method.name,
+                link.line,
+            ),
+            None => self.caller(fi as usize, None, "__top__", link.line),
+        };
+        Some((fi, from))
+    }
+
+    /// A kliens-oldali HTTP-kérések (JS / Vue `axios.post('/api/refunds')`): a kérés függvénye → az útvonal
+    /// csomópontja → a controller-akció. A biztos egyezés (ige + teljes URI) biztos él, a többi találgatás (`?`).
+    fn add_http(&mut self, records: &[(&'a str, &'a FileGraph)]) {
+        let links = self.wiring.http_links().to_vec();
+        let category = wire_category(LinkKind::Http);
+        for http in &links {
+            let Some((fi, from)) = self.link_caller(records, &http.link) else {
+                continue;
+            };
+            let Some(to) = self.exact(&http.link.target, true) else {
+                continue;
+            };
+            let Some(&route_fi) = self.file_at.get(http.route_file.as_str()) else {
+                continue;
+            };
+            let route = self.route_node(route_fi, http.route_line, &http.link.subject);
+            let certainty = if http.unsure {
+                Certainty::Guess
+            } else {
+                Certainty::Certain
+            };
+            self.push(from, route, (fi, http.link.line), certainty, category);
+            self.push(
+                route,
+                to,
+                (route_fi, http.route_line),
+                Certainty::Certain,
+                category,
+            );
         }
     }
 

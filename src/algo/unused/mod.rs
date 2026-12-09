@@ -11,7 +11,13 @@
 //! publikus, és pontosan egy kétely (név szerinti `?` hívó, a név string-literál máshol, `__call`, közhelyes név);
 //! `low` — több kétely (csak `--full`).
 //!
-//! Csak PHP-forrásra (a nem PHP nyelvek belépési pontjai — export, `pub fn` — túl sok álpozitívot adnának).
+//! Csak PHP-forrásra (a nem PHP nyelvek belépési pontjai — export, `pub fn` — túl sok álpozitívot adnának): ha a
+//! hatókörben nincs PHP-forrás, a fejsor ezt mondja (nem `0 high · 0 medium`-ot), vegyes hatókörben a fejsor végén áll
+//! a nem vizsgált, más nyelvű fájlok száma.
+//!
+//! A soha nem példányosított megvalósítás (`classes::never_instantiated`): konkrét osztály, amelynek minden őse
+//! projektbeli, és semmi sem hivatkozik rá — egy sorban, `fájl:sor`-ral, akkor is, ha a metódusai
+//! interfész-megvalósításként kimaradnak.
 
 mod classes;
 mod rules;
@@ -41,6 +47,28 @@ const SHOWN_MEDIUM: usize = 5;
 /// A „csak tesztből hívott” sor neveinek száma (`--full`: több).
 const MAX_TESTS_ONLY: usize = 6;
 const MAX_TESTS_ONLY_FULL: usize = 30;
+/// A más nyelvű forrásfájlok kiterjesztései: ezeket a jelentés nem vizsgálja (a fejsor megszámolja őket).
+const OTHER_SOURCES: &[&str] = &[
+    ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue", ".svelte", ".py", ".go", ".rs", ".swift",
+    ".kt", ".kts",
+];
+
+/// A hatókör PHP-forrásainak és más nyelvű forrásfájljainak száma.
+fn source_counts(project: &Project<'_>, scope: &Scope) -> (usize, usize) {
+    let (mut php, mut other) = (0usize, 0usize);
+    for (path, _) in project.facts {
+        if !scope.contains(&project.rel(path)) {
+            continue;
+        }
+        let lower = path.to_ascii_lowercase();
+        if is_php_source(path) {
+            php += 1;
+        } else if OTHER_SOURCES.iter().any(|ext| lower.ends_with(ext)) {
+            other += 1;
+        }
+    }
+    (php, other)
+}
 
 /// A bizonyosság: a sorrend egyben a kiírás sorrendje.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -327,6 +355,23 @@ fn method_of<'a>(facts: &'a crate::model::FileGraph, line: u32, name: &str) -> O
 /// A jelentés a megnyitott projektről.
 pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: bool) -> String {
     let graph = project.graph;
+    let (php, other) = source_counts(project, scope);
+    if php == 0 {
+        let label = scope.label();
+        return if other == 0 {
+            crate::tfl!(
+                lang,
+                "unused in {label}: no PHP source here — unused checks PHP only\n",
+                "nem használt itt: {label}: itt nincs PHP-forrás — az unused csak PHP-t vizsgál\n"
+            )
+        } else {
+            crate::tfl!(
+                lang,
+                "unused in {label}: no PHP source here — unused checks PHP only (other-language source files not checked: {other})\n",
+                "nem használt itt: {label}: itt nincs PHP-forrás — az unused csak PHP-t vizsgál (nem vizsgált, más nyelvű forrásfájl: {other})\n"
+            )
+        };
+    }
     let index: HashMap<&str, usize> = project
         .facts
         .iter()
@@ -439,6 +484,26 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
         });
     }
     collapse_classes(project, &mut rows, lang);
+    for orphan in classes::never_instantiated(project, scope) {
+        let parents = orphan.parents.join(", ");
+        rows.push(Row {
+            label: orphan.class.clone(),
+            place: format!("{}:{}", orphan.rel, orphan.line),
+            confidence: Confidence::High,
+            why: crate::tfl!(
+                lang,
+                "never instantiated: no new / ::class / config / type-hint reference; parents: {parents}",
+                "soha nem példányosított: nincs new / ::class / konfig / típusjelzés hivatkozás; szülők: {parents}"
+            ),
+            private: false,
+            doubts: 0,
+            name_only: 0,
+            class: (orphan.file, orphan.class),
+            rel: orphan.rel,
+            whole: Some(orphan.methods),
+            collapsed: false,
+        });
+    }
     // high: privát / védett elöl, fájl szerint; medium: kevesebb kétely, privát, kevesebb név szerinti hívó
     rows.sort_by(|a, b| {
         a.confidence.cmp(&b.confidence).then_with(|| {
@@ -460,14 +525,28 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
     });
     tests_only.sort();
     tests_only.dedup();
-    render(
+    let mut text = render(
         &scope.label(),
         &rows,
         &tests_only,
         (entry, dynamic),
         lang,
         full,
-    )
+    );
+    // vegyes hatókör: a fejsor végén a nem vizsgált, más nyelvű fájlok
+    if other > 0
+        && let Some(end) = text.find('\n')
+    {
+        text.insert_str(
+            end,
+            &crate::tfl!(
+                lang,
+                " · PHP only (other-language source files not checked: {other})",
+                " · csak PHP (nem vizsgált, más nyelvű forrásfájl: {other})"
+            ),
+        );
+    }
+    text
 }
 
 /// Az olyan osztály metódusai, amelyre sehonnan nincs hivatkozás, egyetlen sorba vonódnak (legalább 3 jelentett metódus).

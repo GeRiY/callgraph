@@ -4,10 +4,15 @@
 //! utak, legfeljebb `MAX_PATHS` különböző. Előbb csak biztos (`Certain` + `Via`) élekkel; ha úgy nincs út, a
 //! név szerinti találgatással (`Guess`) is, és az ilyen ugrás `?`-es. Ha így sincs út, a „határ”: a bejárás
 //! legmélyebb csomópontjai közül a célhoz legközelebbiek.
+//!
+//! Az út végén egy `⇒` sor mondja meg, mit csinál a cél: a közvetlen mellékhatásait (`⇒ mail Mail::to
+//! OrderConfirmationMail :13`). Ha a `--to` egy hatás-fajta (`http`, `mail`, `db write`), a célok a fajta hatásait
+//! hordozó metódusok ([`render_kind`]): metódusonként a legrövidebb út, az utolsó lépés helye maga a hatás hívási
+//! helye; legfeljebb `MAX_PATHS` út.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use super::effects::{def_label, event_label};
+use super::effects::{self, Effect, Entry, def_label, event_label};
 use super::graph::{CallGraph, Certainty, Edge, FIRST_WIRE, FLAG_TEST, NodeId};
 use crate::i18n::Lang;
 
@@ -315,6 +320,140 @@ fn wire_text(
     })
 }
 
+/// Az út lépései soronként: `n. Osztály::metódus  hívási hely`; a bekötés-ugrás (event → figyelő) külön sorban. Az
+/// utolsó lépés helye a cél definíciója, vagy az `end` (a hatás hívási helye a célon belül).
+fn steps(
+    graph: &CallGraph,
+    path: &Found,
+    end: Option<(u32, u32)>,
+    rel: &dyn Fn(&str) -> String,
+    lang: Lang,
+    lines: &mut Vec<String>,
+) {
+    let labels: Vec<String> = path.nodes.iter().map(|&n| def_label(graph, n)).collect();
+    let width = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    for (i, &node) in path.nodes.iter().enumerate() {
+        let label = &labels[i];
+        let n = i + 1;
+        if let Some(edge) = path.edges.get(i) {
+            let mark = if edge.certainty == Certainty::Guess {
+                " ?"
+            } else {
+                ""
+            };
+            let site = place(graph, rel, edge.call_site);
+            lines.push(format!("{n}. {label:<width$} {site}{mark}"));
+            if let Some(text) = wire_text(graph, rel, node, edge, lang) {
+                lines.push(format!("   {text}"));
+            }
+        } else {
+            let site = match end {
+                Some(site) => place(graph, rel, site),
+                None => format!("{}:{}", rel(graph.node_file(node)), graph.node(node).line),
+            };
+            lines.push(format!("{n}. {label:<width$} {site}"));
+        }
+    }
+}
+
+/// Az ugrások száma szövegként (`1 hop`, `3 hops`).
+fn hops_text(hops: usize, lang: Lang) -> String {
+    if hops == 1 {
+        crate::tfl!(lang, "{hops} hop", "{hops} ugrás")
+    } else {
+        crate::tfl!(lang, "{hops} hops", "{hops} ugrás")
+    }
+}
+
+/// A legrövidebb út a kezdőkből a hatást hordozó metódusba; a kezdő maga is lehet a hordozó (0 ugrás). A második
+/// érték: csak találgatással lett-e út.
+fn path_to_holder(
+    graph: &CallGraph,
+    starts: &[NodeId],
+    holder: NodeId,
+    depth: usize,
+) -> Option<(Found, bool)> {
+    if starts.contains(&holder) {
+        let own = Found {
+            nodes: vec![holder],
+            edges: Vec::new(),
+        };
+        return Some((own, false));
+    }
+    match find(graph, starts, &[holder], depth) {
+        Outcome::Paths { mut paths, guess } => {
+            paths.truncate(1);
+            paths.pop().map(|path| (path, guess))
+        }
+        Outcome::Missing { .. } => None,
+    }
+}
+
+/// `trace A --to <hatás-fajta>`: a kezdőkből elérhető, a fajtába sorolt hatások (levél-hívások) metódusonként, a
+/// legrövidebb úttal a hívási helyükig; legfeljebb `MAX_PATHS` út, a többi egy `… +N` sorban. Az `a` a megadott
+/// kezdő neve, ahogy a hívó írta.
+pub(crate) fn render_kind(
+    graph: &CallGraph,
+    starts: &[NodeId],
+    effect: Effect,
+    a: &str,
+    depth: usize,
+    rel: &dyn Fn(&str) -> String,
+    lang: Lang,
+) -> String {
+    let depth = depth.clamp(1, MAX_DEPTH);
+    let kind = effect.label();
+    // a hordozó `depth` ugrásnyira lehet: a levél-hívása a hatás-bejárásban eggyel mélyebbnek számít
+    let holders: Vec<(NodeId, Vec<Entry>)> = effects::holders(graph, starts, depth + 1, effect);
+    let mut lines: Vec<String> = Vec::new();
+    let mut shown = 0;
+    for (holder, entries) in &holders {
+        if shown >= MAX_PATHS {
+            break;
+        }
+        let Some((path, guess)) = path_to_holder(graph, starts, *holder, depth) else {
+            continue;
+        };
+        shown += 1;
+        let from = def_label(graph, path.nodes[0]);
+        let count = hops_text(path.hops(), lang);
+        let note = if guess {
+            crate::tfl!(
+                lang,
+                "; ? = name-only guess",
+                "; ? = név szerinti találgatás"
+            )
+        } else {
+            String::new()
+        };
+        lines.push(format!("path {from} → {kind}  ({count}{note})"));
+        steps(
+            graph,
+            &path,
+            entries.first().map(|entry| entry.site),
+            rel,
+            lang,
+            &mut lines,
+        );
+        lines.push(format!("   ⇒ {}", effects::kind_text(effect, entries)));
+    }
+    if shown == 0 {
+        lines.push(crate::tfl!(
+            lang,
+            "? no {kind} effect reachable from {a} within depth {depth}  (trace {a} --effects)",
+            "? nincs elérhető {kind} hatás innen: {a}, {depth} mélységen belül  (trace {a} --effects)"
+        ));
+    } else if holders.len() > shown {
+        let more = holders.len() - shown;
+        lines.push(crate::tfl!(
+            lang,
+            "… +{more} more with {kind}  (trace {a} --effects)",
+            "… +{more} további {kind} hely  (trace {a} --effects)"
+        ));
+    }
+    format!("{}\n", lines.join("\n"))
+}
+
 /// A válasz szövege. A `names` a megadott két cél neve (a „nincs út” sorhoz), a `rel` a fájl útját a projekthez
 /// viszonyítja.
 pub(crate) fn render(
@@ -333,12 +472,7 @@ pub(crate) fn render(
             let first = &paths[0];
             let from = def_label(graph, first.nodes[0]);
             let to = def_label(graph, first.nodes[first.nodes.len() - 1]);
-            let hops = first.hops();
-            let count = if hops == 1 {
-                crate::tfl!(lang, "{hops} hop", "{hops} ugrás")
-            } else {
-                crate::tfl!(lang, "{hops} hops", "{hops} ugrás")
-            };
+            let count = hops_text(first.hops(), lang);
             let note = if *guess {
                 crate::tfl!(
                     lang,
@@ -349,26 +483,10 @@ pub(crate) fn render(
                 String::new()
             };
             lines.push(format!("path {from} → {to}  ({count}{note})"));
-            let labels: Vec<String> = first.nodes.iter().map(|&n| def_label(graph, n)).collect();
-            let width = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0);
-            for (i, &node) in first.nodes.iter().enumerate() {
-                let label = &labels[i];
-                let n = i + 1;
-                if let Some(edge) = first.edges.get(i) {
-                    let mark = if edge.certainty == Certainty::Guess {
-                        " ?"
-                    } else {
-                        ""
-                    };
-                    let site = place(graph, rel, edge.call_site);
-                    lines.push(format!("{n}. {label:<width$} {site}{mark}"));
-                    if let Some(text) = wire_text(graph, rel, node, edge, lang) {
-                        lines.push(format!("   {text}"));
-                    }
-                } else {
-                    let site = format!("{}:{}", rel(graph.node_file(node)), graph.node(node).line);
-                    lines.push(format!("{n}. {label:<width$} {site}"));
-                }
+            steps(graph, first, None, rel, lang, &mut lines);
+            // mit csinál a cél: a közvetlen hatásai egy sorban
+            if let Some(tail) = effects::direct_line(graph, first.nodes[first.nodes.len() - 1]) {
+                lines.push(format!("   ⇒ {tail}"));
             }
             for other in &paths[1..] {
                 let chain: Vec<String> = other.nodes.iter().map(|&n| def_label(graph, n)).collect();

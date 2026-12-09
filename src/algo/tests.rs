@@ -247,3 +247,306 @@ fn entry_kinds_cover_tests_and_magic_methods() {
     let help = graph.node_of("App\\Helper::help").unwrap();
     assert!(entry_kinds(&graph, help).is_empty());
 }
+
+/// Egy nem PHP fájl: a fájl-szintű (`module`) konténere, a definíciói (konténer, név), az importjai és a hívásai.
+fn source_file(
+    path: &str,
+    module: Option<&str>,
+    defs: &[(&str, &str)],
+    imports: &[(&str, &str)],
+    calls: Vec<Call>,
+) -> (String, FileGraph) {
+    let mut builder = FileGraphBuilder::new(path);
+    builder.module(module.map(str::to_owned));
+    let top = defs.first().map_or("", |(owner, _)| *owner);
+    builder.container(container("module", top, &[]));
+    for (at, (owner, name)) in defs.iter().enumerate() {
+        if *owner != top && !defs[..at].iter().any(|(other, _)| other == owner) {
+            builder.container(container("class", owner, &[]));
+        }
+        builder.method(method(owner, name, 2 + 3 * at as u32, false));
+    }
+    for (alias, full) in imports {
+        builder.import((*alias).to_owned(), (*full).to_owned());
+    }
+    for call in calls {
+        builder.call(call);
+    }
+    (path.to_owned(), builder.build())
+}
+
+fn file_call(
+    kind: &str,
+    target: &str,
+    resolved: Option<&str>,
+    within: (&str, &str),
+    line: u32,
+) -> Call {
+    Call::new(kind, target, "module_use")
+        .at(line)
+        .within(Some(within.0.to_owned()), Some(within.1.to_owned()))
+        .resolved(resolved.map(str::to_owned))
+}
+
+fn build_from(files: &[(String, FileGraph)]) -> CallGraph {
+    CallGraph::build(files.iter().map(|(path, graph)| (path.as_str(), graph)))
+}
+
+/// Biztos él van-e a két (szimbólum-kulcsú) definíció között.
+fn certain(graph: &CallGraph, from: &str, to: &str) -> bool {
+    let from = graph
+        .node_of(from)
+        .unwrap_or_else(|| panic!("no node {from}"));
+    let to = graph.node_of(to).unwrap_or_else(|| panic!("no node {to}"));
+    edge_to(graph, from, to).is_some_and(|edge| edge.certainty == Certainty::Certain)
+}
+
+/// A `from` hívottjai között van-e ilyen szövegű `Leaf`.
+fn leaf(graph: &CallGraph, from: &str, text: &str) -> bool {
+    let from = graph.node_of(from).unwrap();
+    graph.callees(from).iter().any(|edge| {
+        let node = graph.node(edge.to);
+        node.is_leaf() && &*node.name == text
+    })
+}
+
+#[test]
+fn js_import_targets_are_file_keyed_edges() {
+    let files = [
+        source_file(
+            "/p/src/lib/cart.ts",
+            Some("src/lib/cart.ts"),
+            &[
+                ("cart", "sum"),
+                ("Cart", "total"),
+                ("Cart", "make"),
+                ("Cart", "constructor"),
+            ],
+            &[],
+            // osztály-metódusból a fájl modul-szintű függvénye
+            vec![file_call("func_call", "sum", None, ("Cart", "total"), 6)],
+        ),
+        source_file(
+            "/p/src/main.ts",
+            Some("src/main.ts"),
+            &[("main", "run")],
+            &[("lib", "src/lib/cart.ts::*")],
+            vec![
+                file_call(
+                    "func_call",
+                    "sum",
+                    Some("src/lib/cart.ts::sum"),
+                    ("main", "run"),
+                    3,
+                ),
+                file_call(
+                    "method_call",
+                    "Cart.make",
+                    Some("src/lib/cart.ts::Cart.make"),
+                    ("main", "run"),
+                    4,
+                ),
+                file_call(
+                    "new",
+                    "Cart",
+                    Some("src/lib/cart.ts::Cart"),
+                    ("main", "run"),
+                    5,
+                ),
+                // nem létező export és nem névtér-import előtag: `Leaf` marad
+                file_call(
+                    "func_call",
+                    "gone",
+                    Some("src/lib/cart.ts::gone"),
+                    ("main", "run"),
+                    6,
+                ),
+                file_call(
+                    "method_call",
+                    "api.total",
+                    Some("src/lib/cart.ts::api.total"),
+                    ("main", "run"),
+                    7,
+                ),
+            ],
+        ),
+        // Windows-út, `\`-es modul-kulccsal; a névtér-import (`lib.sum`) a modul függvénye
+        source_file(
+            "C:\\p\\src\\win.ts",
+            Some("src\\win.ts"),
+            &[("win", "go")],
+            &[("lib", "src/lib/cart.ts::*")],
+            vec![file_call(
+                "method_call",
+                "lib.sum",
+                Some("src\\lib\\cart.ts::lib.sum"),
+                ("win", "go"),
+                3,
+            )],
+        ),
+    ];
+    let graph = build_from(&files);
+    assert!(certain(&graph, "Cart::total", "cart::sum"));
+    assert!(certain(&graph, "main::run", "cart::sum"));
+    assert!(certain(&graph, "main::run", "Cart::make"));
+    assert!(certain(&graph, "main::run", "Cart::constructor"));
+    assert!(certain(&graph, "win::go", "cart::sum"));
+    assert!(leaf(&graph, "main::run", "src/lib/cart.ts::gone"));
+    assert!(leaf(&graph, "main::run", "src/lib/cart.ts::api.total"));
+}
+
+#[test]
+fn module_functions_resolve_across_files_in_python_go_swift_and_kotlin() {
+    let files = [
+        // Python: `from pkg.util.helpers import slug`, `from pkg.util import helpers` (Windows-utakkal)
+        source_file(
+            "C:\\p\\pkg\\util\\helpers.py",
+            None,
+            &[("helpers.py", "slug"), ("Exporter", "write")],
+            &[],
+            vec![file_call(
+                "func_call",
+                "slug",
+                None,
+                ("Exporter", "write"),
+                6,
+            )],
+        ),
+        source_file(
+            "C:\\p\\app\\main.py",
+            None,
+            &[("main.py", "run")],
+            &[
+                ("slug", "pkg.util.helpers.slug"),
+                ("helpers", "pkg.util.helpers"),
+            ],
+            vec![
+                file_call("func_call", "slug", None, ("main.py", "run"), 5),
+                file_call("method_call", "helpers.slug", None, ("main.py", "run"), 6),
+                // nem importált modul
+                file_call("method_call", "os.getcwd", None, ("main.py", "run"), 7),
+            ],
+        ),
+        // Go: az importált csomag mappája és a saját csomag másik fájlja
+        source_file(
+            "/p/goapp/util/util.go",
+            None,
+            &[("util.go", "Slug"), ("Store", "Save")],
+            &[],
+            vec![file_call("func_call", "Slug", None, ("Store", "Save"), 7)],
+        ),
+        source_file(
+            "/p/goapp/helper.go",
+            None,
+            &[("helper.go", "helper")],
+            &[],
+            Vec::new(),
+        ),
+        // más csomag azonos nevű függvénye és egy szabványos könyvtárra hasonlító mappa: nem jelölt
+        source_file(
+            "/p/other/helper.go",
+            None,
+            &[("helper.go", "helper")],
+            &[],
+            Vec::new(),
+        ),
+        source_file(
+            "/p/goapp/strings/case.go",
+            None,
+            &[("case.go", "ToUpper")],
+            &[],
+            Vec::new(),
+        ),
+        source_file(
+            "/p/goapp/main.go",
+            None,
+            &[("main.go", "main")],
+            &[("util", "example.com/goapp/util"), ("strings", "strings")],
+            vec![
+                file_call("method_call", "util.Slug", None, ("main.go", "main"), 6),
+                file_call("func_call", "helper", None, ("main.go", "main"), 7),
+                file_call(
+                    "method_call",
+                    "strings.ToUpper",
+                    None,
+                    ("main.go", "main"),
+                    8,
+                ),
+            ],
+        ),
+        // Swift / Kotlin: az egyetlen ilyen nevű globális függvény
+        source_file(
+            "/p/ios/A.swift",
+            None,
+            &[("A.swift", "slug")],
+            &[],
+            Vec::new(),
+        ),
+        source_file(
+            "/p/ios/B.swift",
+            None,
+            &[("B.swift", "show")],
+            &[],
+            vec![file_call("func_call", "slug", None, ("B.swift", "show"), 2)],
+        ),
+        source_file("/p/kt/A.kt", None, &[("A.kt", "slug")], &[], Vec::new()),
+        source_file("/p/kt/C.kt", None, &[("C.kt", "twice")], &[], Vec::new()),
+        source_file("/p/kt/D.kt", None, &[("D.kt", "twice")], &[], Vec::new()),
+        source_file(
+            "/p/kt/B.kt",
+            None,
+            &[("B.kt", "show")],
+            &[],
+            vec![
+                file_call("func_call", "slug", None, ("B.kt", "show"), 2),
+                // két fájl is definiálja: nem dönthető el
+                file_call("func_call", "twice", None, ("B.kt", "show"), 3),
+            ],
+        ),
+    ];
+    let graph = build_from(&files);
+    let node = |path: &str, name: &str| {
+        graph
+            .ids()
+            .find(|&id| {
+                let info = graph.node(id);
+                !info.is_leaf() && &*info.name == name && graph.node_file(id) == path
+            })
+            .unwrap_or_else(|| panic!("no node {path}::{name}"))
+    };
+    let linked = |from: NodeId, to: NodeId| {
+        edge_to(&graph, from, to).is_some_and(|edge| edge.certainty == Certainty::Certain)
+    };
+    let py_slug = node("C:\\p\\pkg\\util\\helpers.py", "slug");
+    assert!(linked(
+        node("C:\\p\\pkg\\util\\helpers.py", "write"),
+        py_slug
+    ));
+    let py_run = node("C:\\p\\app\\main.py", "run");
+    assert_eq!(
+        graph
+            .callees(py_run)
+            .iter()
+            .filter(|edge| edge.to == py_slug)
+            .count(),
+        2
+    );
+    let go_slug = node("/p/goapp/util/util.go", "Slug");
+    let go_main = node("/p/goapp/main.go", "main");
+    assert!(linked(node("/p/goapp/util/util.go", "Save"), go_slug));
+    assert!(linked(go_main, go_slug));
+    assert!(linked(go_main, node("/p/goapp/helper.go", "helper")));
+    assert!(!linked(go_main, node("/p/other/helper.go", "helper")));
+    assert!(!linked(
+        go_main,
+        node("/p/goapp/strings/case.go", "ToUpper")
+    ));
+    assert!(linked(
+        node("/p/ios/B.swift", "show"),
+        node("/p/ios/A.swift", "slug")
+    ));
+    let kt_show = node("/p/kt/B.kt", "show");
+    assert!(linked(kt_show, node("/p/kt/A.kt", "slug")));
+    assert!(!linked(kt_show, node("/p/kt/C.kt", "twice")));
+    assert!(!linked(kt_show, node("/p/kt/D.kt", "twice")));
+}

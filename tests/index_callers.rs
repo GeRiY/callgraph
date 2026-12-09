@@ -153,7 +153,8 @@ fn callers_of_a_definition_lists_certain_then_uncertain() {
     // példány-metódus: az UFCS-hívás biztos, a feloldatlan fogadójú tag-hívás bizonytalan
     let only = callers_of(&project, "only", 2);
     assert!(
-        only.replace('\\', "/").starts_with("src/help.rs  Help::only()  L8-10\n"),
+        only.replace('\\', "/")
+            .starts_with("src/help.rs  Help::only()  L8-10\n"),
         "{only}"
     );
     let (certain, uncertain) = only.split_once("(?)").expect("an uncertain section");

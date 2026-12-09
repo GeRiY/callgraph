@@ -1,9 +1,10 @@
 //! `trace <cél> --budget N`: „add, ami a cél módosításához kell” kb. N token alatt (bájt / 4).
 //!
-//! Szakaszok: `== body` (a cél törzse, rögzített, a keret 40%-ára vágva `…`-tal), `== callers` (hívási hely
-//! fájl:sorral és a hívóval, mélység 1–2), `== callees` (a hívott definíciók aláírása, mélység 1–2; az interfész-hívás
-//! megvalósításai `(impl)`), `== wiring` (event → figyelő, job: a kiváltó hely és a regisztrált figyelő), `== tests`
-//! (a tesztből hívók, soronként egy). A sorokat a pontszámuk (`fontosság / (1 + mélység)^1.5`; fontosság: PageRank
+//! Szakaszok: `== body` (a cél törzse a fájlbeli sorszámokkal: `33 │ kód`; rögzített, a keret 40%-ára vágva `…`-tal),
+//! `== callers` (hívási hely fájl:sorral és a hívóval, mélység 1–2), `== callees` (a hívott definíciók aláírása,
+//! mélység 1–2; jelölés a típus szerint: `(interface)`, `(trait)`, `(abstract)`, a megvalósítás `(impl)`), `== wiring`
+//! (event → figyelő, job: a kiváltó hely és a regisztrált figyelő), `== tests` (a tesztből hívók, soronként egy; a
+//! fájl-szintű hívónál csak `út:sor  kód`). A sorokat a pontszámuk (`fontosság / (1 + mélység)^1.5`; fontosság: PageRank
 //! 0.6, belépési pont 0.2, biztos él 0.2) szerint adja hozzá mohón a keretig; előbb minden szakasz legjobb sora.
 //! Lábléc: `(~T tokens of N; +K omitted — raise --budget)`.
 

@@ -66,6 +66,10 @@ pub(crate) fn run(root: &Path, target: &str, lang: Lang) -> String {
                 let Some(rel) = relative(file.path, root, &base) else {
                     continue;
                 };
+                // a JS / Vue fájlok HTTP-kérései: a route `called from` sorához
+                if laravel.is_some() {
+                    calls.add_client(&rel, file.path, file.graph, &DiskProjectFiles);
+                }
                 if rel.ends_with(".php") {
                     calls.add_file(&rel, file.graph);
                     if let Some(namespace) = file.graph.namespace.as_deref() {
@@ -353,6 +357,13 @@ impl Chain<'_> {
                 .map(|name| short_class(name).to_owned())
                 .collect();
             lines.push(format!("mw {}", capped(&names, MAX_NAMES)));
+        }
+        // a kliens-oldali hívók (JS / Vue HTTP-kérés erre a route-ra)
+        let clients = self
+            .laravel
+            .and_then(|laravel| laravel.called_from(&self.calls, route));
+        if let Some(line) = clients {
+            lines.push(line);
         }
         match &route.action {
             Action::Controller { class, method } => {

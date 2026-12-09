@@ -10,6 +10,7 @@
 
 mod cache;
 mod forms;
+mod http;
 mod models;
 mod parts;
 pub(crate) mod preset;
@@ -42,6 +43,7 @@ use crate::core::srcscan::Dialect;
 use crate::i18n::Lang;
 use crate::model::{Call, FileGraph};
 use crate::packages::Packages;
+pub(crate) use http::ClientRequest;
 pub(crate) use models::extends_model_base;
 use parts::{FormContracts, ModelCatalog, RouteRefs, RouteTable};
 pub(crate) use routes::{Action, Route, short_class};

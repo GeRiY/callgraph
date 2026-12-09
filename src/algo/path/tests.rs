@@ -271,3 +271,147 @@ fn a_one_hop_path_counts_hops_in_the_language_of_the_output() {
         "{en}"
     );
 }
+
+const HTTP_POST: &str = "Illuminate\\Support\\Facades\\Http::post";
+
+/// `Pay::run` → `Gate::charge` (`Http::post` a 7., `Log::info` a 8. soron); a `Pay::run` maga is ír a cache-be.
+fn effects_project() -> CallGraph {
+    let files = [
+        file(
+            "/p/app/Pay.php",
+            "Pay",
+            "run",
+            &[
+                ("Gate::charge", Some("App\\Gate::charge"), None, 6),
+                (
+                    "Cache::put",
+                    Some("Illuminate\\Support\\Facades\\Cache::put"),
+                    None,
+                    7,
+                ),
+            ],
+        ),
+        file(
+            "/p/app/Gate.php",
+            "Gate",
+            "charge",
+            &[
+                ("Http::post", Some(HTTP_POST), None, 7),
+                (
+                    "Log::info",
+                    Some("Illuminate\\Support\\Facades\\Log::info"),
+                    None,
+                    8,
+                ),
+            ],
+        ),
+    ];
+    CallGraph::build(files.iter().map(|(path, graph)| (path.as_str(), graph)))
+}
+
+#[test]
+fn the_path_ends_with_the_direct_effects_of_the_target() {
+    let graph = effects_project();
+    let outcome = find(
+        &graph,
+        &id(&graph, "App\\Pay::run"),
+        &id(&graph, "App\\Gate::charge"),
+        6,
+    );
+    let text = render(&graph, &outcome, ("a", "b"), 6, &ident, Lang::En);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "path Pay::run → Gate::charge  (1 hop)", "{text}");
+    assert!(lines[2].ends_with("/p/app/Gate.php:5"), "{text}");
+    // a cél saját hatásai, a sorszám a cél fájljában
+    assert_eq!(
+        lines[3], "   ⇒ http Http::post :7 · log Log::info :8",
+        "{text}"
+    );
+    assert_eq!(lines.len(), 4, "{text}");
+}
+
+#[test]
+fn an_effect_kind_target_gives_the_path_to_the_call_site_of_the_effect() {
+    let graph = effects_project();
+    let start = id(&graph, "App\\Pay::run");
+    let text = render_kind(
+        &graph,
+        &start,
+        Effect::Http,
+        "Pay::run",
+        6,
+        &ident,
+        Lang::En,
+    );
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "path Pay::run → http  (1 hop)", "{text}");
+    assert!(
+        lines[1].starts_with("1. Pay::run ") && lines[1].ends_with("/p/app/Pay.php:6"),
+        "{text}"
+    );
+    // az utolsó lépés helye a hatás hívási helye, nem a definíció sora
+    assert!(
+        lines[2].starts_with("2. Gate::charge ") && lines[2].ends_with("/p/app/Gate.php:7"),
+        "{text}"
+    );
+    assert_eq!(lines[3], "   ⇒ http Http::post :7", "{text}");
+    assert_eq!(lines.len(), 4, "{text}");
+    // a kezdő maga a hordozó: 0 ugrás
+    let own = render_kind(
+        &graph,
+        &start,
+        Effect::Cache,
+        "Pay::run",
+        6,
+        &ident,
+        Lang::En,
+    );
+    assert_eq!(
+        own,
+        "path Pay::run → cache  (0 hops)\n1. Pay::run /p/app/Pay.php:7\n   ⇒ cache Cache::put :7\n"
+    );
+    // nincs ilyen hatás: egy sor
+    let none = render_kind(
+        &graph,
+        &start,
+        Effect::Mail,
+        "Pay::run",
+        6,
+        &ident,
+        Lang::En,
+    );
+    assert_eq!(
+        none,
+        "? no mail effect reachable from Pay::run within depth 6  (trace Pay::run --effects)\n"
+    );
+}
+
+#[test]
+fn an_effect_kind_with_many_holders_shows_at_most_three_paths() {
+    let names = ["A", "B", "C", "D"];
+    let keys: Vec<String> = names.iter().map(|n| format!("App\\{n}::send")).collect();
+    let calls: Vec<Spec<'_>> = keys
+        .iter()
+        .enumerate()
+        .map(|(n, key)| ("X::send", Some(key.as_str()), None, 6 + n as u32))
+        .collect();
+    let mut files = vec![file("/p/app/Hub.php", "Hub", "go", &calls)];
+    for name in names {
+        files.push(file(
+            &format!("/p/app/{name}.php"),
+            name,
+            "send",
+            &[("Http::post", Some(HTTP_POST), None, 7)],
+        ));
+    }
+    let graph = CallGraph::build(files.iter().map(|(path, graph)| (path.as_str(), graph)));
+    let start = id(&graph, "App\\Hub::go");
+    let text = render_kind(&graph, &start, Effect::Http, "Hub::go", 6, &ident, Lang::En);
+    let paths = text.lines().filter(|l| l.starts_with("path ")).count();
+    assert_eq!(paths, 3, "{text}");
+    assert_eq!(
+        text.lines().last(),
+        Some("… +1 more with http  (trace Hub::go --effects)"),
+        "{text}"
+    );
+}

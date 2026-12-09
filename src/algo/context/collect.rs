@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::text::{Lines, clip, signature};
+use super::text::{Lines, Owner, clip, owner_kind, signature};
 use crate::algo::centrality;
 use crate::algo::effects::def_label;
 use crate::algo::graph::FIRST_WIRE;
@@ -129,10 +129,33 @@ impl<'a> Env<'a> {
         )
     }
 
-    /// A hívó sor: `út:sor  Hívó::név  kód`.
+    /// A metódust tartalmazó típus fajtája (interfész, trait, absztrakt osztály) a forrás deklarációs sorából;
+    /// konténer nélküli függvénynél és olvashatatlan forrásnál `Other`.
+    fn owner(&self, node: NodeId) -> Owner {
+        let info = self.graph.node(node);
+        let Some(container) = info.container.as_deref() else {
+            return Owner::Other;
+        };
+        // a névteres / generikus konténernévből a rövid név (`App\X`, `X<T>` → `X`)
+        let short = container
+            .rsplit(['\\', ':', '.'])
+            .next()
+            .unwrap_or(container);
+        let short = short.split('<').next().unwrap_or(short).trim();
+        let above = self.lines.range(self.graph.node_file(node), 1, info.line);
+        owner_kind(&above, short)
+    }
+
+    /// A hívó sor: `út:sor  Hívó::név  kód`; a fájl-szintű (szintetikus) hívónál a név maga a fájl útja volna, ezért
+    /// ott csak `út:sor  kód`.
     fn caller_line(&self, caller: NodeId, edge: &Edge) -> String {
         let code = self.code(edge.call_site);
-        let head = format!("{}  {}", self.place(edge.call_site), self.label(caller));
+        let place = self.place(edge.call_site);
+        let head = if self.graph.node(caller).has(FLAG_SYNTHETIC) {
+            place
+        } else {
+            format!("{place}  {}", self.label(caller))
+        };
         if code.is_empty() {
             head
         } else {
@@ -289,18 +312,22 @@ pub(super) fn collect(env: &Env<'_>, target: NodeId) -> Vec<Item> {
     items
 }
 
-/// A hívott definíció sora; az interfész-hívás megvalósításai `(impl)`, az absztrakt cél `(interface)` jelölést kapnak.
+/// A hívott definíció sora a típusa szerinti jelöléssel: interfész metódusa `(interface)`, trait metódusa `(trait)`,
+/// más absztrakt (törzs nélküli) metódus `(abstract)`, az interfész- / szülő-híváson át elért megvalósítás `(impl)`.
 fn callee_text(env: &Env<'_>, edge: &Edge, nested: bool) -> String {
     let mut text = env.definition(edge.to);
-    if env
+    let is_abstract = env
         .graph
         .node(edge.to)
-        .has(crate::algo::graph::FLAG_ABSTRACT)
-    {
-        text.push_str(" (interface)");
-    } else if edge.certainty == Certainty::Via {
-        text.push_str(" (impl)");
-    }
+        .has(crate::algo::graph::FLAG_ABSTRACT);
+    let mark = match env.owner(edge.to) {
+        Owner::Interface => " (interface)",
+        Owner::Trait => " (trait)",
+        Owner::Abstract | Owner::Other if is_abstract => " (abstract)",
+        _ if edge.certainty == Certainty::Via => " (impl)",
+        _ => "",
+    };
+    text.push_str(mark);
     if nested { format!("  {text}") } else { text }
 }
 
@@ -330,11 +357,11 @@ fn wiring_item(env: &Env<'_>, from: NodeId, edge: &Edge, depth: u8, nested: bool
     }
 }
 
-/// A cél törzsének sorai (a deklarációtól a végéig), behúzás nélkül, az üres sorok nélkül.
+/// A cél törzsének sorai (a deklarációtól a végéig) a fájlbeli sorszámukkal, behúzás nélkül, az üres sorok nélkül.
 pub(super) fn body(env: &Env<'_>, target: NodeId) -> Vec<String> {
     let info = env.graph.node(target);
     let lines = env
         .lines
         .range(env.graph.node_file(target), info.line, info.end_line);
-    super::text::dedent(&lines)
+    super::text::numbered(&lines, info.line)
 }

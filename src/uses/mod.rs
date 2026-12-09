@@ -12,10 +12,17 @@
 //! (`calls`: biztos / `≈` / `?`, mint a `callers`-nél), és ha a név nem deklarált mező, a `::` alaknál nincs `read` /
 //! `write` sor. Az osztály teljes névvel is kérhető (`App\Billing\Invoice::total`): ha a rövid nevet több névtér is
 //! viseli, a rövid névre az első sor felsorolja őket (az eredmény összevont), a teljes név egyet választ.
+//!
+//! Két további bemenet (PHP): egy deklarált osztály / interfész / trait neve (`PaymentGateway`, `App\X`) → az
+//! osztály-mód (`class`: `def`, `impl`, `bind`, `cfg`, `new`, `static`, `type`), és egy konfig-kulcs
+//! (`workflow.actions`: az első szegmens egy `config/<név>.php`) → a konfig-mód (`keys`: `def`, `cfg`, `read`, `call`).
 
 mod access;
 mod calls;
+mod class;
+pub(crate) mod config;
 mod js;
+mod keys;
 mod other;
 mod py;
 mod render;
@@ -35,6 +42,14 @@ pub(crate) enum Kind {
     Res,
     Fact,
     Def,
+    /// Az osztály-mód (`class`) és a konfig-mód (`keys`) fajtái: megvalósító / leszármazott, konténer-bekötés,
+    /// konfig-érték, példányosítás, statikus hivatkozás, típusjelzés.
+    Impl,
+    Bind,
+    Cfg,
+    New,
+    Static,
+    Type,
     Write,
     Read,
     Call,
@@ -45,13 +60,19 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub(crate) const ALL: [Kind; 13] = [
+    pub(crate) const ALL: [Kind; 19] = [
         Kind::Col,
         Kind::Model,
         Kind::Rule,
         Kind::Res,
         Kind::Fact,
         Kind::Def,
+        Kind::Impl,
+        Kind::Bind,
+        Kind::Cfg,
+        Kind::New,
+        Kind::Static,
+        Kind::Type,
         Kind::Write,
         Kind::Read,
         Kind::Call,
@@ -70,6 +91,12 @@ impl Kind {
             Kind::Fact => "fact",
             Kind::Fe => "fe",
             Kind::Def => "def",
+            Kind::Impl => "impl",
+            Kind::Bind => "bind",
+            Kind::Cfg => "cfg",
+            Kind::New => "new",
+            Kind::Static => "static",
+            Kind::Type => "type",
             Kind::Write => "write",
             Kind::Read => "read",
             Kind::Call => "call",
@@ -157,8 +184,8 @@ impl Query {
 /// A parancs használata.
 pub(crate) fn usage() -> &'static str {
     crate::t!(
-        "callgraph show [<path>] --uses <X> [--full]  (everything touching X in PHP / JS / TS / Vue / Python: def, write, read, call, key, const, tpl (Blade, Vue template); X = name | Class.x | 'key'; ? = uncertain; --full lifts the per-kind caps)",
-        "callgraph show [<út>] --uses <X> [--full]  (minden, ami X-hez nyúl PHP-ban / JS-ben / TS-ben / Vue-ban / Pythonban: def, write, read, call, key, const, tpl (Blade, Vue template); X = név | Osztály.x | 'kulcs'; ? = bizonytalan; --full leveszi a fajtánkénti korlátot)"
+        "callgraph show [<path>] --uses <X> [--full]  (everything touching X in PHP / JS / TS / Vue / Python: def, write, read, call, key, const, tpl (Blade, Vue template); X = name | Class.x | 'key' | PHP Class (impl, bind, cfg, new, static, type) | config.key (what it drives); ? = uncertain; --full lifts the per-kind caps)",
+        "callgraph show [<út>] --uses <X> [--full]  (minden, ami X-hez nyúl PHP-ban / JS-ben / TS-ben / Vue-ban / Pythonban: def, write, read, call, key, const, tpl (Blade, Vue template); X = név | Osztály.x | 'kulcs' | PHP Osztály (impl, bind, cfg, new, static, type) | config.kulcs (mit hajt); ? = bizonytalan; --full leveszi a fajtánkénti korlátot)"
     )
 }
 
@@ -197,9 +224,6 @@ fn same_name_note(class: &str, found: &crate::field::access::Access) -> Option<S
 
 /// A `root` projektben a `scope` (fájl vagy mappa) alatti érintések listája; mindig rövid szöveg.
 pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String {
-    let Some(query) = Query::parse(input) else {
-        return format!("{}\n", usage());
-    };
     // a hatókör a gyökéren kívül: a hatókör maga a gyökér
     let (root, scope_rel): (PathBuf, String) = match scope.strip_prefix(root) {
         Ok(_) => (root.to_path_buf(), rel_path(root, scope)),
@@ -224,6 +248,28 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
                 .strip_prefix(scope_rel.as_str())
                 .is_some_and(|rest| rest.starts_with('/'))
     };
+    // az osztály- és a konfig-mód találatai: hatókör, sorrend, kiírás
+    let finish = |mut items: Vec<Item>, note: Option<String>| {
+        items.retain(|item| in_scope(&item.file));
+        items.sort_by(|a, b| {
+            (a.kind, &a.file, a.line, a.unsure).cmp(&(b.kind, &b.file, b.line, b.unsure))
+        });
+        items.dedup_by(|b, a| a.kind == b.kind && a.file == b.file && a.line == b.line);
+        note.unwrap_or_default() + &render::render(input.trim(), &items, full)
+    };
+    // konfig-kulcs (`workflow.actions`): ha a fájl megvan, de a kulcs nincs, előbb az `Osztály.x` mód próbálkozik
+    let unknown_key = match keys::run(&root, input) {
+        keys::Outcome::Found(items) => return finish(items, None),
+        keys::Outcome::Unknown(line) => Some(line),
+        keys::Outcome::No => None,
+    };
+    // deklarált PHP-osztály / interfész / trait neve
+    if let Some((items, note)) = class::run(&root, input) {
+        return finish(items, note);
+    }
+    let Some(query) = Query::parse(input) else {
+        return unknown_key.unwrap_or_else(|| format!("{}\n", usage()));
+    };
 
     let mut items: Vec<Item> = Vec::new();
     let mut family = None;
@@ -245,7 +291,7 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
             } = access::member(&root, namespace.as_deref(), class, name);
             if found.classes.is_empty() {
                 if !others.class_known {
-                    return access::not_found(&found, class, name);
+                    return unknown_key.unwrap_or_else(|| access::not_found(&found, class, name));
                 }
                 php = false;
             }

@@ -336,6 +336,25 @@ impl ShowQuery {
             .and_then(|text| crate::stats::single_identifier(text.as_str()))
     }
 
+    /// A `find_callers` mintája fájlnak látszó céllal (`app/X.php::m`): `(fájl, metódus, mélység)`; csak a minta-módú
+    /// (`--grep`) lekérdezésnél. A futtató ebből dönti el, hogy a nem létező fájlra a CLI `callers` őszinte hibáját
+    /// adja-e (`Not found: … Did you mean …`) a néma „nincs találat” helyett.
+    pub(crate) fn file_target(&self) -> Option<(&str, &str, &str)> {
+        if self.command != Subcommand::Show {
+            return None;
+        }
+        let value = |flag: &str| {
+            self.flags
+                .iter()
+                .position(|f| f == flag)
+                .and_then(|i| self.flags.get(i + 1))
+        };
+        let pattern = value("--grep")?;
+        let (file, method) = crate::cli::path_like_target(pattern)?;
+        let depth = value("--depth").map_or("1", String::as_str);
+        Some((file, method, depth))
+    }
+
     /// A parancs eleje: a parancs neve és a feloldott gyökér (a `show`-nál a kimenet címkéje is).
     pub(crate) fn head(&self, root: &ProjectRoot) -> Vec<String> {
         let mut args = vec![
@@ -568,6 +587,36 @@ mod tests {
             ..FindCallersParams::default()
         };
         assert!(ShowQuery::find_callers(blank).is_err());
+    }
+
+    #[test]
+    fn find_callers_with_a_path_like_pattern_exposes_the_file_target() {
+        let q = ShowQuery::find_callers(FindCallersParams {
+            pattern: "app/Servces/Gateway.php::charge".into(),
+            depth: Some(2),
+            ..FindCallersParams::default()
+        })
+        .unwrap();
+        assert_eq!(
+            q.file_target(),
+            Some(("app/Servces/Gateway.php", "charge", "2"))
+        );
+        // a névteres típus és a reguláris kifejezés minta marad; a `path` + `method` mód nem minta-mód
+        for pattern in ["App\\Services\\Gateway::charge", "(^|::)charge$", "charge"] {
+            let q = ShowQuery::find_callers(FindCallersParams {
+                pattern: pattern.into(),
+                ..FindCallersParams::default()
+            })
+            .unwrap();
+            assert_eq!(q.file_target(), None, "{pattern}");
+        }
+        let anchored = ShowQuery::find_callers(FindCallersParams {
+            path: Some("Cargo.toml".into()),
+            method: Some("run".into()),
+            ..FindCallersParams::default()
+        })
+        .unwrap();
+        assert_eq!(anchored.file_target(), None);
     }
 
     #[test]

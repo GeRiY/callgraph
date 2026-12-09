@@ -82,22 +82,82 @@ pub(super) fn signature(name: &str, declaration: &str) -> String {
     }
 }
 
-/// A közös bal oldali behúzás levágása, az üres sorok nélkül.
-pub(super) fn dedent(lines: &[String]) -> Vec<String> {
+/// A törzs sorai a fájlbeli sorszámukkal (`33 │ $this->settle($order);`): a közös bal oldali behúzás levágva, az
+/// üres sorok nélkül (a sorszám ettől még a fájlé). A `first` az első sor 1-alapú száma; a számok jobbra igazítva.
+pub(super) fn numbered(lines: &[String], first: u32) -> Vec<String> {
     let indent = lines
         .iter()
         .filter(|line| !line.trim().is_empty())
         .map(|line| line.len() - line.trim_start().len())
         .min()
         .unwrap_or(0);
+    let first = first.max(1) as usize;
+    let width = (first + lines.len().saturating_sub(1)).to_string().len();
     lines
         .iter()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            line.get(indent..)
-                .unwrap_or(line.trim_start())
-                .trim_end()
-                .to_owned()
+        .enumerate()
+        .filter(|(_, line)| !line.trim().is_empty())
+        .map(|(at, line)| {
+            let code = line.get(indent..).unwrap_or(line.trim_start()).trim_end();
+            format!("{:>width$} │ {code}", first + at)
         })
         .collect()
+}
+
+/// A metódust tartalmazó típus fajtája (a hívott sor jelöléséhez).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Owner {
+    Interface,
+    Trait,
+    /// Absztrakt osztály.
+    Abstract,
+    /// Sima osztály / struct, vagy nem derült ki.
+    Other,
+}
+
+/// A típus-deklaráció kulcsszavai (a deklarációs sor felismeréséhez).
+const DECLARES: &[&str] = &[
+    "class",
+    "struct",
+    "enum",
+    "impl",
+    "type",
+    "extension",
+    "object",
+];
+
+/// A `container` típus fajtája a deklarációs sorából: az `above` a fájl sorai a metódus soráig, alulról az első sor,
+/// amelyben a típus neve és egy deklaráló kulcsszó is áll (`interface X`, `trait X`, `abstract class X`,
+/// `type X interface`, `protocol X`). A megjegyzés-sorok kimaradnak; ha nincs ilyen sor, `Other`.
+pub(super) fn owner_kind(above: &[String], container: &str) -> Owner {
+    for line in above.iter().rev() {
+        let text = line.trim_start();
+        if text.starts_with("//")
+            || text.starts_with("/*")
+            || text.starts_with('*')
+            || text.starts_with('#')
+        {
+            continue;
+        }
+        let words: Vec<&str> = text
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .filter(|word| !word.is_empty())
+            .collect();
+        if !words.contains(&container) {
+            continue;
+        }
+        if words.contains(&"interface") || words.contains(&"protocol") {
+            return Owner::Interface;
+        }
+        if words.contains(&"trait") {
+            return Owner::Trait;
+        }
+        if words.contains(&"abstract") && words.contains(&"class") {
+            return Owner::Abstract;
+        }
+        if DECLARES.iter().any(|keyword| words.contains(keyword)) {
+            return Owner::Other;
+        }
+    }
+    Owner::Other
 }

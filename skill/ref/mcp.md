@@ -26,7 +26,8 @@ root: a registered alias (`project`, list: `projects`) or the server's working d
   2–5 = impact analysis (callers of callers), `guess: true` adds name-only matches. JS / TS / Vue keys:
   `useForm.js::submit` (export), `route::orders.show`, `i18n::orders.title`, `Card.vue::emit:save`, `Atoms/AtomButton.vue`.
 - `search` `{kind: strings | constants | uses, pattern}`: where a string literal (error message, key) or a constant is;
-  `uses` = every touch of a name (`x`, `Class.x`, `'key'`): def / write / read / call / key in one list.
+  `uses` = every touch of a name (`x`, `Class.x`, `'key'`): def / write / read / call / key in one list; a PHP class name
+  (`PaymentGateway`) lists impl / bind / cfg / new / static / type, a config key (`workflow.actions`) what it drives.
 - `framework_view` `{view, path}`: `routes`, `middleware`, `validation`, `jobs`, `events`, `providers`, `magic`,
   `di`, `views` of a directory; Laravel + Inertia (project root): `ziggy`, `forms`, `models`, `inertia`; any project:
   `i18n` (translation keys ↔ `$t()` / `__()`), `classes` (CSS classes ↔ templates).

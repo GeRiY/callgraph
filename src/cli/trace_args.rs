@@ -8,13 +8,13 @@ use super::CliArgs;
 /// The command usage (shared by the CLI and the error message).
 pub(crate) fn trace_usage() -> &'static str {
     crate::t!(
-        "callgraph trace <target> [--effects | --to <B> | --budget [N]] [--depth N] [--project <alias|dir>]  (one compact chain, at most 30 lines: route -> middleware -> controller action -> FormRequest rules -> models -> Inertia page and its props -> child components; target: route::name, route:GET:/uri, a URI, Controller::method, file::method, Pages/X.vue, livewire:counter or filament:posts; --effects: the side effects the target can cause (db, event, queue, mail, http, cache, files, log) with file:line, depth 4 by default, at most 8; --to <B>: the call path from the target to B with file:line per step, alternatives and the nearest reached methods if none, depth 6 by default, at most 8; --budget [N]: what to read to change the target within ~N tokens, 600 by default: its body, callers with call sites, callee signatures, event/job wiring, tests)",
-        "callgraph trace <cél> [--effects | --to <B> | --budget [N]] [--depth N] [--project <alias|mappa>]  (egy tömör lánc, legfeljebb 30 sor: route -> middleware -> controller-akció -> FormRequest-szabályok -> modellek -> Inertia-oldal és props-ai -> gyerek-komponensek; cél: route::név, route:GET:/uri, egy URI, Controller::metódus, fájl::metódus, Pages/X.vue, livewire:counter vagy filament:posts; --effects: a cél mellékhatásai (db, event, queue, mail, http, cache, files, log) fájl:sorral, alapból 4 mély, legfeljebb 8; --to <B>: a hívás-út a céltól B-ig lépésenként fájl:sorral, alternatívákkal, út híján a legközelebb elért metódusokkal, alapból 6 mély, legfeljebb 8; --budget [N]: mit olvass a cél módosításához kb. N tokenben, alapból 600: a törzse, a hívók hívási helyekkel, a hívottak aláírása, event/job bekötés, tesztek)"
+        "callgraph trace <target> [--effects | --to <B> | --budget [N]] [--depth N] [--project <alias|dir>]  (one compact chain, at most 30 lines: route -> middleware -> controller action -> FormRequest rules -> models -> Inertia page and its props -> child components; target: route::name, route:GET:/uri, a URI, Controller::method, file::method, Pages/X.vue, livewire:counter or filament:posts; --effects: the side effects the target can cause (db, event, queue, mail, http, cache, files, log) with file:line, depth 5 by default, at most 8; --to <B>: the call path from the target to B with file:line per step, B's own effects, alternatives and the nearest reached methods if none, depth 6 by default, at most 8; B may be an effect kind (http, mail, \"db write\"): the path to each such call site; --budget [N]: what to read to change the target within ~N tokens, 600 by default: its body, callers with call sites, callee signatures, event/job wiring, tests)",
+        "callgraph trace <cél> [--effects | --to <B> | --budget [N]] [--depth N] [--project <alias|mappa>]  (egy tömör lánc, legfeljebb 30 sor: route -> middleware -> controller-akció -> FormRequest-szabályok -> modellek -> Inertia-oldal és props-ai -> gyerek-komponensek; cél: route::név, route:GET:/uri, egy URI, Controller::metódus, fájl::metódus, Pages/X.vue, livewire:counter vagy filament:posts; --effects: a cél mellékhatásai (db, event, queue, mail, http, cache, files, log) fájl:sorral, alapból 5 mély, legfeljebb 8; --to <B>: a hívás-út a céltól B-ig lépésenként fájl:sorral, a B saját hatásaival, alternatívákkal, út híján a legközelebb elért metódusokkal, alapból 6 mély, legfeljebb 8; a B hatás-fajta is lehet (http, mail, \"db write\"): út minden ilyen hívási helyig; --budget [N]: mit olvass a cél módosításához kb. N tokenben, alapból 600: a törzse, a hívók hívási helyekkel, a hívottak aláírása, event/job bekötés, tesztek)"
     )
 }
 
 /// A `--effects` hívásmélysége: alapértelmezett és felső határ (a `--to`-é: `crate::algo::path`).
-const DEFAULT_DEPTH: usize = 4;
+const DEFAULT_DEPTH: usize = crate::algo::effects::DEFAULT_DEPTH;
 const MAX_DEPTH: usize = 8;
 
 /// `trace <target> [--effects | --to <B>] [--depth N] [--project <alias|dir>]`.
@@ -161,7 +161,7 @@ mod tests {
             CliArgs::Trace { effects, .. } => effects,
             other => panic!("{other:?}"),
         };
-        assert_eq!(depth(&["X::y", "--effects"]), Some(4));
+        assert_eq!(depth(&["X::y", "--effects"]), Some(5));
         assert_eq!(depth(&["X::y", "--effects", "--depth", "2"]), Some(2));
         assert_eq!(depth(&["--depth=99", "X::y", "--effects"]), Some(8));
     }

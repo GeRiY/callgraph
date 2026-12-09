@@ -7,6 +7,8 @@ use super::{Item, Kind};
 
 /// Fajtánként legfeljebb ennyi hely íródik ki (a többi `+N in M files`).
 const MAX_SITES: usize = 4;
+/// A `cfg` (a konfig-kulcs gyerekei) és az `impl` (megvalósítók) sorokból ennyi: ezek maguk a válasz.
+const MAX_LISTED: usize = 12;
 /// A `write` legfeljebb ennyi fájlból (és ennyi helyet) ír ki.
 const MAX_WRITE_FILES: usize = 6;
 const MAX_WRITE_SITES: usize = 12;
@@ -19,7 +21,11 @@ fn shown(kind: Kind, group: &[&Item], full: bool) -> Vec<bool> {
     }
     let mut picked = vec![false; group.len()];
     if kind != Kind::Write {
-        let mut left = MAX_SITES;
+        let mut left = if matches!(kind, Kind::Cfg | Kind::Impl) {
+            MAX_LISTED
+        } else {
+            MAX_SITES
+        };
         let mut last: Option<&str> = None;
         for (slot, item) in picked.iter_mut().zip(group) {
             if left == 0 {
@@ -88,7 +94,8 @@ pub(super) fn render(input: &str, items: &[Item], full: bool) -> String {
                 rest.push(item);
                 continue;
             }
-            let _ = write!(out, "{:<6}{}:{}", kind.name(), item.file, item.line);
+            // legalább egy szóköz a fajta után (`static` hat betű)
+            let _ = write!(out, "{:<5} {}:{}", kind.name(), item.file, item.line);
             if !item.text.is_empty() {
                 let _ = write!(out, " {}", item.text);
             }

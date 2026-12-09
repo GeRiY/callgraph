@@ -252,23 +252,47 @@ fn by_class(graph: &CallGraph, class: &str, method: &str) -> Vec<NodeId> {
         .collect()
 }
 
-/// A metódus definíciói a fájl szerint (`app/Services/X.php`, vagy a végének egy `/`-határos darabja).
-fn by_file(graph: &CallGraph, file: &str, method: &str) -> Vec<NodeId> {
+/// A metódus definíciói a fájl szerint (`app/Services/X.php`, vagy a végének egy `/`-határos darabja); `method`
+/// nélkül a fájl minden definíciója (Vue page / komponens: a `setup`, a függvények és a `template`). A kiterjesztés
+/// nélküli cél (`Refunds/Create`, az Inertia page-neve) a fájl kiterjesztés nélküli útjára illik; a `@/` alias a
+/// JS-gyökér bármely mappája lehet, ezért csak levágjuk.
+fn by_file(graph: &CallGraph, file: &str, method: Option<&str>) -> Vec<NodeId> {
     // Windowson a gráf útjai `\`-esek, a cél `/`-es (vagy fordítva): mindkettőt `/`-re hozzuk
     let file = file.replace('\\', "/");
-    let file = file.trim_start_matches("./");
+    let file = file.trim_start_matches("./").trim_start_matches("@/");
+    if file.is_empty() {
+        return Vec::new();
+    }
+    let bare = !file.rsplit('/').next().unwrap_or(file).contains('.');
     let suffix = format!("/{file}");
     graph
         .ids()
         .filter(|&id| {
             let node = graph.node(id);
-            if node.is_leaf() || node.has(crate::algo::FLAG_SYNTHETIC) || &*node.name != method {
+            if node.is_leaf()
+                || node.has(crate::algo::FLAG_SYNTHETIC)
+                || method.is_some_and(|method| &*node.name != method)
+            {
                 return false;
             }
-            let path = graph.node_file(id).replace('\\', "/");
+            let full = graph.node_file(id).replace('\\', "/");
+            let path = match full.rsplit_once('.') {
+                Some((stem, extension)) if bare && !extension.contains('/') => stem,
+                _ => full.as_str(),
+            };
             path == file || path.ends_with(&suffix)
         })
         .collect()
+}
+
+/// Fájl-alakú-e a (`::` nélküli) cél: van benne `/`, vagy betű-szám kiterjesztése (`Create.vue`, `helpers.py`).
+fn is_file_target(target: &str) -> bool {
+    target.contains('/')
+        || target.rsplit_once('.').is_some_and(|(stem, extension)| {
+            !stem.is_empty()
+                && !extension.is_empty()
+                && extension.chars().all(|c| c.is_ascii_alphanumeric())
+        })
 }
 
 /// Az azonosítók hozzáadása (ismétlés nélkül, a `MAX_STARTS` határig).
@@ -294,11 +318,18 @@ fn find_starts(graph: &CallGraph, actions: &[(String, String)], target: &str) ->
     if !out.is_empty() {
         return out;
     }
+    // a fájl maga (`resources/js/Pages/Refunds/Create.vue`, `Refunds/Create`): a fájl minden függvénye
+    if !target.contains("::") && is_file_target(target) {
+        add_starts(&mut out, by_file(graph, target, None));
+        if !out.is_empty() {
+            return out;
+        }
+    }
     let Some((left, method)) = split_target(target) else {
         return out;
     };
-    let ids = if left.contains('.') {
-        by_file(graph, left, method)
+    let ids = if left.contains(['.', '/']) {
+        by_file(graph, left, Some(method))
     } else {
         // a pontos kulcs (`App\Billing\Invoice::total`; a `\App\…` és az `…@total` alak is), különben a rövid név
         // szerinti osztályok, névteres célnál a névtérhez illő fájlra szűkítve

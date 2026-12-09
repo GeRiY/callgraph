@@ -1,10 +1,11 @@
 //! `callgraph trace <A> --to <B> [--depth N]`: hívás-út két pont között. Mindkét végpont ugyanúgy oldódik fel, mint az
-//! `--effects` célja (route, `Osztály::metódus`, `fájl::metódus`), a keresés a `crate::algo::path` dolga.
+//! `--effects` célja (route, `Osztály::metódus`, `fájl::metódus`), a keresés a `crate::algo::path` dolga. Ha a `B`
+//! nem oldódik fel, de hatás-fajta neve (`http`, `mail`, `db write`), a célok a fajta hatásainak hívási helyei.
 
 use std::path::Path;
 
 use super::trace_effects::{ambiguity, with_header_notes, with_targets};
-use crate::algo::{CallGraph, NodeId, path};
+use crate::algo::{CallGraph, NodeId, effects, path};
 use crate::i18n::Lang;
 
 /// Az `from` és a `to` közötti hívás-út `depth` ugrásnyira; mindig rövid szöveg (ismeretlen végpontnál egy sor).
@@ -27,12 +28,26 @@ fn answer(
     lang: Lang,
 ) -> String {
     let (from, to) = names;
-    for (name, nodes) in [(from, &resolved[0]), (to, &resolved[1])] {
-        if nodes.is_empty() {
-            return unknown_line(name, lang);
-        }
-    }
     let (starts, targets) = (&resolved[0], &resolved[1]);
+    if starts.is_empty() {
+        return unknown_line(from, lang);
+    }
+    if targets.is_empty() {
+        // a `--to` nem metódus, hanem hatás-fajta (`http`, `mail`, `db write`): út a fajta hatásainak hívási helyéig
+        return match effects::parse_kind(to) {
+            Some(effect) => {
+                let notes: Vec<String> = ambiguity(graph, from, starts, rel)
+                    .map(|found| found.note(lang))
+                    .into_iter()
+                    .collect();
+                with_header_notes(
+                    path::render_kind(graph, starts, effect, from, depth, rel, lang),
+                    &notes,
+                )
+            }
+            None => unknown_line(to, lang),
+        };
+    }
     if starts.iter().any(|node| targets.contains(node)) {
         return format!(
             "{}\n",
@@ -59,8 +74,8 @@ fn answer(
 fn unknown_line(target: &str, lang: Lang) -> String {
     let line = crate::tfl!(
         lang,
-        "? unknown target '{target}' (--to needs routes, Controller::method or file::method on both ends)",
-        "? ismeretlen cél: '{target}' (a --to mindkét végén route-ot, Controller::metódust vagy fájl::metódust vár)"
+        "? unknown target '{target}' (--to needs routes, Controller::method or file::method on both ends; B may be an effect kind: http, mail, db write)",
+        "? ismeretlen cél: '{target}' (a --to mindkét végén route-ot, Controller::metódust vagy fájl::metódust vár; a B hatás-fajta is lehet: http, mail, db write)"
     );
     format!("{line}\n")
 }

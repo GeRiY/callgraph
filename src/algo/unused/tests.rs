@@ -553,3 +553,128 @@ fn framework_names_and_dirs_are_entry_points() {
     )));
     assert!(!rules::relation_type(Some("int")));
 }
+
+/// A `Gateway` interfész a `charge` metódussal, és a hívója (`Checkout::pay` → `Gateway::charge`).
+fn gateway_and_caller() -> Vec<(String, FileGraph)> {
+    let mut interface = FileGraphBuilder::new("/p/app/Contracts/Gateway.php");
+    interface.namespace_if_unset(Some("App".to_owned()));
+    let mut declared = container("Gateway");
+    declared.kind = "interface".to_owned();
+    interface.container(declared);
+    let mut abstract_def = method(Some("Gateway"), "charge", 4, &[]);
+    abstract_def.is_abstract = true;
+    interface.method(abstract_def);
+    let mut caller = class_builder("/p/app/Checkout.php", "Checkout", &[("pay", None, 5)]);
+    resolved_call(&mut caller, "Checkout", "pay", "App\\Gateway::charge", 7);
+    vec![
+        ("/p/app/Contracts/Gateway.php".to_owned(), interface.build()),
+        ("/p/app/Checkout.php".to_owned(), caller.build()),
+    ]
+}
+
+#[test]
+fn an_implementation_nothing_references_is_never_instantiated() {
+    let mut files = gateway_and_caller();
+    for name in ["Stripe", "Crypto"] {
+        let path = format!("/p/app/{name}.php");
+        let built = implementing_builder(&path, name, &["Gateway"], &[("charge", None, 5)]).build();
+        files.push((path, built));
+    }
+    // a konfig a `Stripe`-ot köti be (`X::class`), a `Crypto`-t semmi
+    let mut config = FileGraphBuilder::new("/p/config/payment.php");
+    config.call(
+        Call::new("class_ref", "App\\Stripe", "external_call")
+            .at(6)
+            .within(None, Some("__top__".to_owned()))
+            .resolved(Some("App\\Stripe".to_owned())),
+    );
+    files.push(("/p/config/payment.php".to_owned(), config.build()));
+    let out = report_of(&files, false);
+    assert!(
+        out.contains("Crypto  app/Crypto.php:1  (never instantiated: "),
+        "{out}"
+    );
+    assert!(out.contains("parents: Gateway)"), "{out}");
+    assert!(!out.contains("Stripe  app/Stripe.php"), "{out}");
+    // a metódusa interfész-megvalósítás: külön sorban nem szerepel
+    assert!(!out.contains("Crypto::charge"), "{out}");
+    assert!(out.contains("(1 whole class)"), "{out}");
+}
+
+#[test]
+fn a_vendor_parent_or_a_type_hint_elsewhere_is_not_never_instantiated() {
+    let mut files = gateway_and_caller();
+    // vendor-ős: a keretrendszer példányosíthatja
+    let mut job = FileGraphBuilder::new("/p/app/SyncJob.php");
+    job.namespace_if_unset(Some("App".to_owned()));
+    let mut declared = container("SyncJob");
+    declared.implements = Some(vec![
+        "App\\Gateway".to_owned(),
+        "Illuminate\\Contracts\\Queue\\ShouldQueue".to_owned(),
+    ]);
+    job.container(declared);
+    job.method(method(Some("SyncJob"), "charge", 5, &[]));
+    files.push(("/p/app/SyncJob.php".to_owned(), job.build()));
+    // típusjelzés egy másik fájlban: a konténer példányosítja
+    let injected = implementing_builder(
+        "/p/app/Injected.php",
+        "Injected",
+        &["Gateway"],
+        &[("charge", None, 5)],
+    );
+    files.push(("/p/app/Injected.php".to_owned(), injected.build()));
+    let mut user = FileGraphBuilder::new("/p/app/User.php");
+    user.namespace_if_unset(Some("App".to_owned()));
+    user.container(container("User"));
+    user.method(method(
+        Some("User"),
+        "__construct",
+        3,
+        &["Injected $gateway"],
+    ));
+    files.push(("/p/app/User.php".to_owned(), user.build()));
+    let out = report_of(&files, false);
+    assert!(!out.contains("never instantiated"), "{out}");
+}
+
+/// Egy TypeScript-fájl egy függvénnyel.
+fn ts_file(path: &str) -> (String, FileGraph) {
+    let mut builder = FileGraphBuilder::new(path);
+    builder.method(method(None, "format", 2, &[]));
+    (path.to_owned(), builder.build())
+}
+
+#[test]
+fn a_tree_without_php_says_that_only_php_is_checked() {
+    let out = report_of(&[ts_file("/p/services/format.ts")], false);
+    assert_eq!(
+        out,
+        "unused in .: no PHP source here — unused checks PHP only (other-language source files not checked: 1)\n"
+    );
+}
+
+#[test]
+fn a_mixed_tree_counts_the_unchecked_files_in_the_header() {
+    let out = report_of(
+        &[
+            class(SERVICE, "OrderService", &[("legacyTotal", None, 10)]),
+            ts_file("/p/resources/js/format.ts"),
+        ],
+        false,
+    );
+    let header = out.lines().next().unwrap_or("");
+    assert!(
+        header.starts_with("unused in .: 1 high · 0 medium"),
+        "{out}"
+    );
+    assert!(
+        header.ends_with(" · PHP only (other-language source files not checked: 1)"),
+        "{out}"
+    );
+    // csak PHP-s fában a fejsor változatlan
+    let php = report_of(
+        &[class(SERVICE, "OrderService", &[("legacyTotal", None, 10)])],
+        false,
+    );
+    assert!(!php.contains("PHP only"), "{php}");
+}

@@ -154,7 +154,7 @@ fn a_route_reaches_db_event_listener_mail_and_http_with_file_and_line() {
     let project = orders();
     let out = project.trace(&["route::orders.store", "--effects"]);
     assert!(
-        out.starts_with("effects of OrderController::store  (depth 4; "),
+        out.starts_with("effects of OrderController::store  (depth 5; "),
         "{out}"
     );
     // a service mentése (a fogadó típusa lehet ismeretlen: akkor `?::save`)
@@ -228,7 +228,7 @@ fn the_shelf_route_shows_a_model_write_and_a_queued_job() {
     let project = Project::laravel(&[]);
     let out = project.trace(&["route:POST:/shelves", "--effects"]);
     assert!(
-        out.starts_with("effects of ShelfController::store  (depth 4; "),
+        out.starts_with("effects of ShelfController::store  (depth 5; "),
         "{out}"
     );
     assert!(
@@ -258,7 +258,7 @@ fn an_unknown_target_is_one_hint_line_and_hungarian_labels_follow_the_language()
         .unwrap();
     let hu = String::from_utf8(hu.stdout).unwrap();
     assert!(
-        hu.starts_with("hatások: OrderController::store  (mélység 4; "),
+        hu.starts_with("hatások: OrderController::store  (mélység 5; "),
         "{hu}"
     );
 }
@@ -1254,14 +1254,14 @@ fn effects_and_to_name_the_ambiguity_in_the_header() {
     let effects = project.trace(&["Invoice::total", "--effects"]);
     assert!(
         effects.starts_with(
-            "effects of Invoice::total (2 classes named Invoice)  (depth 4; 2 methods)\n"
+            "effects of Invoice::total (2 classes named Invoice)  (depth 5; 2 methods)\n"
         ),
         "{effects}"
     );
     // a teljes névvel csak az az egy osztály indul
     let exact = project.trace(&["App\\Legacy\\Invoice::total", "--effects"]);
     assert!(
-        exact.starts_with("effects of Invoice::total  (depth 4; 1 method)\n"),
+        exact.starts_with("effects of Invoice::total  (depth 5; 1 method)\n"),
         "{exact}"
     );
     // `--to`: a kétértelmű végpont megjegyzése az első sor végén, az út sorai változatlanok
@@ -1305,7 +1305,7 @@ fn a_dynamic_call_is_reported_in_the_effects_footer() {
     let project = Project::plain(&[("app/Workflow/Dispatcher.php", DISPATCHER)]);
     let out = project.trace(&["Dispatcher::run", "--effects"]);
     assert!(
-        out.starts_with("effects of Dispatcher::run  (depth 4; 1 method)\n"),
+        out.starts_with("effects of Dispatcher::run  (depth 5; 1 method)\n"),
         "{out}"
     );
     assert!(
@@ -1407,4 +1407,481 @@ fn python_effects_list_file_process_and_http_calls() {
         "{out}"
     );
     assert!(!out.contains("no effect rules"), "{out}");
+}
+
+// --- P7: a `--to` záró sora és hatás-fajta célja, a hatás belépő hívása, számozott `--budget` törzs, hívott-jelölések,
+// az MCP `find_callers` őszinte hibája nem létező fájlra ---
+
+#[test]
+fn p7_the_path_ends_with_what_the_target_does() {
+    let project = orders();
+    let out = project.trace(&["OrderController::store", "--to", "Gateway::charge"]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines[0], "path OrderController::store → Gateway::charge  (1 hop)",
+        "{out}"
+    );
+    assert!(lines[2].ends_with("app/Services/Gateway.php:9"), "{out}");
+    // a cél közvetlen hatása a saját fájljának sorszámával
+    assert_eq!(lines[3], "   ⇒ http Http::post :11", "{out}");
+    assert_eq!(lines.len(), 4, "{out}");
+}
+
+#[test]
+fn p7_an_effect_kind_as_the_target_gives_the_path_to_the_effect_call_site() {
+    let project = orders();
+    let out = project.trace(&["route::orders.store", "--to", "http"]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines[0], "path OrderController::store → http  (1 hop)",
+        "{out}"
+    );
+    assert!(
+        lines[1].ends_with("app/Http/Controllers/OrderController.php:15"),
+        "{out}"
+    );
+    // az utolsó lépés helye maga a HTTP-hívás sora
+    assert!(
+        lines[2].starts_with("2. Gateway::charge ")
+            && lines[2].ends_with("app/Services/Gateway.php:11"),
+        "{out}"
+    );
+    assert_eq!(lines[3], "   ⇒ http Http::post :11", "{out}");
+    // a kezdő metódus saját hatása: 0 ugrás, a hely a hívás sora
+    let mail = project.trace(&["OrderController::store", "--to", "mail"]);
+    assert!(
+        mail.starts_with("path OrderController::store → mail  (0 hops)\n"),
+        "{mail}"
+    );
+    assert!(
+        mail.contains(
+            "app/Http/Controllers/OrderController.php:16\n   ⇒ mail Mail::to ReceiptMail :16\n"
+        ),
+        "{mail}"
+    );
+    // a szóközös fajta idézőjelben vagy kötőjellel; legfeljebb három út
+    for kind in ["db write", "db-write"] {
+        let writes = project.trace(&["OrderController::store", "--to", kind]);
+        assert!(
+            writes.starts_with("path OrderController::store → db write  ("),
+            "{kind}: {writes}"
+        );
+        let paths = writes.lines().filter(|l| l.starts_with("path ")).count();
+        assert!((1..=3).contains(&paths), "{kind}: {writes}");
+    }
+    // nincs ilyen hatás: egy sor; ami se metódus, se fajta: az ismeretlen cél sora
+    let none = project.trace(&["OrderController::store", "--to", "storage"]);
+    assert_eq!(
+        none,
+        "? no storage effect reachable from OrderController::store within depth 6  (trace OrderController::store --effects)\n"
+    );
+    let unknown = project.trace(&["OrderController::store", "--to", "Nope"]);
+    assert_eq!(unknown.lines().count(), 1, "{unknown}");
+    assert!(unknown.starts_with("? unknown target 'Nope'"), "{unknown}");
+}
+
+#[test]
+fn p7_a_deep_effect_names_the_call_that_enters_its_method() {
+    let project = orders();
+    let out = project.trace(&["route::orders.store", "--effects"]);
+    // store → checkout → (event) handle → print: a naplózás a `print`-ben van, a folyam a `handle` 11. során lép be
+    assert!(
+        line(&out, "log")
+            .ends_with("app/Listeners/SendLoanReceipt.php:16 ← SendLoanReceipt.php:11"),
+        "{out}"
+    );
+    // a kezdő közvetlen hívottjában lévő hatásnál nincs belépő hely
+    assert!(!line(&out, "http").contains('←'), "{out}");
+    assert!(!line(&out, "mail").contains('←'), "{out}");
+}
+
+#[test]
+fn p7_the_budget_body_is_numbered_and_a_file_level_caller_has_no_duplicate_path() {
+    let project = orders();
+    let out = project.trace(&["LoanDesk::checkout", "--budget", "1500"]);
+    assert!(
+        out.contains(
+            "== body\n10 │ public function checkout(array $data, string $channel): Loan\n"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("\n15 │     BookLoaned::dispatch($loan, $channel);\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "app/Http/Controllers/OrderController.php:14  OrderController::store  $desk->checkout($data, 'web');"
+        ),
+        "{out}"
+    );
+    // a route-fájl a hívó: `út:sor  kód`, a fájl útja nem ismétlődik hívó-névként
+    assert!(
+        out.contains(
+            "  routes/web.php:6  Route::post('/orders', [OrderController::class, 'store'])"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("routes/web.php  Route::post"), "{out}");
+}
+
+const P7_GATEWAY_CONTRACT: &str = "<?php
+
+namespace App\\Payments\\Contracts;
+
+interface PaymentGateway
+{
+    public function charge(float $amount): bool;
+}
+";
+
+const P7_AUDIT_TRAIT: &str = "<?php
+
+namespace App\\Payments\\Concerns;
+
+trait HasAuditTrail
+{
+    protected array $trail = [];
+
+    protected function log(string $event, float $amount): void
+    {
+        $this->trail[] = [$event, $amount];
+    }
+}
+";
+
+const P7_ABSTRACT_GATEWAY: &str = "<?php
+
+namespace App\\Payments;
+
+use App\\Payments\\Concerns\\HasAuditTrail;
+use App\\Payments\\Contracts\\PaymentGateway;
+
+abstract class AbstractGateway implements PaymentGateway
+{
+    use HasAuditTrail;
+
+    public function charge(float $amount): bool
+    {
+        $this->log('charge', $amount);
+        return $this->send($amount);
+    }
+
+    abstract protected function send(float $amount): bool;
+}
+";
+
+const P7_CARD_GATEWAY: &str = "<?php
+
+namespace App\\Payments;
+
+class CardGateway extends AbstractGateway
+{
+    public function charge(float $amount): bool
+    {
+        $amount = $this->applyFee($amount);
+        return parent::charge($amount);
+    }
+
+    protected function applyFee(float $amount): float
+    {
+        return $amount * 1.02;
+    }
+
+    protected function send(float $amount): bool
+    {
+        return $amount > 0;
+    }
+}
+";
+
+const P7_CHECKOUT_PAYMENT: &str = "<?php
+
+namespace App\\Payments;
+
+use App\\Payments\\Contracts\\PaymentGateway;
+
+class CheckoutPayment
+{
+    public function __construct(private PaymentGateway $default)
+    {
+    }
+
+    public function payDefault(float $amount): bool
+    {
+        return $this->default->charge($amount);
+    }
+}
+";
+
+fn p7_payments() -> Project {
+    Project::plain(&[
+        (
+            "composer.json",
+            "{\"autoload\": {\"psr-4\": {\"App\\\\\": \"app/\"}}}",
+        ),
+        (
+            "app/Payments/Contracts/PaymentGateway.php",
+            P7_GATEWAY_CONTRACT,
+        ),
+        ("app/Payments/Concerns/HasAuditTrail.php", P7_AUDIT_TRAIT),
+        ("app/Payments/AbstractGateway.php", P7_ABSTRACT_GATEWAY),
+        ("app/Payments/CardGateway.php", P7_CARD_GATEWAY),
+        ("app/Payments/CheckoutPayment.php", P7_CHECKOUT_PAYMENT),
+    ])
+}
+
+#[test]
+fn p7_budget_callees_are_labelled_by_the_kind_of_their_owner() {
+    let project = p7_payments();
+    let out = project.trace(&["CardGateway::charge", "--budget", "600"]);
+    // az absztrakt osztály törzs nélküli metódusa nem interfész, a trait metódusa nem megvalósítás
+    assert!(
+        out.contains(
+            "AbstractGateway::send(float $amount): bool  app/Payments/AbstractGateway.php:18 (abstract)\n"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "HasAuditTrail::log(string $event, float $amount): void  app/Payments/Concerns/HasAuditTrail.php:9 (trait)\n"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "CardGateway::send(float $amount): bool  app/Payments/CardGateway.php:18 (impl)\n"
+        ),
+        "{out}"
+    );
+    // az interfész metódusa marad `(interface)`
+    let default = project.trace(&["CheckoutPayment::payDefault", "--budget", "600"]);
+    assert!(
+        default.contains(
+            "PaymentGateway::charge(float $amount): bool  app/Payments/Contracts/PaymentGateway.php:7 (interface)\n"
+        ),
+        "{default}"
+    );
+}
+
+#[test]
+fn p7_mcp_find_callers_says_so_when_nothing_matches_or_the_file_is_missing() {
+    let project = orders();
+    let mut session = Session::start(&project.0);
+    // nem illeszkedő minta: egy őszinte sor, nem üres válasz
+    let none = session.request(
+        2,
+        "tools/call",
+        json!({"name": "find_callers", "arguments": {"pattern": "zzzNoSuchCallee"}}),
+    );
+    let text = none["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(
+        text.contains("no call target matches zzzNoSuchCallee"),
+        "{none}"
+    );
+    // fájlnak látszó cél, amelynek a fájlja nincs meg (elgépelt mappa): hiba a leghasonlóbb fájllal
+    let missing = session.request(
+        3,
+        "tools/call",
+        json!({"name": "find_callers", "arguments": {"pattern": "app/Servces/Gateway.php::charge"}}),
+    );
+    assert_eq!(missing["isError"], json!(true), "{missing}");
+    let text = missing["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .replace('\\', "/");
+    assert!(
+        text.contains("Not found: app/Servces/Gateway.php (and no call target matches 'app/Servces/Gateway.php::charge')"),
+        "{text}"
+    );
+    assert!(text.contains("app/Services/Gateway.php::charge"), "{text}");
+}
+
+// --- P5: a frontend előre-irányú gráfja (Vue → ts modul) és a HTTP-határ (kliens-kérés → route → controller-akció) ---
+
+const REFUND_API_ROUTES: &str = "<?php
+
+use App\\Http\\Controllers\\RefundController;
+use Illuminate\\Support\\Facades\\Route;
+
+Route::post('orders', [RefundController::class, 'orders']);
+Route::post('refunds', [RefundController::class, 'store']);
+Route::post('refunds/{refund}/cancel', [RefundController::class, 'cancel']);
+";
+
+const REFUND_CONTROLLER: &str = "<?php
+
+namespace App\\Http\\Controllers;
+
+use Illuminate\\Support\\Facades\\DB;
+
+class RefundController
+{
+    public function store()
+    {
+        DB::table('refunds')->insert(['amount' => 1]);
+    }
+
+    public function cancel(int $refund)
+    {
+        DB::table('refunds')->where('id', $refund)->delete();
+    }
+
+    public function orders()
+    {
+        return [];
+    }
+}
+";
+
+const REFUND_CLIENT: &str = "import axios from 'axios';
+
+export async function requestRefund(orderId: number, amount: number) {
+  const { data } = await axios.post<{ id: number }>('/api/refunds', { order_id: orderId, amount });
+  return data;
+}
+
+export async function cancelRefund(id: number) {
+  await axios.post(`/api/refunds/${id}/cancel`);
+}
+";
+
+const REFUND_PAGE: &str = "<script setup lang=\"ts\">
+import { ref } from 'vue';
+import { requestRefund } from '../../api/refunds';
+
+const amount = ref(0);
+
+async function submit() {
+  await requestRefund(1, amount.value);
+}
+</script>
+
+<template>
+  <form @submit.prevent=\"submit\"><button type=\"submit\">Refund</button></form>
+</template>
+";
+
+fn refunds() -> Project {
+    Project::laravel(&[
+        ("routes/api.php", REFUND_API_ROUTES),
+        (
+            "app/Http/Controllers/RefundController.php",
+            REFUND_CONTROLLER,
+        ),
+        ("resources/js/api/refunds.ts", REFUND_CLIENT),
+        ("resources/js/Pages/Refunds/Create.vue", REFUND_PAGE),
+    ])
+}
+
+#[test]
+fn p5_a_vue_handler_reaches_the_controller_action_through_the_client_module_and_the_route() {
+    let project = refunds();
+    let out = project.trace(&[
+        "resources/js/Pages/Refunds/Create.vue::submit",
+        "--to",
+        "RefundController::store",
+    ]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines[0], "path Create::submit → RefundController::store  (3 hops)",
+        "{out}"
+    );
+    // Vue → ts modul (fájl-kulcsú import-cél) → a route sora (az `/api` előtaggal) → a controller-akció
+    for (at, (label, site)) in [
+        (
+            "1. Create::submit",
+            "resources/js/Pages/Refunds/Create.vue:8",
+        ),
+        ("2. refunds::requestRefund", "resources/js/api/refunds.ts:4"),
+        ("3. POST /api/refunds", "routes/api.php:7"),
+        (
+            "4. RefundController::store",
+            "app/Http/Controllers/RefundController.php:9",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let line = lines[at + 1];
+        assert!(line.starts_with(label) && line.ends_with(site), "{out}");
+    }
+    // a page-név alakú cél (kiterjesztés nélkül) ugyanazt az utat adja
+    let by_page = project.trace(&["Refunds/Create::submit", "--to", "RefundController::store"]);
+    assert_eq!(by_page, out);
+}
+
+#[test]
+fn p5_effects_cross_the_http_boundary_from_the_vue_page() {
+    let project = refunds();
+    let out = project.trace(&["resources/js/Pages/Refunds/Create.vue::submit", "--effects"]);
+    assert!(out.starts_with("effects of Create::submit  ("), "{out}");
+    assert!(
+        line(&out, "db write").contains("app/Http/Controllers/RefundController.php:11"),
+        "{out}"
+    );
+    assert!(!out.contains("no side effects"), "{out}");
+    // a másik akció törlése nem ennek a kérésnek a hatása
+    assert!(!out.contains("RefundController.php:16"), "{out}");
+    // a fájl maga is cél: a komponens minden függvényéből indul
+    let page = project.trace(&["resources/js/Pages/Refunds/Create.vue", "--effects"]);
+    assert!(page.starts_with("effects of Create::"), "{page}");
+    assert!(
+        line(&page, "db write").contains("app/Http/Controllers/RefundController.php:11"),
+        "{page}"
+    );
+}
+
+#[test]
+fn p5_a_template_literal_uri_is_only_a_guess() {
+    let project = refunds();
+    let out = project.trace(&[
+        "resources/js/api/refunds.ts::cancelRefund",
+        "--to",
+        "RefundController::cancel",
+    ]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(
+        lines[0].starts_with("path refunds::cancelRefund → RefundController::cancel  (2 hops; ?"),
+        "{out}"
+    );
+    assert!(
+        lines[1].ends_with("resources/js/api/refunds.ts:9 ?"),
+        "{out}"
+    );
+    assert!(
+        lines[2].starts_with("2. POST /api/refunds/{refund}/cancel")
+            && lines[2].ends_with("routes/api.php:8"),
+        "{out}"
+    );
+    // más ige + URI (`POST /api/orders`) felé nincs út
+    let none = project.trace(&[
+        "resources/js/api/refunds.ts::requestRefund",
+        "--to",
+        "RefundController::orders",
+    ]);
+    assert!(none.starts_with("? no path "), "{none}");
+}
+
+#[test]
+fn p5_the_route_trace_names_its_client_callers() {
+    let project = refunds();
+    let out = project.trace(&["route:POST:/api/refunds"]);
+    assert!(
+        out.lines().any(|l| l
+            == "called from resources/js/api/refunds.ts:4 requestRefund ← Create.vue:8 submit"),
+        "{out}"
+    );
+    // a sablon-literál URI csak `?`-lel
+    let cancel = project.trace(&["route:POST:/api/refunds/{refund}/cancel"]);
+    assert!(
+        cancel
+            .lines()
+            .any(|l| l == "called from ? resources/js/api/refunds.ts:9 cancelRefund"),
+        "{cancel}"
+    );
+    // akit a kliens nem hív, annál nincs ilyen sor
+    let orders = project.trace(&["route:POST:/api/orders"]);
+    assert!(orders.starts_with("route POST /api/orders"), "{orders}");
+    assert!(!orders.contains("called from"), "{orders}");
 }

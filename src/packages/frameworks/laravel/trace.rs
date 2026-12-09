@@ -6,6 +6,10 @@
 //! A hívás-követés (`AppCalls`): a controller-akcióból (és bármely projekt-osztály belépő metódusából) feloldott
 //! projekt-osztály hívások egy-két szinten, tömören — `calls CancelEventRegistration::handle  fájl:sor → models … ·
 //! notifies …`. A bemenet a projekt-gráf szűkített hívásai (a feloldott cél), más nem.
+//!
+//! A route kliens-oldali hívói (`called from resources/js/api/refunds.ts:10 requestRefund ← Create.vue:10 submit`): a
+//! JS / Vue fájlok HTTP-kérései (`super::http::ClientRequest`) a route-táblára illesztve, és egy szinttel feljebb az,
+//! aki a kérést küldő függvényt hívja.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
@@ -13,6 +17,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::super::files::ProjectFiles;
+use super::http::ClientRequest;
 use super::routes::{Action, Route, short_class, strip_comments};
 use super::{Laravel, has_verb, rules};
 use crate::model::{Call, FileGraph};
@@ -30,6 +35,8 @@ const MAX_EFFECT_NAMES: usize = 4;
 /// Osztály-célnál legfeljebb ennyi belépő metódus és metódusonként ennyi hívó.
 const MAX_ENTRIES: usize = 4;
 const MAX_CALLERS: usize = 3;
+/// A route `called from` sorában legfeljebb ennyi kliens-oldali hívási hely (a többi `+N`).
+const MAX_CLIENT_SITES: usize = 2;
 /// A szokásos belépő metódusok (akció-osztály, job, invokálható osztály).
 const ENTRY_METHODS: [&str; 6] = ["handle", "__invoke", "execute", "run", "process", "perform"];
 /// A névtér-szegmensek, amelyek osztálya nem követett hívás (adat, üzenet, kivétel): a hatásuk külön látszik.
@@ -96,12 +103,33 @@ impl ClassCalls {
     }
 }
 
+/// Egy projekt-modulra feloldott JS-hívás: a cél (`resources/js/api/refunds.ts::requestRefund`), a hívó függvény és a
+/// sor.
+#[derive(Debug, Clone)]
+struct ModuleUse {
+    target: String,
+    caller: String,
+    line: u32,
+}
+
+/// Egy JS / TS / Vue fájl a route kliens-oldali hívóihoz.
+#[derive(Debug, Clone)]
+struct ClientFile {
+    rel: String,
+    /// A fájl modul-kulcsa (a projekthez relatív út, ahogy az import-célokban áll).
+    module: Option<String>,
+    requests: Vec<ClientRequest>,
+    uses: Vec<ModuleUse>,
+}
+
 /// A projekt PHP-osztályainak feloldott hívásai (a `trace` hívás-követéséhez): a projekt-gráf fájljaiból töltve.
 #[derive(Debug, Default)]
 pub(crate) struct AppCalls {
     classes: BTreeMap<String, ClassCalls>,
     /// Interfész (teljes név) → a megvalósító projekt-osztályok.
     implementers: HashMap<String, Vec<String>>,
+    /// A JS / Vue fájlok HTTP-kérései és modul-hívásai (a route `called from` sorához).
+    clients: Vec<ClientFile>,
 }
 
 /// A név teljes alakja a fájl névterében és `use`-aival.
@@ -251,6 +279,70 @@ impl AppCalls {
                 },
             );
         }
+    }
+
+    /// Egy JS / TS / Vue fájl (a gyökérhez relatív út, a lemezbeli út és a gráfja): a HTTP-kérései — a forrásából,
+    /// csak ha van kliens-hívása URI-alakú céllal — és a projekt-modulra feloldott hívásai. Más fájl és a
+    /// `node_modules/` kimarad.
+    pub(crate) fn add_client(
+        &mut self,
+        rel: &str,
+        path: &std::path::Path,
+        graph: &FileGraph,
+        files: &dyn ProjectFiles,
+    ) {
+        if !ClientRequest::is_client_file(rel) || rel.contains("node_modules/") {
+            return;
+        }
+        let requests = if ClientRequest::any(graph) {
+            files
+                .read(path)
+                .map(|text| ClientRequest::scan(graph, &text))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let uses: Vec<ModuleUse> = graph
+            .calls
+            .iter()
+            .filter(|call| matches!(call.kind.as_str(), "func_call" | "method_call"))
+            .filter_map(|call| {
+                let resolved = call.resolved.as_deref()?;
+                let (file, _) = resolved.rsplit_once("::")?;
+                // csak a projekt saját modulja (fájl-kulcs: kiterjesztéssel), a csomag nem
+                ClientRequest::is_client_file(file).then(|| ModuleUse {
+                    target: resolved.replace('\\', "/"),
+                    caller: call.caller.clone().unwrap_or_default(),
+                    line: call.line,
+                })
+            })
+            .collect();
+        if requests.is_empty() && uses.is_empty() {
+            return;
+        }
+        self.clients.push(ClientFile {
+            rel: rel.to_owned(),
+            module: graph
+                .module
+                .as_ref()
+                .map(|module| module.replace('\\', "/")),
+            requests,
+            uses,
+        });
+    }
+
+    /// Aki a `module` fájl `name` függvényét hívja (az első ilyen hely): `Create.vue:10 submit`.
+    fn client_caller(&self, module: &str, name: &str) -> Option<String> {
+        let target = format!("{module}::{name}");
+        self.clients.iter().find_map(|file| {
+            let used = file.uses.iter().find(|used| used.target == target)?;
+            let base = file.rel.rsplit('/').next().unwrap_or(&file.rel);
+            Some(if used.caller.is_empty() || used.caller == "__top__" {
+                format!("{base}:{}", used.line)
+            } else {
+                format!("{base}:{} {}", used.line, used.caller)
+            })
+        })
     }
 
     /// A cél osztálya teljes névvel: a teljes név maga, vagy a rövid név, ha a projektben egyetlen ilyen osztály van.
@@ -527,6 +619,65 @@ impl Laravel {
                     if short_class(c) == class && method.is_none_or(|want| want == m))
             })
             .collect()
+    }
+
+    /// A route-tábla route-jai (a `scan` után), a tábla sorrendjében.
+    pub(crate) fn route_table(&self) -> &[Route] {
+        &self.table.routes
+    }
+
+    /// A route kliens-oldali hívói egy sorban: `called from resources/js/api/refunds.ts:10 requestRefund ←
+    /// Create.vue:10 submit` — a kérés helye és függvénye, és aki azt hívja. Legfeljebb `MAX_CLIENT_SITES` hely (a
+    /// többi `+N`), a biztosak elöl; a nem biztos egyezés (sablon-literál URI, előtag-eltérés) előtt `?`. Nincs hívó:
+    /// `None`.
+    pub(crate) fn called_from(&self, calls: &AppCalls, route: &Route) -> Option<String> {
+        let mut sites: Vec<(bool, String)> = Vec::new();
+        for file in &calls.clients {
+            for request in &file.requests {
+                let found = request.routes(&self.table.routes);
+                let Some(&(_, sure)) = found.iter().find(|(other, _)| *other == route) else {
+                    continue;
+                };
+                let name = request
+                    .caller
+                    .as_deref()
+                    .filter(|name| *name != "__top__")
+                    .unwrap_or("");
+                let mut text = format!("{}:{}", file.rel, request.line);
+                if !name.is_empty() {
+                    text.push(' ');
+                    text.push_str(name);
+                    // egy szinttel feljebb: aki a kérést küldő függvényt hívja
+                    if let Some(module) = &file.module
+                        && let Some(up) = calls.client_caller(module, name)
+                    {
+                        text.push_str(" ← ");
+                        text.push_str(&up);
+                    }
+                }
+                if !sure {
+                    text.insert_str(0, "? ");
+                }
+                if !sites.iter().any(|(_, known)| *known == text) {
+                    sites.push((sure, text));
+                }
+            }
+        }
+        if sites.is_empty() {
+            return None;
+        }
+        // a biztosak elöl (stabil rendezés: azon belül a fájlok sorrendje)
+        sites.sort_by_key(|(sure, _)| !*sure);
+        let shown: Vec<&str> = sites
+            .iter()
+            .take(MAX_CLIENT_SITES)
+            .map(|(_, text)| text.as_str())
+            .collect();
+        let mut line = format!("called from {}", shown.join(" · "));
+        if sites.len() > MAX_CLIENT_SITES {
+            line.push_str(&format!(" +{}", sites.len() - MAX_CLIENT_SITES));
+        }
+        Some(line)
     }
 
     /// The routes of one controller action (short class name and method).
@@ -1145,5 +1296,61 @@ mod tests {
         assert_eq!(lines[0], "calls S0::go  app/Services/S0.php:6");
         assert_eq!(lines[1], "  calls T0::go  app/Services/T0.php:6");
         assert_eq!(lines.last().map(String::as_str), Some("calls +5"));
+    }
+
+    #[test]
+    fn a_route_names_its_client_callers_certain_first() {
+        let (laravel, _) = laravel_with_route();
+        let rel = "resources/js/api/registrations.ts";
+        let source = "import axios from 'axios';\nexport const drop = (id) => axios.delete(`/registrations/${id}`);\nexport const dropFirst = () => axios.delete('/registrations/1');\n";
+        let files = MemFiles::new(&[(rel, source)]);
+        let http = |caller: &str, line: u32| {
+            Call::new("method_call", "axios.delete", "http_call")
+                .at(line)
+                .within(Some("registrations".to_owned()), Some(caller.to_owned()))
+                .resolved(Some("axios::axios.delete".to_owned()))
+        };
+        let mut client = graph(
+            &format!("/p/{rel}"),
+            Some(rel),
+            &[],
+            vec![http("drop", 2), http("dropFirst", 3)],
+        );
+        // a szűkített gráfban a hívás sorának string-literálja jelzi, hogy van mit kiolvasni a forrásból
+        for line in [2, 3] {
+            client.strings.push(crate::model::StringLit {
+                container: Some("registrations".to_owned()),
+                caller: None,
+                line,
+                end_line: None,
+                value: "/registrations/1".to_owned(),
+                inline: false,
+            });
+        }
+        let page_rel = "resources/js/Pages/List.vue";
+        let page = graph(
+            &format!("/p/{page_rel}"),
+            Some(page_rel),
+            &[],
+            vec![
+                Call::new("func_call", "dropFirst", "module_use")
+                    .at(9)
+                    .within(Some("List".to_owned()), Some("remove".to_owned()))
+                    .resolved(Some(format!("{rel}::dropFirst"))),
+            ],
+        );
+        let mut calls = AppCalls::default();
+        calls.add_client(rel, &root().join(rel), &client, &files);
+        calls.add_client(page_rel, &root().join(page_rel), &page, &files);
+        let route = &laravel.route_table()[0];
+        // a literál szegmens a `{id}` helyén biztos (elöl, a hívójával), a sablon-literál `?`
+        assert_eq!(
+            laravel.called_from(&calls, route).as_deref(),
+            Some(
+                "called from resources/js/api/registrations.ts:3 dropFirst ← List.vue:9 remove · ? resources/js/api/registrations.ts:2 drop"
+            )
+        );
+        // kliens-hívó nélkül nincs sor
+        assert_eq!(laravel.called_from(&AppCalls::default(), route), None);
     }
 }

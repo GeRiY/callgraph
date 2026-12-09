@@ -813,3 +813,124 @@ fn go_package_calls_are_effects() {
     assert!(writes[0].guess);
     assert_eq!(report.name_only, 0);
 }
+
+#[test]
+fn an_effect_two_calls_deep_names_the_call_that_enters_its_method() {
+    let graph = project();
+    let report = analyze(&graph, &start(&graph, "App\\Ctl::store"), 4);
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let text = render(&graph, &report, "Ctl::store", &rel, Lang::En);
+    // `Ctl::store` → `Svc::charge` (1) → `Deep::go` (2): a Deep-beli hatás mellett a Svc 8. sora, ahol a folyam belép
+    assert!(
+        text.lines()
+            .any(|l| l == "cache      Cache::put  app/Deep.php:6 ← Svc.php:8"),
+        "{text}"
+    );
+    // a kezdőben és a közvetlen hívottjában lévő hatás mellett nincs (a hely maga a folyamban van)
+    assert!(
+        text.contains("http       Http::post  app/Svc.php:7\n"),
+        "{text}"
+    );
+    let cache = &report.entries(Effect::Cache)[0];
+    assert_eq!(
+        cache.hop.map(|site| (graph.file(site.0), site.1)),
+        Some(("/p/app/Svc.php", 8))
+    );
+    assert_eq!(def_label(&graph, cache.holder), "Deep::go");
+    assert!(report.entries(Effect::Http)[0].hop.is_none());
+}
+
+/// Egy statikus, feloldott hívás a `file` segédhez.
+fn static_call<'a>(target: &'a str, resolved: &'a str, line: u32) -> Spec<'a> {
+    (
+        "static_call",
+        "static_call",
+        target,
+        Some(resolved),
+        None,
+        line,
+    )
+}
+
+#[test]
+fn the_entering_call_is_shown_once_per_effect_line() {
+    let files = [
+        file(
+            "/p/app/A.php",
+            "A",
+            "a",
+            &[static_call("B::b", "App\\B::b", 6)],
+        ),
+        file(
+            "/p/app/B.php",
+            "B",
+            "b",
+            &[
+                static_call("C::c", "App\\C::c", 7),
+                static_call("D::d", "App\\D::d", 8),
+            ],
+        ),
+        file(
+            "/p/app/C.php",
+            "C",
+            "c",
+            &[static_call(
+                "Http::post",
+                "Illuminate\\Support\\Facades\\Http::post",
+                6,
+            )],
+        ),
+        file(
+            "/p/app/D.php",
+            "D",
+            "d",
+            &[static_call(
+                "Http::get",
+                "Illuminate\\Support\\Facades\\Http::get",
+                9,
+            )],
+        ),
+    ];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\A::a"), DEFAULT_DEPTH);
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let text = render(&graph, &report, "A::a", &rel, Lang::En);
+    assert!(
+        text.lines()
+            .any(|l| l == "http       Http::post  app/C.php:6 ← B.php:7 · Http::get  app/D.php:9"),
+        "{text}"
+    );
+    // a második célnak is megvan a belépő helye, csak a sorban nem ismétlődik
+    let http = report.entries(Effect::Http);
+    assert_eq!(http.len(), 2, "{http:?}");
+    assert_eq!(
+        http[1].hop.map(|site| (graph.file(site.0), site.1)),
+        Some(("/p/app/B.php", 8))
+    );
+}
+
+#[test]
+fn effect_kinds_parse_from_their_labels() {
+    assert_eq!(parse_kind("http"), Some(Effect::Http));
+    assert_eq!(parse_kind(" Mail "), Some(Effect::Mail));
+    assert_eq!(parse_kind("DB write"), Some(Effect::DbWrite));
+    assert_eq!(parse_kind("db-read"), Some(Effect::DbRead));
+    assert_eq!(parse_kind("db_write"), Some(Effect::DbWrite));
+    assert_eq!(parse_kind("db"), None);
+    assert_eq!(parse_kind("Mailer::deliver"), None);
+}
+
+#[test]
+fn the_direct_effects_of_one_method_fit_one_line_and_holders_group_by_method() {
+    let graph = project();
+    let svc = start(&graph, "App\\Svc::charge")[0];
+    // csak a saját törzs: a `Deep::go` cache-írása nem a Svc közvetlen hatása
+    assert_eq!(
+        direct_line(&graph, svc).as_deref(),
+        Some("db write ?::save :9 ? · http Http::post :7")
+    );
+    let found = holders(&graph, &start(&graph, "App\\Ctl::store"), 4, Effect::Cache);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(def_label(&graph, found[0].0), "Deep::go");
+    assert_eq!(kind_text(Effect::Cache, &found[0].1), "cache Cache::put :6");
+}

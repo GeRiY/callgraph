@@ -9,11 +9,16 @@
 //! Laravel Wayfinder: a JS / Vue kód a generált route-függvényt hívja (`store()` a `@/actions/App/Http/Controllers/
 //! ClientController`-ből) — a hívás helye a controller-metódus hívója (`…::laravel::wayfinder`), így a hatáselemzés a
 //! controller-akciótól eljut a küldő komponensig.
+//! Kliens-oldali HTTP-kérés (`axios.post('/api/refunds')`, `fetch`, Inertia `router` / `useForm`): a kérés függvénye
+//! annak a route-nak a controller-akcióját hívja, amelyre az ige és az URI illik (`…::laravel::ClientRequest`); a
+//! route-tábla ugyanaz, mint a `trace route:` táblája (csoport-előtagok, a `routes/api.php` `/api`-ja).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 
 use crate::model::{Call, FileGraph};
-use crate::packages::frameworks::laravel::wayfinder;
+use crate::packages::frameworks::laravel::{Action, ClientRequest, Route, wayfinder};
+use crate::packages::frameworks::{DiskProjectFiles, Laravel};
 
 /// A Laravel observer-metódusok (a modell eseményei).
 const OBSERVER_METHODS: [&str; 12] = [
@@ -45,6 +50,9 @@ pub(crate) enum LinkKind {
     /// Route → controller-metódus (a route sorában nincs `X::class`: controller-csoport, `'X@m'`), és a Wayfinder
     /// generált route-függvényének JS / Vue hívása → a controller-metódus.
     Route,
+    /// Kliens-oldali HTTP-kérés (JS / Vue `axios.post('/api/refunds')`) → a route controller-metódusa; a `subject` a
+    /// route címkéje (`POST /api/refunds`). A `links()` csak a biztos egyezést tartalmazza.
+    Http,
 }
 
 /// Egy hívási hely és a keretrendszer által hívott cél.
@@ -76,6 +84,19 @@ pub(crate) struct Listener {
     pub registered: Option<(String, u32)>,
 }
 
+/// Egy kliens-oldali HTTP-kérés és a route-ja (a biztos és a bizonytalan egyezések is; a hívásgráf útvonal-csomópontja
+/// ebből épül).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HttpLink {
+    /// A kérés helye → a controller-metódus (`LinkKind::Http`).
+    pub link: Link,
+    /// A route-fájl útja (ahogy a gráfban áll) és a route sora.
+    pub route_file: String,
+    pub route_line: u32,
+    /// Nem biztos az egyezés: sablon-literál URI, előtag-eltérés, több illő route.
+    pub unsure: bool,
+}
+
 /// Egy observer és a modellje.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Observer {
@@ -104,6 +125,7 @@ pub(crate) struct PhpWiring {
     listeners: Vec<Listener>,
     observers: Vec<Observer>,
     links: Vec<Link>,
+    http: Vec<HttpLink>,
 }
 
 impl PhpWiring {
@@ -124,6 +146,7 @@ impl PhpWiring {
         wiring.collect_links(&php, &classes);
         wiring.collect_routes(&php, &classes);
         wiring.collect_wayfinder(records, &classes);
+        wiring.collect_http(records, &classes);
         wiring
     }
 
@@ -182,6 +205,130 @@ impl PhpWiring {
     /// A hívási helyek és a keretrendszer által hívott céljaik.
     pub(crate) fn links(&self) -> &[Link] {
         &self.links
+    }
+
+    /// A kliens-oldali HTTP-kérések a route-jukkal (a bizonytalan egyezések is).
+    pub(crate) fn http_links(&self) -> &[HttpLink] {
+        &self.http
+    }
+
+    /// A JS / Vue fájlok HTTP-kérései a projekt route-táblájára illesztve. Lemezt csak akkor olvas, ha van kliens-hívás
+    /// URI-alakú céllal és van route-fájl: a route-tábla projekt-gyökerenként (a `routes/` mappa szülője) épül, a
+    /// kérés célja a JS-fájl forrásából jön.
+    fn collect_http(
+        &mut self,
+        records: &[(&str, &FileGraph)],
+        classes: &HashMap<String, ClassInfo>,
+    ) {
+        let clients: Vec<(&str, &FileGraph)> = records
+            .iter()
+            .copied()
+            .filter(|(path, graph)| {
+                ClientRequest::is_client_file(path) && ClientRequest::any(graph)
+            })
+            .collect();
+        if clients.is_empty() {
+            return;
+        }
+        let mut roots: BTreeMap<&str, Vec<(&str, &FileGraph)>> = BTreeMap::new();
+        for &(path, graph) in records {
+            if !path.ends_with(".php") {
+                continue;
+            }
+            if let Some(root) = routes_root(path)
+                && graph.calls.iter().any(|c| c.target.starts_with("Route::"))
+            {
+                roots.entry(root).or_default().push((path, graph));
+            }
+        }
+        let read = |file: &str| std::fs::read_to_string(file).ok();
+        for (root, files) in &roots {
+            let own: Vec<(&str, &FileGraph)> = clients
+                .iter()
+                .copied()
+                .filter(|(path, _)| is_under(path, root))
+                .collect();
+            if own.is_empty() {
+                continue;
+            }
+            let mut laravel = Laravel::new(Path::new(root));
+            laravel.scan(
+                files.iter().map(|&(path, graph)| (Path::new(path), graph)),
+                &DiskProjectFiles,
+                false,
+            );
+            // a tábla route-fájljai a gráfbeli útjukkal
+            let paths: HashMap<String, String> = files
+                .iter()
+                .filter_map(|&(path, _)| Some((laravel.rel(path)?, path.to_owned())))
+                .collect();
+            self.http_links_of(&own, laravel.route_table(), &paths, classes, &read);
+        }
+    }
+
+    /// A kliens-fájlok kérései linkként: a hívó a kérés függvénye, a cél az illő route controller-metódusa (a projekt
+    /// osztályában). `routes`: a route-tábla; `paths`: a route-fájl (gyökérhez relatív) → a gráfbeli útja; `read`: a
+    /// kliens-fájl forrása. A biztos egyezés a `links`-be is bekerül (a hívó-index hívóként látja), mind a `http`-be.
+    fn http_links_of(
+        &mut self,
+        clients: &[(&str, &FileGraph)],
+        routes: &[Route],
+        paths: &HashMap<String, String>,
+        classes: &HashMap<String, ClassInfo>,
+        read: &dyn Fn(&str) -> Option<String>,
+    ) {
+        for &(path, graph) in clients {
+            let Some(text) = read(path) else {
+                continue;
+            };
+            let mut seen: BTreeSet<(Option<String>, Option<String>, u32, String)> = BTreeSet::new();
+            for request in ClientRequest::scan(graph, &text) {
+                for (route, sure) in request.routes(routes) {
+                    let Action::Controller { class, method } = &route.action else {
+                        continue;
+                    };
+                    let class = class.trim_start_matches('\\');
+                    let known = classes
+                        .get(class)
+                        .is_some_and(|info| info.methods.contains(method));
+                    let Some(route_file) = paths.get(&route.file).filter(|_| known) else {
+                        continue;
+                    };
+                    let target = format!("{class}::{method}");
+                    let key = (
+                        request.container.clone(),
+                        request.caller.clone(),
+                        request.line,
+                        target.clone(),
+                    );
+                    if !seen.insert(key) {
+                        continue;
+                    }
+                    let link = Link {
+                        file: path.to_owned(),
+                        container: request.container.clone(),
+                        caller: request
+                            .caller
+                            .clone()
+                            .unwrap_or_else(|| "__top__".to_owned()),
+                        line: request.line,
+                        target,
+                        kind: LinkKind::Http,
+                        subject: ClientRequest::route_label(route),
+                        event_name: None,
+                    };
+                    if sure {
+                        self.links.push(link.clone());
+                    }
+                    self.http.push(HttpLink {
+                        link,
+                        route_file: route_file.clone(),
+                        route_line: route.line,
+                        unsure: !sure,
+                    });
+                }
+            }
+        }
     }
 
     fn collect_scopes(&mut self, php: &[(&str, &FileGraph)], classes: &HashMap<String, ClassInfo>) {
@@ -792,6 +939,25 @@ fn needs_route_scan(graph: &FileGraph) -> bool {
             }))
 }
 
+/// A route-fájl projekt-gyökere: a (kisbetűs) `routes` mappa szülője (`/p/routes/api.php` → `/p`, a gyökérhez relatív
+/// `routes/web.php` → üres); Windowson a `\`-es úttal is. Nem `routes` alatti fájl: `None`.
+fn routes_root(path: &str) -> Option<&str> {
+    // a `\` → `/` csere nem tolja el a bájt-helyeket
+    let unix = path.replace('\\', "/");
+    if unix.starts_with("routes/") {
+        return Some("");
+    }
+    unix.rfind("/routes/").map(|at| &path[..at])
+}
+
+/// A fájl a gyökér alatt van-e (az üres gyökér alatt minden); `\` és `/` elválasztóval is.
+fn is_under(path: &str, root: &str) -> bool {
+    root.is_empty()
+        || path
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with(['/', '\\']))
+}
+
 /// Osztálynév-alakú-e (`X`, `App\Http\X`): nagybetűvel kezdődik, csak szó-karakter és `\`.
 fn is_class_name(text: &str) -> bool {
     let name = text.trim_start_matches('\\');
@@ -1359,5 +1525,157 @@ mod tests {
         assert!(glob_matches("order.archived", "order.archived"));
         assert!(is_event_name("order.archived") && is_event_name("order.*"));
         assert!(!is_event_name("onArchived") && !is_event_name("App\\X"));
+    }
+
+    fn refund_route(verb: &str, uri: &str, method: &str, line: u32) -> Route {
+        Route {
+            name: None,
+            verb: verb.to_owned(),
+            uri: uri.to_owned(),
+            action: Action::Controller {
+                class: "App\\Http\\RefundController".to_owned(),
+                method: method.to_owned(),
+            },
+            file: "routes/api.php".to_owned(),
+            line,
+            middleware: Vec::new(),
+            page: None,
+        }
+    }
+
+    /// A kliens-modul forrása és gráfja: soronként egy függvény egy axios-hívással.
+    const CLIENT: &str = "export const a = () => axios.post<Refund>('/api/refunds', {});\nexport const b = (id) => axios.post(`/api/refunds/${id}/cancel`);\nexport const c = () => axios.get('/api/refunds');\nexport const d = () => axios.post('/refunds');\nexport const e = () => axios.post('/api/refunds/5/retry');\n";
+
+    fn client_graph(path: &str) -> FileGraph {
+        let mut client = FileGraphBuilder::new(path).build();
+        for (line, (caller, verb)) in [
+            ("a", "post"),
+            ("b", "post"),
+            ("c", "get"),
+            ("d", "post"),
+            ("e", "post"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            client.calls.push(
+                Call::new("method_call", format!("axios.{verb}"), "http_call")
+                    .resolved(Some(format!("axios::axios.{verb}")))
+                    .at(line as u32 + 1)
+                    .within(Some("refunds".into()), Some(caller.into())),
+            );
+        }
+        client
+    }
+
+    fn refund_classes() -> HashMap<String, ClassInfo> {
+        let mut ctl = graph("/p/app/Http/RefundController.php", "App\\Http");
+        ctl.containers.push(container("RefundController", 3));
+        ctl.methods.push(method("RefundController", "store", &[]));
+        ctl.methods.push(method("RefundController", "cancel", &[]));
+        class_table(&[("/p/app/Http/RefundController.php", &ctl)])
+    }
+
+    /// (hívó, sor, cél, route-címke, route-sor, bizonytalan-e) a HTTP-linkekből.
+    fn http_summary(wiring: &PhpWiring) -> Vec<(&str, u32, &str, &str, u32, bool)> {
+        wiring
+            .http_links()
+            .iter()
+            .map(|http| {
+                (
+                    http.link.caller.as_str(),
+                    http.link.line,
+                    http.link.target.as_str(),
+                    http.link.subject.as_str(),
+                    http.route_line,
+                    http.unsure,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn http_requests_link_the_client_function_to_the_route_action() {
+        let path = "/p/resources/js/api/refunds.ts";
+        let client = client_graph(path);
+        let classes = refund_classes();
+        let routes = [
+            refund_route("POST", "/api/orders", "store", 6),
+            refund_route("POST", "/api/refunds", "store", 8),
+            refund_route("POST", "/api/refunds/{refund}/cancel", "cancel", 9),
+            // a metódus nincs a projekt osztályában: nem link
+            refund_route("POST", "/api/refunds/{refund}/retry", "retry", 10),
+        ];
+        let paths = HashMap::from([("routes/api.php".to_owned(), "/p/routes/api.php".to_owned())]);
+        let read = |file: &str| (file == path).then(|| CLIENT.to_owned());
+        let mut wiring = PhpWiring::default();
+        wiring.http_links_of(&[(path, &client)], &routes, &paths, &classes, &read);
+        let store = "App\\Http\\RefundController::store";
+        let cancel = "App\\Http\\RefundController::cancel";
+        assert_eq!(
+            http_summary(&wiring),
+            vec![
+                // ige + teljes URI: biztos
+                ("a", 1, store, "POST /api/refunds", 8, false),
+                // sablon-literál a `{refund}` helyén: bizonytalan
+                ("b", 2, cancel, "POST /api/refunds/{refund}/cancel", 9, true),
+                // az `/api` előtag nélkül csak a vége egyezik: bizonytalan
+                ("d", 4, store, "POST /api/refunds", 8, true),
+            ]
+        );
+        // más ige (`GET /api/refunds`) nem link; a hívó-index csak a biztosat látja
+        let certain: Vec<(&str, &str)> = wiring
+            .links()
+            .iter()
+            .map(|link| (link.caller.as_str(), link.target.as_str()))
+            .collect();
+        assert_eq!(certain, vec![("a", store)]);
+        assert!(wiring.links().iter().all(|link| {
+            link.kind == LinkKind::Http
+                && link.file == path
+                && link.container.as_deref() == Some("refunds")
+        }));
+        assert!(
+            wiring
+                .http_links()
+                .iter()
+                .all(|http| http.route_file == "/p/routes/api.php")
+        );
+    }
+
+    #[test]
+    fn http_requests_need_the_source_and_a_route_file_in_the_graph() {
+        let path = "/p/resources/js/api/refunds.ts";
+        let client = client_graph(path);
+        let classes = refund_classes();
+        let routes = [refund_route("POST", "/api/refunds", "store", 8)];
+        let paths = HashMap::from([("routes/api.php".to_owned(), "/p/routes/api.php".to_owned())]);
+        // a forrás nem olvasható: nincs miből kiolvasni a célt
+        let mut unread = PhpWiring::default();
+        unread.http_links_of(&[(path, &client)], &routes, &paths, &classes, &|_| None);
+        assert!(unread.http_links().is_empty());
+        // a route fájlja nincs a gráfban: nincs hová kötni
+        let read = |_: &str| Some(CLIENT.to_owned());
+        let mut loose = PhpWiring::default();
+        loose.http_links_of(
+            &[(path, &client)],
+            &routes,
+            &HashMap::new(),
+            &classes,
+            &read,
+        );
+        assert!(loose.http_links().is_empty() && loose.links().is_empty());
+    }
+
+    #[test]
+    fn the_routes_root_is_the_parent_of_the_routes_folder() {
+        assert_eq!(routes_root("/p/routes/api.php"), Some("/p"));
+        assert_eq!(routes_root("routes/web.php"), Some(""));
+        assert_eq!(routes_root("C:\\p\\routes\\api\\v1.php"), Some("C:\\p"));
+        assert_eq!(routes_root("/p/app/Http/Routes.php"), None);
+        assert!(is_under("C:\\p\\resources\\js\\a.ts", "C:\\p"));
+        assert!(is_under("/p/resources/js/a.ts", "/p"));
+        assert!(!is_under("/project/resources/js/a.ts", "/p"));
+        assert!(is_under("resources/js/a.ts", ""));
     }
 }

@@ -16,6 +16,7 @@ mod telemetry_args;
 mod trace_args;
 mod uses_args;
 
+pub(crate) use args::path_like_target;
 pub use args::{CliArgs, HookAction, NO_GITIGNORE_FLAG, NoteAction, take_no_gitignore};
 pub use command::Command;
 pub(crate) use generate_args::compact_usage;
