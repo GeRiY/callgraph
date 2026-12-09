@@ -183,6 +183,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   method gets `overrides X::m`, and a vendor parent is summarised as `+N from Model`. At most 12 are shown, `--full`
   shows more.
 
+- **The Vue outline shows what the template reads and binds:** under `template()` one line lists the data the
+  template reads and the child components it binds, for example `reads order.id, … · binds StatusBadge :status=…`.
+  A script local that shadows a prop of the same name is pointed out.
+
+- **`--format hotspots|arch|unused|routes|events` works without a path:** the command runs on the project root.
+
 ### Changed
 
 - **A plain `callgraph <file>` prints the outline instead of raw JSON:** raw JSONL is still available with `--json`
@@ -337,6 +343,35 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   the method implement an interface, calls on that interface are listed as `via Interface`. A descendant that gets
   the method from a nearer body is no longer listed.
 
+- **`--grep X --depth N` continues past JS / TS / Vue functions to their importers:** for example a Vue page that
+  calls an API module function which posts to a route. Rows that hang on an uncertain link keep their `?`.
+
+- **`trace --budget` finds more of the event wiring:** listeners found only by their `handle(Event $e)` type hint are
+  listed (marked `?`), and one more hop is shown: the job a listener dispatches.
+
+- **`callers Class.field` shows writers reached through config-driven dispatch:** such a writer appears with its
+  config entry, for example `config/workflow.php:6 archive → Dispatcher::run … (dynamic) ?`, and `--depth`
+  continues from the dispatcher.
+
+- **`show <file> --format flow` says more about loops:** a loop that calls project code but runs no query gets one
+  `no query` line, and a loop whose calls leave the file says `no query here (unchecked: …)`.
+
+- **`--format arch` is easier to read:** cut lists end with `(--full)`, and method cycles are listed before
+  constructor-only cycles.
+
+- **The outline names hidden standard calls when there are few:** for example `(+2 std: count, strlen)`.
+
+- **`--grep` "did you mean" prefers callable names:** suggestions favour methods and functions over types and
+  framework built-ins.
+
+- **`locate` ranks more sensibly:** a method nothing calls shows `callers: 0` (not for entry points and hooks) and
+  ranks lower. A file named like the term plus a role (`RefundService`, `RefundsController`) or placed in the term's
+  folder ranks higher. Hits that match only a too-general word no longer take the top places. The name-only marker
+  now reads `+N name-only ?`.
+
+- **The skill docs are clearer:** `<dir>` may be `.`, `--strings` is a plain substring search, and there is a short
+  note on how to double-check an `unused` verdict.
+
 ### Fixed
 
 - **`--grep 'Type::method'` matches the whole method name:** `OrderService::cancel` no longer matches `cancelAll`.
@@ -382,6 +417,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 - **`show --uses <Interface>` shows container tags:** `tag([...], 'name')` and `tagged(...)` lines are listed as
   `bind` with the tag name, also when the tag is written as `X::class`.
+
+- **PHP calls through relations are resolved:** `$item->product->method()` inside `foreach ($order->orderItems as
+  $item)` is followed through the model relations (a to-many relation gives the element, a to-one relation the
+  property), so `callers`, `unused` and `trace --effects` see it. The first run after updating re-indexes the
+  project once automatically.
 
 ## [1.5.2] — 2026-12-01
 

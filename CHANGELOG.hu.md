@@ -192,6 +192,12 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   metódus `overrides X::m` jelölést kap, a vendor szülőt pedig `+N from Model` összegzi. Legfeljebb 12 látszik, a
   `--full` többet mutat.
 
+- **A Vue outline megmutatja, mit olvas és köt a sablon:** a `template()` alatt egy sor listázza a sablon által
+  olvasott adatot és a kötött gyerek komponenseket, például `reads order.id, … · binds StatusBadge :status=…`.
+  Jelzi azt a script-lokálist is, amely egy azonos nevű propot eltakar.
+
+- **A `--format hotspots|arch|unused|routes|events` útvonal nélkül is működik:** a parancs a projekt gyökerén fut.
+
 ### Változás
 
 - **A sima `callgraph <file>` nyers JSON helyett az outline-t írja ki:** a nyers JSONL továbbra is elérhető a
@@ -356,6 +362,36 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   metódust használó osztályok implementálnak egy interfészt, az interfészen keresztüli hívások `via Interface`
   jelöléssel szerepelnek. Az a leszármazott, amely a metódust egy közelebbi törzsből kapja, már nem szerepel.
 
+- **A `--grep X --depth N` továbblép a JS / TS / Vue függvényeken az importálóikig:** például egy Vue oldalig, amely
+  egy route-ra posztoló API-modul függvényt hív. A bizonytalan kapcsolaton függő sorok megtartják a `?` jelölést.
+
+- **A `trace --budget` több eseménykötést talál meg:** a csak a `handle(Event $e)` típusmegadásuk alapján talált
+  listenerek is megjelennek (`?` jelöléssel), és egy lépéssel tovább is látszik: a job, amelyet a listener elindít.
+
+- **A `callers Class.field` mutatja a config-vezérelt dinamikus hívással elért írókat:** az ilyen író a config
+  bejegyzésével jelenik meg, például `config/workflow.php:6 archive → Dispatcher::run … (dynamic) ?`, és a `--depth`
+  a dispatchertől folytatódik.
+
+- **A `show <file> --format flow` többet mond a ciklusokról:** az a ciklus, amely projektkódot hív, de lekérdezést
+  nem futtat, egy `no query` sort kap, az a ciklus pedig, amelynek hívásai elhagyják a fájlt, `no query here
+  (unchecked: …)` sort.
+
+- **A `--format arch` olvashatóbb:** a levágott listák `(--full)`-lal végződnek, és a metódusok közötti körök a
+  csak konstruktorokon átmenő körök előtt szerepelnek.
+
+- **Az outline néven nevezi a rejtett standard hívásokat, ha kevés van:** például `(+2 std: count, strlen)`.
+
+- **A `--grep` „did you mean” javaslatai a hívható nevet részesítik előnyben:** a metódusokat és függvényeket a
+  típusok és a framework beépített nevei elé teszik.
+
+- **A `locate` értelmesebben rangsorol:** az a metódus, amelyet semmi sem hív, `callers: 0` jelölést kap (belépési
+  pontoknál és hookoknál nem), és hátrébb kerül. Előrébb kerül az a fájl, amelynek neve a kifejezés plusz egy szerep
+  (`RefundService`, `RefundsController`), vagy amely a kifejezés mappájában van. A csak egy túl általános szóra
+  illeszkedő találatok nem foglalják el a legjobb helyeket. A csak névre illeszkedés jelölése most `+N name-only ?`.
+
+- **A skill dokumentáció világosabb:** a `<dir>` lehet `.`, a `--strings` sima részszöveg-keresés, és rövid útmutató
+  szól arról, hogyan ellenőrizhető újra egy `unused` ítélet.
+
 ### Javítás
 
 - **A `--grep 'Type::method'` a teljes metódusnevet illeszti:** az `OrderService::cancel` már nem találja meg a
@@ -405,6 +441,11 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 - **A `show --uses <Interface>` mutatja a container tageket:** a `tag([...], 'name')` és a `tagged(...)` sorok
   `bind`-ként, a tag nevével jelennek meg, akkor is, ha a tag `X::class` formában van megadva.
+
+- **A PHP relációkon át menő hívások feloldódnak:** a `foreach ($order->orderItems as $item)` ciklusban a
+  `$item->product->method()` a modell relációin át követhető (a to-many reláció az elemet, a to-one a tulajdonságot
+  adja), így a `callers`, az `unused` és a `trace --effects` látja. A frissítés utáni első futás egyszer
+  automatikusan újraindexeli a projektet.
 
 ## [1.5.2] — 2026-12-01
 
