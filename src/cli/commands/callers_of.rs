@@ -564,7 +564,7 @@ fn dynamic_entries(
                     let reads = other.calls.iter().any(|read| {
                         read.container == call.container
                             && read.caller == call.caller
-                            && crate::algo::graph::is_config_read(read)
+                            && crate::algo::is_config_read(read)
                     }) && other.strings.iter().any(|string| {
                         string.container == call.container
                             && string.caller == call.caller
