@@ -128,6 +128,16 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **A `--strings` könyvtáron jelzi, ha gitignore-olt mappákat kihagyott:** hozzáteszi, hogy `(skipped N gitignored
   dirs: ... — pass the path to include)`, így a hiányzó találat nem rejtély.
 
+- **A `trace --effects` ismeri a Pythont, a Rustot és a Gót:** ezekre a nyelvekre is felsorolja a mellékhatásokat:
+  fájlok, `http`, `db`, `log` és az új `exec` fajta (másik program indítása: `subprocess` Pythonban, `Command`
+  Rustban és Góban). Az olyan nyelvnél, amelyhez nincs szabály, ezt kiírja a "no side effects found" helyett. A
+  lábléc a nem követett dinamikus hívásokat is felsorolja `file:line` alakban, így látszik, hol folytatódhat az út.
+
+- **A `trace` célpontja teljes osztálynevet is elfogad:** az `App\Billing\Invoice::total`, a
+  `\App\Billing\Invoice::total` és az `@` előtag is működik, nem csak a rövid név. Ha két osztálynak ugyanaz a
+  rövid neve, a `--budget` egy sorban megnevezi mindkét fájlt (ilyenkor használd a `file::method` alakot), a
+  `--effects` és a `--to` pedig a fejlécben jelzi.
+
 ### Változás
 
 - **Az MCP szerver projektenként meleg indexet tart:** a projektszintű ismételt lekérdezés (`callers`, `impact`,
@@ -190,6 +200,41 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   kereshetők, és a találat a forrássort mutatja, nem csak az idézett szöveget (`L3 __top__ <h2>Shipping
   address</h2>`); a függvényen belüli szöveg a függvényhez tartozik. A frissítés utáni első futás egyszer újraindexeli a projektet (ez a fenti PHP változásokra is vonatkozik).
 
+- **A `field` és a `show --uses` a fogadó ismert típusára épít:** ha a változó típusa ismert (típusos paraméter,
+  `@var` tulajdonság, promotált konstruktor-tulajdonság), az azonos osztály biztos találat, a másik osztály pedig
+  kiesik a `?` tipp helyett. A `--uses Class::method` a hívásait ugyanabból a hívásindexből veszi, mint a `callers`,
+  ezért ugyanolyan biztos. Ha két osztálynak ugyanaz a rövid neve, az első sor mindkettőt megnevezi, a teljes név
+  pedig kiválaszt egyet. A `DB::table()->...->update()` típusú facade-láncok már nem jelennek meg csak név alapján
+  talált `?` hívóként (a `callers` és az `impact` esetén sem). A `--uses` fajtánként előbb fájlonként egy helyet
+  mutat, a `read` / `write` sort ismétlő `key` sor kimarad (PHP), a `field` pedig három helyett négy olvasó fájlt
+  listáz.
+
+- **A könyvtáron futó `--grep` alapból találatonként egy sor:** minden találat egy sor, utána minden feloldott
+  célponthoz egy `def file:line` sor. A `--full` a korábbi, hosszabb alakot adja. A régi könyvtár-`--grep` kimenetet
+  feldolgozó szkriptek `--full`-t igényelnek.
+
+- **Rövidebb outline és `--format api` a generáltnak tűnő osztályoknál:** a sorszámozott testvér-metódusok, például
+  a `buildSection001` ... `buildSection140`, egy sorba összeolvadnak, és csak az eltérő tagokat sorolják fel; a
+  `--full` kibontja őket. A hívási listák rövid osztálynevet használnak, ha a fájl importálja az osztályt.
+
+- **A `callers` kimenete szikárabb:** a fejlécből kimarad a `[method · class ...]` rész, az első szint neve
+  `direct callers`, az útvonal vagy legfelső szintű hívó `routes/api.php:6 (route)` alakban jelenik meg, a
+  procedurális függvények pedig `__top__::` előtag nélkül.
+
+- **A `--format arch` tömörebben mutatja a köröket:** a kör közös könyvtára egyszer szerepel, az azonos osztályokon
+  átmenő osztálykör és konstruktorkör pedig egy sorba olvad, "no method loop" jelzéssel.
+
+- **A fájl módú `--format hotspots` jobban olvasható:** van fejléce, rövid nevei és valódi in / out számai.
+
+- **A Vue / JS fájlok outline-ja `properties (N) L8:` sort mutat.**
+
+- **Kisebb MCP eszközsémák:** az eszközdefiníciók információvesztés nélkül tömörebbek (a paraméter explicit `null`
+  értéke továbbra is elfogadott). A `search` és a `trace` leírása mostantól említi a `uses`, illetve az `effects` /
+  `to` / `budget` kapcsolót `file::method` alakkal, a szerver utasításaiban az eszközlista pedig a `field`,
+  `project_profile` és `trace` eszközt is tartalmazza.
+
+- **A `next` javaslatok a tömör `--grep` alakot olvassák.**
+
 ### Javítás
 
 - **A `callgraph.sh callers` és a `setup` működik:** a skill wrapper mostantól a binárisnak továbbítja őket; korábban a
@@ -199,6 +244,10 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   [Notify::class, 'handle'])` mostantól a `Notify::handle`-re kapcsolódik; korábban a metódus-hivatkozást az
   eseménynek vehette. A `$listen` tömbben a string kulcs alatt felsorolt listener már nem kerül az előző osztály
   eseményéhez.
+
+- **A rossz úttal futtatott `callers` már nem ír ki semmit:** a `callers <rossz út>::m` "Not found ..." hibát ad
+  "Did you mean <legközelebbi fájl>" javaslattal, a semmire sem illeszkedő minta pedig a stderr-en kiírja: "no call
+  target matches ...". A projekt gyökeréhez viszonyított út alkönyvtárból futtatva is működik.
 
 ## [1.5.2] — 2026-12-01
 

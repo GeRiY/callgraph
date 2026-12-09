@@ -123,6 +123,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **`--strings` on a directory says when it skipped gitignored folders:** it adds `(skipped N gitignored dirs: ... —
   pass the path to include)`, so a missing hit is not a mystery.
 
+- **`trace --effects` knows Python, Rust and Go:** it now lists side effects for these languages too: files, `http`,
+  `db`, `log` and the new kind `exec` (running another program: `subprocess` in Python, `Command` in Rust and Go).
+  For a language without such rules the output says so instead of claiming "no side effects found". The footer also
+  lists the dynamic calls that were not followed, as `file:line`, so you can see where the path may continue.
+
+- **`trace` targets accept full class names:** `App\Billing\Invoice::total`, `\App\Billing\Invoice::total` and a
+  leading `@` work, not only the short name. When two classes share a short name, `--budget` prints one line naming
+  both files (then use `file::method`), and `--effects` and `--to` mention it in the header.
+
 ### Changed
 
 - **The MCP server keeps a warm index per project:** a repeated project-wide query (`callers`, `impact`, `locate`,
@@ -180,6 +189,40 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   text (`L3 __top__ <h2>Shipping address</h2>`); text inside a function belongs to that function. The first run after updating re-indexes the
   project once (this also covers the PHP changes above).
 
+- **`field` and `show --uses` trust the known type of the receiver:** when the variable's type is known (typed
+  parameter, `@var` property, promoted constructor property), the same class gives a certain site and another class is
+  dropped, instead of a `?` guess. `--uses Class::method` takes its calls from the same call index as `callers`, so
+  they are equally certain. When two classes share a short name, the first line names both and the full name picks
+  one. `DB::table()->...->update()` style facade chains are no longer offered as name-only `?` callers (also in
+  `callers` and `impact`). `--uses` shows one site per file first within each kind, a `key` line that repeats a
+  `read` / `write` line is dropped (PHP), and `field` lists four read files instead of three.
+
+- **Directory `--grep` is one line per hit by default:** each hit is one line, followed by a `def file:line` line for
+  each resolved target. `--full` gives the previous, longer form. Scripts that parse the old directory `--grep`
+  output need `--full`.
+
+- **Shorter outline and `--format api` for generated-looking classes:** numbered sibling methods such as
+  `buildSection001` ... `buildSection140` collapse into one line, listing only the members that differ; `--full`
+  expands them. Call lists use the short class name when the file imports the class.
+
+- **`callers` output is leaner:** the header no longer has the `[method · class ...]` part, the first level is called
+  `direct callers`, a route or top-level caller is shown as `routes/api.php:6 (route)`, and procedural functions are
+  shown without the `__top__::` prefix.
+
+- **`--format arch` shows cycles more compactly:** the common directory of a cycle is written once, and a class cycle
+  and its constructor cycle over the same classes are merged into one line marked "no method loop".
+
+- **File-mode `--format hotspots` is easier to read:** it has a header, short names, and real in / out counts.
+
+- **Vue / JS files show a `properties (N) L8:` line** in the outline.
+
+- **Smaller MCP tool schemas:** the tool definitions are more compact without losing any information (an explicit
+  `null` for a parameter is still accepted). The `search` and `trace` descriptions now mention `uses` and
+  `effects` / `to` / `budget` with `file::method`, and the tool list in the server instructions lists `field`,
+  `project_profile` and `trace`.
+
+- **`next` suggestions read the compact `--grep` form.**
+
 ### Fixed
 
 - **`callgraph.sh callers` and `setup` work:** the skill wrapper now forwards them to the binary; before,
@@ -188,6 +231,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **`Event::listen` and `$listen` link to the right listener:** `Event::listen(OrderPlaced::class, [Notify::class,
   'handle'])` now links to `Notify::handle`; before, the method reference could be taken as the event. In the `$listen`
   array, a listener listed under a string key is no longer attributed to the previous class event.
+
+- **`callers` with a wrong path no longer prints nothing:** `callers <wrong path>::m` reports "Not found ..." with a
+  "Did you mean <closest file>" hint, and a pattern that matches nothing prints "no call target matches ..." on
+  stderr. A path relative to the project root also works when you run it from a subdirectory.
 
 ## [1.5.2] — 2026-12-01
 
