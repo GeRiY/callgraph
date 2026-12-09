@@ -93,8 +93,11 @@ fn the_ranking_puts_the_hub_first_and_skips_tests() {
 }
 
 /// Hat hívó a `Hub::run`-ra egy osztályban, a megadott metódusnevekkel; mellette egy `One::go → Core::run`.
+/// Egy hívó definíciója: név, sor, a hívott (cél, sor) párok.
+type Def<'a> = (&'a str, u32, &'a [(&'a str, u32)]);
+
 fn callers_named(names: &[&str]) -> Vec<(String, crate::model::FileGraph)> {
-    let defs: Vec<(&str, u32, &[(&str, u32)])> = names
+    let defs: Vec<Def<'_>> = names
         .iter()
         .zip(1u32..)
         .map(|(name, n)| (*name, n * 10, &[("App\\Hub::run", 4)][..]))

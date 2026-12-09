@@ -286,9 +286,7 @@ fn wire_lines(
                     }
                 }
                 None => {
-                    let seen = groups
-                        .iter()
-                        .any(|(_, list)| list.iter().any(|other| *other == wired));
+                    let seen = groups.iter().any(|(_, list)| list.contains(&wired));
                     if !seen {
                         groups.push((wired.event.clone(), vec![wired]));
                     }
