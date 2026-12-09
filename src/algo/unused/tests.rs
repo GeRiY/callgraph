@@ -466,8 +466,11 @@ fn a_call_on_another_class_chain_is_not_a_name_only_caller() {
         ("/p/app/Repo.php".to_owned(), caller.build()),
     ];
     let out = report_of(&files, true);
+    // a más osztályhoz kötött `get`-hívás nem hívója, de a közhelyes név kétely marad (medium)
     assert!(
-        out.contains("Subscription::get  app/Models/Subscription.php:10  (high: public)"),
+        out.contains(
+            "Subscription::get  app/Models/Subscription.php:10  (medium: public, common name)"
+        ),
         "{out}"
     );
     assert!(

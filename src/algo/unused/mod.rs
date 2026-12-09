@@ -457,7 +457,7 @@ impl Judge<'_> {
             };
             return (confidence, notes.join(", "), doubts, 0);
         }
-        let (name_only, elsewhere) = self.name_only_for(&lower, &container.to_ascii_lowercase());
+        let (name_only, _elsewhere) = self.name_only_for(&lower, &container.to_ascii_lowercase());
         // a név string-literálként: az első olyan előfordulás, amely nem csak tömbkulcs / összehasonlított érték
         let in_string = self.scan.strings.get(&lower).and_then(|occurrences| {
             occurrences
@@ -500,8 +500,9 @@ impl Judge<'_> {
             strong += 1;
             notes.push(blind_note);
         }
-        // közhelyes név: kétely, kivéve ha az összes ilyen nevű feloldatlan hívás fogadója más osztályhoz kötött
-        let common = is_common(&info.name) && !(name_only == 0 && elsewhere > 0);
+        // közhelyes név: mindig kétely (a más osztályhoz kötött hívók nem hívói, de mágikus / teszt-hívás így is lehet:
+        // a mérőcsomag T19 `Subscription::get`-je)
+        let common = is_common(&info.name);
         if common {
             notes.push(crate::tfl!(lang, "common name", "közhelyes név"));
         }
