@@ -386,6 +386,15 @@ impl Tagging<'_> {
     }
 }
 
+/// A `tag([...], címke)` hívás záró sorának utolsó argumentuma (`], PaymentGateway::class);` → `PaymentGateway::class`);
+/// üres, ha a sorban nincs vessző (a címke nem ebben a sorban áll).
+fn last_argument(text: &str) -> String {
+    let body = text.rfind(')').map_or(text, |end| &text[..end]);
+    body.rsplit_once(',')
+        .map(|(_, last)| last.trim().trim_matches(['\'', '"']).to_owned())
+        .unwrap_or_default()
+}
+
 /// A hívás célosztályának kulcsa: a feloldott név (a `::metódus` nélkül), annak híján a leírt név az importokkal.
 /// (`class_ref`: `X` vagy `X::metódus`; `static_call`: `X::metódus`; `new`: `X`.)
 fn call_class(names: &Names<'_>, call: &crate::model::Call) -> Vec<String> {
@@ -496,10 +505,21 @@ fn collect(root: &Path, files: &[PhpFile<'_>], input: &str) -> Option<Found> {
             } else {
                 args.first()
             };
+            let end = lines.call_end(root, rel, call.line, &target);
+            // nem sztring címke (`X::class`): a hívás záró sorából, az utolsó vessző és a `)` közül
+            let name = match name {
+                Some(name) => name.clone(),
+                None if target == "tag" => lines
+                    .of(root, rel)
+                    .get((end as usize).saturating_sub(1))
+                    .map(|text| last_argument(text))
+                    .unwrap_or_default(),
+                None => String::new(),
+            };
             taggings.push(Tagging {
                 caller: call.caller.as_deref(),
-                lines: call.line..=lines.call_end(root, rel, call.line, &target),
-                name: name.cloned().unwrap_or_default(),
+                lines: call.line..=end,
+                name,
             });
         }
         for call in &graph.calls {
