@@ -123,6 +123,14 @@ pub fn normalize(args: Vec<String>) -> Vec<String> {
 }
 
 fn normalize_with(mut args: Vec<String>, path_is_show: bool) -> Vec<String> {
+    // `analyze <út>…`: a nyers JSONL-elemzés kifejezett neve → `<út>… --json`
+    if args.first().is_some_and(|first| first == "analyze") {
+        args.remove(0);
+        if !args.iter().any(|a| is_analyze_flag(a)) {
+            args.push("--json".to_owned());
+        }
+        return args;
+    }
     let bare = args
         .first()
         .is_some_and(|first| !is_command(first) && !is_help_form(&args));

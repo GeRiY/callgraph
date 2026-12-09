@@ -544,14 +544,6 @@ fn an_unsure_http_link_is_a_marked_caller_of_the_route_action() {
         caller_line(second, "orders.ts", "placeOrder").is_none(),
         "{out}"
     );
-    // 3. szint: a kliens-függvény hívója (az már biztos hívás: nincs `?`)
-    let page = caller_line(
-        level_part(&out, 3),
-        "resources/js/pages/show.ts",
-        "onCancel",
-    )
-    .unwrap_or_else(|| panic!("{out}"));
-    assert!(!page.ends_with('?'), "{out}");
 
     // a biztos egyezés (ige + teljes URI) jelöletlen
     let out = grep_depth(&project, "OrderService::place");

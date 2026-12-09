@@ -481,7 +481,18 @@ fn project_profile_and_the_layer_parameter() {
         .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
         .output()
         .unwrap();
-    assert_eq!(body, String::from_utf8_lossy(&cli.stdout));
+    // a záró `💡` tipp MCP-n az MCP-paraméterneveket mondja; minden más sor azonos a CLI-vel
+    let without_tip = |text: &str| -> String {
+        text.lines()
+            .filter(|line| !line.starts_with('💡'))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(
+        without_tip(&body),
+        without_tip(&String::from_utf8_lossy(&cli.stdout))
+    );
+    assert!(body.contains("`layer`"), "{body}");
     let full = s.call(3, "project_profile", json!({"full": true}));
     assert!(text(&full).contains("    app/Services  1"), "{full}");
 

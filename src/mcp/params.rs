@@ -591,10 +591,7 @@ mod tests {
         assert!(serde_json::from_value::<FieldParams>(serde_json::json!({})).is_err());
         // a `tools/list` alig nő: két rövid mező-leírás, magyar megjegyzés nélkül
         let schema = serde_json::to_string(&schemars::schema_for!(FieldParams)).unwrap();
-        assert!(
-            schema.contains("e.g. `Client.phone` or `Order.status`."),
-            "{schema}"
-        );
+        assert!(schema.contains("`Class.field`."), "{schema}");
         assert!(!schema.contains("érintési"), "{schema}");
     }
 
@@ -632,7 +629,7 @@ mod tests {
         assert!(deps.deps);
         // a `tools/list` alig nő: egy rövid mező-leírás
         let schema = serde_json::to_string(&schemars::schema_for!(ProfileParams)).unwrap();
-        let doc = "Instead: probably unused, missing and dev-only composer / npm dependencies.";
+        let doc = "Instead: probably unused, missing, dev-only dependencies.";
         assert!(doc.chars().count() <= 80, "{doc}");
         assert!(schema.contains(doc), "{schema}");
     }

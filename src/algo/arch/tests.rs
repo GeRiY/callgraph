@@ -227,7 +227,7 @@ fn a_class_cycle_without_a_method_cycle_is_reported_at_class_level() {
     ];
     let out = arch(&files);
     assert!(out.contains("class cycle A → B → A"), "{out}");
-    assert!(out.contains("(lib/{A.php:4, B.php:9})"), "{out}");
+    assert!(out.contains("(calls: lib/{A.php:4, B.php:9})"), "{out}");
 }
 
 #[test]

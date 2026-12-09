@@ -828,7 +828,7 @@ fn h20_grep_shows_the_line_of_the_matched_chain_call() {
 
 #[test]
 fn h21_unknown_flag_is_an_error_without_raw_output() {
-    let out = Fixture::laravel().run_raw(&[".", "--format", "ziggy"]);
+    let out = Fixture::laravel().run_raw(&[".", "--format", "nonsense-format"]);
     assert!(!out.status.success(), "a hibás hívás kilépési kódja 0");
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
