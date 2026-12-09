@@ -26,6 +26,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   `rule  app/Http/Requests/UpdateOrderRequest.php:12 required|in:new,paid,cancelled` and
   `write app/Models/Order.php:49 cancel =`.
 
+- **Frontend files are connected to each other and to the Laravel routes:** the call graph now has cross-file edges
+  for JS / TS / Vue (imports, `new Cart`, `import * as lib`), Python (imports), Go (same or imported package) and
+  Swift / Kotlin (a free function with a unique name); a module function called from a class method in the same file
+  is found too. So `trace --effects`, `--to`, `--budget` and `--format hotspots` work across frontend files. A
+  frontend call to the backend is linked to its Laravel route: `axios.<verb>`, `axios({ method, url })`,
+  `fetch(uri, { method })`, Inertia `router.<verb>` / `visit`, `useForm().<verb>` and `route('name')`. The link is
+  certain when the HTTP verb and the full URI (including the `/api` prefix) or the route name agree, otherwise it is
+  marked `?`. A `trace` path now goes Vue handler → client module → route line → controller; `trace route:...` adds
+  a `called from` line with the frontend caller; `callers` and `impact` of a controller action list the frontend
+  function on a certain match. A trace target may be a whole file, a Vue page without the extension, or a path with
+  the `@/` prefix.
+
+- **`show --uses <Class>` finds how a PHP class is used:** it lists implementers and subclasses (an abstract class is
+  marked, and a class nobody references says "never referenced"), container bindings, config values such as
+  `Foo::class` or `Foo@method` with their key path, `new`, static calls and type hints (capped). A full class name
+  picks exactly one class. The MCP `search` tool description mentions `Class` and `config.key` as inputs.
+
+- **`show --uses <config.key>` follows a config key through the code:** for example `workflow.actions` shows the
+  definition, its child values resolved to `Class::method` with `file:line`, and the code that reads the key (also
+  prefix reads). A dynamic call in the reader is marked `?`. An unknown key lists the keys that exist.
+
 - **`field <Class>.<field>` works in any PHP project:** it lists where a class property is declared (visibility and
   type) and every place it is written or read, one `file:line` per site with the method name. Writes include `=`,
   `.=`, `??=` and other compound assignments, `[]=` (array element or append), `++` / `--`, `unset` and list
@@ -66,14 +87,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **`trace <target> --effects [--depth N]` shows what a route or method can cause:** one line per kind of side effect
   (`db write`, `db read`, `event` as event → listener, `queue`, `mail`, `http`, `cache`, `files`, `log`), each with the
   first call site as `file:line`. It follows calls through services, events / listeners and jobs up to depth N
-  (default 4, at most 8). The target is `route::name`, `route:POST:/uri`, a URI, `Controller::method`,
+  (default 5, at most 8). The target is `route::name`, `route:POST:/uri`, a URI, `Controller::method`,
   `Class@method` or `file.php::method`. An effect reached only through a name-only match, or through a listener that
   is not registered for the event, is marked `?`; a footer line says what was not followed (name-only calls, methods
   beyond the depth). In MCP, the `trace` tool takes the new `effects` and `depth` parameters (`depth` 1-8). Laravel HTTP client chains
   such as `Http::timeout(10)->get($url)` or `Http::withHeaders([...])->post($url)` (also over several lines) show as
   `http`. Laravel / PHP first; JS `fetch` / `axios` calls are covered at the basic level. Example:
   `callgraph.sh trace OrderController::store --effects` prints
-  `effects of OrderController::store  (depth 4; 13 methods)`, then lines like
+  `effects of OrderController::store  (depth 5; 13 methods)`, then lines like
   `queue      SyncInventory::handle  app/Services/OrderService.php:38` and
   `http       Http::post  app/Services/PaymentService.php:17`.
 
@@ -133,6 +154,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   both files (then use `file::method`), and `--effects` and `--to` mention it in the header.
 
 ### Changed
+
+- **`trace` shows more of the effects and the path:** `trace <A> --to <B>` prints a `⇒` line after the path with the
+  effects of B itself. `--to <effect kind>` (`http`, `mail`, `db write`, ...) shows the shortest paths (at most 3) to
+  the places that cause that effect. `trace --effects` goes 5 levels deep by default (was 4), and when the effect
+  sits in a deeper method, the line shows where the flow enters that method (`← OrderService.php:32`).
+
+- **`trace --budget` is more exact:** the body lines carry their real line numbers, the callee labels (interface,
+  trait, abstract, implementation) are correct, and file-level caller rows no longer repeat the path.
+
+- **`--format unused` finds never instantiated classes:** a concrete PHP class with no `new`, `::class`, config or
+  type-hint reference is reported as "never instantiated", even when its methods implement an interface. When the
+  scope has other languages, or no PHP, the header says that only PHP is checked.
 
 - **The MCP server keeps a warm index per project:** a repeated project-wide query (`callers`, `impact`, `locate`,
   `trace`, `arch`, `hotspots`, `profile`, grep across the project) on an unchanged project no longer walks the
@@ -234,7 +267,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 - **`callers` with a wrong path no longer prints nothing:** `callers <wrong path>::m` reports "Not found ..." with a
   "Did you mean <closest file>" hint, and a pattern that matches nothing prints "no call target matches ..." on
-  stderr. A path relative to the project root also works when you run it from a subdirectory.
+  stderr. A path relative to the project root also works when you run it from a subdirectory. The MCP `find_callers`
+  tool with a mistyped file path now returns the same "Not found ... Did you mean" error.
 
 ## [1.5.2] — 2026-12-01
 

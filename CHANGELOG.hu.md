@@ -28,6 +28,28 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   `rule  app/Http/Requests/UpdateOrderRequest.php:12 required|in:new,paid,cancelled` és
   `write app/Models/Order.php:49 cancel =`.
 
+- **A frontend fájlok egymással és a Laravel route-okkal is össze vannak kötve:** a hívásgráfban mostantól fájlok
+  közötti élek is vannak JS / TS / Vue-ban (importok, `new Cart`, `import * as lib`), Pythonban (importok), Goban
+  (azonos vagy importált package) és Swift / Kotlinban (egyedi nevű szabad függvény); az a modulfüggvény, amelyet
+  ugyanabban a fájlban egy osztálymetódus hív, szintén megvan. Így a `trace --effects`, a `--to`, a `--budget` és a
+  `--format hotspots` frontend fájlokon át is működik. A frontendből a backendre menő hívás a Laravel route-jához
+  kapcsolódik: `axios.<verb>`, `axios({ method, url })`, `fetch(uri, { method })`, Inertia `router.<verb>` / `visit`,
+  `useForm().<verb>` és `route('name')`. A kapcsolat akkor biztos, ha a HTTP-ige és a teljes URI (az `/api` előtaggal
+  együtt) vagy a route neve egyezik, különben `?` jelöli. A `trace` útvonala mostantól Vue handler → kliens modul →
+  route sor → controller; a `trace route:...` egy `called from` sort ad a frontend hívóval; egy controller akció
+  `callers` és `impact` kimenete biztos egyezésnél kilistázza a frontend függvényt. A trace célja lehet egy egész
+  fájl, egy Vue oldal kiterjesztés nélkül, vagy `@/` előtagú út.
+
+- **A `show --uses <Class>` megmutatja, hogyan használják a PHP osztályt:** kilistázza az implementálókat és az
+  alosztályokat (az absztrakt osztályt jelöli, a senki által nem hivatkozott osztálynál "never referenced" áll), a
+  container-kötéseket, a configbeli `Foo::class` és `Foo@method` értékeket a kulcsútvonallal, a `new`, a statikus
+  hívásokat és a típusmegadásokat (korlátozott számban). A teljes osztálynév pontosan egy osztályt választ. Az MCP
+  `search` eszköz leírása megemlíti a `Class` és a `config.key` bemenetet.
+
+- **A `show --uses <config.key>` végigköveti a config kulcsot a kódban:** például a `workflow.actions` megmutatja a
+  definíciót, a gyerekértékeket `Class::method` alakra feloldva `file:line`-nal, és a kulcsot olvasó kódot (az
+  előtag-olvasást is). Az olvasóban lévő dinamikus hívást `?` jelöli. Ismeretlen kulcsnál kilistázza a létezőket.
+
 - **A `field <Class>.<field>` bármilyen PHP projektben működik:** kilistázza, hol van deklarálva egy osztály
   tulajdonsága (láthatóság és típus), és hol írják vagy olvassák, találatonként egy `file:line` a metódus nevével.
   Írásnak számít az `=`, `.=`, `??=` és más összetett értékadás, a `[]=` (tömbelem vagy hozzáfűzés), a `++` / `--`,
@@ -69,7 +91,7 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **A `trace <target> --effects [--depth N]` megmutatja, mit okozhat egy route vagy metódus:** mellékhatás-fajtánként
   egy sor (`db write`, `db read`, `event` esemény → listener alakban, `queue`, `mail`, `http`, `cache`, `files`,
   `log`), mindegyik az első hívási hellyel `file:line` formában. Követi a hívásokat a service-eken, az eseményeken /
-  listenereken és a jobokon át legfeljebb N mélységig (alapból 4, legfeljebb 8). A cél lehet `route::name`,
+  listenereken és a jobokon át legfeljebb N mélységig (alapból 5, legfeljebb 8). A cél lehet `route::name`,
   `route:POST:/uri`, egy URI, `Controller::method`, `Class@method` vagy `file.php::method`. Az a hatás, amely csak
   név szerinti egyezésen át, vagy olyan listeneren át érhető el, amely nincs regisztrálva az eseményre, `?` jelölést
   kap; a lábléc megmondja, mit nem követett (név szerinti hívás, a mélységen túli metódusok). MCP-ben a `trace`
@@ -77,7 +99,7 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   `Http::timeout(10)->get($url)` vagy a `Http::withHeaders([...])->post($url)` (több sorban is), `http`-ként
   jelennek meg. Először Laravel / PHP; a JS `fetch` / `axios` hívások alapszinten
   lefedettek. Példa: a `callgraph.sh trace OrderController::store --effects` kiírja:
-  `effects of OrderController::store  (depth 4; 13 methods)`, majd például
+  `effects of OrderController::store  (depth 5; 13 methods)`, majd például
   `queue      SyncInventory::handle  app/Services/OrderService.php:38` és
   `http       Http::post  app/Services/PaymentService.php:17` sorokat.
 
@@ -139,6 +161,20 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   `--effects` és a `--to` pedig a fejlécben jelzi.
 
 ### Változás
+
+- **A `trace` többet mutat a hatásokról és az útvonalról:** a `trace <A> --to <B>` az út után egy `⇒` sorban kiírja
+  B saját hatásait. A `--to <hatásfajta>` (`http`, `mail`, `db write`, ...) a legrövidebb utakat (legfeljebb 3)
+  mutatja azokhoz a helyekhez, amelyek az adott hatást okozzák. A `trace --effects` alapból 5 szint mélyre megy (eddig
+  4), és ha a hatás mélyebb metódusban van, a sor megmutatja, hol lép be a folyam abba a metódusba
+  (`← OrderService.php:32`).
+
+- **A `trace --budget` pontosabb:** a törzssorok valódi sorszámot kapnak, a hívott metódusok címkéi (interface, trait,
+  absztrakt, implementáció) helyesek, a fájl szintű hívó sorok pedig nem ismétlik az útvonalat.
+
+- **A `--format unused` megtalálja a sosem példányosított osztályokat:** az a konkrét PHP osztály, amelyre nincs
+  `new`, `::class`, config vagy típusmegadás, "never instantiated" jelölést kap, akkor is, ha a metódusai egy
+  interface-t implementálnak. Ha a vizsgált körben más nyelv is van, vagy nincs PHP, a fejléc jelzi, hogy csak a PHP-t
+  nézi.
 
 - **Az MCP szerver projektenként meleg indexet tart:** a projektszintű ismételt lekérdezés (`callers`, `impact`,
   `locate`, `trace`, `arch`, `hotspots`, `profile`, grep a teljes projektben) változatlan projekten már nem járja
@@ -247,7 +283,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 - **A rossz úttal futtatott `callers` már nem ír ki semmit:** a `callers <rossz út>::m` "Not found ..." hibát ad
   "Did you mean <legközelebbi fájl>" javaslattal, a semmire sem illeszkedő minta pedig a stderr-en kiírja: "no call
-  target matches ...". A projekt gyökeréhez viszonyított út alkönyvtárból futtatva is működik.
+  target matches ...". A projekt gyökeréhez viszonyított út alkönyvtárból futtatva is működik. Az
+  MCP `find_callers` eszköz elgépelt fájlúttal ugyanazt a "Not found ... Did you mean" hibát adja.
 
 ## [1.5.2] — 2026-12-01
 
