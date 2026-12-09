@@ -8,6 +8,14 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ### Új
 
+- **A `--help` rövid áttekintés, a többit a `callgraph help` adja:** a `callgraph --help` egy képernyőn listázza a fő
+  parancsokat. A `callgraph help <command>` egy parancsot mutat, a `callgraph help all` mindent. A hibás használat
+  egysoros hibaüzenet, amely megnevezi a rossz kapcsolót és a hozzá legközelebbi érvényes alakot. A `--format`
+  neveket ellenőrzi: a `--format nplus1` a `flow`-t javasolja, elírásnál pedig „did you mean” jön.
+
+- **A rövid alak `show` nélkül is működik:** a `callgraph <dir> --grep X`, `callgraph <file>::method --body`,
+  `callgraph app --format arch` és a `callgraph <file>` (az outline) mind működik.
+
 - **A `show [<path>] --uses X [--full]` kilistáz minden helyet, ahol X előfordul:** egy lista, fajta szerint
   csoportosítva, találatonként egy sor `file:line` formában rövid környezettel. Fajták: `def` (deklaráció), `write`
   (`=`, `.=`, `??=`, `[]=`, `++`, `unset`), `read`, `call`, `key` (tömb- és string-kulcsok, például `$a['x']`,
@@ -186,6 +194,47 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ### Változás
 
+- **A sima `callgraph <file>` nyers JSON helyett az outline-t írja ki:** a nyers JSONL továbbra is elérhető a
+  `--json` kapcsolóval vagy a `callgraph analyze <path>` paranccsal, a JSON nézetet a `--format json` adja. A régi
+  alapkimenetet olvasó szkriptek ezek egyikét igénylik.
+
+- **Az MCP eszközlista és az indulási utasítások még kisebbek:** rövidebbek a leírások, a `project` paraméter
+  magyarázó szöveg nélkül áll, a `notes` és a `projects` eszköz pedig csak akkor szerepel, ha hasznos. Új `guide`
+  téma: `guide {topic: "formats"}` felsorolja a nézetformátumokat. Maguk az eszközök ugyanúgy működnek.
+
+- **A `SKILL.md` skill rövidebb, és kérdés → parancs útválasztót kapott:** a kérdéshez megadja a választ adó parancsot
+  (körök, hotspotok, nem használt kód, N+1 / flow, események, hatások, útvonalak, budget, field / uses,
+  sortartományok).
+
+- **A `trace` mutatja a listenereket és a jobokat:** a `fires X` és `dispatches Y` alatt listenerenként vagy
+  jobonként egy sor van a közvetlen hatásaival (mail, db, ...) és azzal, hol van regisztrálva. A kimenetet egy tippsor
+  zárja: `more: --effects · --to <B> · --budget`.
+
+- **A `--format unused` kevesebb téves találatot ad:** nem szerepelnek a keretrendszer metódusait felülíró metódusok
+  (például egy modell `save`-je) és a kapcsolat-tulajdonságon át hívott metódusok. A teljesen nem használt osztály
+  `--full` mellett is egy sor. A kihagyott belépési pontokat és dinamikus hívásokat néven említi, ha kevés van, a
+  „név egy stringben” találat pedig megmondja, hol van a string.
+
+- **A `--format arch` érthetőbb a köröknél:** a körcsoport minden osztályát megnevezi, a hívássorok és a
+  konstruktor-injektálás sorai külön jelöltek, a metóduskör is egyben konstruktor-gyűrű pedig egy sor. A rétegek közti,
+  eseményeken át menő hívások `(events)` jelölést kapnak. A `--format hotspots` a generált, sorszámozott hívósorozatot
+  egynek számolja.
+
+- **A sorszámozott sorozatok összevonódnak a `--strings` és a kompakt `--grep` listában:** az olyan testvérek, mint a
+  `buildSection001` ... `buildSection140`, egy sorrá válnak. A `?` jelmagyarázat csak akkor jelenik meg, ha van `?`
+  sor, az ismétlődő törzs-tipp pedig megszűnt.
+
+- **A `trace --effects` több adatbázis-hívást ismer fel:** egy modell saját `save()` felülírása (amely a
+  `parent::save()`-et hívja) és az Eloquent alapmetódusok db írásnak és olvasásnak számítanak. A lábléc megnevezi azokat
+  a csak névre egyező hívásokat, amelyeket nem követett.
+
+- **A `--grep ... --depth` mutatja egy route frontend hívóit:** az a frontend hívás, amelyet bizonytalan URI-egyezés
+  köt egy route-hoz, mostantól `?` hívóként megjelenik.
+
+- **A névtelen használatiszám-megosztásra figyelmeztető tipp naponta jelenik meg, és érthetőbb:** bármelyik eszköznél naponta egyszer jelenik
+  meg, csak amíg nem döntesz, CI-ben és `DO_NOT_TRACK` mellett soha, és jobban elmagyarázza, mi kerülne megosztásra. A
+  bekapcsoláshoz továbbra is terminálban kell lenned.
+
 - **A `trace` többet mutat a hatásokról és az útvonalról:** a `trace <A> --to <B>` az út után egy `⇒` sorban kiírja
   B saját hatásait. A `--to <hatásfajta>` (`http`, `mail`, `db write`, ...) a legrövidebb utakat (legfeljebb 3)
   mutatja azokhoz a helyekhez, amelyek az adott hatást okozzák. A `trace --effects` alapból 5 szint mélyre megy (eddig
@@ -240,10 +289,10 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   `$q = $this->scoped(); $q->m()` és az olyan láncok, mint a `$this->a()->a()->b()`, feloldódnak, fájlhatáron át is:
   az `X::make('k')->id(1)->push()` biztos hívókat, útvonalakat és hatásokat ad.
 
-- **Az MCP eszközlista kb. 28%-kal kisebb:** a csak olvasó eszközök és a paramétereik (például a `project`) leírása
+- **Az MCP eszközlista kisebb:** a csak olvasó eszközök és a paramétereik (például a `project`) leírása
   rövidebb, a `next` eszköz pedig csak akkor szerepel a listában, ha a next-javaslatok be vannak kapcsolva (`--next`
-  vagy `CALLGRAPH_NEXT=1`; bekapcsolva ugyanúgy működik). Az AI kliens minden munkamenet elején kb. 1500 tokennel
-  kevesebbet tölt be. Maguk az eszközök ugyanúgy működnek.
+  vagy `CALLGRAPH_NEXT=1`; bekapcsolva ugyanúgy működik). Az AI kliens minden munkamenet elején jóval kevesebb
+  szöveget tölt be. Maguk az eszközök ugyanúgy működnek.
 
 - **A `--body <file>::<method> --lines a-b` a metódus sorait adja vissza az adott tartományban:** ugyanez igaz az
   MCP `method_body` eszközre, ha a `method` és a `lines` is meg van adva. A fejléc `· lines a-b` jelölést mutat; ha a
@@ -308,6 +357,11 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   jelöléssel szerepelnek. Az a leszármazott, amely a metódust egy közelebbi törzsből kapja, már nem szerepel.
 
 ### Javítás
+
+- **A `--grep 'Type::method'` a teljes metódusnevet illeszti:** az `OrderService::cancel` már nem találja meg a
+  `cancelAll`-t. A `callers` ugyanezt a javítást kapta.
+
+- **Az `impact` MCP-n át már nem akad el** bemenetre várva.
 
 - **A `callgraph.sh callers` és a `setup` működik:** a skill wrapper mostantól a binárisnak továbbítja őket; korábban a
   `callgraph.sh callers app/X.php::m` "Don't mix :: selector and plain file arguments" hibával leállt.

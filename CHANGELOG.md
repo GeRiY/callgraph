@@ -7,6 +7,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ### Added
 
+- **`--help` is a short overview, and `callgraph help` gives the rest:** `callgraph --help` lists the main commands
+  on one screen. `callgraph help <command>` shows one command, `callgraph help all` shows everything. A usage error is
+  one line that names the bad option and the closest valid form. `--format` names are checked: `--format nplus1`
+  suggests `flow`, and a typo gets a "did you mean".
+
+- **The short form works without `show`:** `callgraph <dir> --grep X`, `callgraph <file>::method --body`,
+  `callgraph app --format arch` and `callgraph <file>` (the outline) all work.
+
 - **`show [<path>] --uses X [--full]` lists every place that touches X:** one list, grouped by kind, one line per
   site as `file:line` with a short context. Kinds: `def` (declaration), `write` (`=`, `.=`, `??=`, `[]=`, `++`,
   `unset`), `read`, `call`, `key` (array and string keys such as `$a['x']`, `['x' => …]`, `request('x')`,
@@ -177,6 +185,45 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ### Changed
 
+- **A plain `callgraph <file>` prints the outline instead of raw JSON:** raw JSONL is still available with `--json`
+  or `callgraph analyze <path>`, and `--format json` gives the JSON view. Scripts that read the old default output
+  need one of these.
+
+- **MCP tool list and startup instructions are smaller again:** descriptions are shorter, the `project` parameter
+  needs no explanation text, and the `notes` and `projects` tools are listed only when they are useful. A new
+  `guide` topic, `guide {topic: "formats"}`, lists the view formats. The tools themselves behave the same.
+
+- **The `SKILL.md` skill is shorter and has a question router:** it maps a question to the command that answers it
+  (cycles, hotspots, unused code, N+1 / flow, events, effects, paths, budget, field / uses, line ranges).
+
+- **`trace` shows listeners and jobs:** under `fires X` and `dispatches Y` there is one line per listener or job with
+  its direct effects (mail, db, ...) and where it is registered. The output ends with one tip line:
+  `more: --effects · --to <B> · --budget`.
+
+- **`--format unused` reports fewer false positives:** methods that override framework methods (for example a model's
+  `save`) and methods called through a relation property are not listed. A wholly unused class stays one line even
+  with `--full`. Skipped entry points and dynamic calls are named when there are few, and a "name in a string" hit
+  says where the string is.
+
+- **`--format arch` is clearer about cycles:** a cycle group names all its classes, call lines and
+  constructor-injection lines are labelled, and a constructor ring that is also a method cycle is one line. Calls
+  between layers that go through events are marked `(events)`. In `--format hotspots`, a generated numbered series
+  of callers counts as one.
+
+- **Numbered series collapse in `--strings` and the compact `--grep` list:** siblings such as
+  `buildSection001` ... `buildSection140` become one line. The `?` legend appears only when a `?` line is shown, and
+  the repeated body tip is gone.
+
+- **`trace --effects` knows more database calls:** a model's own `save()` override (that calls `parent::save()`)
+  and Eloquent base methods count as db writes and reads. The footer names the name-only calls it did not follow.
+
+- **`--grep ... --depth` shows frontend callers of a route:** a frontend call linked to a route by an uncertain URI
+  match now appears as a `?` caller.
+
+- **The anonymous-usage-counts hint is daily and clearer:** it appears once a day on any tool, only until you decide,
+  never in CI or with `DO_NOT_TRACK`, and explains better what would be shared. Turning it on still needs you in a
+  terminal.
+
 - **`trace` shows more of the effects and the path:** `trace <A> --to <B>` prints a `⇒` line after the path with the
   effects of B itself. `--to <effect kind>` (`http`, `mail`, `db write`, ...) shows the shortest paths (at most 3) to
   the places that cause that effect. `trace --effects` goes 5 levels deep by default (was 4), and when the effect
@@ -225,9 +272,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   keeps the class for the next call, so `$q = $this->scoped(); $q->m()` and chains like `$this->a()->a()->b()`
   resolve, also across files: `X::make('k')->id(1)->push()` gives certain callers, paths and effects.
 
-- **MCP tool list is about 28% smaller:** the descriptions of the read-only tools and of their parameters (for example
+- **MCP tool list is smaller:** the descriptions of the read-only tools and of their parameters (for example
   `project`) are shorter, and the `next` tool is listed only when next suggestions are turned on (`--next` or
-  `CALLGRAPH_NEXT=1`; it behaves the same when on). The AI client loads about 1,500 fewer tokens at the start of every
+  `CALLGRAPH_NEXT=1`; it behaves the same when on). The AI client loads far less text at the start of every
   session. The tools themselves behave the same.
 
 - **`--body <file>::<method> --lines a-b` returns the method's lines in that range:** the same applies to the MCP
@@ -291,6 +338,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   the method from a nearer body is no longer listed.
 
 ### Fixed
+
+- **`--grep 'Type::method'` matches the whole method name:** `OrderService::cancel` no longer matches `cancelAll`.
+  `callers` has the same fix.
+
+- **`impact` over MCP no longer hangs** waiting for input.
 
 - **`callgraph.sh callers` and `setup` work:** the skill wrapper now forwards them to the binary; before,
   `callgraph.sh callers app/X.php::m` failed with "Don't mix :: selector and plain file arguments".
