@@ -21,7 +21,7 @@ use crate::lang::php::analysis::visitor::{ClassDecl, PropertySite, Receiver, pro
 /// Ennyi fájl írás-sora íródik ki (a többi `+N files`).
 const MAX_WRITE_FILES: usize = 6;
 /// Ennyi fájl olvasás-sora íródik ki.
-const MAX_READ_FILES: usize = 3;
+const MAX_READ_FILES: usize = 4;
 /// A „nincs ilyen osztály” válaszban legfeljebb ennyi deklaráló osztály.
 const MAX_DECLARERS: usize = 6;
 
