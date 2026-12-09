@@ -15,12 +15,7 @@ use crate::analysis::Analyzer;
 use crate::i18n::Lang;
 use crate::locate::ProjectSource;
 
-/// A cél mellékhatásai `depth` hívásnyira; mindig rövid szöveg (ismeretlen célnál egy sor).
-pub(crate) fn run(root: &Path, target: &str, depth: usize, lang: Lang) -> String {
-    run_with(root, target, depth, false, lang)
-}
-
-/// Mint a [`run`]; `full`: minden cél minden hívási helye kiírva (a tömör alak célonként néhányat mutat, a többi
+/// A cél mellékhatásai `depth` hívásnyira; mindig rövid szöveg (ismeretlen célnál egy sor); `full`: minden cél minden hívási helye kiírva (a tömör alak célonként néhányat mutat, a többi
 /// `+N (--full)`).
 pub(crate) fn run_with(root: &Path, target: &str, depth: usize, full: bool, lang: Lang) -> String {
     let target = target.trim();
