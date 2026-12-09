@@ -160,6 +160,30 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   rövid neve, a `--budget` egy sorban megnevezi mindkét fájlt (ilyenkor használd a `file::method` alakot), a
   `--effects` és a `--to` pedig a fejlécben jelzi.
 
+- **A `callers Class.field [--depth N]` a mezőtől a route-okig követ:** az `App\Models\Order.status` alak is jó. A 0.
+  szint a mezőt író helyeket listázza metódusonként (`?` = a receiver típusa ismeretlen); az 1..N. szint azt, hogy
+  ki hívja ezeket a metódusokat, egészen a route-okig. MCP-ben a `find_callers` path-szal és egy property
+  metódusnevével ugyanezt adja.
+
+- **A PHP dinamikus hívásait követi:** az `app($class)->{$method}()` config kulcs alapján (`'Class@method'`, vagy az
+  `X::class` abban a kulcsban, amelyet az a metódus olvas; metódus nélküli osztály a `handle` / `__invoke`-ra
+  megy), a `$this->{'on' . $x}()` (a saját, ilyen előtagú metódusok) és az ugyanabban a fájlban lévő
+  osztálykonstans-térképek mostantól `?` élt kapnak. A `trace --effects` lábléce így szól: `? N dynamic call
+  followed by config / name (file:line)`, az ilyen hívás mögötti hatások pedig `?` jelölést kapnak.
+
+- **N+1 lekérdezések ciklusban (PHP):** a `foreach` / `for` / `while` / `do` és a kollekció-callbackek (`each`,
+  `map`, `filter`, ...) belsejében lévő hívások meg vannak jelölve. A `trace --effects` a ciklusban lévő adatbázis
+  olvasást vagy írást `×loop`-pal jelöli, a segédfüggvényen keresztülit `×loop? ← File.php:14`-gyel. Az előre
+  betöltött (`with('rel')`) adaton futó ciklust nem jelöli; a lekérdezés feletti ciklusban a reláció elérése `?`.
+  A `show <file> --format flow` minden lekérdezést futtató ciklusról egy sort ír, például `loop L13-15 foreach
+  Customer::all() → query? L14 ...`, a `--format json` pedig `"inLoop": true`-t mutat. A `foreach
+  (Model::...->get() as $x)` ciklusváltozója típusozott, így a `$x->m()` feloldódik.
+
+- **A `show <file> --format api` kilistázza az örökölt metódusokat:** az `inherited:` szakasz a szülőkből és a
+  traitekből látható metódusokat mutatja a forrásukkal (sorrend: osztály, trait, szülő; `(trait via X)`), a felülíró
+  metódus `overrides X::m` jelölést kap, a vendor szülőt pedig `+N from Model` összegzi. Legfeljebb 12 látszik, a
+  `--full` többet mutat.
+
 ### Változás
 
 - **A `trace` többet mutat a hatásokról és az útvonalról:** a `trace <A> --to <B>` az út után egy `⇒` sorban kiírja
@@ -270,6 +294,18 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   `project_profile` és `trace` eszközt is tartalmazza.
 
 - **A `next` javaslatok a tömör `--grep` alakot olvassák.**
+
+- **A gráfnézetek gyorsabbak:** a `--format arch|hotspots|unused` és a `trace --effects|--to|--budget` már nem építi
+  fel a hívó-indexet. A hívásgráf a `.callgraph/calls.bin` fájlba mentődik (ellenőrzőösszeggel, méretkorláttal), és
+  csendben újraépül, ha bármelyik fájl változik vagy a fájl megsérül. A rangsor és az `arch` eredménye a memóriában
+  marad, amíg a projekt nem változik, így az MCP szerveren az ismételt hívás szinte azonnali, a `show` pedig a sima
+  `arch` / `unused` / `hotspots` esetén kihagyja a felesleges menetet. A kimenet nem változik. A `CALLGRAPH_TIMING=1`
+  új lépéseket mutat (call_graph, pagerank, arch, graph_view, uses, field). Az index formátuma megváltozott, ezért a
+  frissítés utáni első futás egyszer automatikusan újraindexel.
+
+- **Egy PHP trait vagy szülő metódusának `callers` kimenete az interfészen át érkező hívásokat is megtalálja:** ha a
+  metódust használó osztályok implementálnak egy interfészt, az interfészen keresztüli hívások `via Interface`
+  jelöléssel szerepelnek. Az a leszármazott, amely a metódust egy közelebbi törzsből kapja, már nem szerepel.
 
 ### Javítás
 

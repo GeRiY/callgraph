@@ -153,6 +153,28 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   leading `@` work, not only the short name. When two classes share a short name, `--budget` prints one line naming
   both files (then use `file::method`), and `--effects` and `--to` mention it in the header.
 
+- **`callers Class.field [--depth N]` follows a field to the routes:** also `App\Models\Order.status`. Level 0 lists
+  the places that write the field, per method (`?` = the receiver type is unknown); levels 1..N list who calls those
+  methods, up to the routes. In MCP, `find_callers` with a path and the method name of a property does the same.
+
+- **Dynamic calls in PHP are followed:** `app($class)->{$method}()` driven by a config key (`'Class@method'`, or
+  `X::class` under the key that method reads; a class without a method goes to `handle` / `__invoke`),
+  `$this->{'on' . $x}()` (your own methods with that prefix) and maps of class constants in the same file now get
+  `?` edges. The `trace --effects` footer says `? N dynamic call followed by config / name (file:line)`, and the
+  effects behind such a call are marked `?`.
+
+- **N+1 queries in loops (PHP):** calls inside `foreach` / `for` / `while` / `do` and collection callbacks (`each`,
+  `map`, `filter`, ...) are marked. `trace --effects` marks a database read or write in a loop with `×loop`, and one
+  through a helper with `×loop? ← File.php:14`. A loop over eager-loaded data (`with('rel')`) is not flagged; a
+  relation access in a loop over a query is `?`. `show <file> --format flow` prints one line per loop that runs a
+  query, for example `loop L13-15 foreach Customer::all() → query? L14 ...`, and `--format json` shows
+  `"inLoop": true`. The loop variable of `foreach (Model::...->get() as $x)` is typed, so `$x->m()` resolves.
+
+- **`show <file> --format api` lists inherited methods:** an `inherited:` section shows the visible methods that
+  come from parents and traits with their source (order: class, trait, parent; `(trait via X)`), an overriding
+  method gets `overrides X::m`, and a vendor parent is summarised as `+N from Model`. At most 12 are shown, `--full`
+  shows more.
+
 ### Changed
 
 - **`trace` shows more of the effects and the path:** `trace <A> --to <B>` prints a `⇒` line after the path with the
@@ -255,6 +277,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   `project_profile` and `trace`.
 
 - **`next` suggestions read the compact `--grep` form.**
+
+- **Graph views are faster:** `--format arch|hotspots|unused` and `trace --effects|--to|--budget` no longer build the
+  caller index. The call graph is saved in `.callgraph/calls.bin` (with a checksum, size-capped) and is rebuilt
+  silently when any file changes or the file is damaged. Ranking and `arch` results are kept in memory while the
+  project is unchanged, so repeated calls on the MCP server are near-instant, and `show` skips an unneeded pass for
+  plain `arch` / `unused` / `hotspots`. The output is unchanged. `CALLGRAPH_TIMING=1` shows new steps (call_graph,
+  pagerank, arch, graph_view, uses, field). The index format changed, so the first run after the update re-indexes
+  once automatically.
+
+- **`callers` of a PHP trait or parent method also finds calls through an interface:** when the classes that use
+  the method implement an interface, calls on that interface are listed as `via Interface`. A descendant that gets
+  the method from a nearer body is no longer listed.
 
 ### Fixed
 
