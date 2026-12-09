@@ -171,6 +171,17 @@ fn callers(
             && let Some(method) = method_line(line)
         {
             first = Some((file.clone(), method.name));
+        } else if current.is_none()
+            && let Some((file, name)) = compact_line(line)
+        {
+            if !files.iter().any(|f| f == file) {
+                files.push(file.to_owned());
+            }
+            if first.is_none()
+                && let Some(name) = name
+            {
+                first = Some((file.to_owned(), name.to_owned()));
+            }
         }
     }
     let Some((file, name)) = first else {
@@ -278,6 +289,23 @@ fn layer_flag(label: &str) -> String {
 
 /// A `FILE  <út>[  NS:<névtér>][  📝 N]` sor útja: a névtér és a jegyzet-jelölő nem része (PHP-nál a névtér
 /// ugyanabban a sorban áll; nélküle a `--body` javaslat nem létező fájlra mutatna).
+/// A mappára futtatott `--grep` kompakt sora: `út: Osztály::metódus()  L23  ← cél │ kód` vagy `út: L12 │ kód`
+/// (fájlszintű hívás, név nélkül) → (út, a hívó metódus neve).
+fn compact_line(line: &str) -> Option<(&str, Option<&str>)> {
+    if !line.contains(" │ ") || line.starts_with(' ') {
+        return None;
+    }
+    let (file, rest) = line.split_once(": ")?;
+    if file.is_empty() || file.contains(' ') {
+        return None;
+    }
+    let name = rest
+        .split_once("()  L")
+        .map(|(head, _)| head.rsplit("::").next().unwrap_or(head))
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_'));
+    Some((file, name))
+}
+
 fn file_path(line: &str) -> Option<&str> {
     let rest = crate::notes::strip_mark(line).strip_prefix("FILE  ")?;
     rest.split("  ")
