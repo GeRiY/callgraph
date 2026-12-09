@@ -152,7 +152,10 @@ fn callers_of_a_definition_lists_certain_then_uncertain() {
     fs::write(project.0.join("src").join("page.rs"), PAGE_RS).unwrap();
     // példány-metódus: az UFCS-hívás biztos, a feloldatlan fogadójú tag-hívás bizonytalan
     let only = callers_of(&project, "only", 2);
-    assert!(only.starts_with("src/help.rs  Help::only()  L8-10\n"), "{only}");
+    assert!(
+        only.starts_with("src/help.rs  Help::only()  L8-10\n"),
+        "{only}"
+    );
     let (certain, uncertain) = only.split_once("(?)").expect("an uncertain section");
     assert!(certain.contains("page::ufcs()  L15-17\n"), "{only}");
     assert!(certain.contains("L16 │ Help::only(h)"), "{only}");
@@ -202,10 +205,7 @@ fn callers_of_a_module_function_stay_in_its_own_file() {
     fs::write(project.0.join("src").join("a.rs"), MOD_RS).unwrap();
     fs::write(project.0.join("src").join("b.rs"), MOD_RS).unwrap();
     let out = callers_at(&project, "src/a.rs", "helper");
-    assert!(
-        out.starts_with("src/a.rs  tests::helper()  L7-9"),
-        "{out}"
-    );
+    assert!(out.starts_with("src/a.rs  tests::helper()  L7-9"), "{out}");
     assert!(out.contains("  src/a.rs  tests::check()  L"), "{out}");
     assert!(!out.contains("src/b.rs"), "{out}");
 }
