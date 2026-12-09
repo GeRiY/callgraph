@@ -1770,7 +1770,7 @@ fn refunds() -> Project {
             P5_REFUND_CONTROLLER,
         ),
         ("resources/js/api/refunds.ts", REFUND_CLIENT),
-        ("resources/js/Pages/Refunds/Create.vue", REFUND_PAGE),
+        ("resources/js/pages/Refunds/Create.vue", REFUND_PAGE),
     ])
 }
 
@@ -1778,7 +1778,7 @@ fn refunds() -> Project {
 fn p5_a_vue_handler_reaches_the_controller_action_through_the_client_module_and_the_route() {
     let project = refunds();
     let out = project.trace(&[
-        "resources/js/Pages/Refunds/Create.vue::submit",
+        "resources/js/pages/Refunds/Create.vue::submit",
         "--to",
         "RefundController::store",
     ]);
@@ -1791,7 +1791,7 @@ fn p5_a_vue_handler_reaches_the_controller_action_through_the_client_module_and_
     for (at, (label, site)) in [
         (
             "1. Create::submit",
-            "resources/js/Pages/Refunds/Create.vue:8",
+            "resources/js/pages/Refunds/Create.vue:8",
         ),
         ("2. refunds::requestRefund", "resources/js/api/refunds.ts:4"),
         ("3. POST /api/refunds", "routes/api.php:7"),
@@ -1814,7 +1814,7 @@ fn p5_a_vue_handler_reaches_the_controller_action_through_the_client_module_and_
 #[test]
 fn p5_effects_cross_the_http_boundary_from_the_vue_page() {
     let project = refunds();
-    let out = project.trace(&["resources/js/Pages/Refunds/Create.vue::submit", "--effects"]);
+    let out = project.trace(&["resources/js/pages/Refunds/Create.vue::submit", "--effects"]);
     assert!(out.starts_with("effects of Create::submit  ("), "{out}");
     assert!(
         line(&out, "db write").contains("app/Http/Controllers/RefundController.php:11"),
@@ -1824,7 +1824,7 @@ fn p5_effects_cross_the_http_boundary_from_the_vue_page() {
     // a másik akció törlése nem ennek a kérésnek a hatása
     assert!(!out.contains("RefundController.php:16"), "{out}");
     // a fájl maga is cél: a komponens minden függvényéből indul
-    let page = project.trace(&["resources/js/Pages/Refunds/Create.vue", "--effects"]);
+    let page = project.trace(&["resources/js/pages/Refunds/Create.vue", "--effects"]);
     assert!(page.starts_with("effects of Create::"), "{page}");
     assert!(
         line(&page, "db write").contains("app/Http/Controllers/RefundController.php:11"),
