@@ -189,3 +189,152 @@ fn a_query_result_in_a_variable_keeps_its_source() {
     );
     assert!(lazy(&reset).is_empty(), "{:?}", lazy(&reset));
 }
+
+/// A `$var`-on hívott `target` metódus feloldott célja.
+fn resolved_on(graph: &FileGraph, var: &str, target: &str) -> Option<String> {
+    let found: Vec<_> = graph
+        .calls
+        .iter()
+        .filter(|call| call.target == target && call.on.as_deref() == Some(var))
+        .collect();
+    assert_eq!(found.len(), 1, "{var}->{target}: {:?}", flags(graph));
+    found[0].resolved.clone()
+}
+
+const COLLECTION: &str = "Illuminate\\Support\\Collection";
+
+#[test]
+fn a_method_on_a_query_result_is_a_collection_call_not_a_model_query() {
+    // a lekérdezés a ciklus előtt fut le: a `$rows->get($k)` / `->count()` / `->first(fn …)` memóriában dolgozik
+    let g = graph(
+        "    $rows = Order::where('paid', true)->get();\n    foreach ($items as $k) {\n      $a = $rows->get($k);\n      $b = $rows->count();\n      $c = $rows->first(fn ($o) => $o->id === $k);\n      $d = $rows->where('id', $k)->first();\n    }",
+    );
+    for method in ["get", "count", "first", "where"] {
+        assert_eq!(
+            resolved_on(&g, "$rows", method),
+            Some(format!("{COLLECTION}::{method}")),
+            "{method}"
+        );
+    }
+    // `all()`, `pluck()` és a `DB::table(..)->get()` eredménye is kollekció
+    let all = graph(
+        "    $all = Order::all();\n    $ids = Order::where('paid', true)->pluck('id');\n    $raw = DB::table('orders')->get();\n    $all->first();\n    $ids->count();\n    $raw->sum('total');",
+    );
+    assert_eq!(
+        resolved_on(&all, "$all", "first"),
+        Some(format!("{COLLECTION}::first"))
+    );
+    assert_eq!(
+        resolved_on(&all, "$ids", "count"),
+        Some(format!("{COLLECTION}::count"))
+    );
+    assert_eq!(
+        resolved_on(&all, "$raw", "sum"),
+        Some(format!("{COLLECTION}::sum"))
+    );
+}
+
+#[test]
+fn a_method_on_an_unfinished_builder_stays_a_model_query() {
+    let g = graph(
+        "    $q = Order::where('paid', true);\n    $scoped = Order::query()->filter($items)->latest();\n    foreach ($items as $k) {\n      $a = $q->count();\n      $b = $q->where('id', $k)->first();\n      $c = $scoped->get();\n    }",
+    );
+    assert_eq!(
+        resolved_on(&g, "$q", "count").as_deref(),
+        Some("App\\Models\\Order::count")
+    );
+    assert_eq!(
+        resolved_on(&g, "$q", "where").as_deref(),
+        Some("App\\Models\\Order::where")
+    );
+    // a `filter` az építőn scope, nem kollekció-metódus
+    assert_eq!(
+        resolved_on(&g, "$scoped", "get").as_deref(),
+        Some("App\\Models\\Order::get")
+    );
+    // az újra értékül adott változó alakja az utolsó értékadásé
+    let reset =
+        graph("    $rows = Order::all();\n    $rows = Order::query();\n    $rows->count();");
+    assert_eq!(
+        resolved_on(&reset, "$rows", "count").as_deref(),
+        Some("App\\Models\\Order::count")
+    );
+    // a modell-példány (nem építő, nem kollekció) hívása változatlan
+    let model = graph("    $order = Order::find(1);\n    $order->save();");
+    assert_eq!(
+        resolved_on(&model, "$order", "save").as_deref(),
+        Some("App\\Models\\Order::save")
+    );
+}
+
+#[test]
+fn a_cached_value_is_not_an_instance_of_the_cache_facade() {
+    let g = graph(
+        "    $cached = Cache::remember('orders', 60, fn () => Order::all());\n    foreach ($items as $k) {\n      $a = $cached->first(fn ($o) => $o->id === $k);\n    }",
+    );
+    assert_eq!(resolved_on(&g, "$cached", "first"), None);
+}
+
+#[test]
+fn the_loading_methods_of_a_result_collection_stay_queries() {
+    let g = graph("    $found = Order::latest()->get();\n    $found->load('customer');");
+    assert_eq!(
+        resolved_on(&g, "$found", "load").as_deref(),
+        Some("App\\Models\\Order::load")
+    );
+}
+
+#[test]
+fn a_collection_method_on_the_loop_variable_is_not_a_relation_candidate() {
+    // `$group->sortBy(..)->first()`, `->where(..)->count()`: kollekció-elemen, memóriában; a reláció marad jelölt
+    let g = graph(
+        "    foreach ($items as $group) {\n      $a = $group->sortBy('total')->first();\n      $b = $group->where('paid', true)->count();\n      $c = $group->pluck('id')->first();\n      $d = $group->orders()->count();\n    }",
+    );
+    assert_eq!(
+        lazy(&g),
+        [(12, "$group->orders()->count()".to_owned(), true)]
+    );
+}
+
+#[test]
+fn a_row_closure_of_an_unknown_method_is_an_unsure_loop() {
+    let g = graph(
+        "    $items->column(fn ($row) => rowBody($row->id));\n    $items->defer(fn () => deferBody());\n    $items->when(true, fn ($row) => whenBody($row->id));\n    $items->label(fn ($row) => unusedBody());\n    $items->visible(function ($query) {\n      queryBody($query->id);\n    });\n    $items->each(fn ($item) => eachBody($item->id));",
+    );
+    assert!(in_loop(&g, "rowBody"));
+    assert!(in_loop(&g, "eachBody"));
+    // paraméter nélküli, nem soronkénti (`when`), a paramétert nem olvasó és a nem sor nevű closure nem ciklus
+    assert!(!in_loop(&g, "deferBody"));
+    assert!(!in_loop(&g, "whenBody"));
+    assert!(!in_loop(&g, "unusedBody"));
+    assert!(!in_loop(&g, "queryBody"));
+    let kinds: Vec<(&str, bool)> = g
+        .loops
+        .iter()
+        .map(|fact| (fact.kind.as_str(), fact.unsure))
+        .collect();
+    assert_eq!(kinds, [("column", true), ("each", false)]);
+    assert_eq!(g.loops[0].source.as_deref(), Some("$items"));
+    // a bizonytalan ciklus hívása találgatott ciklusbeli; a biztosé nem
+    let guess = |target: &str| {
+        let call = g.calls.iter().find(|call| call.target == target).unwrap();
+        crate::model::loop_guess(&g.loops, call)
+    };
+    assert!(guess("rowBody"));
+    assert!(!guess("eachBody"));
+    assert!(!guess("deferBody"));
+}
+
+#[test]
+fn a_row_closure_inside_a_real_loop_is_a_sure_loop_call() {
+    let g = graph(
+        "    foreach ($orders as $order) {\n      $items->column(fn ($row) => rowBody($row->id));\n    }",
+    );
+    let call = g
+        .calls
+        .iter()
+        .find(|call| call.target == "rowBody")
+        .unwrap();
+    assert!(call.in_loop);
+    assert!(!crate::model::loop_guess(&g.loops, call));
+}

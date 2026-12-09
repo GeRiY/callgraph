@@ -426,3 +426,41 @@ fn compact_without_depth_keeps_the_target_and_the_via_mark() {
     );
     assert!(!out.contains("FILE  "), "{out}");
 }
+
+#[test]
+fn directory_grep_lists_the_trait_and_the_private_definition() {
+    let project = Project::new();
+    let files = [
+        (
+            "src/Totals/HasTotals.php",
+            "<?php\nnamespace App\\Totals;\n\ntrait HasTotals\n{\n    public function recalc(int $x): int\n    {\n        return $x;\n    }\n}\n",
+        ),
+        (
+            "src/Totals/Order.php",
+            "<?php\nnamespace App\\Totals;\n\nclass Order\n{\n    use HasTotals;\n\n    public function save(): void\n    {\n        $this->recalc(1);\n    }\n}\n",
+        ),
+        (
+            "src/Totals/Invoice.php",
+            "<?php\nnamespace App\\Totals;\n\nclass Invoice\n{\n    public function run(Order $o): void\n    {\n        $this->recalc(2);\n        $o->recalc(3);\n    }\n\n    private function recalc(int $y): int\n    {\n        return $y;\n    }\n}\n",
+        ),
+    ];
+    for (path, text) in files {
+        let path = project.0.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let out = project.run(&["show", "src/Totals", "--grep", "recalc"]);
+    // a trait definíciója (`$this->recalc()` a trait-et használó osztályban, és a feloldott `Order::recalc`) egyszer
+    let in_trait = format!(
+        "def {}:6 HasTotals::recalc(int $x): int\n",
+        sep("src/Totals/HasTotals.php")
+    );
+    assert_eq!(out.matches(&in_trait).count(), 1, "{out}");
+    // a privát metódus a saját osztályából hívva
+    let private = format!(
+        "def {}:12 Invoice::recalc(int $y): int\n",
+        sep("src/Totals/Invoice.php")
+    );
+    assert_eq!(out.matches(&private).count(), 1, "{out}");
+    assert_eq!(out.matches("\ndef ").count(), 2, "{out}");
+}

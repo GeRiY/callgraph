@@ -16,8 +16,8 @@ mod telemetry_args;
 mod trace_args;
 mod uses_args;
 
-pub(crate) use args::path_like_target;
 pub use args::{CliArgs, HookAction, NO_GITIGNORE_FLAG, NoteAction, take_no_gitignore};
+pub(crate) use args::{field_target, path_like_target};
 pub use command::Command;
 pub(crate) use generate_args::compact_usage;
 pub use profile_args::LayerArgs;
@@ -148,12 +148,14 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             effects,
             to,
             budget,
+            full,
         } => Ok(Box::new(commands::TraceCommand::new(
             target,
             project,
             effects,
             to,
             budget,
+            full,
             crate::skill::SkillHome::from_env(),
         ))),
         CliArgs::Touches {

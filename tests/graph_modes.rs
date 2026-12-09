@@ -1885,3 +1885,306 @@ fn p5_the_route_trace_names_its_client_callers() {
     assert!(orders.starts_with("route POST /api/orders"), "{orders}");
     assert!(!orders.contains("called from"), "{orders}");
 }
+
+// --- terepi jelentés: névteres cél a route-akció mellett, vendor-hívások, minden hívási hely, lezárt reláció-lánc ---
+
+const FA_LEDGER_ROUTES: &str = "<?php\n\nuse App\\Http\\Controllers\\FaLedgerController;\nuse Illuminate\\Support\\Facades\\Route;\n\nRoute::get('/fa-ledger', [FaLedgerController::class, 'index'])->name('fa.ledger');\n";
+
+const FA_LEDGER_ROOT: &str = "<?php
+
+namespace App\\Http\\Controllers;
+
+class FaLedgerController
+{
+    public function index(): int
+    {
+        return 1;
+    }
+}
+";
+
+const FA_LEDGER_ADMIN: &str = "<?php
+
+namespace App\\Http\\Controllers\\Admin;
+
+use Illuminate\\Support\\Facades\\Log;
+
+class FaLedgerController
+{
+    public function index(): int
+    {
+        Log::info('admin ledger');
+        return 2;
+    }
+}
+";
+
+/// Két azonos rövid nevű controller (a gyökér- és az `Admin` al-névtérben); a route a gyökérbelire mutat.
+fn fa_ledgers() -> Project {
+    Project::laravel(&[
+        ("routes/web.php", FA_LEDGER_ROUTES),
+        (
+            "app/Http/Controllers/FaLedgerController.php",
+            FA_LEDGER_ROOT,
+        ),
+        (
+            "app/Http/Controllers/Admin/FaLedgerController.php",
+            FA_LEDGER_ADMIN,
+        ),
+    ])
+}
+
+#[test]
+fn fa_a_full_class_name_wins_over_the_route_action_of_a_same_named_class() {
+    const ROOT: &str =
+        "context FaLedgerController::index  app/Http/Controllers/FaLedgerController.php:";
+    const ADMIN: &str =
+        "context FaLedgerController::index  app/Http/Controllers/Admin/FaLedgerController.php:";
+    let project = fa_ledgers();
+    // az al-névtér osztálya teljes névvel (más kis-/nagybetűvel is) önmaga, nem a route akciója
+    for target in [
+        "App\\Http\\Controllers\\Admin\\FaLedgerController::index",
+        "\\App\\Http\\Controllers\\Admin\\FaLedgerController::index",
+        "app\\http\\controllers\\admin\\FaLedgerController::index",
+    ] {
+        let out = project
+            .trace(&[target, "--budget", "300"])
+            .replace('\\', "/");
+        assert!(out.starts_with(ADMIN), "{target}: {out}");
+    }
+    let root = project
+        .trace(&[
+            "App\\Http\\Controllers\\FaLedgerController::index",
+            "--budget",
+            "300",
+        ])
+        .replace('\\', "/");
+    assert!(root.starts_with(ROOT), "{root}");
+    // a route maga a gyökérbeli akció
+    let route = project
+        .trace(&["route::fa.ledger", "--budget", "300"])
+        .replace('\\', "/");
+    assert!(route.starts_with(ROOT), "{route}");
+    // a rövid név kétértelmű: egy sor a két fájllal
+    let short = project.trace(&["FaLedgerController::index", "--budget", "300"]);
+    assert_eq!(short.lines().count(), 1, "{short}");
+    assert!(
+        short.starts_with("2 classes named FaLedgerController: "),
+        "{short}"
+    );
+    // az `--effects` is az al-névtér osztályából indul
+    let effects = project
+        .trace(&[
+            "App\\Http\\Controllers\\Admin\\FaLedgerController::index",
+            "--effects",
+        ])
+        .replace('\\', "/");
+    assert!(
+        effects.starts_with("effects of FaLedgerController::index  (depth 5; 1 method)\n"),
+        "{effects}"
+    );
+    assert!(
+        line(&effects, "log").contains("app/Http/Controllers/Admin/FaLedgerController.php:11"),
+        "{effects}"
+    );
+}
+
+/// A sorok: `push` vendor-lánca a 12., `ping` kliens-hívása a 17. sorban.
+const FA_SYNC: &str = "<?php
+
+namespace App\\Services;
+
+use Acme\\Sdk\\BillingApi;
+use Acme\\Sdk\\Client;
+
+class FaSync
+{
+    public function push(): array
+    {
+        return app(Client::class)->table('orders')->query();
+    }
+
+    public function ping(): void
+    {
+        resolve(BillingApi::class)->post('/ping');
+    }
+}
+";
+
+#[test]
+fn fa_container_resolved_vendor_calls_are_named_as_not_followed() {
+    let project = Project::plain(&[("app/Services/FaSync.php", FA_SYNC)]);
+    let out = project
+        .trace(&["FaSync::push", "--effects"])
+        .replace('\\', "/");
+    // a vendor-kliens lánca nem hatás, de a lábléc megnevezi: mögé a bejárás nem lát be
+    let footer = out
+        .lines()
+        .find(|l| l.starts_with("? 2 vendor calls not followed ("))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(footer.contains("Client::table"), "{out}");
+    assert!(footer.contains("Client::query"), "{out}");
+    assert!(
+        footer.contains(" app/Services/FaSync.php:12, Client::"),
+        "{out}"
+    );
+    assert!(!out.contains("name-only"), "{out}");
+    // a `--to <fajta>` „nincs” sora is kimondja
+    let none = project
+        .trace(&["FaSync::push", "--to", "http"])
+        .replace('\\', "/");
+    assert!(
+        none.starts_with(
+            "? no http effect reachable from FaSync::push within depth 6; 2 vendor calls not followed (Client::"
+        ),
+        "{none}"
+    );
+    assert!(
+        none.ends_with(" app/Services/FaSync.php:12 …)  (trace FaSync::push --effects)\n"),
+        "{none}"
+    );
+    // kliens-nevű vendor-osztály kérés-igéje: http, találgatásként
+    let ping = project
+        .trace(&["FaSync::ping", "--effects"])
+        .replace('\\', "/");
+    assert_eq!(
+        line(&ping, "http"),
+        "http       BillingApi::post  app/Services/FaSync.php:17 ?",
+        "{ping}"
+    );
+    assert!(!ping.contains("vendor call"), "{ping}");
+}
+
+const FA_ORDER: &str = "<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class FaOrder extends Model
+{
+    public function items()
+    {
+        return $this->hasMany(FaOrder::class);
+    }
+
+    public function notes()
+    {
+        return $this->hasMany(FaOrder::class);
+    }
+
+    public function refunds()
+    {
+        return $this->hasMany(FaOrder::class);
+    }
+
+    public function payments()
+    {
+        return $this->hasMany(FaOrder::class);
+    }
+}
+";
+
+/// A sorok: `store` mentései a 12., 14., 16. sorban (három ág), az `again`-é a 23. és a 24. sorban.
+const FA_STORE: &str = "<?php
+
+namespace App\\Services;
+
+use App\\Models\\FaOrder;
+
+class FaStore
+{
+    public function store(FaOrder $order, bool $a, bool $b): void
+    {
+        if ($a) {
+            $order->save();
+        } elseif ($b) {
+            $order->save();
+        } else {
+            $order->save();
+        }
+        $this->again($order);
+    }
+
+    public function again(FaOrder $order): void
+    {
+        $order->save();
+        $order->save();
+    }
+}
+";
+
+/// A sorok: a négy reláció-számlálás a 11–14. sorban.
+const FA_HELPER: &str = "<?php
+
+namespace App\\Services;
+
+use App\\Models\\FaOrder;
+
+class FaHelper
+{
+    public function isEmpty(FaOrder $m): bool
+    {
+        return $m->items()->count() === 0
+            && $m->notes()->count() === 0
+            && $m->refunds()->count() === 0
+            && $m->payments()->count() === 0;
+    }
+}
+";
+
+fn fa_orders() -> Project {
+    Project::plain(&[
+        ("app/Models/FaOrder.php", FA_ORDER),
+        ("app/Services/FaStore.php", FA_STORE),
+        ("app/Services/FaHelper.php", FA_HELPER),
+    ])
+}
+
+#[test]
+fn fa_every_call_site_of_an_effect_target_is_listed() {
+    let project = fa_orders();
+    let out = project
+        .trace(&["FaStore::store", "--effects"])
+        .replace('\\', "/");
+    // mindhárom ág mentése és a segédé is: négy hely, a többi megszámolva
+    assert_eq!(
+        line(&out, "db write"),
+        "db write   FaOrder::save  app/Services/FaStore.php:12 · :14 · :16 · :23 +1 (--full)",
+        "{out}"
+    );
+    // a `--to <fajta>` záró sora metódusonként sorolja a helyeket
+    let path = project.trace(&["FaStore::store", "--to", "db write"]);
+    assert!(
+        path.contains("   ⇒ db write FaOrder::save :12 · :14 · :16\n"),
+        "{path}"
+    );
+    assert!(
+        path.contains("   ⇒ db write FaOrder::save :23 · :24\n"),
+        "{path}"
+    );
+}
+
+#[test]
+fn fa_relation_counts_are_db_reads_without_a_loop() {
+    let project = fa_orders();
+    let out = project
+        .trace(&["FaHelper::isEmpty", "--effects"])
+        .replace('\\', "/");
+    let read = line(&out, "db read");
+    assert!(
+        read.contains("FaOrder::items  app/Services/FaHelper.php:11"),
+        "{out}"
+    );
+    for site in [
+        "FaOrder::notes  :12",
+        "FaOrder::refunds  :13",
+        "FaOrder::payments  :14",
+    ] {
+        assert!(read.contains(site), "{site}: {out}");
+    }
+    // nincs ciklus: nincs ciklus-jel; a `->count()` a reláció találatába olvadt
+    assert!(!out.contains("×loop"), "{out}");
+    assert!(!out.contains("no side effects"), "{out}");
+    assert!(!out.contains("name-only"), "{out}");
+}

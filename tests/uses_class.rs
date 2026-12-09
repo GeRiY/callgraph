@@ -273,6 +273,75 @@ fn an_interface_lists_implementers_binding_and_type_hints() {
     );
 }
 
+/// A konténer címkézése (`tag([...], 'név')`, több sorban is; `tagged(X::class)`) bekötés (`bind`), nem `static`.
+#[test]
+fn container_tagging_is_a_binding_with_the_tag_name() {
+    let project = Project::shop();
+    fs::write(
+        project.0.join("app/Providers/TagServiceProvider.php"),
+        "<?php
+namespace App\\Providers;
+use App\\Payments\\CardGateway;
+use App\\Payments\\Contracts\\PaymentGateway;
+use App\\Payments\\PaypalGateway;
+class TagServiceProvider
+{
+    public function register(): void
+    {
+        $this->app->tag([CardGateway::class], 'gateways');
+        $this->app->tag([
+            PaypalGateway::class,
+        ], PaymentGateway::class);
+        $all = $this->app->tagged(PaymentGateway::class);
+        $kind = PaymentGateway::class;
+    }
+}
+",
+    )
+    .unwrap();
+    let file = "app/Providers/TagServiceProvider.php";
+    let interface = project.run(&["--uses", "PaymentGateway"]);
+    assert!(interface.contains(" · bind 3 · "), "{interface}");
+    // a címke maga az interfész: a több soros hívás záró sorában, a `tag <címke>` jelöléssel
+    assert!(
+        interface.contains(&format!(
+            "bind  {file}:13 tag PaymentGateway::class · ], PaymentGateway::class);\n"
+        )),
+        "{interface}"
+    );
+    assert!(
+        interface.contains(&format!(
+            "bind  {file}:14 $all = $this->app->tagged(PaymentGateway::class);\n"
+        )),
+        "{interface}"
+    );
+    // a címkézésen kívüli `::class` marad `static`
+    assert!(
+        interface.contains(&format!("{file}:15 $kind = PaymentGateway::class;\n")),
+        "{interface}"
+    );
+    assert!(
+        !interface.contains(&format!("bind  {file}:15")),
+        "{interface}"
+    );
+    // a több soros lista eleme: a sorból nem látszik a címke, ezért elé kerül
+    let listed = project.run(&["--uses", "PaypalGateway"]);
+    assert!(
+        listed.contains(&format!(
+            "bind  {file}:12 tag PaymentGateway::class · PaypalGateway::class,\n"
+        )),
+        "{listed}"
+    );
+    // egysoros hívás: a forrássor maga mutatja a címkét
+    let inline = project.run(&["--uses", "CardGateway"]);
+    assert!(
+        inline.contains(&format!(
+            "bind  {file}:10 $this->app->tag([CardGateway::class], 'gateways');\n"
+        )),
+        "{inline}"
+    );
+}
+
 #[test]
 fn a_concrete_class_lists_config_value_instantiation_and_the_full_name_works() {
     let project = Project::shop();

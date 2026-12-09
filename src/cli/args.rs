@@ -95,7 +95,7 @@ pub(crate) fn path_like_target(pattern: &str) -> Option<(&str, &str)> {
 /// `Osztály.mező` alakú `callers`-cél (`Order.status`, `App\Models\Order.status`): egyetlen `.`-tal elválasztott
 /// azonosító-pár, az osztály rövid neve nagybetűvel kezdődik, nincs benne `::`, út vagy reguláris jel. Csak az alakot
 /// nézi: hogy valóban egy PHP-osztály mezője-e, a parancs dönti el (ha nem, a cél minta marad, mint eddig).
-fn field_target(pattern: &str) -> bool {
+pub(crate) fn field_target(pattern: &str) -> bool {
     let identifier = |text: &str| {
         !text.is_empty()
             && !text.starts_with(|c: char| c.is_ascii_digit())
@@ -303,6 +303,8 @@ pub enum CliArgs {
         effects: Option<usize>,
         to: Option<(String, usize)>,
         budget: Option<usize>,
+        /// `--effects --full`: minden hívási hely (alapból célonként legfeljebb 4).
+        full: bool,
     },
     /// `field <Osztály>.<mező>`: egy PHP-osztály mezőjének írásai / olvasásai, Laravel-modellnél minden érintési pontja (`crate::field`); `project`: alias vagy
     /// gyökér-út.

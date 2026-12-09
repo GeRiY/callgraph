@@ -10,6 +10,15 @@
 //!
 //! Hogy a név valóban reláció-e, azt a fájl magában nem tudja: a hívásgráf a modell reláció-metódusához köti
 //! (`algo::graph`), a `flow` formátum `?`-lel írja ki.
+//!
+//! Építő vagy kollekció (`Shape`): a `first` / `get` / `count` / `sum` / `pluck` csak lekérdezés-építőn lekérdezés.
+//! A lekérdezés eredményét tartó változó (`$rows = Order::where(..)->get()`), a `Cache::remember(..)` értéke és
+//! minden kollekció-metódust (`sortBy`, `keyBy`, `filter`…) tartalmazó lánc memóriában dolgozik: a rajta hívott
+//! metódus nem a modell lekérdezése (`retype_receiver`), és a ciklusváltozón hívott kollekció-metódus nem
+//! reláció-jelölt. Ami nem dönthető el, az nem riaszt: a téves riasztás rosszabb az elmaradt találatnál.
+//!
+//! Bizonytalan ciklus (`LoopFact::unsure`): egy ismeretlen metódus closure-argumentuma, amelynek paramétere sor
+//! (`->column(fn ($row) => …)`) — a kimeneten `×loop?` / `query?`.
 
 use super::{
     helpers::Collector,
@@ -65,6 +74,234 @@ const FETCHERS: &[&str] = &[
     "findmany",
 ];
 
+/// Az építőt kollekcióvá záró metódusok (`Order::where(..)->get()`, `->pluck('id')`).
+const TO_COLLECTION: &[&str] = &[
+    "all", "get", "pluck", "cursor", "lazy", "lazybyid", "findmany",
+];
+
+/// Az építőt záró, nem kollekciót (modellt, számot, lapozót) adó metódusok: az eredmény se építő, se kollekció.
+const BUILDER_ENDS: &[&str] = &[
+    "avg",
+    "average",
+    "chunk",
+    "chunkbyid",
+    "count",
+    "create",
+    "cursorpaginate",
+    "decrement",
+    "delete",
+    "doesntexist",
+    "each",
+    "eachbyid",
+    "exists",
+    "find",
+    "findorfail",
+    "findornew",
+    "first",
+    "firstorcreate",
+    "firstorfail",
+    "firstornew",
+    "firstwhere",
+    "forcedelete",
+    "implode",
+    "increment",
+    "insert",
+    "insertgetid",
+    "max",
+    "min",
+    "paginate",
+    "simplepaginate",
+    "sole",
+    "sum",
+    "torawsql",
+    "tosql",
+    "update",
+    "updateorcreate",
+    "upsert",
+    "value",
+];
+
+/// Statikusan hívva építőt indító metódusok bármely osztályon (`X::where(..)`, `X::query()`, `X::with(..)`); a
+/// `where…` kezdetű nevek is ilyenek.
+const BUILDER_STARTS: &[&str] = &[
+    "query",
+    "newquery",
+    "with",
+    "withcount",
+    "without",
+    "withtrashed",
+    "onlytrashed",
+    "select",
+    "orderby",
+    "orderbydesc",
+    "latest",
+    "oldest",
+    "join",
+    "leftjoin",
+    "has",
+    "doesnthave",
+    "when",
+    "limit",
+    "take",
+    "distinct",
+];
+
+/// Csak kollekción létező metódusok: az ezt tartalmazó lánc (ha a fogadó nem építő) kollekció. Az építőn is
+/// létező nevek (`where`, `groupBy`, `orderBy`) nincsenek itt.
+const COLLECTION_ONLY: &[&str] = &[
+    "collapse",
+    "collect",
+    "countby",
+    "filter",
+    "flatmap",
+    "flatten",
+    "keyby",
+    "keys",
+    "map",
+    "mapinto",
+    "mapspread",
+    "maptogroups",
+    "mapwithkeys",
+    "partition",
+    "reject",
+    "sortby",
+    "sortbydesc",
+    "sortkeys",
+    "sortkeysdesc",
+    "transform",
+    "unique",
+    "values",
+    "whereinstanceof",
+    "wherestrict",
+];
+
+/// A kollekciót elemre / értékre záró metódusok: az eredmény már nem kollekció (elem, szám, tömb).
+const COLLECTION_ENDS: &[&str] = &[
+    "all",
+    "avg",
+    "average",
+    "contains",
+    "containsstrict",
+    "count",
+    "doesntcontain",
+    "every",
+    "find",
+    "first",
+    "firstorfail",
+    "firstwhere",
+    "get",
+    "has",
+    "hasany",
+    "implode",
+    "isempty",
+    "isnotempty",
+    "join",
+    "last",
+    "max",
+    "median",
+    "min",
+    "mode",
+    "pop",
+    "pull",
+    "random",
+    "reduce",
+    "search",
+    "shift",
+    "sole",
+    "some",
+    "sum",
+    "toarray",
+    "tojson",
+    "value",
+];
+
+/// Az Eloquent-kollekció lekérdezést futtató metódusai: ezek a kollekción is adatbázis-hívások maradnak.
+const COLLECTION_QUERIES: &[&str] = &[
+    "load",
+    "loadmissing",
+    "loadcount",
+    "loadsum",
+    "loadavg",
+    "loadmax",
+    "loadmin",
+    "loadexists",
+    "loadmorph",
+    "fresh",
+    "toquery",
+];
+
+/// A `Cache` homlokzat értéket adó metódusai: az eredmény memóriabeli érték, nem a homlokzat példánya.
+const CACHE_VALUES: &[&str] = &[
+    "get",
+    "many",
+    "pull",
+    "remember",
+    "rememberforever",
+    "sear",
+    "flexible",
+];
+
+/// Statikus metódusnév-kezdetek, amelyek kész eredményt (nem építőt) sejtetnek: `Order::getActive()`,
+/// `Order::cached()`, `Order::findByCode(..)`.
+const RESULT_PREFIXES: &[&str] = &[
+    "get", "find", "all", "list", "fetch", "load", "cache", "collect", "first", "count", "make",
+    "create", "from", "boot", "resolve", "instance",
+];
+
+/// A sort jelentő closure-paraméterek (`$` nélkül, kisbetűvel): az ismeretlen metódus ilyen paraméterű closure-je
+/// talán soronként fut (bizonytalan ciklus).
+const ROW_PARAMS: &[&str] = &["row", "item", "record", "model"];
+
+/// Closure-t fogadó, de azt nem soronként hívó metódusok (kisbetűvel): vezérlés (`when`, `tap`), konténer- és
+/// eseménykötés, és a kattintásra egyszer futó műveletek (`->action(fn ($record) => …)`); a `where…` / `orWhere…`
+/// kezdetűek sem ilyenek.
+const NOT_PER_ROW: &[&str] = &[
+    "action",
+    "after",
+    "afterresponse",
+    "afterstateupdated",
+    "authorize",
+    "before",
+    "bind",
+    "call",
+    "catch",
+    "extend",
+    "fillform",
+    "finally",
+    "form",
+    "has",
+    "listen",
+    "macro",
+    "mountusing",
+    "mutateformdatausing",
+    "mutaterecorddatausing",
+    "pipe",
+    "remember",
+    "rememberforever",
+    "scoped",
+    "sear",
+    "singleton",
+    "tap",
+    "then",
+    "transaction",
+    "unless",
+    "using",
+    "when",
+    "with",
+    "withcount",
+];
+
+/// Egy kifejezés (vagy az értékét tartó helyi változó) alakja az N+1-jelöléshez.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shape {
+    /// Lezáratlan lekérdezés-építő (`Order::where(..)`, `DB::table(..)`): a rajta hívott záró metódus lekérdezés.
+    Builder,
+    /// Kollekció a memóriában (`…->get()`, `collect(..)`, `…->sortBy(..)`): a rajta hívott metódus nem lekérdezés.
+    Collection,
+    /// Ismeretlen osztályú memóriabeli érték (`Cache::remember(..)`): a homlokzat típusa nem érvényes rá.
+    Plain,
+}
+
 /// Jól ismert homlokzatok / segédosztályok, amelyek statikus hívása nem modell-lekérdezés.
 const NOT_QUERIES: &[&str] = &[
     "Arr",
@@ -79,6 +316,9 @@ const NOT_QUERIES: &[&str] = &[
     "Storage",
     "Str",
 ];
+
+/// A memóriabeli kollekció osztálya: a kollekción hívott metódus feloldott célja.
+const COLLECTION_CLASS: &str = "Illuminate\\Support\\Collection";
 
 /// A reláció-lekérdezés folytatásai: `$customer->orders()->count()`, `->orders()->where(..)`.
 const QUERY_CHAIN: &[&str] = &[
@@ -158,6 +398,46 @@ fn accessor_like(name: &str) -> bool {
         || matches!(lower.as_str(), "all" | "collect" | "query" | "fresh")
 }
 
+/// Kollekció- vagy építő-metódus neve (`sortBy`, `where`, `pluck`…): a ciklusváltozón hívva nem reláció —
+/// `$group->sortBy('total')->first()` egy kollekció-elemen memóriában fut.
+fn not_relation(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let lower = lower.as_str();
+    COLLECTION_ONLY.contains(&lower)
+        || COLLECTION_ENDS.contains(&lower)
+        || CALLBACK_METHODS.contains(&lower)
+        || QUERY_CHAIN.contains(&lower)
+        || TO_COLLECTION.contains(&lower)
+        || lower.starts_with("where")
+        || lower.starts_with("sort")
+        || matches!(
+            lower,
+            "only"
+                | "except"
+                | "merge"
+                | "concat"
+                | "diff"
+                | "intersect"
+                | "reverse"
+                | "slice"
+                | "take"
+                | "skip"
+                | "chunk"
+                | "zip"
+                | "pipe"
+                | "tap"
+                | "when"
+                | "unless"
+                | "load"
+                | "fresh"
+                | "replicate"
+                | "newquery"
+                | "orderby"
+                | "select"
+                | "limit"
+        )
+}
+
 /// Az idézőjeles szövegek a kiírt argumentumból, relációnévre vágva (`'orders.items'` → `orders`,
 /// `'customer:id,name'` → `customer`).
 fn quoted(text: &str) -> Vec<String> {
@@ -188,6 +468,8 @@ struct NewLoop<'k> {
     source: Option<String>,
     var: Option<String>,
     query: Option<QueryInfo>,
+    /// Bizonytalan ciklus (`LoopFact::unsure`).
+    unsure: bool,
 }
 
 impl Collector<'_, '_> {
@@ -201,6 +483,7 @@ impl Collector<'_, '_> {
             kind: new.kind.to_owned(),
             source: new.source,
             lazy: Vec::new(),
+            unsure: new.unsure,
         });
         s.loop_frames.push(LoopFrame {
             owner: (new.owner.start.offset, new.owner.end.offset),
@@ -236,6 +519,7 @@ impl Collector<'_, '_> {
                 source: None,
                 var: None,
                 query: None,
+                unsure: false,
             },
         );
     }
@@ -270,6 +554,7 @@ impl Collector<'_, '_> {
                 source: Some(source),
                 var,
                 query,
+                unsure: false,
             },
         );
     }
@@ -281,7 +566,9 @@ impl Collector<'_, '_> {
         };
         let name = lossy(m.value);
         let lower = name.to_ascii_lowercase();
+        self.retype_receiver(s, n, &name, &lower);
         if !CALLBACK_METHODS.contains(&lower.as_str()) {
+            self.row_callback_frames(s, n, &name, &lower);
             return;
         }
         // `reduce(fn ($carry, $item) => …)`: az elem a második paraméter
@@ -366,9 +653,182 @@ impl Collector<'_, '_> {
                     source: from.0.clone(),
                     var,
                     query: from.1.clone(),
+                    unsure: false,
                 },
             );
         }
+    }
+
+    /// Ismeretlen (nem kollekció-callback) metódus closure-argumentuma, amelynek első paramétere sor (`$row`,
+    /// `$item`, `$record`, `$model`) és a törzs tagját olvassa: a metódus talán soronként hívja — bizonytalan ciklus.
+    fn row_callback_frames(&self, s: &mut State, n: &MethodCall<'_>, name: &str, lower: &str) {
+        if NOT_PER_ROW.contains(&lower)
+            || lower.starts_with("where")
+            || lower.starts_with("orwhere")
+        {
+            return;
+        }
+        for arg in n.argument_list.arguments.iter() {
+            let value = match arg {
+                Argument::Positional(x) => x.value,
+                Argument::Named(x) => x.value,
+            };
+            let (body, params) = match strip(value) {
+                Expression::Closure(c) => (c.body.span(), &c.parameter_list),
+                Expression::ArrowFunction(a) => (a.expression.span(), &a.parameter_list),
+                _ => continue,
+            };
+            let Some(var) = params
+                .parameters
+                .iter()
+                .next()
+                .map(|p| lossy(p.variable.name))
+            else {
+                continue;
+            };
+            let bare = var.trim_start_matches('$').to_ascii_lowercase();
+            if !ROW_PARAMS.contains(&bare.as_str()) {
+                continue;
+            }
+            // sorként használt paraméter: a törzs a tagját (`$row->id`) vagy kulcsát (`$row['id']`) olvassa
+            let text = self.parsed.text(body);
+            if !(text.contains(&format!("{var}->")) || text.contains(&format!("{var}["))) {
+                continue;
+            }
+            let source = self.short_text(n.object);
+            self.open_loop(
+                s,
+                NewLoop {
+                    owner: n.span(),
+                    range: value.span(),
+                    body,
+                    kind: name,
+                    source: Some(source),
+                    var: Some(var),
+                    query: None,
+                    unsure: true,
+                },
+            );
+        }
+    }
+
+    /// A változó kulcsa a `State::shapes`-ben: metódusonként külön (`osztály\0metódus\0$változó`).
+    fn shape_key(&self, s: &State, var: &str) -> String {
+        format!(
+            "{}\0{}\0{var}",
+            s.container.as_deref().unwrap_or(""),
+            s.caller.as_deref().unwrap_or("")
+        )
+    }
+
+    /// A kifejezés alakja: lezáratlan építő, kollekció vagy memóriabeli érték; `None`, ha nem dönthető el (vagy
+    /// modell / szám / tömb). Az építő gyökere statikus hívás (`X::where(..)`, `X::query()`, `DB::table(..)`, a
+    /// modellen a scope is) vagy építőt tartó helyi változó; a kollekcióé a `get()` / `all()` / `pluck()` eredménye,
+    /// a `collect(..)`, vagy bármely lánc, amelyben kollekció-metódus áll (`sortBy`, `keyBy`, `filter`…).
+    pub(super) fn shape_of(&self, s: &State, e: &Expression<'_>) -> Option<Shape> {
+        match strip(e) {
+            Expression::Variable(Variable::Direct(v)) => {
+                s.shapes.get(&self.shape_key(s, &lossy(v.name))).copied()
+            }
+            Expression::Call(AstCall::Function(f)) => {
+                let Expression::Identifier(i) = strip(f.function) else {
+                    return None;
+                };
+                lossy(i.value())
+                    .trim_start_matches('\\')
+                    .eq_ignore_ascii_case("collect")
+                    .then_some(Shape::Collection)
+            }
+            Expression::Call(AstCall::StaticMethod(c)) => {
+                let ClassLikeMemberSelector::Identifier(m) = &c.method else {
+                    return None;
+                };
+                let name = lossy(m.value).to_ascii_lowercase();
+                let name = name.as_str();
+                let class = self.class(c.class)?;
+                let resolved = s.resolver.resolve_class(&class);
+                let short = resolved.rsplit('\\').next().unwrap_or("");
+                match short {
+                    "Cache" => return CACHE_VALUES.contains(&name).then_some(Shape::Plain),
+                    "DB" => return matches!(name, "table" | "query").then_some(Shape::Builder),
+                    "Collection" => return Some(Shape::Collection),
+                    _ if NOT_QUERIES.contains(&short) => return None,
+                    _ => {}
+                }
+                let model = resolved.split('\\').any(|segment| segment == "Models");
+                if TO_COLLECTION.contains(&name) {
+                    // a `get` nem modell-osztályon bármi lehet (`Registry::get()`)
+                    return (model || name != "get").then_some(Shape::Collection);
+                }
+                if BUILDER_STARTS.contains(&name) || name.starts_with("where") {
+                    return Some(Shape::Builder);
+                }
+                // modellen az ismeretlen statikus hívás scope (`Order::paid()`), hacsak a neve nem kész eredményt
+                // sejtet (`Order::cached()`, `Order::getActive()`)
+                let scope = model
+                    && !BUILDER_ENDS.contains(&name)
+                    && !RESULT_PREFIXES
+                        .iter()
+                        .any(|prefix| name.starts_with(prefix));
+                scope.then_some(Shape::Builder)
+            }
+            Expression::Call(AstCall::Method(c)) => {
+                let ClassLikeMemberSelector::Identifier(m) = &c.method else {
+                    return None;
+                };
+                let name = lossy(m.value).to_ascii_lowercase();
+                let name = name.as_str();
+                match self.shape_of(s, c.object) {
+                    Some(Shape::Builder) => {
+                        if TO_COLLECTION.contains(&name) {
+                            Some(Shape::Collection)
+                        } else if BUILDER_ENDS.contains(&name) {
+                            None
+                        } else {
+                            // `where(..)`, `orderBy(..)`, scope (`->filter($request)`): az építő folytatódik
+                            Some(Shape::Builder)
+                        }
+                    }
+                    Some(Shape::Collection) => {
+                        (!COLLECTION_ENDS.contains(&name)).then_some(Shape::Collection)
+                    }
+                    // ismeretlen fogadó: csak a kollekció-metódus dönt (a `pluck` eredménye építőn is kollekció)
+                    Some(Shape::Plain) | None => (COLLECTION_ONLY.contains(&name)
+                        || name == "pluck")
+                        .then_some(Shape::Collection),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// A kollekción (vagy memóriabeli értéken) hívott metódus nem a modell lekérdezése: a típuskövetés a
+    /// `$rows = Order::where(..)->get()` változót `Order`-nek látja, így a `$rows->get($k)` `Order::get` lenne —
+    /// itt a cél `Illuminate\Support\Collection::get` lesz (a `Cache::remember(..)` értékén a fogadó ismeretlen).
+    /// A kollekció lekérdezést futtató metódusai (`load`, `fresh`…) maradnak. A hívást a bejáró épp most vette fel.
+    fn retype_receiver(&self, s: &mut State, n: &MethodCall<'_>, name: &str, lower: &str) {
+        let Some(shape @ (Shape::Collection | Shape::Plain)) = self.shape_of(s, n.object) else {
+            return;
+        };
+        if COLLECTION_QUERIES.contains(&lower) {
+            return;
+        }
+        let line = self.parsed.lines_of(&n.method).0;
+        // a hívás az utolsók egyike (mögé legfeljebb a dinamikus jelölés került)
+        let Some(call) =
+            s.calls.iter_mut().rev().take(3).find(|call| {
+                call.kind == "method_call" && call.line == line && call.target == name
+            })
+        else {
+            return;
+        };
+        if call.resolved.is_none() {
+            return;
+        }
+        call.resolved = match shape {
+            Shape::Collection => Some(format!("{COLLECTION_CLASS}::{name}")),
+            _ => None,
+        };
     }
 
     /// A kifejezés lekérdezés-lánc-e: statikus hívásból (`Order::latest()->get()`) vagy lekérdezést tartó helyi
@@ -444,6 +904,21 @@ impl Collector<'_, '_> {
             return;
         };
         let name = lossy(v.name);
+        // az alak: építő / kollekció / memóriabeli érték (más értékadás törli)
+        let key = self.shape_key(s, &name);
+        let shape = if n.operator.is_assign() {
+            self.shape_of(s, n.rhs)
+        } else {
+            None
+        };
+        match shape {
+            Some(shape) => {
+                s.shapes.insert(key, shape);
+            }
+            None => {
+                s.shapes.remove(&key);
+            }
+        }
         let info = if n.operator.is_assign() {
             self.query_info(s, n.rhs)
         } else {
@@ -551,7 +1026,10 @@ impl Collector<'_, '_> {
         };
         let outer = lossy(outer.value);
         let name = lossy(relation.value);
-        if !QUERY_CHAIN.contains(&outer.to_ascii_lowercase().as_str()) || accessor_like(&name) {
+        if !QUERY_CHAIN.contains(&outer.to_ascii_lowercase().as_str())
+            || accessor_like(&name)
+            || not_relation(&name)
+        {
             return;
         }
         let var = lossy(v.name);

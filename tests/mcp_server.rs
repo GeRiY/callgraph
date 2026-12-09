@@ -1139,3 +1139,111 @@ fn search_uses_kind_is_in_the_schema_and_matches_the_cli() {
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `find_callers` a CLI `callers` parancsával egyezően: az `Osztály.mező` minta a mező-módot adja (írók + hívóik), a
+/// `path` + `method` elgépelt úttal pedig a CLI hibáját (`Not found: …`, `Did you mean: …`).
+#[test]
+fn find_callers_field_pattern_and_mistyped_path_match_the_cli() {
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("callgraph-mcp-field-{}-{id}", std::process::id()));
+    let files = [
+        (
+            "app/Order.php",
+            "<?php\nnamespace App;\nclass Order\n{\n    public string $status = 'new';\n\n    public function markPaid(): void\n    {\n        $this->status = 'paid';\n    }\n}\n",
+        ),
+        (
+            "app/OrderService.php",
+            "<?php\nnamespace App;\nclass OrderService\n{\n    public function settle(Order $order): void\n    {\n        $order->markPaid();\n    }\n\n    public function place(Order $order): void\n    {\n        $order->status = 'new';\n        $this->settle($order);\n    }\n}\n",
+        ),
+    ];
+    for (path, body) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+    let dir = dir.canonicalize().unwrap();
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_callgraph"))
+            .args(args)
+            .arg("--project")
+            .arg(&dir)
+            .current_dir(&dir)
+            .env("CALLGRAPH_LANG", "en")
+            .env("CALLGRAPH_STATS", "0")
+            .output()
+            .unwrap()
+    };
+    let field = cli(&["callers", "Order.status"]);
+    let field = String::from_utf8(field.stdout).unwrap().replace('\\', "/");
+    assert!(
+        field.starts_with("Order.status  app/Order.php:5\n"),
+        "{field}"
+    );
+    assert!(field.contains("== level 0 — writes (2)"), "{field}");
+
+    let mut s = Session::start_in(&dir);
+    s.send(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"}}}),
+    );
+    s.response(1);
+    s.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+    // `Osztály.mező` (névtérrel is): a CLI mező-módjának sorai
+    for (at, pattern) in ["Order.status", "App\\Order.status"]
+        .into_iter()
+        .enumerate()
+    {
+        let result = s.call(2 + at as u64, "find_callers", json!({"pattern": pattern}));
+        assert_ne!(result["isError"], json!(true), "{result}");
+        let body = text(&result).replace('\\', "/");
+        for line in field.lines() {
+            assert!(body.contains(line), "{pattern}: {line}: {body}");
+        }
+    }
+    // nem mező (az osztálynak nincs ilyen mezője): a minta minta marad
+    let other = s.call(4, "find_callers", json!({"pattern": "Order.nope"}));
+    assert!(!text(&other).contains("level 0"), "{other}");
+    assert!(text(&other).contains("no call target matches"), "{other}");
+
+    // `path` + `method`, elgépelt út: ugyanaz a hiba, mint a CLI-ben
+    let wrong = cli(&["callers", "app/OrderServce.php::settle"]);
+    assert!(!wrong.status.success());
+    let wrong = String::from_utf8(wrong.stderr).unwrap().replace('\\', "/");
+    assert!(
+        wrong.contains("Did you mean: app/OrderService.php::settle"),
+        "{wrong}"
+    );
+    let mistyped = s.call(
+        5,
+        "find_callers",
+        json!({"path": "app/OrderServce.php", "method": "settle"}),
+    );
+    assert_eq!(mistyped["isError"], json!(true), "{mistyped}");
+    let message = text(&mistyped).replace('\\', "/");
+    assert!(
+        message.contains("Not found: app/OrderServce.php"),
+        "{message}"
+    );
+    assert!(
+        message.contains("Did you mean: app/OrderService.php::settle"),
+        "{message}"
+    );
+    // a jó út változatlanul a definícióhoz horgonyzott keresés
+    let anchored = s.call(
+        6,
+        "find_callers",
+        json!({"path": "app/OrderService.php", "method": "settle"}),
+    );
+    assert_ne!(anchored["isError"], json!(true), "{anchored}");
+    assert!(
+        text(&anchored).contains("OrderService::place()"),
+        "{anchored}"
+    );
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}

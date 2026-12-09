@@ -2,7 +2,8 @@
 //!
 //! Fajták: `def` (a deklaráció), `impl` (megvalósítók / leszármazottak, `(abstract)` jelöléssel; interfésznél a
 //! megvalósított metódusok sora, a konfig-kulcs, amely alá be van kötve, és `never referenced`, ha a konkrét
-//! osztályra semmi sem hivatkozik), `bind` (`$this->app->bind|singleton(X::class, …)`), `cfg` (konfig-érték:
+//! osztályra semmi sem hivatkozik), `bind` (`$this->app->bind|singleton(X::class, …)`, és a címkézés:
+//! `$this->app->tag([X::class, …], 'név')` / `tagged(X::class)`, a `tag 'név'` jelöléssel), `cfg` (konfig-érték:
 //! `X::class` / `'X@metódus'`, a kulcs-úttal), `new`, `static` (`X::m()`, `X::class` máshol), `type` (paraméter /
 //! property / visszatérési típus; a kimenet korlátozza).
 //!
@@ -35,6 +36,12 @@ const BINDERS: &[&str] = &[
     "extend",
     "alias",
 ];
+
+/// A konténer címkéző metódusai (kisbetűvel): `tag([A::class, …], 'név')`, `tagged('név')`. Az osztály-hivatkozás
+/// a hívás több sorában is állhat (soronként egy osztály), ezért a hívás sor-tartománya számít.
+const TAGGERS: &[&str] = &["tag", "tagged"];
+/// Egy címkéző hívás legfeljebb ennyi sort foghat át (a zárójel-párosítás korlátja).
+const MAX_TAG_LINES: usize = 60;
 
 /// Egy PHP-fájl (a Blade is: `.php`): a projekthez viszonyított, `/`-es út és a fájl-gráf.
 pub(super) type PhpFile<'a> = (String, &'a FileGraph);
@@ -297,9 +304,9 @@ pub(super) struct Lines {
 }
 
 impl Lines {
-    /// A `rel` fájl `line` sora rövidítve (üres, ha nem olvasható).
-    pub(super) fn snippet(&mut self, root: &Path, rel: &str, line: u32) -> String {
-        let lines = self.files.entry(rel.to_owned()).or_insert_with(|| {
+    /// A `rel` fájl sorai (egyszer olvasva; üres, ha nem olvasható).
+    fn of(&mut self, root: &Path, rel: &str) -> &[String] {
+        self.files.entry(rel.to_owned()).or_insert_with(|| {
             std::fs::read(root.join(rel))
                 .map(|bytes| {
                     String::from_utf8_lossy(&bytes)
@@ -308,11 +315,74 @@ impl Lines {
                         .collect()
                 })
                 .unwrap_or_default()
-        });
-        lines
+        })
+    }
+
+    /// A `rel` fájl `line` sora rövidítve (üres, ha nem olvasható).
+    pub(super) fn snippet(&mut self, root: &Path, rel: &str, line: u32) -> String {
+        self.of(root, rel)
             .get((line as usize).saturating_sub(1))
             .map(|text| snippet(text.trim()))
             .unwrap_or_default()
+    }
+
+    /// A `line` sorban kezdődő `name(…)` hívás utolsó sora (a zárójelek párosításával; a string-literálok zárójelei
+    /// nem számítanak). Ha a hívás nem található vagy nem zárul le a korláton belül, a kezdősor.
+    fn call_end(&mut self, root: &Path, rel: &str, line: u32, name: &str) -> u32 {
+        let lines = self.of(root, rel);
+        let first = (line as usize).saturating_sub(1);
+        let Some(start) = lines.get(first).and_then(|text| {
+            let lower = text.to_ascii_lowercase();
+            lower.find(&format!("{name}(")).map(|at| at + name.len())
+        }) else {
+            return line;
+        };
+        let mut depth = 0usize;
+        let mut quote: Option<char> = None;
+        for (offset, text) in lines.iter().skip(first).take(MAX_TAG_LINES).enumerate() {
+            let from = if offset == 0 { start } else { 0 };
+            let mut escaped = false;
+            for c in text[from..].chars() {
+                match quote {
+                    Some(_) if escaped => escaped = false,
+                    Some(_) if c == '\\' => escaped = true,
+                    Some(open) if c == open => quote = None,
+                    Some(_) => {}
+                    None if c == '\'' || c == '"' => quote = Some(c),
+                    None if c == '(' => depth += 1,
+                    None if c == ')' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            return line + offset as u32;
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+        line
+    }
+}
+
+/// Egy címkéző hívás (`tag` / `tagged`): a hívó, a hívás sor-tartománya és a címke, ahogy le van írva (`'gateways'`,
+/// `Gateway::class`; üres, ha nem olvasható ki).
+struct Tagging<'a> {
+    caller: Option<&'a str>,
+    lines: std::ops::RangeInclusive<u32>,
+    name: String,
+}
+
+impl Tagging<'_> {
+    /// A hivatkozás sorának szövege: a forrássor, elé a `tag 'név'`, ha a sorból magából nem derül ki (a több soros
+    /// lista egy eleme: `CardGateway::class,`).
+    fn text(&self, source: String) -> String {
+        let told = source.to_ascii_lowercase().contains("->tag")
+            && (self.name.is_empty() || source.contains(&self.name));
+        if told {
+            return source;
+        }
+        let label = format!("tag {}", self.name);
+        format!("{} · {source}", label.trim_end())
     }
 }
 
@@ -337,6 +407,13 @@ fn is_own(names: &Names<'_>, container: Option<&str>, keys: &[String]) -> bool {
         let own = names.keys(plain_name(container));
         own.first().is_some_and(|own| keys.contains(own))
     })
+}
+
+/// A hívás fogadója a konténer lehet-e (`$this->app`, `$app`, `app()`; fogadó nélkül is).
+fn on_container(call: &crate::model::Call) -> bool {
+    call.on
+        .as_deref()
+        .is_none_or(|on| on.to_ascii_lowercase().contains("app"))
 }
 
 /// Az osztály-mód találatai.
@@ -401,18 +478,39 @@ fn collect(root: &Path, files: &[PhpFile<'_>], input: &str) -> Option<Found> {
             .calls
             .iter()
             .filter(|call| {
-                BINDERS.contains(&call.target.to_ascii_lowercase().as_str())
-                    && call
-                        .on
-                        .as_deref()
-                        .is_none_or(|on| on.to_ascii_lowercase().contains("app"))
+                BINDERS.contains(&call.target.to_ascii_lowercase().as_str()) && on_container(call)
             })
             .map(|call| (call.caller.as_deref(), call.line))
             .collect();
+        // a címkézések (`tag([...], 'név')`, `tagged('név')`): a hívás sorai és a címke
+        let mut taggings: Vec<Tagging<'_>> = Vec::new();
+        for call in graph.calls.iter().filter(|call| on_container(call)) {
+            let target = call.target.to_ascii_lowercase();
+            if !TAGGERS.contains(&target.as_str()) {
+                continue;
+            }
+            let args = call.args.as_deref().unwrap_or_default();
+            // `tag(osztályok, címke)`: az utolsó argumentum; `tagged(címke)`: az első
+            let name = if target == "tag" {
+                args.last().filter(|_| args.len() > 1)
+            } else {
+                args.first()
+            };
+            taggings.push(Tagging {
+                caller: call.caller.as_deref(),
+                lines: call.line..=lines.call_end(root, rel, call.line, &target),
+                name: name.cloned().unwrap_or_default(),
+            });
+        }
         for call in &graph.calls {
+            let tagging = taggings.iter().find(|tagging| {
+                call.kind == "class_ref"
+                    && tagging.caller == call.caller.as_deref()
+                    && tagging.lines.contains(&call.line)
+            });
             let kind = match call.kind.as_str() {
                 "class_ref" => {
-                    if binders.contains(&(call.caller.as_deref(), call.line)) {
+                    if tagging.is_some() || binders.contains(&(call.caller.as_deref(), call.line)) {
                         Kind::Bind
                     } else {
                         Kind::Static
@@ -431,9 +529,13 @@ fn collect(root: &Path, files: &[PhpFile<'_>], input: &str) -> Option<Found> {
             if !hits(&keys) || config_sites.contains(&(rel.clone(), call.line)) {
                 continue;
             }
+            let source = lines.snippet(root, rel, call.line);
             items.push(Item {
                 kind,
-                text: lines.snippet(root, rel, call.line),
+                text: match tagging {
+                    Some(tagging) => tagging.text(source),
+                    None => source,
+                },
                 file: rel.clone(),
                 line: call.line,
                 unsure: false,

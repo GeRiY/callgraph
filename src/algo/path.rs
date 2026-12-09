@@ -438,10 +438,14 @@ pub(crate) fn render_kind(
         lines.push(format!("   ⇒ {}", effects::kind_text(effect, entries)));
     }
     if shown == 0 {
+        // a „nincs” csak a követett hívásokra igaz: a vendor-hívások mögé a bejárás nem lát be
+        let open = effects::unfollowed_note(graph, starts, depth + 1, rel, lang)
+            .map(|note| format!("; {note}"))
+            .unwrap_or_default();
         lines.push(crate::tfl!(
             lang,
-            "? no {kind} effect reachable from {a} within depth {depth}  (trace {a} --effects)",
-            "? nincs elérhető {kind} hatás innen: {a}, {depth} mélységen belül  (trace {a} --effects)"
+            "? no {kind} effect reachable from {a} within depth {depth}{open}  (trace {a} --effects)",
+            "? nincs elérhető {kind} hatás innen: {a}, {depth} mélységen belül{open}  (trace {a} --effects)"
         ));
     } else if holders.len() > shown {
         let more = holders.len() - shown;

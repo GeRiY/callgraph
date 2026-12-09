@@ -25,7 +25,7 @@ pub use container::Container;
 pub use control_flow::{Branch, ControlFlow};
 pub use facts::{FrameworkFacts, RenderFact, SharedFact};
 pub use file_graph::{FileGraph, Imports};
-pub use loops::{LazyRead, LoopFact};
+pub use loops::{LazyRead, LoopFact, loop_guess};
 pub use method::Method;
 pub use parse_error::{MAX_PARSE_ERRORS, ParseError};
 pub use property::Property;

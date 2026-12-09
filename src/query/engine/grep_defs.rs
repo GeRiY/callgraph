@@ -5,15 +5,23 @@
 //! függvényhívás (`format_price(...)`, konténer nélküli definícióra) kap sort; ha egy célra több definíció illik
 //! (azonos rövid nevű típusok), mindegyik `?` jelöléssel áll. A definíciót csak a hívó nyelvcsaládjának fájljaiban
 //! keressük (a Rust `Store::find` hívása nem a Swift `Store.find` definícióját jelenti).
+//!
+//! A saját példányon át hívott metódus (`$this->m()`, `this.m()`, `self.m()`) feloldás nélkül is kap sort: a hívó
+//! típusának saját (akár privát) definíciója a hívó fájljából, ennek híján az örökölt. Az örökölt definíciót (a
+//! típus trait-jei, utána a szülője) a feloldott `Ns\Osztály::m` cél is megkapja, ha az osztály maga nem
+//! definiálja a metódust (`$order->recalc()`, ahol a `recalc` az `Order` trait-jében áll).
 
 use super::QueryResult;
 use crate::index::{UNKNOWN_RECEIVER, plain_name, symbol_key};
-use crate::model::{Call, FileGraph, Method};
+use crate::model::{Call, Container, FileGraph, Method};
+use crate::query::filter::receiver_target;
 
 /// Legfeljebb ennyi cél kap definíció-sort (a többi célt egy `def … +N more targets` sor jelzi, keresés nélkül).
 const MAX_TARGETS: usize = 6;
 /// Egy (többértelmű) célhoz legfeljebb ennyi jelölt.
 const MAX_CANDIDATES: usize = 3;
+/// Az öröklési lánc (trait-ek, szülők) bejárásának legnagyobb mélysége.
+const MAX_ANCESTORS: usize = 8;
 
 /// Egy keresett cél.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +30,12 @@ enum Wanted {
     Key(String),
     /// Puszta nevű függvényhívás (`format_price`): konténer nélküli definíciót keres.
     Function(String),
+    /// A saját példányon át hívott metódus (`$this->m()`): a hívó fájlja, típusa és a metódus neve.
+    Own {
+        file: String,
+        container: String,
+        name: String,
+    },
 }
 
 /// A fájl nyelvcsaládja a kiterjesztésből (a JS / TS / Vue egy család, a `.blade.php` PHP).
@@ -38,9 +52,17 @@ fn family(file: &str) -> String {
 }
 
 /// A hívás keresett célja; a feloldatlan fogadójú metódushívásnak (`$x->save()`, `?::save`) nincs.
-fn wanted(call: &Call) -> Option<Wanted> {
+fn wanted(graph: &FileGraph, call: &Call) -> Option<Wanted> {
     if call.is_dynamic() {
         return None;
+    }
+    // `$this->m()`: a hívó típusán keressük (a `receiver_target` szűri a nem saját példányos és az összetett célt)
+    if receiver_target(graph, call).is_some() {
+        return Some(Wanted::Own {
+            file: graph.file.clone(),
+            container: plain_name(call.container.as_deref()?).to_owned(),
+            name: call.target.clone(),
+        });
     }
     if let Some(resolved) = call.resolved.as_deref() {
         return (!resolved.starts_with(UNKNOWN_RECEIVER))
@@ -102,9 +124,107 @@ fn method_line(graph: &FileGraph, method: &Method) -> String {
     )
 }
 
+/// A típus `name` nevű saját metódusainak sorai (a fájl `container` konténerében).
+fn own_methods(graph: &FileGraph, container: &str, name: &str) -> Vec<String> {
+    graph
+        .methods
+        .iter()
+        .filter(|method| {
+            plain_name(&method.name) == name
+                && method.container.as_deref().map(plain_name) == Some(container)
+        })
+        .map(|method| method_line(graph, method))
+        .collect()
+}
+
+/// A típus a hatókörben a teljes neve (`Ns\Osztály`) szerint, a `language` nyelvcsalád fájljaiban.
+fn type_in<'a>(
+    scope: &[&'a FileGraph],
+    language: &str,
+    fqn: &str,
+) -> Option<(&'a FileGraph, &'a Container)> {
+    let fqn = fqn.trim_start_matches('\\');
+    scope
+        .iter()
+        .copied()
+        .filter(|graph| family(&graph.file) == language)
+        .find_map(|graph| {
+            let namespace = graph.namespace.as_deref().unwrap_or_default();
+            graph
+                .containers
+                .iter()
+                .find(|container| symbol_key(namespace, None, plain_name(&container.name)) == fqn)
+                .map(|container| (graph, container))
+        })
+}
+
+/// A `container` örökölt `name` metódusának sorai a feloldás sorrendjében: a trait-jei (és azok ősei), utána a
+/// szülője ugyanígy; az első találat nyer. A hatókörön kívüli ősnél a lánc megszakad.
+fn inherited(
+    scope: &[&FileGraph],
+    language: &str,
+    container: &Container,
+    name: &str,
+    seen: &mut Vec<String>,
+) -> Vec<String> {
+    if seen.len() >= MAX_ANCESTORS {
+        return Vec::new();
+    }
+    let parents = [&container.traits, &container.extends];
+    for parent in parents.into_iter().flatten().flatten() {
+        if seen.contains(parent) {
+            continue;
+        }
+        seen.push(parent.clone());
+        let Some((graph, ancestor)) = type_in(scope, language, parent) else {
+            continue;
+        };
+        let own = own_methods(graph, plain_name(&ancestor.name), name);
+        if !own.is_empty() {
+            return own;
+        }
+        let deeper = inherited(scope, language, ancestor, name, seen);
+        if !deeper.is_empty() {
+            return deeper;
+        }
+    }
+    Vec::new()
+}
+
+/// A saját példányon át hívott metódus definíciója: a hívó fájljának típusában, ennek híján az ősökben.
+fn own_candidates(
+    scope: &[&FileGraph],
+    language: &str,
+    file: &str,
+    container: &str,
+    name: &str,
+) -> Vec<String> {
+    let Some(graph) = scope.iter().find(|graph| graph.file == file) else {
+        return Vec::new();
+    };
+    let own = own_methods(graph, container, name);
+    if !own.is_empty() {
+        return own;
+    }
+    graph
+        .containers
+        .iter()
+        .find(|c| plain_name(&c.name) == container)
+        .map(|c| inherited(scope, language, c, name, &mut Vec::new()))
+        .unwrap_or_default()
+}
+
 /// Egy cél definíciói a hatókör `language` nyelvcsaládú fájljaiban (a `def ` előtag nélküli sorok, ismétlődés
 /// nélkül).
 fn candidates(scope: &[&FileGraph], target: &Wanted, language: &str) -> Vec<String> {
+    if let Wanted::Own {
+        file,
+        container,
+        name,
+    } = target
+    {
+        return own_candidates(scope, language, file, container, name);
+    }
     let mut found: Vec<String> = Vec::new();
     let mut push = |line: String| {
         if !found.contains(&line) {
@@ -141,7 +261,15 @@ fn candidates(scope: &[&FileGraph], target: &Wanted, language: &str) -> Vec<Stri
                     push(method_line(graph, method));
                 }
             }
+            Wanted::Own { .. } => {}
         }
+    }
+    // `Ns\Osztály::m`, de az osztály maga nem definiálja: az örökölt (trait / szülő) definíció
+    if let (true, Wanted::Key(key)) = (found.is_empty(), target)
+        && let Some((owner, name)) = key.rsplit_once("::")
+        && let Some((_, container)) = type_in(scope, language, owner)
+    {
+        return inherited(scope, language, container, name, &mut Vec::new());
     }
     found
 }
@@ -153,7 +281,7 @@ pub(super) fn lines(scope: &[&FileGraph], hits: &[QueryResult]) -> Vec<String> {
     for row in hits {
         let language = family(&row.graph.file);
         for call in &row.graph.calls {
-            let Some(target) = wanted(call) else {
+            let Some(target) = wanted(&row.graph, call) else {
                 continue;
             };
             if !targets
@@ -176,13 +304,17 @@ pub(super) fn lines(scope: &[&FileGraph], hits: &[QueryResult]) -> Vec<String> {
         if found.is_empty() {
             continue;
         }
-        listed += 1;
         let mark = if found.len() > 1 { "  ?" } else { "" };
+        let before = out.len();
         for line in found.iter().take(MAX_CANDIDATES) {
             let line = format!("def {line}{mark}");
             if !out.contains(&line) {
                 out.push(line);
             }
+        }
+        // a keretet csak az új sort adó cél fogyasztja (két cél ugyanarra a trait-definícióra: egy sor)
+        if out.len() > before {
+            listed += 1;
         }
     }
     if more > 0 {
@@ -242,6 +374,41 @@ mod tests {
         );
         let scope = [&user];
         assert!(lines(&scope, &[hit(user.clone())]).is_empty());
+    }
+
+    #[test]
+    fn an_own_receiver_call_finds_the_private_and_the_trait_definition() {
+        let totals = php(
+            "/p/app/HasTotals.php",
+            "<?php\nnamespace App;\n\ntrait HasTotals\n{\n    public function recalc(int $x): int\n    {\n        return $x;\n    }\n}\n",
+        );
+        let order = php(
+            "/p/app/Order.php",
+            "<?php\nnamespace App;\n\nclass Order\n{\n    use HasTotals;\n\n    public function save(): void\n    {\n        $this->recalc(1);\n    }\n}\n",
+        );
+        let invoice = php(
+            "/p/app/Invoice.php",
+            "<?php\nnamespace App;\n\nclass Invoice\n{\n    public function run(Order $o): void\n    {\n        $this->recalc(2);\n        $o->recalc(3);\n    }\n\n    private function recalc(int $y): int\n    {\n        return $y;\n    }\n}\n",
+        );
+        let scope = [&totals, &order, &invoice];
+        // a privát saját definíció; az `Order::recalc` feloldott cél a trait definíciójára mutat
+        assert_eq!(
+            lines(&scope, &[hit(invoice.clone())]),
+            [
+                "def /p/app/Invoice.php:12 Invoice::recalc(int $y): int",
+                "def /p/app/HasTotals.php:6 HasTotals::recalc(int $x): int",
+            ],
+        );
+        // `$this->recalc()` az osztályban, amely a trait-et használja: a trait definíciója (egyszer)
+        assert_eq!(
+            lines(&scope, &[hit(order.clone()), hit(invoice.clone())]),
+            [
+                "def /p/app/HasTotals.php:6 HasTotals::recalc(int $x): int",
+                "def /p/app/Invoice.php:12 Invoice::recalc(int $y): int",
+            ],
+        );
+        // a hatókörön kívüli trait-hez nincs sor
+        assert!(lines(&[&order], &[hit(order.clone())]).is_empty());
     }
 
     #[test]

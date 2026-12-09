@@ -17,11 +17,17 @@ use crate::locate::ProjectSource;
 
 /// A cél mellékhatásai `depth` hívásnyira; mindig rövid szöveg (ismeretlen célnál egy sor).
 pub(crate) fn run(root: &Path, target: &str, depth: usize, lang: Lang) -> String {
+    run_with(root, target, depth, false, lang)
+}
+
+/// Mint a [`run`]; `full`: minden cél minden hívási helye kiírva (a tömör alak célonként néhányat mutat, a többi
+/// `+N (--full)`).
+pub(crate) fn run_with(root: &Path, target: &str, depth: usize, full: bool, lang: Lang) -> String {
     let target = target.trim();
     with_targets(
         root,
         &[target],
-        &|graph, starts, rel| answer(graph, &starts[0], target, depth, rel, lang),
+        &|graph, starts, rel| answer(graph, &starts[0], (target, depth, full), rel, lang),
         &|| unknown_line(target, lang),
     )
 }
@@ -112,11 +118,11 @@ pub(super) fn with_targets(
 fn answer(
     graph: &CallGraph,
     starts: &[NodeId],
-    target: &str,
-    depth: usize,
+    request: (&str, usize, bool),
     rel: &dyn Fn(&str) -> String,
     lang: Lang,
 ) -> String {
+    let (target, depth, full) = request;
     if starts.is_empty() {
         return unknown_line(target, lang);
     }
@@ -126,7 +132,7 @@ fn answer(
         Some(found) => format!("{}::{} {}", found.class, found.method, found.note(lang)),
         None => effects::start_label(graph, starts),
     };
-    effects::render(graph, &report, &label, rel, lang)
+    effects::render_full(graph, &report, &label, rel, full, lang)
 }
 
 /// Legfeljebb ennyi fájl a kétértelműség sorában, a többi `… +N`.
@@ -174,8 +180,9 @@ impl Ambiguity {
     }
 }
 
-/// A cél kétértelmű-e: rövid osztálynév (`Invoice::total`, névtér és fájl nélkül), amelyre a kezdő metódusok több
-/// fájl osztályaiból jöttek. A route, a `fájl::metódus` és a teljes nevű (`App\Billing\Invoice::total`) cél nem az.
+/// A cél kétértelmű-e: osztálynév (`Invoice::total`, fájl nélkül), amelyre a kezdő metódusok több fájl osztályaiból
+/// jöttek. A route és a `fájl::metódus` cél nem az; a teljes nevű (`App\Billing\Invoice::total`) csak akkor, ha a
+/// névtere egyik jelöltet sem választotta ki (pontos kulcs és a fájl útjára illő névtér híján több kezdő maradt).
 pub(super) fn ambiguity(
     graph: &CallGraph,
     target: &str,
@@ -183,9 +190,10 @@ pub(super) fn ambiguity(
     rel: &dyn Fn(&str) -> String,
 ) -> Option<Ambiguity> {
     let (class, method) = split_target(target)?;
-    if class.is_empty() || class.contains(['.', '/', '\\']) || starts.len() < 2 {
+    if class.is_empty() || class.contains(['.', '/']) || starts.len() < 2 {
         return None;
     }
+    let class = short_class(class);
     // a kezdők a rövid név szerinti találatok (a route-akciók nem); a fájlok a `MAX_STARTS` határ nélkül
     let all = by_class(graph, class, method);
     if !starts.iter().all(|id| all.contains(id)) {
@@ -306,10 +314,32 @@ fn add_starts(out: &mut Vec<NodeId>, ids: Vec<NodeId>) {
     }
 }
 
-/// A kezdő metódusok: a route-ok akciói, különben a `Osztály::metódus` / `fájl::metódus` cél.
+/// A `Osztály::metódus` alakú cél két fele (a `fájl::metódus` és a `::` nélküli cél nem az); a vezető `\` nélkül.
+fn class_target(target: &str) -> Option<(&str, &str)> {
+    let (left, method) = split_target(target)?;
+    let left = left.trim_start_matches('\\');
+    (!left.is_empty() && !left.contains(['.', '/'])).then_some((left, method))
+}
+
+/// A kezdő metódusok: a route-ok akciói, különben a `Osztály::metódus` / `fájl::metódus` cél. A névteres cél pontos
+/// kulcsa mindent megelőz (a route-akciók a rövid név szerint illenek, egy másik névtér azonos nevű osztályára is);
+/// a rövid nevű célnál az akciók mellé a többi azonos nevű osztály is bekerül (a kétértelműség így kimondható).
 fn find_starts(graph: &CallGraph, actions: &[(String, String)], target: &str) -> Vec<NodeId> {
     let mut out: Vec<NodeId> = Vec::new();
+    let class_target = class_target(target);
+    let namespaced = class_target.filter(|(class, _)| class.contains('\\'));
+    if let Some((class, method)) = namespaced
+        && let Some(id) = graph.node_of(&format!("{class}::{method}"))
+    {
+        return vec![id];
+    }
     for (class, method) in actions {
+        // névteres célnál csak a pontosan ilyen nevű osztály akciója (más kis-/nagybetűvel is)
+        if namespaced
+            .is_some_and(|(wanted, _)| !class.trim_start_matches('\\').eq_ignore_ascii_case(wanted))
+        {
+            continue;
+        }
         let exact = graph.node_of(&format!("{class}::{method}"));
         let ids = exact.map_or_else(
             || by_class(graph, short_class(class), method),
@@ -318,6 +348,10 @@ fn find_starts(graph: &CallGraph, actions: &[(String, String)], target: &str) ->
         add_starts(&mut out, ids);
     }
     if !out.is_empty() {
+        // rövid osztálynév: a route-akció mellett a többi azonos nevű osztály metódusa is kezdő
+        if let Some((class, method)) = class_target.filter(|_| namespaced.is_none()) {
+            add_starts(&mut out, by_class(graph, class, method));
+        }
         return out;
     }
     // a fájl maga (`resources/js/Pages/Refunds/Create.vue`, `Refunds/Create`): a fájl minden függvénye

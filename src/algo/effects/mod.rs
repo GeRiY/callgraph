@@ -20,7 +20,12 @@
 //! van, a jel `×loop?`, mögötte a ciklusbeli hívás helye (`← RegionReport.php:14`); a ciklusból hívott, lekérdezés
 //! nélküli segéd nem ad sort. A reláció-metódus ciklusbeli hívása (`$customer->orders()`) és a ciklusváltozó előre
 //! be nem töltött relációjának olvasása (`$order->customer->name`: találgatott él, `?`) `db read` — ezeket csak
-//! ciklusban veszi fel.
+//! ciklusban veszi fel. Kivétel: a reláció-metódus hívása, amelyet ugyanazon a soron lezáró / összesítő hívás követ
+//! (`$m->items()->count()`), mindig `db read` (a ciklus-jel csak ciklusban).
+//!
+//! Egy cél minden hívási helye látszik: címkénként legfeljebb `MAX_SITES` hely (`Order::save  app/X.php:12 · :30`),
+//! a többi `+N (--full)`; a `full` kiírás mindet felsorolja. A projekten kívüli (vendor) osztály be nem sorolt
+//! hívása (`app(Client::class)->table(..)`) a láblécbe kerül: mögé a bejárás nem lát be.
 
 mod rules;
 
@@ -32,8 +37,8 @@ use crate::index::UNKNOWN_RECEIVER;
 use crate::model::DYNAMIC_CALL;
 pub(crate) use rules::Effect;
 use rules::{
-    RULED, classify, db_chain_write, display, family_of, is_db_table, label_of, unfollowed_method,
-    unruled_extension,
+    RULED, classify, db_chain_write, display, family_of, is_db_table, label_of, relation_terminal,
+    short, unfollowed_method, unruled_extension, vendor_class,
 };
 
 /// Az alapértelmezett és a legnagyobb hívásmélység.
@@ -43,8 +48,12 @@ pub(crate) const MAX_DEPTH: usize = 8;
 const NODE_CAP: usize = 2000;
 /// Egy hatás-sorban legfeljebb ennyi cél, a többi `… +N`.
 const MAX_TARGETS: usize = 4;
+/// Egy célnál legfeljebb ennyi hívási hely, a többi `+N (--full)`.
+const MAX_SITES: usize = 4;
 /// A láblécben legfeljebb ennyi dinamikus hívási hely, a többi `… +N`.
 const MAX_DYNAMIC_SITES: usize = 3;
+/// A láblécben legfeljebb ennyi nem követett vendor-hívás, a többi `… +N`.
+const MAX_VENDOR_CALLS: usize = 3;
 /// A bekötés-kategóriák száma (event, observer, job, notification, route).
 const WIRE_KINDS: u8 = 5;
 /// A kezdő metódusok felső határa (egy URI sok route-ra is illeszkedhet).
@@ -59,6 +68,8 @@ const MAX_DIRECT: usize = 6;
 pub(crate) enum LoopMark {
     /// A hívás maga áll ciklus törzsében (`×loop`).
     Direct,
+    /// A hívás csak bizonytalan ciklusban áll (soronként futó callback, pl. `->column(fn ($row) => …)`): `×loop?`.
+    Maybe,
     /// A hordozó metódust ciklusból hívják: a ciklusbeli hívás helye (`×loop? ← fájl:sor`).
     Via((u32, u32)),
 }
@@ -93,7 +104,8 @@ struct Hit {
     looped: Option<LoopMark>,
 }
 
-/// Egy reláció-metódus hívása (`$customer->orders()`, lusta `$order->customer`): csak ciklusban lesz találat.
+/// Egy reláció-metódus hívása (`$customer->orders()`, lusta `$order->customer`): ciklusban, vagy ha lezáró hívás
+/// követi (`->count()`), találat lesz.
 #[derive(Debug, Clone, Copy)]
 struct RelationCall {
     holder: NodeId,
@@ -101,6 +113,8 @@ struct RelationCall {
     site: (u32, u32),
     unsure: bool,
     in_loop: bool,
+    /// Ugyanazon a soron lezáró / összesítő hívás áll (`->count()`, `->exists()`): a lekérdezés biztosan lefut.
+    terminal: bool,
 }
 
 /// A bejárás eredménye (a kiírás előtt).
@@ -122,38 +136,83 @@ pub(crate) struct Report {
     pub dynamic_followed: Vec<(u32, u32)>,
     /// A bejárt fájlok kiterjesztései (`.swift`), amelyek nyelvére nincs szabály-tábla; rendezve, egyszer.
     pub unruled: Vec<String>,
+    /// A projekten kívüli (vendor) osztály be nem sorolt hívásai: (címke, hívási hely); nem követettek.
+    pub vendor: Vec<(String, (u32, u32))>,
 }
 
-/// Egy kimeneti cél: a címke, az első hívási hely és a bizonytalanság.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Entry {
-    pub label: String,
+/// Egy cél egy hívási helye a saját jeleivel (ugyanaz a címke több helyen is állhat).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Place {
     pub site: (u32, u32),
     pub guess: bool,
-    /// A metódus, amelyikben a hívási hely van.
-    pub holder: NodeId,
-    /// A belépő hívás helye (`← OrderService.php:32`), ha a hordozó elég mélyen van.
+    /// A belépő hívás helye, ha a hordozó elég mélyen van.
     pub hop: Option<(u32, u32)>,
     /// A ciklus-jel (`×loop`), ha a hatás iterációnként fut.
     pub looped: Option<LoopMark>,
 }
 
-impl Entry {
-    /// A cél jelei a címke és a hely után: a bizonytalanság (` ?`) és a ciklus (` ×loop`, ` ×loop?`).
+impl Place {
+    /// A hely jelei: a bizonytalanság (` ?`) és a ciklus (` ×loop`, ` ×loop?`).
     fn marks(&self) -> String {
         let guess = if self.guess { " ?" } else { "" };
         let looped = match self.looped {
             Some(LoopMark::Direct) => " ×loop",
-            Some(LoopMark::Via(_)) => " ×loop?",
+            Some(LoopMark::Maybe | LoopMark::Via(_)) => " ×loop?",
             None => "",
         };
         format!("{guess}{looped}")
     }
 }
 
+/// Egy kimeneti cél: a címke, az első hívási hely (a jeleivel) és a címke további hívási helyei.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub label: String,
+    pub site: (u32, u32),
+    pub guess: bool,
+    /// A metódus, amelyikben az első hívási hely van.
+    pub holder: NodeId,
+    /// A belépő hívás helye (`← OrderService.php:32`), ha a hordozó elég mélyen van.
+    pub hop: Option<(u32, u32)>,
+    /// A ciklus-jel (`×loop`), ha a hatás iterációnként fut.
+    pub looped: Option<LoopMark>,
+    /// Ugyanennek a címkének a további hívási helyei, a bejárás sorrendjében.
+    pub more: Vec<Place>,
+}
+
+impl Entry {
+    /// A cél minden hívási helye, az elsővel kezdve.
+    fn places(&self) -> impl Iterator<Item = Place> + '_ {
+        let first = Place {
+            site: self.site,
+            guess: self.guess,
+            hop: self.hop,
+            looped: self.looped,
+        };
+        std::iter::once(first).chain(self.more.iter().copied())
+    }
+
+    /// A cél hívási helyeinek sorai a hordozó fájljában (`:17 · :25 ×loop`), a `trace --to` záró sorához; a
+    /// `MAX_SITES` fölötti rész `+N`.
+    fn lines_text(&self) -> String {
+        let mut text = self
+            .places()
+            .take(MAX_SITES)
+            .map(|place| format!(":{}{}", place.site.1, place.marks()))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let hidden = (self.more.len() + 1).saturating_sub(MAX_SITES);
+        if hidden > 0 {
+            text.push_str(&format!(" +{hidden}"));
+        }
+        text
+    }
+}
+
 impl Report {
     /// Egy hatás céljai: hívási helyenként összevonva (a bekötés a hívást és a példányosítást elnyomja, a hívás a
-    /// példányosítást a címkéjébe fűzi), majd címkénként egyszer, a bejárás sorrendjében.
+    /// példányosítást a címkéjébe fűzi), majd címkénként egyszer, a bejárás sorrendjében; a címke további hívási
+    /// helyei a cél `more` listájába kerülnek.
     pub(crate) fn entries(&self, effect: Effect) -> Vec<Entry> {
         self.entries_in(effect, None)
     }
@@ -172,14 +231,15 @@ impl Report {
             }
         }
         let mut out: Vec<Entry> = Vec::new();
-        // címkénként egyszer; a ciklusbeli előfordulás külön cél marad, ha az első nem ciklusbeli
-        let mut push = |entry: Entry| {
-            let covered = out.iter().any(|seen| {
-                seen.label == entry.label && (seen.looped.is_some() || entry.looped.is_none())
-            });
-            if !covered {
-                out.push(entry);
-            }
+        // címkénként egy cél; a címke további hívási helye (a saját jeleivel) az első mögé kerül
+        let mut push = |entry: Entry| match out.iter_mut().find(|seen| seen.label == entry.label) {
+            Some(seen) => seen.more.push(Place {
+                site: entry.site,
+                guess: entry.guess,
+                hop: entry.hop,
+                looped: entry.looped,
+            }),
+            None => out.push(entry),
         };
         for site in sites {
             let here: Vec<&Hit> = hits.iter().copied().filter(|h| h.site == site).collect();
@@ -197,6 +257,7 @@ impl Report {
                         holder: hit.holder,
                         hop: hit.hop,
                         looped: hit.looped,
+                        more: Vec::new(),
                     });
                 }
                 continue;
@@ -217,6 +278,7 @@ impl Report {
                 holder: here[0].holder,
                 hop: here.iter().find_map(|h| h.hop),
                 looped: here.iter().find_map(|h| h.looped),
+                more: Vec::new(),
             });
         }
         out
@@ -246,6 +308,8 @@ struct Walk<'g> {
     hop: Option<(u32, u32)>,
     /// A bejárt reláció-metódus hívások (a bejárás végén, a ciklus-környezet ismeretében lesznek találatok).
     relations: Vec<RelationCall>,
+    /// A projekt osztályainak (konténereinek) rövid nevei; az első vendor-jelöltnél készül el.
+    containers: Option<HashSet<&'g str>>,
 }
 
 /// A kezdő metódusokból `depth` hívásnyira elérhető mellékhatások. A `depth` 1 és `MAX_DEPTH` közé szorul.
@@ -265,6 +329,7 @@ pub(crate) fn analyze(graph: &CallGraph, starts: &[NodeId], depth: usize) -> Rep
         holder: NodeId(0),
         hop: None,
         relations: Vec::new(),
+        containers: None,
     };
     for &start in starts {
         walk.best.insert(start, (0, false));
@@ -377,6 +442,20 @@ impl<'g> Walk<'g> {
         } else {
             None
         };
+        // a reláció-metódus hívások helyei: az ugyanott álló lezáró hívás (`->count()`) a reláció találatába olvad
+        let relation_sites: Vec<(u32, u32)> = edges
+            .iter()
+            .filter(|edge| {
+                !graph.node(edge.to).is_leaf() && !is_wire(edge) && is_relation(graph, edge.to)
+            })
+            .map(|edge| edge.call_site)
+            .collect();
+        let terminal_at = |site: (u32, u32)| {
+            edges.iter().any(|other| {
+                let leaf = graph.node(other.to);
+                other.call_site == site && leaf.is_leaf() && relation_terminal(&leaf.name)
+            })
+        };
         for edge in edges {
             let target = graph.node(edge.to);
             let unsure = guess || edge.certainty == Certainty::Guess;
@@ -481,12 +560,7 @@ impl<'g> Walk<'g> {
                             edge.in_loop,
                         );
                     }
-                    None if target.name.starts_with(UNKNOWN_RECEIVER)
-                        || unfollowed_method(&target.name, category, family) =>
-                    {
-                        self.name_only.insert((edge.call_site, edge.to));
-                    }
-                    None => {}
+                    None => self.unclassified(edge, category, family, &relation_sites),
                 }
                 continue;
             }
@@ -496,7 +570,8 @@ impl<'g> Walk<'g> {
             {
                 self.report.dynamic_followed.push(edge.call_site);
             }
-            // reláció-metódus hívása: lekérdezés, de csak ciklusban számít (a bejárás végén dől el)
+            // reláció-metódus hívása: lekérdezés; ciklusban, vagy ha lezáró hívás követi, számít (a bejárás végén
+            // dől el)
             if is_relation(graph, edge.to) {
                 self.relations.push(RelationCall {
                     holder: node,
@@ -504,15 +579,93 @@ impl<'g> Walk<'g> {
                     site: edge.call_site,
                     unsure,
                     in_loop: edge.in_loop,
+                    terminal: terminal_at(edge.call_site),
                 });
             }
             self.step(edge.to, at, unsure, Some(edge.call_site));
         }
     }
 
+    /// Be nem sorolt levél-hívás: vendor-osztály hívása (a láblécbe, a helyével), a vendor-hívás sorára láncolt név
+    /// szerinti hívás (`app(Client::class)->table(..)->query()`: a lánc a vendor-osztályé), különben név szerinti
+    /// (nem követett) hívás. A reláció-hívás sorának lezárója (`->count()`) a reláció találatába olvad.
+    fn unclassified(
+        &mut self,
+        edge: &Edge,
+        category: &str,
+        family: rules::Family,
+        relation_sites: &[(u32, u32)],
+    ) {
+        let graph = self.graph;
+        let name: &'g str = &graph.node(edge.to).name;
+        let site = edge.call_site;
+        if let Some(bare) = name.strip_prefix(UNKNOWN_RECEIVER) {
+            if relation_sites.contains(&site) && relation_terminal(name) {
+                return;
+            }
+            // ugyanazon a soron vendor-osztály hívása áll: a lánc tagja, a vendor-osztály nevével
+            let mut chained: Option<&'g str> = None;
+            for other in graph.callees(self.holder) {
+                let leaf = graph.node(other.to);
+                if other.call_site == site && leaf.is_leaf() {
+                    chained = self.vendor_short(&leaf.name, family);
+                    if chained.is_some() {
+                        break;
+                    }
+                }
+            }
+            match chained {
+                Some(class) => self.vendor_call(format!("{class}::{bare}"), site),
+                None => {
+                    self.name_only.insert((site, edge.to));
+                }
+            }
+            return;
+        }
+        if self.vendor_short(name, family).is_some() {
+            self.vendor_call(label_of(name, family), site);
+        } else if unfollowed_method(name, category, family) {
+            self.name_only.insert((site, edge.to));
+        }
+    }
+
+    /// A levél osztályának rövid neve, ha projekten kívüli (vendor) osztály metódusa: névteres, nem a keretrendszer
+    /// magja, és a projektben nincs ilyen nevű osztály.
+    fn vendor_short(&mut self, text: &'g str, family: rules::Family) -> Option<&'g str> {
+        let class = short(vendor_class(text, family)?);
+        let graph = self.graph;
+        let containers = self.containers.get_or_insert_with(|| {
+            graph
+                .ids()
+                .filter_map(|id| {
+                    let node = graph.node(id);
+                    if node.is_leaf() {
+                        None
+                    } else {
+                        node.container.as_deref()
+                    }
+                })
+                .collect()
+        });
+        (!containers.contains(class)).then_some(class)
+    }
+
+    /// Egy nem követett vendor-hívás (címke és hely szerint egyszer).
+    fn vendor_call(&mut self, label: String, site: (u32, u32)) {
+        let seen = self
+            .report
+            .vendor
+            .iter()
+            .any(|(known, at)| *at == site && *known == label);
+        if !seen {
+            self.report.vendor.push((label, site));
+        }
+    }
+
     /// A ciklus-jelek a bejárás végén: a ciklus törzséből hívott metódusok (és azok hívottjai, bekötésen át nem)
     /// iterációnként futnak; a bennük lévő adatbázis-hatás a ciklusbeli hívás helyével jelölt, a ciklusban álló
-    /// hívás maga közvetlenül. A reláció-metódus hívásaiból itt lesz `db read` — csak ciklus-környezetben.
+    /// hívás maga közvetlenül. A reláció-metódus hívásaiból itt lesz `db read`: ciklus-környezetben, vagy ha
+    /// lezáró hívás követi (`->count()`) — a ciklus-jel akkor is csak ciklusban.
     fn mark_loops(&mut self, expanded: &HashSet<NodeId>) {
         let graph = self.graph;
         let carries = |edge: &Edge| {
@@ -548,7 +701,7 @@ impl<'g> Walk<'g> {
             }
         }
         for call in std::mem::take(&mut self.relations) {
-            if !(call.in_loop || looped.contains_key(&call.holder)) {
+            if !(call.terminal || call.in_loop || looped.contains_key(&call.holder)) {
                 continue;
             }
             self.holder = call.holder;
@@ -567,7 +720,18 @@ impl<'g> Walk<'g> {
                 continue;
             }
             hit.looped = if hit.in_loop {
-                Some(LoopMark::Direct)
+                // csak bizonytalan ciklus-élek (callback-sor) ezen a helyen → `×loop?`
+                let mut edges = graph
+                    .callees(hit.holder)
+                    .iter()
+                    .filter(|edge| edge.call_site == hit.site && edge.in_loop)
+                    .peekable();
+                let guess = edges.peek().is_some() && edges.all(|edge| edge.loop_guess);
+                Some(if guess {
+                    LoopMark::Maybe
+                } else {
+                    LoopMark::Direct
+                })
             } else {
                 looped.get(&hit.holder).map(|&site| LoopMark::Via(site))
             };
@@ -735,7 +899,7 @@ pub(crate) fn holders(
 pub(crate) fn kind_text(effect: Effect, entries: &[Entry]) -> String {
     let shown: Vec<String> = entries
         .iter()
-        .map(|entry| format!("{} :{}{}", entry.label, entry.site.1, entry.marks()))
+        .map(|entry| format!("{} {}", entry.label, entry.lines_text()))
         .collect();
     format!("{} {}", effect.label(), shown.join(" · "))
 }
@@ -758,12 +922,7 @@ pub(crate) fn direct_line(graph: &CallGraph, node: NodeId) -> Option<String> {
             } else {
                 String::new()
             };
-            parts.push(format!(
-                "{kind}{} :{}{}",
-                entry.label,
-                entry.site.1,
-                entry.marks()
-            ));
+            parts.push(format!("{kind}{} {}", entry.label, entry.lines_text()));
         }
     }
     if parts.is_empty() {
@@ -841,13 +1000,95 @@ fn dynamic_lines(
     lines
 }
 
-/// A jelentés szövege: fejléc, soronként egy hatás-fajta, lábléc (csak ha valami nem lett követve). A `rel` a
-/// fájl útját a projekthez viszonyítja.
+/// A nem követett vendor-hívások lábléc-sora a címkékkel és a helyekkel (`? 2 vendor calls not followed
+/// (Client::table app/Services/Sync.php:14, Client::query :14)`); ha nincs ilyen hívás, `None`.
+fn vendor_line(
+    graph: &CallGraph,
+    report: &Report,
+    rel: &dyn Fn(&str) -> String,
+    lang: Lang,
+) -> Option<String> {
+    let n = report.vendor.len();
+    if n == 0 {
+        return None;
+    }
+    let mut previous: Option<u32> = None;
+    let mut calls = report
+        .vendor
+        .iter()
+        .take(MAX_VENDOR_CALLS)
+        .map(|(label, site)| format!("{label} {}", site_text(graph, rel, *site, &mut previous)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if n > MAX_VENDOR_CALLS {
+        calls.push_str(&format!(" … +{}", n - MAX_VENDOR_CALLS));
+    }
+    Some(if n == 1 {
+        crate::tfl!(
+            lang,
+            "? {n} vendor call not followed ({calls})",
+            "? {n} vendor-hívás nincs követve ({calls})"
+        )
+    } else {
+        crate::tfl!(
+            lang,
+            "? {n} vendor calls not followed ({calls})",
+            "? {n} vendor-hívás nincs követve ({calls})"
+        )
+    })
+}
+
+/// A `trace --to <fajta>` „nincs elérhető hatás” sorának toldaléka: a kezdőkből `depth` hívásnyira hány
+/// vendor-hívás mögé nem látott be a bejárás, az első címkéjével és helyével (`2 vendor calls not followed
+/// (Client::table app/Services/Sync.php:14 …)`). Ha nincs ilyen, `None`.
+pub(crate) fn unfollowed_note(
+    graph: &CallGraph,
+    starts: &[NodeId],
+    depth: usize,
+    rel: &dyn Fn(&str) -> String,
+    lang: Lang,
+) -> Option<String> {
+    let report = analyze(graph, starts, depth);
+    let (label, site) = report.vendor.first()?;
+    let n = report.vendor.len();
+    let place = site_text(graph, rel, *site, &mut None);
+    let more = if n > 1 { " …" } else { "" };
+    Some(if n == 1 {
+        crate::tfl!(
+            lang,
+            "{n} vendor call not followed ({label} {place}{more})",
+            "{n} vendor-hívás nincs követve ({label} {place}{more})"
+        )
+    } else {
+        crate::tfl!(
+            lang,
+            "{n} vendor calls not followed ({label} {place}{more})",
+            "{n} vendor-hívás nincs követve ({label} {place}{more})"
+        )
+    })
+}
+
+/// A jelentés szövege a szokásos (tömör) alakban: lásd [`render_full`].
 pub(crate) fn render(
     graph: &CallGraph,
     report: &Report,
     start: &str,
     rel: &dyn Fn(&str) -> String,
+    lang: Lang,
+) -> String {
+    render_full(graph, report, start, rel, false, lang)
+}
+
+/// A jelentés szövege: fejléc, soronként egy hatás-fajta, lábléc (csak ha valami nem lett követve). A `rel` a
+/// fájl útját a projekthez viszonyítja. Egy cél minden hívási helye áll a címkéje után (`Order::save  app/X.php:12
+/// · :30`); a tömör alak soronként `MAX_TARGETS` célt és célonként `MAX_SITES` helyet ír ki (a többi `+N
+/// (--full)`), a `full` mindet.
+pub(crate) fn render_full(
+    graph: &CallGraph,
+    report: &Report,
+    start: &str,
+    rel: &dyn Fn(&str) -> String,
+    full: bool,
     lang: Lang,
 ) -> String {
     let depth = report.depth;
@@ -870,30 +1111,49 @@ pub(crate) fn render(
         if entries.is_empty() {
             continue;
         }
+        let (targets, sites) = if full {
+            (entries.len(), usize::MAX)
+        } else {
+            (MAX_TARGETS, MAX_SITES)
+        };
         let mut previous: Option<u32> = None;
-        // a belépő hívás helye soronként egyszer: az első célnál, amelyiknek van
+        // a belépő hívás helye soronként egyszer: az első helynél, amelyiknek van
         let mut hop_shown = false;
         let shown: Vec<String> = entries
             .iter()
-            .take(MAX_TARGETS)
+            .take(targets)
             .map(|entry| {
-                let place = site_text(graph, rel, entry.site, &mut previous);
-                let marks = entry.marks();
-                // a ciklusból hívott segéd hatása mindig a ciklusbeli hívás helyével áll
-                let hop = match (entry.looped, entry.hop) {
-                    (Some(LoopMark::Via(site)), _) => format!(" ← {}", hop_text(graph, rel, site)),
-                    (_, Some(site)) if !hop_shown => {
-                        hop_shown = true;
-                        format!(" ← {}", hop_text(graph, rel, site))
-                    }
-                    _ => String::new(),
-                };
-                format!("{}  {place}{marks}{hop}", entry.label)
+                let places: Vec<String> = entry
+                    .places()
+                    .take(sites)
+                    .map(|place| {
+                        let at = site_text(graph, rel, place.site, &mut previous);
+                        let marks = place.marks();
+                        // a ciklusból hívott segéd hatása mindig a ciklusbeli hívás helyével áll
+                        let hop = match (place.looped, place.hop) {
+                            (Some(LoopMark::Via(site)), _) => {
+                                format!(" ← {}", hop_text(graph, rel, site))
+                            }
+                            (_, Some(site)) if !hop_shown => {
+                                hop_shown = true;
+                                format!(" ← {}", hop_text(graph, rel, site))
+                            }
+                            _ => String::new(),
+                        };
+                        format!("{at}{marks}{hop}")
+                    })
+                    .collect();
+                let mut text = format!("{}  {}", entry.label, places.join(" · "));
+                let hidden = (entry.more.len() + 1).saturating_sub(sites);
+                if hidden > 0 {
+                    text.push_str(&format!(" +{hidden} (--full)"));
+                }
+                text
             })
             .collect();
         let mut line = format!("{:<10} {}", effect.label(), shown.join(" · "));
-        if entries.len() > MAX_TARGETS {
-            line.push_str(&format!(" … +{}", entries.len() - MAX_TARGETS));
+        if entries.len() > targets {
+            line.push_str(&format!(" … +{} (--full)", entries.len() - targets));
         }
         lines.push(line);
     }
@@ -950,6 +1210,7 @@ pub(crate) fn render(
             "? nem követve: {list} (--depth / callers az ellenőrzéshez)"
         ));
     }
+    lines.extend(vendor_line(graph, report, rel, lang));
     lines.extend(dynamic_lines(graph, report, rel, lang));
     format!("{}\n", lines.join("\n"))
 }

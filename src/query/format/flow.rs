@@ -5,7 +5,9 @@
 //! adatbázis-hívás (a hatás-szabályok szerint), a ciklusból hívott, fájlon belüli segédmetódusé (`query? L30
 //! Order::where() via L14 $this->spent()`), vagy a ciklusváltozó relációjának elérése (`query? L23
 //! $order->customer`; a fájl magában nem tudja, hogy a név reláció-e, ezért `?`). Az előre betöltött reláció
-//! (`with('orders')`) és a tiszta segéd nem ad sort.
+//! (`with('orders')`) és a tiszta segéd nem ad sort. A memóriabeli kollekción hívott `first` / `get` / `count` nem
+//! lekérdezés (a frontend a hívást a kollekcióra oldja fel). A bizonytalan ciklus (egy ismeretlen metódus soronkénti
+//! closure-je: `loop L9 column? $table → query? L9 Order::where()`) fajtája és minden lekérdezése `?`-es.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -103,7 +105,8 @@ fn helper_queries(
 }
 
 /// A ciklus-sorok: ciklusonként egy sor a benne futó lekérdezésekkel; `picked` a kijelölt metódusokra szűr. A
-/// lekérdezés a legbelső őt tartalmazó ciklusnál áll.
+/// lekérdezés a legbelső őt tartalmazó ciklusnál áll; a biztos ciklus megelőzi a bizonytalant (egy `foreach`
+/// törzsében a hívás biztosan ismétlődik, akkor is, ha egy soronkénti closure-ben áll — mint a `model::loop_guess`).
 fn loop_lines(graph: &FileGraph, picked: &dyn Fn(&Option<String>) -> bool) -> Vec<String> {
     let loops = &graph.loops;
     let mut found: Vec<Vec<Query>> = loops.iter().map(|_| Vec::new()).collect();
@@ -111,12 +114,8 @@ fn loop_lines(graph: &FileGraph, picked: &dyn Fn(&Option<String>) -> bool) -> Ve
         loops
             .iter()
             .enumerate()
-            .filter(|(_, fact)| {
-                fact.container == call.container
-                    && fact.caller == call.caller
-                    && (fact.line..=fact.end_line).contains(&call.line)
-            })
-            .min_by_key(|(at, fact)| (fact.end_line - fact.line, *at))
+            .filter(|(_, fact)| fact.holds(call))
+            .min_by_key(|(at, fact)| (fact.unsure, fact.end_line - fact.line, *at))
             .map(|(at, _)| at)
     };
     for call in graph.calls.iter().filter(|call| call.in_loop) {
@@ -127,7 +126,8 @@ fn loop_lines(graph: &FileGraph, picked: &dyn Fn(&Option<String>) -> bool) -> Ve
             found[at].push(Query {
                 line: call.line,
                 text: call_text(call, &graph.file),
-                unsure,
+                // bizonytalan ciklusban (`->column(fn ($row) => …)`) a biztos lekérdezés is csak talán ismétlődik
+                unsure: unsure || loops[at].unsure,
                 via: None,
             });
         } else if let Some(method) = local_method(graph, call) {
@@ -173,9 +173,14 @@ fn loop_lines(graph: &FileGraph, picked: &dyn Fn(&Option<String>) -> bool) -> Ve
         } else {
             format!("L{}", fact.line)
         };
+        let kind = if fact.unsure {
+            format!("{}?", fact.kind)
+        } else {
+            fact.kind.clone()
+        };
         let head = match &fact.source {
-            Some(source) => format!("{} {source}", fact.kind),
-            None => fact.kind.clone(),
+            Some(source) => format!("{kind} {source}"),
+            None => kind,
         };
         let shown: Vec<String> = queries
             .iter()

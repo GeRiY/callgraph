@@ -97,6 +97,9 @@ pub(crate) struct Edge {
     pub category: u8,
     /// A hívás ciklus törzsében áll (`Call::in_loop`): iterációnként fut. A 16 bájtba belefér.
     pub in_loop: bool,
+    /// A ciklus bizonytalan (`LoopFact::unsure`: ismeretlen metódus soronkénti closure-je): a jel `×loop?`. Csak
+    /// `in_loop` mellett igaz. Ez is belefér a 16 bájtba.
+    pub loop_guess: bool,
 }
 
 /// Egy bekötés-él (event → figyelő) többlet-adata, amely nem fér az `Edge` 16 bájtjába.
@@ -420,6 +423,8 @@ struct Builder<'a> {
     wire_notes: HashMap<WireKey, WireNote>,
     /// Az éppen felvett hívás ciklusban áll-e: a `push` ezt írja az élre.
     in_loop: bool,
+    /// Az éppen felvett hívás ciklusa bizonytalan-e (`Edge::loop_guess`).
+    loop_guess: bool,
     /// A `config/<név>.php` fájlok a rekordok közt: név → a fájlok sorszámai (az első dinamikus hívásnál épül).
     config_index: Option<HashMap<String, Vec<usize>>>,
     /// A beolvasott konfig-fájlok a fájl sorszáma szerint (`None`: nem olvasható).
@@ -493,6 +498,7 @@ impl<'a> Builder<'a> {
             raw: Vec::new(),
             wire_notes: HashMap::new(),
             in_loop: false,
+            loop_guess: false,
             config_index: None,
             configs: HashMap::new(),
         }
@@ -967,6 +973,7 @@ impl<'a> Builder<'a> {
                 certainty,
                 category,
                 in_loop: self.in_loop,
+                loop_guess: self.in_loop && self.loop_guess,
             },
         ));
     }
@@ -989,6 +996,7 @@ impl<'a> Builder<'a> {
                 let category = self.category(&call.category);
                 let site = (fi as u32, call.line);
                 self.in_loop = call.in_loop;
+                self.loop_guess = crate::model::loop_guess(&graph.loops, call);
                 // PHP: a dinamikus hívás (`app($class)->{$method}()`) találgatott céljai: a metódus által olvasott
                 // konfig-kulcs / konstans-térkép osztályai, vagy a saját osztály előtag szerinti metódusai; a
                 // jelölés (a `Leaf` él) megmarad mellette
@@ -1038,6 +1046,7 @@ impl<'a> Builder<'a> {
             }
         }
         self.in_loop = false;
+        self.loop_guess = false;
     }
 
     /// A dinamikus hívás találgatott céljai (rendezve, egyszer, legfeljebb `MAX_DYNAMIC`):
@@ -1372,7 +1381,14 @@ impl<'a> Builder<'a> {
         self.raw.dedup_by(|b, a| {
             let same = a.0 == b.0 && a.1.to == b.1.to && a.1.call_site == b.1.call_site;
             if same {
-                // ugyanaz a hívás ciklusban is áll (pl. egy soron két hívás): a megmaradó él viszi a jelölést
+                // ugyanaz a hívás ciklusban is áll (pl. egy soron két hívás): a megmaradó él viszi a jelölést; a
+                // ciklus csak akkor bizonytalan, ha minden ciklusbeli példánya az
+                a.1.loop_guess = match (a.1.in_loop, b.1.in_loop) {
+                    (true, true) => a.1.loop_guess && b.1.loop_guess,
+                    (true, false) => a.1.loop_guess,
+                    (false, true) => b.1.loop_guess,
+                    (false, false) => false,
+                };
                 a.1.in_loop |= b.1.in_loop;
             }
             same

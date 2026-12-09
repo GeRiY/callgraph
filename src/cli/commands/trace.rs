@@ -17,6 +17,8 @@ pub struct TraceCommand {
     to: Option<(String, usize)>,
     /// `--budget [N]`: a token-keret (a cél módosításához kellő kontextus).
     budget: Option<usize>,
+    /// `--effects --full`: minden hívási hely.
+    full: bool,
     home: SkillHome,
 }
 
@@ -27,6 +29,7 @@ impl TraceCommand {
         effects: Option<usize>,
         to: Option<(String, usize)>,
         budget: Option<usize>,
+        full: bool,
         home: SkillHome,
     ) -> Self {
         Self {
@@ -35,6 +38,7 @@ impl TraceCommand {
             effects,
             to,
             budget,
+            full,
             home,
         }
     }
@@ -54,9 +58,13 @@ impl Command for TraceCommand {
             (Some((to, depth)), _) => {
                 crate::packages::frameworks::trace_path::run(&root, &self.target, to, *depth, lang)
             }
-            (None, Some(depth)) => {
-                crate::packages::frameworks::trace_effects::run(&root, &self.target, depth, lang)
-            }
+            (None, Some(depth)) => crate::packages::frameworks::trace_effects::run_with(
+                &root,
+                &self.target,
+                depth,
+                self.full,
+                lang,
+            ),
             (None, None) => crate::packages::frameworks::trace::run(&root, &self.target, lang),
         };
         out.write_all(text.as_bytes())?;

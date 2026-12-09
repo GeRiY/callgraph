@@ -8,8 +8,8 @@ use super::CliArgs;
 /// The command usage (shared by the CLI and the error message).
 pub(crate) fn trace_usage() -> &'static str {
     crate::t!(
-        "callgraph trace <target> [--effects | --to <B> | --budget [N]] [--depth N] [--project <alias|dir>]  (one compact chain, at most 30 lines: route -> middleware -> controller action -> FormRequest rules -> models -> Inertia page and its props -> child components; target: route::name, route:GET:/uri, a URI, Controller::method, file::method, Pages/X.vue, livewire:counter or filament:posts; --effects: the side effects the target can cause (db, event, queue, mail, http, cache, files, log) with file:line, depth 5 by default, at most 8; --to <B>: the call path from the target to B with file:line per step, B's own effects, alternatives and the nearest reached methods if none, depth 6 by default, at most 8; B may be an effect kind (http, mail, \"db write\"): the path to each such call site; --budget [N]: what to read to change the target within ~N tokens, 600 by default: its body, callers with call sites, callee signatures, event/job wiring, tests)",
-        "callgraph trace <cél> [--effects | --to <B> | --budget [N]] [--depth N] [--project <alias|mappa>]  (egy tömör lánc, legfeljebb 30 sor: route -> middleware -> controller-akció -> FormRequest-szabályok -> modellek -> Inertia-oldal és props-ai -> gyerek-komponensek; cél: route::név, route:GET:/uri, egy URI, Controller::metódus, fájl::metódus, Pages/X.vue, livewire:counter vagy filament:posts; --effects: a cél mellékhatásai (db, event, queue, mail, http, cache, files, log) fájl:sorral, alapból 5 mély, legfeljebb 8; --to <B>: a hívás-út a céltól B-ig lépésenként fájl:sorral, a B saját hatásaival, alternatívákkal, út híján a legközelebb elért metódusokkal, alapból 6 mély, legfeljebb 8; a B hatás-fajta is lehet (http, mail, \"db write\"): út minden ilyen hívási helyig; --budget [N]: mit olvass a cél módosításához kb. N tokenben, alapból 600: a törzse, a hívók hívási helyekkel, a hívottak aláírása, event/job bekötés, tesztek)"
+        "callgraph trace <target> [--effects [--full] | --to <B> | --budget [N]] [--depth N] [--project <alias|dir>]  (one compact chain, at most 30 lines: route -> middleware -> controller action -> FormRequest rules -> models -> Inertia page and its props -> child components; target: route::name, route:GET:/uri, a URI, Controller::method, file::method, Pages/X.vue, livewire:counter or filament:posts; --effects: the side effects the target can cause (db, event, queue, mail, http, cache, files, log) with file:line, depth 5 by default, at most 8; --to <B>: the call path from the target to B with file:line per step, B's own effects, alternatives and the nearest reached methods if none, depth 6 by default, at most 8; B may be an effect kind (http, mail, \"db write\"): the path to each such call site; --budget [N]: what to read to change the target within ~N tokens, 600 by default: its body, callers with call sites, callee signatures, event/job wiring, tests)",
+        "callgraph trace <cél> [--effects [--full] | --to <B> | --budget [N]] [--depth N] [--project <alias|mappa>]  (egy tömör lánc, legfeljebb 30 sor: route -> middleware -> controller-akció -> FormRequest-szabályok -> modellek -> Inertia-oldal és props-ai -> gyerek-komponensek; cél: route::név, route:GET:/uri, egy URI, Controller::metódus, fájl::metódus, Pages/X.vue, livewire:counter vagy filament:posts; --effects: a cél mellékhatásai (db, event, queue, mail, http, cache, files, log) fájl:sorral, alapból 5 mély, legfeljebb 8; --to <B>: a hívás-út a céltól B-ig lépésenként fájl:sorral, a B saját hatásaival, alternatívákkal, út híján a legközelebb elért metódusokkal, alapból 6 mély, legfeljebb 8; a B hatás-fajta is lehet (http, mail, \"db write\"): út minden ilyen hívási helyig; --budget [N]: mit olvass a cél módosításához kb. N tokenben, alapból 600: a törzse, a hívók hívási helyekkel, a hívottak aláírása, event/job bekötés, tesztek)"
     )
 }
 
@@ -26,6 +26,7 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
     let mut to: Option<String> = None;
     let mut depth: Option<usize> = None;
     let mut budget: Option<usize> = None;
+    let mut full = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -35,6 +36,7 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
             }
             x if x.starts_with("--project=") => project = Some(x["--project=".len()..].to_owned()),
             "--effects" => effects = true,
+            "--full" => full = true,
             "--to" if i + 1 < args.len() && to.is_none() => {
                 to = Some(args[i + 1].trim().to_owned());
                 i += 1;
@@ -81,6 +83,7 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
         || budget.is_some() && (effects || to.is_some() || depth.is_some() || budget == Some(0))
         || depth.is_some() && !effects && to.is_none()
         || depth == Some(0)
+        || full && !effects
     {
         return Err(usage());
     }
@@ -100,6 +103,7 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
         effects,
         to,
         budget,
+        full,
     })
 }
 
@@ -120,7 +124,8 @@ mod tests {
                 project: None,
                 effects: None,
                 to: None,
-                budget: None
+                budget: None,
+                full: false
             }
         );
         assert_eq!(
@@ -130,7 +135,8 @@ mod tests {
                 project: Some("/x".into()),
                 effects: None,
                 to: None,
-                budget: None
+                budget: None,
+                full: false
             }
         );
         for bad in [
@@ -148,6 +154,8 @@ mod tests {
             &["a", "--budget", "0"],
             &["a", "--budget", "5", "--effects"],
             &["a", "--budget=x"],
+            &["a", "--full"],
+            &["a", "--to", "b", "--full"],
             &["a", "--budget", "--depth", "2"],
             &[" "],
         ] {

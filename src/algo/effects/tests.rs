@@ -355,7 +355,7 @@ fn many_targets_are_capped_with_a_count() {
     let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
     let text = render(&graph, &report, "Many::all", &rel, Lang::En);
     let line = text.lines().find(|l| l.starts_with("db write")).unwrap();
-    assert!(line.ends_with(" … +3"), "{line}");
+    assert!(line.ends_with(" … +3 (--full)"), "{line}");
     // az első cél teljes úttal, a többi ugyanabból a fájlból csak sorral
     assert!(
         line.contains("A::create  app/Many.php:10 · B::create  :11"),
@@ -1212,4 +1212,254 @@ fn the_flow_helper_classifies_db_calls_without_the_graph() {
     ));
     assert_eq!(db_effect_of(&count, "app/Report.php"), None);
     assert_eq!(db_effect_of(&call(log_info(10)), "app/Report.php"), None);
+}
+
+// --- minden hívási hely, vendor-hívások, lezárt reláció-lánc ---
+
+/// `$order->save()` (a fogadó típusa ismert: `App\Models\Order::save`) a megadott sorban.
+fn order_save(line: u32) -> Spec<'static> {
+    (
+        "method_call",
+        "model_use",
+        "save",
+        Some("App\\Models\\Order::save"),
+        Some("$order"),
+        line,
+    )
+}
+
+#[test]
+fn every_call_site_of_a_target_is_listed_and_the_rest_is_counted() {
+    let calls: Vec<Spec<'_>> = [10, 14, 18, 20, 22].into_iter().map(order_save).collect();
+    let files = [file("/p/app/Svc.php", "Svc", "run", &calls)];
+    let graph = graph_of(&files);
+    let starts = start(&graph, "App\\Svc::run");
+    let report = analyze(&graph, &starts, 2);
+    // egy cél (címke), az első helye után a többi négy
+    let writes = report.entries(Effect::DbWrite);
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    assert_eq!(writes[0].site.1, 10);
+    let more: Vec<u32> = writes[0].more.iter().map(|place| place.site.1).collect();
+    assert_eq!(more, [14, 18, 20, 22]);
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    // a tömör alak négy helyet mutat (az út egyszer), a többi `+N (--full)`
+    let text = render(&graph, &report, "Svc::run", &rel, Lang::En);
+    assert!(
+        text.lines()
+            .any(|l| l == "db write   Order::save  app/Svc.php:10 · :14 · :18 · :20 +1 (--full)"),
+        "{text}"
+    );
+    // a teljes alak mindet
+    let full = render_full(&graph, &report, "Svc::run", &rel, true, Lang::En);
+    assert!(
+        full.lines()
+            .any(|l| l == "db write   Order::save  app/Svc.php:10 · :14 · :18 · :20 · :22"),
+        "{full}"
+    );
+    // a `trace --to` záró sora is a helyeket sorolja
+    assert_eq!(
+        direct_line(&graph, starts[0]).as_deref(),
+        Some("db write Order::save :10 · :14 · :18 · :20 +1")
+    );
+}
+
+#[test]
+fn the_full_form_lists_every_target_of_a_line() {
+    let names: Vec<String> = ('A'..='G')
+        .map(|letter| format!("App\\Models\\{letter}::create"))
+        .collect();
+    let calls: Vec<Spec<'_>> = names
+        .iter()
+        .enumerate()
+        .map(|(n, name)| {
+            (
+                "static_call",
+                "model_use",
+                "X::create",
+                Some(name.as_str()),
+                None,
+                10 + n as u32,
+            )
+        })
+        .collect();
+    let files = [file("/p/app/Many.php", "Many", "all", &calls)];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\Many::all"), 2);
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let full = render_full(&graph, &report, "Many::all", &rel, true, Lang::En);
+    let line = full.lines().find(|l| l.starts_with("db write")).unwrap();
+    assert!(line.ends_with("G::create  :16"), "{line}");
+    assert!(!line.contains('…'), "{line}");
+}
+
+#[test]
+fn unclassified_vendor_calls_are_named_in_the_footer_and_client_verbs_are_http_guesses() {
+    let calls: &[Spec<'_>] = &[
+        // `app(Client::class)->table('orders')->query()`: a lánc a vendor-osztályé
+        (
+            "method_call",
+            "external_call",
+            "table",
+            Some("Acme\\Sdk\\Client::table"),
+            Some("<expr>"),
+            10,
+        ),
+        (
+            "method_call",
+            "external_call",
+            "query",
+            None,
+            Some("<expr>ret:Acme\\Sdk\\Client::table"),
+            10,
+        ),
+        // kliens-nevű vendor-osztály kérés-igéje: http, de csak találgatás
+        (
+            "method_call",
+            "external_call",
+            "post",
+            Some("Acme\\Sdk\\BillingApi::post"),
+            Some("<expr>"),
+            12,
+        ),
+        // a keretrendszer be nem sorolt hívása nem vendor-hívás
+        (
+            "method_call",
+            "external_call",
+            "input",
+            Some("Illuminate\\Http\\Request::input"),
+            Some("$request"),
+            13,
+        ),
+        // a máshol álló név szerinti hívás név szerinti marad
+        (
+            "method_call",
+            "external_call",
+            "touch",
+            None,
+            Some("$x"),
+            14,
+        ),
+    ];
+    let files = [file("/p/app/Sync.php", "Sync", "push", calls)];
+    let graph = graph_of(&files);
+    let starts = start(&graph, "App\\Sync::push");
+    let report = analyze(&graph, &starts, 2);
+    let mut vendor: Vec<(&str, u32)> = report
+        .vendor
+        .iter()
+        .map(|(label, site)| (label.as_str(), site.1))
+        .collect();
+    vendor.sort_unstable();
+    assert_eq!(vendor, [("Client::query", 10), ("Client::table", 10)]);
+    assert_eq!(report.name_only, 1, "{report:?}");
+    let http = report.entries(Effect::Http);
+    assert_eq!(http.len(), 1, "{http:?}");
+    assert_eq!(http[0].label, "BillingApi::post");
+    assert!(http[0].guess);
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let text = render(&graph, &report, "Sync::push", &rel, Lang::En);
+    assert!(
+        text.lines()
+            .any(|l| l == "http       BillingApi::post  app/Sync.php:12 ?"),
+        "{text}"
+    );
+    let footer = text
+        .lines()
+        .find(|l| l.starts_with("? 2 vendor calls not followed (Client::"))
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(footer.contains(" app/Sync.php:10, Client::"), "{text}");
+    assert!(footer.ends_with(" :10)"), "{text}");
+    assert!(
+        text.lines()
+            .any(|l| l == "? not followed: 1 name-only call (--depth / callers to check)"),
+        "{text}"
+    );
+    let hu = render(&graph, &report, "Sync::push", &rel, Lang::Hu);
+    assert!(
+        hu.contains("? 2 vendor-hívás nincs követve (Client::"),
+        "{hu}"
+    );
+    // a `trace --to <fajta>` „nincs elérhető” sorának toldaléka
+    let note = unfollowed_note(&graph, &starts, 2, &rel, Lang::En).expect("note");
+    assert!(
+        note.starts_with("2 vendor calls not followed (Client::"),
+        "{note}"
+    );
+    assert!(note.ends_with(" app/Sync.php:10 …)"), "{note}");
+    // vendor-hívás nélkül nincs toldalék
+    let plain = project();
+    assert_eq!(
+        unfollowed_note(&plain, &start(&plain, "App\\Ctl::store"), 4, &rel, Lang::En),
+        None
+    );
+}
+
+#[test]
+fn a_relation_call_closed_by_an_aggregate_is_a_db_read_outside_a_loop_too() {
+    let relation = |line: u32| -> Spec<'static> {
+        (
+            "method_call",
+            "orm_relation",
+            "hasMany",
+            None,
+            Some("this"),
+            line,
+        )
+    };
+    let items: &[Spec<'_>] = &[relation(6)];
+    let notes: &[Spec<'_>] = &[relation(10)];
+    let order = class_with(
+        "/p/app/Order.php",
+        "Order",
+        &[("items", items), ("notes", notes)],
+    );
+    let call = |name: &'static str, resolved: &'static str, line: u32| -> Spec<'static> {
+        (
+            "method_call",
+            "model_use",
+            name,
+            Some(resolved),
+            Some("$m"),
+            line,
+        )
+    };
+    let closing = |name: &'static str, line: u32| -> Spec<'static> {
+        ("method_call", "external_call", name, None, Some("$x"), line)
+    };
+    // `$m->items()->count() === 0 && $m->notes()->exists()`, majd egy le nem zárt reláció-hívás
+    let empty: &[Spec<'_>] = &[
+        call("items", "App\\Order::items", 7),
+        closing("count", 7),
+        call("notes", "App\\Order::notes", 8),
+        closing("exists", 8),
+        call("items", "App\\Order::items", 9),
+    ];
+    let helper = class_with("/p/app/Helper.php", "Helper", &[("isEmpty", empty)]);
+    let files = [order, helper];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\Helper::isEmpty"), 4);
+    assert_eq!(
+        labels(&report, Effect::DbRead),
+        ["Order::items", "Order::notes"]
+    );
+    let reads = report.entries(Effect::DbRead);
+    // a le nem zárt hívás (9. sor) cikluson kívül nem találat; ciklus-jel sincs
+    assert!(reads[0].more.is_empty(), "{reads:?}");
+    assert_eq!(reads[0].site.1, 7);
+    assert_eq!(reads[1].site.1, 8);
+    assert!(reads.iter().all(|read| read.looped.is_none()), "{reads:?}");
+    // a lezáró hívás a reláció találatába olvadt: a metódus saját törzsében nincs „név szerinti” hívás
+    let own = analyze(&graph, &start(&graph, "App\\Helper::isEmpty"), 1);
+    assert_eq!(own.name_only, 0, "{own:?}");
+    assert_eq!(
+        labels(&own, Effect::DbRead),
+        ["Order::items", "Order::notes"]
+    );
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let text = render(&graph, &report, "Helper::isEmpty", &rel, Lang::En);
+    assert!(
+        text.lines()
+            .any(|l| l == "db read    Order::items  app/Helper.php:7 · Order::notes  :8"),
+        "{text}"
+    );
 }

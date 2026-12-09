@@ -127,7 +127,7 @@ pub(crate) struct MethodBodyParams {
 // `find_callers`: hívók / hatáselemzés.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct FindCallersParams {
-    /// Callee: `cancel` (whole name), regex `(^|::|\.|->)cancel$`, `Order::cancel`; JS keys `useForm.js::submit`, `route::orders.show`. Not needed with `method`.
+    /// Callee: `cancel` (whole name), regex `(^|::|\.|->)cancel$`, `Order::cancel`, `Order.status` (PHP field); JS keys `useForm.js::submit`, `route::orders.show`. Not needed with `method`.
     #[serde(default)]
     pub pattern: String,
     /// Scope (file / directory); default: whole root. With `method`: the defining file.
@@ -216,6 +216,9 @@ pub(crate) struct TraceParams {
     /// Tokens of context to change the target (body, callers, callees, tests).
     #[serde(default)]
     pub budget: Option<u32>,
+    /// With `effects`: every call site.
+    #[serde(default)]
+    pub full: bool,
 }
 
 // `field`: egy Laravel modell-mező érintési pontjai.

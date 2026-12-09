@@ -336,6 +336,38 @@ const MODEL_READS: &[&str] = &[
     "select",
 ];
 
+/// A reláció-lánc lezáró / összesítő metódusai (kisbetűvel): a reláció-metódus hívása után (`$m->items()->count()`)
+/// a lekérdezés biztosan lefut.
+const RELATION_TERMINALS: &[&str] = &[
+    "count",
+    "exists",
+    "doesntexist",
+    "sum",
+    "avg",
+    "min",
+    "max",
+    "get",
+    "first",
+    "pluck",
+    "value",
+    "paginate",
+];
+
+/// A keretrendszer magjának gyökér-névterei: az ilyen osztály be nem sorolt hívása nem „nem követett vendor-hívás”
+/// (segéd-, kérés-, gyűjtemény-metódusok tömege volna).
+const FRAMEWORK_ROOTS: &[&str] = &[
+    "Illuminate",
+    "Symfony",
+    "Carbon",
+    "Psr",
+    "Inertia",
+    "Livewire",
+    "Filament",
+];
+
+/// A vendor-kliensen kérést indító igék (kisbetűvel): a kliens-nevű osztályon (bizonytalan) http-hatás.
+const CLIENT_VERBS: &[&str] = &["get", "post", "put", "patch", "delete", "request", "send"];
+
 /// Ismeretlen fogadójú (`?::név`) PHP-hívás: ezek a nevek jeleznek (bizonytalan) hatást.
 const NAME_ONLY_WRITES: &[&str] = &[
     "save",
@@ -663,8 +695,34 @@ fn split_text(text: &str) -> (Option<&str>, &str) {
 }
 
 /// Az osztály-út utolsó szegmense.
-fn short(class_path: &str) -> &str {
+pub(crate) fn short(class_path: &str) -> &str {
     class_path.rsplit('\\').next().unwrap_or(class_path)
+}
+
+/// A levél neve lezáró / összesítő metódus-e (`?::count`, `…\HasMany::exists`): a reláció-lánc lekérdezése lefut.
+pub(crate) fn relation_terminal(text: &str) -> bool {
+    let (_, method) = split_text(text);
+    RELATION_TERMINALS.contains(&method.to_ascii_lowercase().as_str())
+}
+
+/// A PHP-levél osztály-útja, ha névteres, nem a keretrendszer magjába tartozó osztály metódusa
+/// (`Acme\Sdk\Client::table` → `Acme\Sdk\Client`): vendor-jelölt (hogy a projekté-e, azt a hívó dönti el).
+pub(crate) fn vendor_class(text: &str, family: Family) -> Option<&str> {
+    if family != Family::Php || text.starts_with(UNKNOWN_RECEIVER) {
+        return None;
+    }
+    let (class_path, _) = split_text(text);
+    let class_path = class_path?.trim_start_matches('\\');
+    let (root, _) = class_path.split_once('\\')?;
+    (!FRAMEWORK_ROOTS.contains(&root)).then_some(class_path)
+}
+
+/// Kliens-nevű-e az osztály (`StripeClient`, `BillingApi`, `HttpGateway`): a kérés-igéje http-hatást sejtet.
+fn client_like(class: &str) -> bool {
+    class.ends_with("Client")
+        || class.ends_with("Api")
+        || class.ends_with("API")
+        || class.contains("Http")
 }
 
 /// A kimenetben mutatott név: névtér nélkül (`Illuminate\Support\Facades\Mail::to` → `Mail::to`, a függvény `event()`).
@@ -760,7 +818,17 @@ fn classify_php(text: &str, category: &str) -> Option<Verdict> {
             return Verdict::sure(Effect::DbRead);
         }
     }
-    matches_rule(METHOD_RULES, Some(class), &method).and_then(Verdict::sure)
+    if let Some(effect) = matches_rule(METHOD_RULES, Some(class), &method) {
+        return Verdict::sure(effect);
+    }
+    // be nem sorolt vendor-kliens kérés-igéje (`Acme\Billing\BillingApi::post`): valószínűleg http
+    if CLIENT_VERBS.contains(&method.as_str())
+        && client_like(class)
+        && vendor_class(text, Family::Php).is_some()
+    {
+        return Verdict::guessed(Effect::Http);
+    }
+    None
 }
 
 fn classify_js(text: &str, category: &str) -> Option<Verdict> {
@@ -1324,5 +1392,53 @@ mod tests {
         ));
         assert!(!unfollowed_method("api.get", "external_call", Family::Js));
         assert!(!unfollowed_method("?::arg", "external_call", Family::Rust));
+    }
+
+    #[test]
+    fn vendor_classes_relation_terminals_and_client_verbs() {
+        assert_eq!(
+            vendor_class("Acme\\Sdk\\Client::table", Family::Php),
+            Some("Acme\\Sdk\\Client")
+        );
+        assert_eq!(
+            vendor_class("\\Acme\\Sdk\\Client::table", Family::Php),
+            Some("Acme\\Sdk\\Client")
+        );
+        // a keretrendszer magja, a névtér nélküli osztály, az ismeretlen fogadó, a `new X` és a függvény nem az
+        for text in [
+            "Illuminate\\Http\\Request::input",
+            "DateTime::format",
+            "?::query",
+            "Acme\\Sdk\\Client",
+            "strlen",
+        ] {
+            assert_eq!(vendor_class(text, Family::Php), None, "{text}");
+        }
+        assert_eq!(vendor_class("Acme\\Sdk\\Client::table", Family::Js), None);
+        assert!(relation_terminal("?::count"));
+        assert!(relation_terminal(
+            "Illuminate\\Database\\Eloquent\\Relations\\HasMany::doesntExist"
+        ));
+        assert!(!relation_terminal("?::where"));
+        // kliens-nevű vendor-osztály kérés-igéje: http, találgatásként
+        assert_eq!(
+            php("Acme\\Sdk\\BillingApi::post", "external_call"),
+            Some((Effect::Http, true))
+        );
+        assert_eq!(
+            php("Acme\\Sdk\\HttpGateway::send", "external_call"),
+            Some((Effect::Http, true))
+        );
+        // nem kérés-ige, vagy nem kliens-nevű osztály: nincs besorolás
+        assert_eq!(
+            php("Acme\\Sdk\\BillingApi::describe", "external_call"),
+            None
+        );
+        assert_eq!(php("Acme\\Sdk\\Ledger::post", "external_call"), None);
+        // a Guzzle-kliens szabálya biztos marad
+        assert_eq!(
+            php("GuzzleHttp\\Client::get", "external_call"),
+            Some((Effect::Http, false))
+        );
     }
 }

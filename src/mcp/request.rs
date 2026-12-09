@@ -241,6 +241,9 @@ impl ShowQuery {
         }
         if p.effects == Some(true) {
             query.flags.push("--effects".into());
+            if p.full {
+                query.flags.push("--full".into());
+            }
         }
         if let Some(budget) = p.budget.filter(|budget| *budget > 0) {
             query.flags.push("--budget".into());
@@ -336,23 +339,48 @@ impl ShowQuery {
             .and_then(|text| crate::stats::single_identifier(text.as_str()))
     }
 
-    /// A `find_callers` mintája fájlnak látszó céllal (`app/X.php::m`): `(fájl, metódus, mélység)`; csak a minta-módú
-    /// (`--grep`) lekérdezésnél. A futtató ebből dönti el, hogy a nem létező fájlra a CLI `callers` őszinte hibáját
-    /// adja-e (`Not found: … Did you mean …`) a néma „nincs találat” helyett.
+    /// Egy értékes kapcsoló értéke (`--grep <minta>`).
+    fn value(&self, flag: &str) -> Option<&String> {
+        self.flags
+            .iter()
+            .position(|f| f == flag)
+            .and_then(|i| self.flags.get(i + 1))
+    }
+
+    /// A `find_callers` fájlhoz kötött célja: `(fájl, metódus, mélység)` — a minta fájlnak látszó céllal
+    /// (`app/X.php::m`, `--grep` mód), vagy a `path` + `method` mód (`callers --def`). A futtató ebből dönti el, hogy
+    /// a nem létező fájlra a CLI `callers` őszinte hibáját adja-e (`Not found: … Did you mean …`) a néma „nincs
+    /// találat” (ill. a `--def` puszta „nincs ilyen fájl” hibája) helyett.
     pub(crate) fn file_target(&self) -> Option<(&str, &str, &str)> {
+        let depth = self.value("--depth").map_or("1", String::as_str);
+        match self.command {
+            Subcommand::Show => {
+                let (file, method) = crate::cli::path_like_target(self.value("--grep")?)?;
+                Some((file, method, depth))
+            }
+            Subcommand::Callers => {
+                let method = self.methods.first()?;
+                Some((self.path.as_str(), method.as_str(), depth))
+            }
+            _ => None,
+        }
+    }
+
+    /// A `find_callers` `Osztály.mező` alakú mintája (`Order.status`, `App\Models\Order.status` — ugyanaz az
+    /// alak-vizsgálat, mint a CLI `callers` parancsáé): `(minta, mélység, --full)`. A futtató a CLI mező-módjára
+    /// (`callers <Osztály>.<mező>`: a mező írói és azok hívói) irányítja, ha a cél valóban egy PHP-osztály mezője.
+    /// Rétegre szűrve / bontva (`layer`, `by_layer`) a minta minta marad (a mező-mód ezeket nem ismeri).
+    pub(crate) fn field_target(&self) -> Option<(&str, &str, bool)> {
         if self.command != Subcommand::Show {
             return None;
         }
-        let value = |flag: &str| {
-            self.flags
-                .iter()
-                .position(|f| f == flag)
-                .and_then(|i| self.flags.get(i + 1))
-        };
-        let pattern = value("--grep")?;
-        let (file, method) = crate::cli::path_like_target(pattern)?;
-        let depth = value("--depth").map_or("1", String::as_str);
-        Some((file, method, depth))
+        let has = |flag: &str| self.flags.iter().any(|f| f == flag);
+        if has("--by-layer") || has("--layer") {
+            return None;
+        }
+        let pattern = self.value("--grep")?;
+        let depth = self.value("--depth").map_or("1", String::as_str);
+        crate::cli::field_target(pattern).then_some((pattern.as_str(), depth, has("--full")))
     }
 
     /// A parancs eleje: a parancs neve és a feloldott gyökér (a `show`-nál a kimenet címkéje is).
@@ -616,7 +644,59 @@ mod tests {
             ..FindCallersParams::default()
         })
         .unwrap();
-        assert_eq!(anchored.file_target(), None);
+        // a `path` + `method` mód fájlja is cél: a hiányzó fájl ugyanazt a hibát kapja, mint a minta-módban
+        assert_eq!(anchored.file_target(), Some(("Cargo.toml", "run", "1")));
+    }
+
+    #[test]
+    fn find_callers_with_a_class_field_pattern_exposes_the_field_target() {
+        let q = ShowQuery::find_callers(FindCallersParams {
+            pattern: "Order.status".into(),
+            depth: Some(2),
+            full: true,
+            ..FindCallersParams::default()
+        })
+        .unwrap();
+        assert_eq!(q.field_target(), Some(("Order.status", "2", true)));
+        let namespaced = ShowQuery::find_callers(FindCallersParams {
+            pattern: "App\\Models\\Order.status".into(),
+            ..FindCallersParams::default()
+        })
+        .unwrap();
+        assert_eq!(
+            namespaced.field_target(),
+            Some(("App\\Models\\Order.status", "1", false))
+        );
+        // metódus, reguláris kifejezés, JS-kulcs, kisbetűs fogadó: minta marad
+        for pattern in [
+            "Order::status",
+            "(^|::|\\.|->)status$",
+            "useForm.js::submit",
+            "order.status",
+            "status",
+        ] {
+            let q = ShowQuery::find_callers(FindCallersParams {
+                pattern: pattern.into(),
+                ..FindCallersParams::default()
+            })
+            .unwrap();
+            assert_eq!(q.field_target(), None, "{pattern}");
+        }
+        // rétegre bontva / szűrve a mező-mód nem él
+        let by_layer = ShowQuery::find_callers(FindCallersParams {
+            pattern: "Order.status".into(),
+            by_layer: true,
+            ..FindCallersParams::default()
+        })
+        .unwrap();
+        assert_eq!(by_layer.field_target(), None);
+        let anchored = ShowQuery::find_callers(FindCallersParams {
+            path: Some("app/Order.php".into()),
+            method: Some("status".into()),
+            ..FindCallersParams::default()
+        })
+        .unwrap();
+        assert_eq!(anchored.field_target(), None);
     }
 
     #[test]

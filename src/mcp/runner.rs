@@ -119,10 +119,42 @@ impl ShowRunner {
         Ok(text)
     }
 
-    /// `find_callers` fájlnak látszó mintával (`app/X.php::m`), amelynek a fájlja nincs meg a gyökér alatt: a CLI
-    /// `callers` parancsának őszinte hibája (`Not found: … (and no call target matches '…')`, alatta a leghasonlóbb
-    /// indexelt fájlok: `Did you mean …`). Ha a `callers` nem hibázik (a mintára mégis van hívás-cél), vagy a fájl
-    /// megvan, `None`: a szokásos `--grep` válasz megy tovább. A fájl-rész a gyökérre ellenőrzött (kívül eső út:
+    /// `find_callers` `Osztály.mező` mintával (`Order.status`): ha a cél a projekt egy PHP-osztályának ismert mezője
+    /// (deklarált, írt vagy olvasott — ugyanaz a feltétel, mint a CLI-ben), a CLI mező-módja fut (`callers
+    /// <Osztály>.<mező> --depth <n>`: a mező írói és azok hívói). Különben `None`: a minta minta marad (`--grep`).
+    fn field_mode(query: &ShowQuery, root: &ProjectRoot) -> Option<Result<String, String>> {
+        let (pattern, depth, full) = query.field_target()?;
+        let (class, field) = pattern.rsplit_once('.')?;
+        let class = class.trim_start_matches('\\');
+        let (namespace, class) = match class.rsplit_once('\\') {
+            Some((namespace, class)) => (Some(namespace), class),
+            None => (None, class),
+        };
+        // a mező-keresés a parancs előtt: a nem mező mintánál (`Inertia.render`) a `callers` hiába futna
+        let access = crate::field::access::scan_in(root.root(), namespace, class, field);
+        let known = !access.classes.is_empty()
+            && (access.declared.is_some() || access.write_count + access.read_count > 0);
+        if !known {
+            return None;
+        }
+        let mut args = vec![
+            "callers".to_owned(),
+            "--project".to_owned(),
+            root.root().display().to_string(),
+            "--depth".to_owned(),
+            depth.to_owned(),
+        ];
+        if full {
+            args.push("--full".to_owned());
+        }
+        args.push(pattern.to_owned());
+        Some(Self::execute(args, root))
+    }
+
+    /// `find_callers` fájlhoz kötött céllal (fájlnak látszó minta: `app/X.php::m`, vagy `path` + `method`), amelynek
+    /// a fájlja nincs meg a gyökér alatt: a CLI `callers` parancsának őszinte hibája (`Not found: … (and no call
+    /// target matches '…')`, alatta a leghasonlóbb indexelt fájlok: `Did you mean …`). Ha a `callers` nem hibázik (a
+    /// mintára mégis van hívás-cél), vagy a fájl megvan, `None`: a szokásos válasz megy tovább. A fájl-rész a gyökérre ellenőrzött (kívül eső út:
     /// `None`, azt a `--grep` ág utasítja el vagy keresi mintaként).
     fn missing_file(query: &ShowQuery, root: &ProjectRoot) -> Option<String> {
         let (file, method, depth) = query.file_target()?;
@@ -187,6 +219,9 @@ impl QueryRunner for ShowRunner {
         let root = self.root(query.project.as_deref())?;
         if let Some(message) = Self::missing_file(query, &root) {
             return Err(message);
+        }
+        if let Some(answer) = Self::field_mode(query, &root) {
+            return answer;
         }
         let mut args = query.head(&root);
         args.extend(query.to_args(&root)?);

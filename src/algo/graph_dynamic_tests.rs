@@ -353,6 +353,7 @@ fn a_lazy_relation_read_in_a_loop_is_a_guessed_looped_edge_to_the_relation_metho
             read("missing", 8, false),
             read("customer", 9, true),
         ],
+        unsure: false,
     });
     let files = [
         ("/p/app/Models/Order.php".to_owned(), order.build()),
@@ -411,4 +412,29 @@ fn the_loop_flag_of_a_call_is_carried_by_its_edge() {
         .map(|edge| edge.in_loop)
         .collect();
     assert_eq!(plain, [false]);
+}
+
+/// A bizonytalan ciklus (`->column(fn ($row) => …)`) hívása ciklusbeli, találgatott él (`Edge::loop_guess`); a
+/// `foreach` törzsében álló hívásé biztos.
+#[test]
+fn a_call_in_a_row_closure_of_an_unknown_method_is_a_guessed_loop_edge() {
+    let source = "<?php\nnamespace App;\nclass Report {\n  function run($table, $items) {\n    $table->column(fn ($row) => $this->helper($row->id));\n    foreach ($items as $item) {\n      $this->helper($item);\n    }\n    $this->helper(0);\n  }\n  function helper($id) {}\n}\n";
+    let analyzed = crate::lang::php::PhpBackend::with_defaults()
+        .analyze_source("/p/app/Report.php", source.as_bytes())
+        .graph;
+    let files = [("/p/app/Report.php".to_owned(), analyzed)];
+    let graph = build(&files);
+    let run = graph.node_of("App\\Report::run").unwrap();
+    let helper = graph.node_of("App\\Report::helper").unwrap();
+    let mut edges: Vec<(u32, bool, bool)> = graph
+        .callees(run)
+        .iter()
+        .filter(|edge| edge.to == helper)
+        .map(|edge| (edge.call_site.1, edge.in_loop, edge.loop_guess))
+        .collect();
+    edges.sort_unstable();
+    assert_eq!(
+        edges,
+        [(5, true, true), (7, true, false), (9, false, false)]
+    );
 }

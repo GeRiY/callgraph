@@ -1,5 +1,6 @@
 use super::super::context::AnonFrames;
 use super::docs::ClassDocs;
+use super::loops::Shape;
 use crate::lang::php::{
     analysis::{NameResolver, type_tracker::TypeMap},
     categorize::{CallInfo, CategoryChain},
@@ -40,6 +41,9 @@ pub(super) struct State {
     pub(super) loops: Vec<LoopFact>,
     /// Lekérdezés eredményét tartó helyi változók (`$orders = Order::latest()->get()`), metódusonként.
     pub(super) query_vars: HashMap<String, QueryInfo>,
+    /// A helyi változók alakja (lekérdezés-építő / kollekció / memóriabeli érték), `osztály\0metódus\0$változó`
+    /// kulccsal (`Collector::shape_of`): a kollekción hívott `first` / `get` / `count` nem lekérdezés.
+    pub(super) shapes: HashMap<String, Shape>,
 }
 
 /// Egy lekérdezés-lánc (`Order::with('customer')->latest()->get()`) ismert adatai.
@@ -105,6 +109,7 @@ impl Default for State {
             loop_frames: Vec::new(),
             loops: Vec::new(),
             query_vars: HashMap::new(),
+            shapes: HashMap::new(),
         }
     }
 }
