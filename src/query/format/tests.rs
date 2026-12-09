@@ -133,10 +133,8 @@ fn procedural_outline_follows_the_language() {
         "{en}"
     );
     assert!(en.contains("  conditionals:\n"), "{en}");
-    assert!(
-        !en.contains("calls in order") && !en.contains("strlen"),
-        "{en}"
-    );
+    assert!(!en.contains("calls in order"), "{en}");
+    assert!(en.contains("(+1 std: strlen)"), "{en}");
     // kevés (≤ 3) név: a záró sor meg is nevezi
     assert!(en.ends_with("(+1 std: strlen)\n"), "{en}");
     assert!(hu.ends_with("(+1 std: strlen)\n"), "{hu}");
