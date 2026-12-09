@@ -409,6 +409,11 @@ class ReceiptMail
 }
 "#;
 
+/// A jelentés sorai a fejsor nélkül (a fejsor név szerint felsorolja a kihagyott belépési pontokat / dinamikusakat).
+fn body(out: &str) -> &str {
+    out.split_once('\n').map_or("", |(_, rest)| rest)
+}
+
 fn shop() -> Project {
     Project::new(&[
         ("routes/web.php", ROUTES),
@@ -450,26 +455,29 @@ fn dead_service_methods_are_found_and_dynamic_or_test_only_ones_are_not_reported
     }
     assert!(out.contains("unused in app/Services: "), "{out}");
     // `$this->$method()` és `call_user_func([$this, 'x'])`: dinamikusan hívott
-    assert!(!out.contains("OrderService::onlyDynamic"), "{out}");
+    assert!(!body(&out).contains("OrderService::onlyDynamic"), "{out}");
     // `'export' . ucfirst($type)` → `$this->$method()`: a név elejét adó literál minden láthatóságra
-    assert!(!out.contains("OrderService::exportCsv"), "{out}");
-    assert!(!out.contains("OrderService::exportJson"), "{out}");
+    assert!(!body(&out).contains("OrderService::exportCsv"), "{out}");
+    assert!(!body(&out).contains("OrderService::exportJson"), "{out}");
     assert!(
         out.contains("OrderService::legacyTotal  app/Services/OrderService.php:")
             && out.contains("(high: public)"),
         "{out}"
     );
-    assert!(!out.contains("OrderService::callableTarget"), "{out}");
+    assert!(
+        !body(&out).contains("OrderService::callableTarget"),
+        "{out}"
+    );
     // csak tesztből hívott: külön sor, nem „unused”
     assert!(
         out.contains("tests only (1): OrderService::testedOnly"),
         "{out}"
     );
-    assert!(!out.contains("OrderService::testedOnly  "), "{out}");
+    assert!(!body(&out).contains("OrderService::testedOnly  "), "{out}");
     // hívott metódusok
-    assert!(!out.contains("OrderService::place"), "{out}");
-    assert!(!out.contains("OrderService::settle"), "{out}");
-    assert!(!out.contains("PricingService::total"), "{out}");
+    assert!(!body(&out).contains("OrderService::place"), "{out}");
+    assert!(!body(&out).contains("OrderService::settle"), "{out}");
+    assert!(!body(&out).contains("PricingService::total"), "{out}");
     assert!(out.contains("(high: public)"), "{out}");
 }
 
@@ -486,7 +494,7 @@ fn model_dead_methods_are_found_but_not_relations_accessors_scopes_or_blade_call
         "Order::isOverdue",
         "Order::addItem",
     ] {
-        assert!(!out.contains(used), "{used}: {out}");
+        assert!(!body(&out).contains(used), "{used}: {out}");
     }
 }
 
@@ -500,7 +508,7 @@ fn route_actions_invokables_and_mail_hooks_are_entry_points() {
         "ReportController::archive",
         "ReceiptMail::build",
     ] {
-        assert!(!out.contains(entry), "{entry}: {out}");
+        assert!(!body(&out).contains(entry), "{entry}: {out}");
     }
     assert!(out.contains("ReportController::forgotten"), "{out}");
     assert!(out.contains("entry points "), "{out}");
@@ -510,7 +518,7 @@ fn route_actions_invokables_and_mail_hooks_are_entry_points() {
 fn a_docblock_mention_is_unused_but_a_config_class_at_method_string_is_not() {
     let out = shop().unused("app/Billing", &[]);
     assert!(out.contains("Discounts::calledByNobody"), "{out}");
-    assert!(!out.contains("seasonalDiscount"), "{out}");
+    assert!(!body(&out).contains("seasonalDiscount"), "{out}");
 }
 
 #[test]

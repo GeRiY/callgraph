@@ -7,14 +7,21 @@
 //! classes follow, one or two levels deep (`calls CancelEventRegistration::handle  file:line → models … · notifies …`);
 //! a project class is a target too (`CancelEventRegistration`, `X::handle`): its entry methods, their calls and callers.
 //!
+//! Under a line whose method fires an event or dispatches a job, one `→` line per listener / job handler follows with
+//! its direct effects (`  → OrderPlaced: SendOrderConfirmation::handle  file:line (registration) ⇒ mail … :13`; a
+//! closing `…`: the handler calls further project methods): the wiring edges of the call graph, the ones `--effects`
+//! walks. A method / route answer ends with one tip line.
+//!
 //! Nothing is parsed in a new way: the route table, the model catalogue, the render sites and the validation rules
 //! are the ones the `routes`, `models`, `inertia` and `forms` views use; this module only composes them.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use super::laravel::{Action, AppCalls, Route, short_class};
+use super::laravel::{Action, AppCalls, Route, WIRE_MARK, short_class};
+use super::trace_effects::with_graph;
 use super::{DiskProjectFiles, Inertia, Laravel};
+use crate::algo::{CallGraph, effects};
 use crate::analysis::Analyzer;
 use crate::i18n::Lang;
 use crate::locate::ProjectSource;
@@ -29,6 +36,8 @@ const MAX_NAMES: usize = 6;
 const MAX_FIELDS: usize = 8;
 /// Names in the "did you mean" hint.
 const MAX_HINTS: usize = 5;
+/// Egy event alatt legfeljebb ennyi figyelő sora (a többi `+N`).
+const MAX_LISTENERS: usize = 3;
 
 /// The trace of `target` in the project at `root`; always a short text (a hint for an unknown target).
 pub(crate) fn run(root: &Path, target: &str, lang: Lang) -> String {
@@ -41,6 +50,8 @@ pub(crate) fn run(root: &Path, target: &str, lang: Lang) -> String {
     let mut components: HashMap<String, Vec<String>> = HashMap::new();
     // a projekt-osztályok feloldott hívásai: az akció alatti `calls` sorokhoz és az osztály-célhoz
     let mut calls = AppCalls::default();
+    // a hatás-sorok végére jel kerül, ha a metódus eventet válthat ki: a `finish` írja alá a figyelőket
+    calls.mark_wires();
     if laravel.is_some() || inertia.is_some() {
         let analyzer = Analyzer::with_defaults();
         // a failed project graph only leaves the tables empty (the hint then says so)
@@ -112,7 +123,7 @@ pub(crate) fn run(root: &Path, target: &str, lang: Lang) -> String {
         lang,
     };
     if let Some(lines) = chain.lines(target) {
-        return render(cap_lines(lines));
+        return render(finish(root, &base, lines, lang));
     }
     // a Livewire component (`livewire:counter`, `Counter`): class, route, template, uses, events, rules, models
     let livewire = crate::packages::Livewire::open(root, &base);
@@ -147,7 +158,7 @@ pub(crate) fn run(root: &Path, target: &str, lang: Lang) -> String {
         .laravel
         .and_then(|laravel| laravel.class_trace(&chain.calls, target, &DiskProjectFiles));
     if let Some(lines) = class_lines {
-        return render(cap_lines(lines));
+        return render(finish(root, &base, lines, lang));
     }
     let mut candidates = chain.candidates();
     candidates.extend(livewire.trace_candidates());
@@ -170,13 +181,154 @@ fn render(lines: Vec<String>) -> String {
 }
 
 /// At most `MAX_LINES` lines; the rest is one `+N` line (never cut inside a line).
-fn cap_lines(mut lines: Vec<String>) -> Vec<String> {
-    if lines.len() > MAX_LINES {
-        let rest = lines.len() - (MAX_LINES - 1);
-        lines.truncate(MAX_LINES - 1);
+fn cap_lines(lines: Vec<String>) -> Vec<String> {
+    cap_to(lines, MAX_LINES)
+}
+
+/// At most `max` lines; the rest is one `+N` line.
+fn cap_to(mut lines: Vec<String>, max: usize) -> Vec<String> {
+    if lines.len() > max {
+        let rest = lines.len() - (max - 1);
+        lines.truncate(max - 1);
         lines.push(format!("+{rest}"));
     }
     lines
+}
+
+/// A Laravel-lánc / osztály-nyom kész sorai: a figyelők és jobok sorai a jelölt sorok alatt, a sorhatár, végül (ha a
+/// célnak van hatása vagy hívója) a tipp-sor. A kimenet a tippel együtt is legfeljebb `MAX_LINES` sor.
+fn finish(root: &Path, base: &Path, lines: Vec<String>, lang: Lang) -> Vec<String> {
+    let lines = expand_wires(root, base, lines);
+    if !has_more(&lines) {
+        return cap_lines(lines);
+    }
+    let mut lines = cap_to(lines, MAX_LINES - 1);
+    lines.push(crate::tfl!(
+        lang,
+        "more: --effects · --to <B> · --budget",
+        "több: --effects · --to <B> · --budget"
+    ));
+    lines
+}
+
+/// Van-e a nyomnak hatása vagy hívója (`calls` / `called by` / `called from` / `models` sor, ` → ` hatás-lista):
+/// ilyenkor érdemes a mélyebb módokra (`--effects`, `--to`, `--budget`) utalni. A puszta page-nyomnál nincs.
+fn has_more(lines: &[String]) -> bool {
+    lines.iter().any(|line| {
+        let text = line.trim_start();
+        text.starts_with("calls ")
+            || text.starts_with("called ")
+            || text.starts_with("models ")
+            || text.starts_with("→ ")
+            || text.contains(" → ")
+    })
+}
+
+/// A `WIRE_MARK`-kal jelölt sorok feloldása: a jel (és ami utána áll) lekerül, a sor alá pedig a metódus által
+/// kiváltott eventek figyelői és az indított jobok kerülnek (két szóközzel beljebb, `→` jellel). A hívásgráf csak
+/// akkor nyílik meg, ha van jelölt sor; ha nem olvasható, a sorok a jel nélkül maradnak.
+fn expand_wires(root: &Path, base: &Path, lines: Vec<String>) -> Vec<String> {
+    if !lines.iter().any(|line| line.contains(WIRE_MARK)) {
+        return lines;
+    }
+    let rel = |path: &str| relative(Path::new(path), root, base).unwrap_or_else(|| path.to_owned());
+    let expanded = with_graph(root, &|graph| {
+        let mut out: Vec<String> = Vec::with_capacity(lines.len());
+        for line in &lines {
+            let mut parts = line.split(WIRE_MARK);
+            let text = parts.next().unwrap_or_default();
+            out.push(text.to_owned());
+            if let (Some(class), Some(methods)) = (parts.next(), parts.next()) {
+                let indent = " ".repeat(text.len() - text.trim_start().len());
+                for wire in wire_lines(graph, class, methods, &rel) {
+                    out.push(format!("{indent}  → {wire}"));
+                }
+            }
+        }
+        out.join("\n")
+    });
+    match expanded {
+        Some(text) => text.lines().map(str::to_owned).collect(),
+        None => lines
+            .iter()
+            .map(|line| line.split(WIRE_MARK).next().unwrap_or_default().to_owned())
+            .collect(),
+    }
+}
+
+/// Az osztály (teljes név) vesszővel sorolt metódusaiból kiváltott eventek figyelői és az indított jobok, soronként
+/// egy: `OrderPlaced: SendOrderConfirmation::handle  app/Listeners/SendOrderConfirmation.php:11
+/// (app/Providers/EventServiceProvider.php:13) ⇒ mail Mail::to OrderConfirmationMail :13` — a figyelő helye, zárójelben
+/// a kifejezett regisztrációé (`$listen`, `Event::listen`), a `⇒` után a figyelő közvetlen hatásai (a sorszámok a
+/// figyelő fájljában); a záró `…` azt jelzi, hogy a figyelő tovább is hív (a teljes kép: `--effects`). A job sora
+/// event-név nélkül áll. Eventenként legfeljebb `MAX_LISTENERS` figyelő, a többi
+/// `OrderPlaced: +N`.
+fn wire_lines(
+    graph: &CallGraph,
+    class: &str,
+    methods: &str,
+    rel: &dyn Fn(&str) -> String,
+) -> Vec<String> {
+    // eventenként egy csoport (az első előfordulás sorrendjében), jobonként egy
+    let mut groups: Vec<(Option<String>, Vec<effects::Wired>)> = Vec::new();
+    for method in methods.split(',') {
+        let Some(node) = graph.node_of(&format!("{class}::{method}")) else {
+            continue;
+        };
+        for wired in effects::wired_from(graph, node) {
+            let known = groups
+                .iter_mut()
+                .find(|(event, _)| event.is_some() && *event == wired.event);
+            match known {
+                Some((_, list)) => {
+                    if !list.iter().any(|seen| seen.to == wired.to) {
+                        list.push(wired);
+                    }
+                }
+                None => {
+                    let seen = groups
+                        .iter()
+                        .any(|(_, list)| list.iter().any(|other| *other == wired));
+                    if !seen {
+                        groups.push((wired.event.clone(), vec![wired]));
+                    }
+                }
+            }
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for (event, list) in &groups {
+        let prefix = event
+            .as_deref()
+            .map(|name| format!("{name}: "))
+            .unwrap_or_default();
+        for wired in list.iter().take(MAX_LISTENERS) {
+            let mut text = format!(
+                "{prefix}{}  {}:{}",
+                effects::def_label(graph, wired.to),
+                rel(graph.node_file(wired.to)),
+                graph.node(wired.to).line
+            );
+            if wired.guess {
+                text.push_str(" ?");
+            }
+            if let Some(site) = wired.registered {
+                text.push_str(&format!(" ({}:{})", rel(graph.file(site.0)), site.1));
+            }
+            // a figyelő közvetlen hatásai; `…`: tovább is hív (a teljes kép: `--effects`)
+            match effects::direct_summary(graph, wired.to) {
+                (Some(direct), false) => text.push_str(&format!(" ⇒ {direct}")),
+                (Some(direct), true) => text.push_str(&format!(" ⇒ {direct} …")),
+                (None, true) => text.push_str(" ⇒ …"),
+                (None, false) => {}
+            }
+            out.push(text);
+        }
+        if list.len() > MAX_LISTENERS {
+            out.push(format!("{prefix}+{}", list.len() - MAX_LISTENERS));
+        }
+    }
+    out
 }
 
 /// `a, b, c, +2`: at most `max` names, the rest counted.
@@ -428,6 +580,12 @@ impl Chain<'_> {
         if !facts.models.is_empty() {
             lines.push(format!("models {}", capped(&facts.models, MAX_NAMES)));
         }
+        // az akció maga által kiváltott eventek figyelői / indított jobok az akció sorai alá (a jel a `finish`-ben
+        // oldódik fel)
+        let mark = self.calls.wire_mark(class, method);
+        if let Some(last) = lines.last_mut() {
+            last.push_str(&mark);
+        }
         // amit az akció a projekt saját osztályaiból hív (akció-osztály, service), egy-két szinten
         if let Some(laravel) = self.laravel {
             lines.extend(laravel.call_lines(&self.calls, class, method, &DiskProjectFiles));
@@ -527,6 +685,37 @@ mod tests {
         assert_eq!(capped_lines.len(), MAX_LINES);
         assert_eq!(capped_lines.last().map(String::as_str), Some("+11"));
         assert_eq!(capped(&names(&["a", "b", "c"]), 2), "a, b, +1");
+    }
+
+    #[test]
+    fn the_tip_needs_an_effect_or_a_caller_and_fits_the_line_cap() {
+        assert!(has_more(&names(&[
+            "action A@b  a.php:3",
+            "calls X::y  x.php:9"
+        ])));
+        assert!(has_more(&names(&["entry run  a.php:3 → fires Placed"])));
+        assert!(has_more(&names(&["called by A@b  GET /a"])));
+        assert!(has_more(&names(&["  → Placed: L::handle  l.php:9"])));
+        assert!(!has_more(&names(&[
+            "page Pages/Home.vue  props: a",
+            "uses Stamp"
+        ])));
+        assert!(!has_more(&names(&[
+            "class X  x.php:5",
+            "entry run  x.php:7"
+        ])));
+        let many: Vec<String> = (0..40)
+            .map(|n| format!("calls X::m{n}  x.php:{n}"))
+            .collect();
+        assert_eq!(cap_to(many, MAX_LINES - 1).len(), MAX_LINES - 1);
+    }
+
+    #[test]
+    fn lines_without_a_wire_mark_stay_as_they_are() {
+        // jel nélkül a hívásgráf nem nyílik meg (a gyökér nem is létezik)
+        let root = Path::new("/nonexistent/callgraph-trace-test");
+        let lines = names(&["class X  x.php:5", "entry run  x.php:7"]);
+        assert_eq!(expand_wires(root, root, lines.clone()), lines);
     }
 
     #[test]

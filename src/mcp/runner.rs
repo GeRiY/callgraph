@@ -49,6 +49,10 @@ pub(crate) trait QueryRunner: Send + Sync {
     fn startup_note(&self) -> String {
         String::new()
     }
+    /// A ritkán kellő eszközök közül melyik kerül a `tools/list`-be (indulási token); alapból mind.
+    fn listing(&self) -> Listing {
+        Listing::default()
+    }
     /// Egy korábbi eredmény javasolt következő lépése(i) (`next` eszköz, `crate::next`): `id` (`r7`), a választások.
     fn next(&self, project: Option<&str>, id: &str, choices: &[usize]) -> Result<String, String> {
         let _ = (project, choices);
@@ -71,6 +75,25 @@ pub(crate) trait QueryRunner: Send + Sync {
     }
 }
 
+/// A helyzettől függő eszközök a `tools/list`-ben: minden munkamenet elején fizetett séma csak akkor, ha az eszköz
+/// most adhat választ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Listing {
+    /// `notes`: van jegyzet a munkakönyvtár vagy egy regisztrált projekt alatt.
+    pub notes: bool,
+    /// `projects`: van regisztrált alias, vagy a munkakönyvtár nem projekt (pl. Claude Desktop).
+    pub projects: bool,
+}
+
+impl Default for Listing {
+    fn default() -> Self {
+        Self {
+            notes: true,
+            projects: true,
+        }
+    }
+}
+
 /// Az ismeretlen / lejárt eredmény-azonosító üzenete.
 pub(crate) fn unknown_result(id: &str) -> String {
     crate::tf!(
@@ -85,8 +108,8 @@ pub(crate) struct ShowRunner {
     cwd: PathBuf,
     /// A `--allow` gyökerek: a projekt-gyökéren kívül is elfogadott utak (alapból üres).
     allowed: Vec<PathBuf>,
-    /// A munkakönyvtár tömör profilja (egyszer számolva, az `initialize`-kor).
-    startup: std::sync::OnceLock<String>,
+    /// A munkakönyvtár tömör profilja (egyszer számolva, a szerver indulásakor); `None`: a munkakönyvtár nem projekt.
+    startup: std::sync::OnceLock<Option<String>>,
 }
 
 impl ShowRunner {
@@ -103,6 +126,34 @@ impl ShowRunner {
     pub(crate) fn with_allowed(mut self, allowed: Vec<PathBuf>) -> Self {
         self.allowed = allowed;
         self
+    }
+
+    /// A munkakönyvtár tömör profilja (a nevekből, elemzés nélkül); `None`, ha a munkakönyvtár nem projekt.
+    fn startup_profile(&self) -> Option<&str> {
+        self.startup
+            .get_or_init(|| crate::profile::startup_summary(&self.cwd, crate::i18n::lang()))
+            .as_deref()
+    }
+
+    /// Van-e (nem üres) jegyzetfájl a gyökér alatt; csak metaadat, a fájl olvasása nélkül.
+    fn has_notes(root: &std::path::Path) -> bool {
+        std::fs::metadata(crate::notes::NoteStore::at_root(root).path())
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    }
+
+    /// Az `impact` közvetlenül, a CLI-parancs megkerülésével: az a folyamat stdin-jét zárolja (`--diff -` miatt), a
+    /// szerver stdin-jét viszont a protokoll olvasója tartja zárolva, amíg a következő üzenetre vár — a hívás addig
+    /// nem térne vissza. Itt a diff forrása mindig a git (`ShowQuery::impact` a `-` forrást elutasítja).
+    fn impact(project: Option<String>, request: &crate::impact::Request) -> Result<String, String> {
+        let root = match project {
+            Some(root) => PathBuf::from(root),
+            None => std::env::current_dir().map_err(|e| e.to_string())?,
+        };
+        crate::impact::run(&root, request, &mut std::io::empty()).map_err(|e| match e {
+            // egy sor (nincs git, nem repó, hibás tartomány), a „használat:” előtag nélkül — mint a CLI-ben
+            CallgraphError::Usage(message) => message,
+            other => other.to_string(),
+        })
     }
 
     /// Egy CLI-parancs futtatása pufferbe: siker → a kimenet (bekapcsolt javaslatoknál a végén a javaslat-sorral,
@@ -174,15 +225,32 @@ impl ShowRunner {
     }
 
     fn execute_plain(args: Vec<String>) -> Result<String, String> {
-        let command = CliArgs::parse(args)
-            .and_then(build_command)
-            .map_err(|e| match e {
-                // a használati sor MCP-n felesleges (a séma ismert): csak az üzenet
-                CallgraphError::Usage(text) => {
-                    CallgraphError::Usage(compact_usage(&text)).to_string()
-                }
-                other => other.to_string(),
-            })?;
+        // a használati sor MCP-n felesleges (a séma ismert): csak az üzenet
+        let usage = |e: CallgraphError| match e {
+            CallgraphError::Usage(text) => CallgraphError::Usage(compact_usage(&text)).to_string(),
+            other => other.to_string(),
+        };
+        let parsed = match CliArgs::parse(args).map_err(usage)? {
+            CliArgs::Impact {
+                source,
+                depth,
+                project,
+                compact,
+                json,
+                full,
+            } => {
+                let request = crate::impact::Request {
+                    source,
+                    depth,
+                    compact,
+                    json,
+                    full,
+                };
+                return Self::impact(project, &request);
+            }
+            other => other,
+        };
+        let command = build_command(parsed).map_err(usage)?;
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = command.run(&mut out, &mut err).map_err(|e| e.to_string())?;
         // a `CALLGRAPH_STRICT` csak a CLI-é: itt a 3-as kód (szintaktikai hibás fájl) is siker, a `⚠` sor a kimenetben
@@ -202,11 +270,20 @@ impl ShowRunner {
             return ProjectRoot::new(&self.cwd, self.cwd.display().to_string())
                 .map(|root| root.with_allowed(&self.allowed));
         };
-        let path = self.registry()?.root(alias).ok_or_else(|| {
-            crate::tf!(
-                "Unknown project alias: {alias} (see the 'projects' tool)",
-                "Ismeretlen projekt-alias: {alias} (lásd a 'projects' eszközt)"
-            )
+        let registry = self.registry()?;
+        let path = registry.root(alias).ok_or_else(|| {
+            if registry.roots().is_empty() {
+                // nincs alias: a `projects` eszköz ilyenkor nincs is a listán
+                crate::tf!(
+                    "Unknown project alias: {alias} (no alias is registered; omit 'project' to use the server's working directory)",
+                    "Ismeretlen projekt-alias: {alias} (nincs regisztrált alias; a 'project' nélkül a szerver munkakönyvtára a gyökér)"
+                )
+            } else {
+                crate::tf!(
+                    "Unknown project alias: {alias} (see the 'projects' tool)",
+                    "Ismeretlen projekt-alias: {alias} (lásd a 'projects' eszközt)"
+                )
+            }
         })?;
         ProjectRoot::new(&PathBuf::from(path), alias.to_owned())
             .map(|root| root.with_allowed(&self.allowed))
@@ -241,7 +318,7 @@ impl QueryRunner for ShowRunner {
         if packages {
             args.push("--packages".into());
         }
-        Self::execute(args, &root)
+        Self::execute(args, &root).map(|text| mcp_profile_tip(&text))
     }
 
     fn deps(&self, project: Option<&str>) -> Result<String, String> {
@@ -304,9 +381,22 @@ impl QueryRunner for ShowRunner {
     }
 
     fn startup_note(&self) -> String {
-        self.startup
-            .get_or_init(|| super::guide::startup_note(&self.cwd, crate::i18n::lang()))
-            .clone()
+        super::guide::startup_text(self.startup_profile(), crate::i18n::lang())
+    }
+
+    fn listing(&self) -> Listing {
+        // hibás / hiányzó registry: nincs alias (a hívásnál a hiba úgyis megjelenik)
+        let roots = self
+            .registry()
+            .map(|registry| registry.roots())
+            .unwrap_or_default();
+        Listing {
+            notes: Self::has_notes(&self.cwd)
+                || roots
+                    .iter()
+                    .any(|root| Self::has_notes(std::path::Path::new(root))),
+            projects: !roots.is_empty() || self.startup_profile().is_none(),
+        }
     }
 
     fn projects(&self) -> Result<String, String> {
@@ -326,5 +416,56 @@ impl QueryRunner for ShowRunner {
             ));
         }
         Ok(lines.join("\n") + "\n")
+    }
+}
+
+/// A `project_profile` tippje MCP-nevekkel: a CLI-kapcsolós sor (`--layer`, `--layers`, `profile --full`) helyett a
+/// paraméterek, röviden (a kapcsolók MCP-n nem léteznek). Más sor nem változik.
+fn mcp_profile_tip(text: &str) -> String {
+    let tip = crate::t!(
+        "💡 one layer: `layer` (e.g. \"service\") on outline / search / find_callers; callers by layer: `by_layer`; details: `full: true`",
+        "💡 egy réteg: `layer` (pl. \"service\") az outline / search / find_callers hívásban; hívók rétegenként: `by_layer`; részletek: `full: true`"
+    );
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if line.starts_with('💡') && line.contains("--layer") {
+            out.push_str(tip);
+            out.push('\n');
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_tip_names_mcp_parameters_and_keeps_the_other_lines() {
+        let cli = "profile: laravel\n💡 one layer only: --layer service (MCP: layer); details: profile --full\n↪ r1 possible next: [1] x\n";
+        let text = mcp_profile_tip(cli);
+        assert!(text.starts_with("profile: laravel\n💡 "), "{text}");
+        assert!(!text.contains("--"), "{text}");
+        assert!(
+            text.contains("`layer`") && text.contains("`by_layer`"),
+            "{text}"
+        );
+        assert!(text.ends_with("↪ r1 possible next: [1] x\n"), "{text}");
+        // tipp nélkül (`full: true`) változatlan
+        assert_eq!(mcp_profile_tip("profile: x\n"), "profile: x\n");
+    }
+
+    /// A lista szűkítése csak a tudottan fölösleges eszközt rejti: a hamis / csomagoló végrehajtók alapból mindet mutatják.
+    #[test]
+    fn listing_shows_everything_by_default() {
+        assert_eq!(
+            Listing::default(),
+            Listing {
+                notes: true,
+                projects: true
+            }
+        );
     }
 }

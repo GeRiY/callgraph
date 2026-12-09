@@ -2,9 +2,10 @@
 //! A skill csak angolul létezik (`skill/SKILL.md` + `skill/ref/*.md`):
 //! - `instructions`: az `initialize` válaszába kerülő tömör útmutató — a források `<!-- mcp:<név> -->` …
 //!   `<!-- /mcp -->` közé jelölt szakaszai a [`SECTIONS`] sorrendjében, a CLI-kapcsolók az MCP-eszköz / -paraméter
-//!   nevére cserélve ([`CLI_TO_MCP`]). A források: az alap SKILL.md (`start`, `callers`, `output`), a `ref/mcp.md`
-//!   (`tools`) és a `ref/reference.md` (`limits`);
-//! - `manual`: a `guide` eszköz válasza téma nélkül — az alap SKILL.md-törzs (frontmatter és jelölő-sorok nélkül);
+//!   nevére cserélve ([`CLI_TO_MCP`]). A források: az alap SKILL.md (`start`, `output`) és a `ref/mcp.md` (`tools`).
+//!   Minden munkamenet elején fizetett szöveg, és a kliensek 2 kB körül levágják: a profillal együtt maradjon alatta;
+//! - `manual`: a `guide` eszköz válasza téma nélkül — az alap SKILL.md-törzs (frontmatter és jelölő-sorok nélkül), a
+//!   végén a témák MCP-s elérésével ([`TOPIC_HINT`]);
 //! - `topic`: a `guide` eszköz válasza `topic`-kal — pontosan az adott `ref/*.md` fájl.
 
 use crate::i18n::Lang;
@@ -12,7 +13,7 @@ use crate::i18n::Lang;
 const SKILL: &str = include_str!("../../skill/SKILL.md");
 
 /// A `guide` témái: név → a beágyazott `skill/ref/<név>.md`.
-const TOPICS: [(&str, &str); 16] = [
+const TOPICS: [(&str, &str); 17] = [
     ("php", include_str!("../../skill/ref/php.md")),
     ("blade", include_str!("../../skill/ref/blade.md")),
     ("livewire", include_str!("../../skill/ref/livewire.md")),
@@ -28,11 +29,16 @@ const TOPICS: [(&str, &str); 16] = [
     ("go", include_str!("../../skill/ref/go.md")),
     ("gen", include_str!("../../skill/ref/gen.md")),
     ("mcp", include_str!("../../skill/ref/mcp.md")),
+    ("formats", include_str!("../../skill/ref/formats.md")),
     ("reference", include_str!("../../skill/ref/reference.md")),
 ];
 
 /// A kivágott szakaszok, az útmutatóbeli sorrendjükben (a munkamegosztás és a `locate` elöl, utána az eszközök).
-const SECTIONS: [&str; 5] = ["start", "tools", "callers", "output", "limits"];
+const SECTIONS: [&str; 3] = ["start", "tools", "output"];
+
+/// A `manual` vége: a SKILL.md `ref/<név>.md` fájljai a fájlrendszer nélküli MCP-kliensnek a `guide` témái (a
+/// SKILL.md-ben ez a mondat csak token lenne: ott a fájlok olvashatók).
+const TOPIC_HINT: &str = "\nMCP: `guide {topic: \"<name>\"}` returns `ref/<name>.md` (e.g. `guide {topic: \"formats\"}`).\n";
 
 /// Egy jelölt szakasz vége.
 const END: &str = "<!-- /mcp -->";
@@ -64,10 +70,9 @@ fn topic_source(name: &str) -> Option<&'static str> {
         .map(|(_, text)| *text)
 }
 
-/// Az összes jelölt szakasz forrása: az alap és a szakaszokat tartalmazó két referencia-fájl.
+/// Az összes jelölt szakasz forrása: az alap és a szakaszt tartalmazó referencia-fájl.
 fn marked_sources() -> String {
-    let part = |name| topic_source(name).unwrap_or_default();
-    format!("{SKILL}\n{}\n{}", part("mcp"), part("reference"))
+    format!("{SKILL}\n{}", topic_source("mcp").unwrap_or_default())
 }
 
 /// Az `initialize` válaszának `instructions` mezője.
@@ -75,24 +80,25 @@ pub(crate) fn instructions() -> String {
     instructions_from(&marked_sources())
 }
 
-/// Az útmutató vége (`initialize`): a munkakönyvtár tömör projekt-profilja a nevekből (gyors, elemzés nélkül), vagy
-/// ha a munkakönyvtár nem projekt (pl. Claude Desktop), egy tipp a `project_profile` eszközre. Soha nem bukik el.
-pub(crate) fn startup_note(root: &std::path::Path, lang: Lang) -> String {
-    match crate::profile::startup_summary(root, lang) {
+/// Az útmutató vége (`initialize`): a munkakönyvtár tömör projekt-profilja (`profile`: a nevekből, gyorsan, elemzés
+/// nélkül — `crate::profile::startup_summary`), vagy ha a munkakönyvtár nem projekt (pl. Claude Desktop), egy tipp a
+/// `project_profile` eszközre.
+pub(crate) fn startup_text(profile: Option<&str>, lang: Lang) -> String {
+    match profile {
         Some(profile) => {
             let mut text = lang
                 .pick(
-                    "\nProject profile of the working directory (from folder and file names; details: `project_profile`; narrow a query to one layer with `layer`):\n",
-                    "\nA munkakönyvtár projekt-profilja (a mappa- és fájlnevekből; részletek: `project_profile`; egy rétegre szűkítés: `layer`):\n",
+                    "\nProject (details: `project_profile`; `layer` narrows a query):\n",
+                    "\nProjekt (részletek: `project_profile`; a `layer` szűkíti a lekérdezést):\n",
                 )
                 .to_owned();
-            text.push_str(&profile);
+            text.push_str(profile);
             text
         }
         None => lang
             .pick(
-                "\nIn an unfamiliar project call `project_profile` first (architecture, layers, patterns from folder and file names), then narrow queries with `layer`.\n",
-                "\nIsmeretlen projektben előbb a `project_profile` (architektúra, rétegek, minták a mappa- és fájlnevekből), utána a lekérdezések szűkíthetők a `layer` paraméterrel.\n",
+                "\nUnfamiliar project: `project_profile` first, then narrow queries with `layer`.\n",
+                "\nIsmeretlen projekt: előbb a `project_profile`, utána a lekérdezések szűkíthetők a `layer` paraméterrel.\n",
             )
             .to_owned(),
     }
@@ -100,7 +106,7 @@ pub(crate) fn startup_note(root: &std::path::Path, lang: Lang) -> String {
 
 /// A `guide` eszköz válasza téma nélkül: az alap skill-útmutató.
 pub(crate) fn manual() -> String {
-    manual_from(SKILL)
+    manual_from(SKILL) + TOPIC_HINT
 }
 
 /// A `guide` eszköz válasza `topic`-kal: pontosan a téma `ref/*.md` fájlja; ismeretlen témára hibaüzenet.
@@ -166,7 +172,9 @@ fn is_marker(line: &str) -> bool {
 mod tests {
     use super::*;
 
-    const TOOLS: [&str; 13] = [
+    /// Az útmutatóban név szerint szereplő eszközök (a `notes` és a `projects` csak helyzettől függően van a listán,
+    /// a `package_usage` ritka: ezeket a `tools/list` mutatja be).
+    const TOOLS: [&str; 11] = [
         "locate",
         "outline",
         "method_body",
@@ -177,10 +185,13 @@ mod tests {
         "field",
         "impact",
         "project_profile",
-        "notes",
-        "projects",
         "guide",
     ];
+
+    /// A munkakönyvtár útmutató-vége, ahogy a szerver összerakja.
+    fn startup_note(root: &std::path::Path, lang: Lang) -> String {
+        startup_text(crate::profile::startup_summary(root, lang).as_deref(), lang)
+    }
 
     #[test]
     fn every_section_is_marked_once() {
@@ -199,36 +210,33 @@ mod tests {
     fn instructions_are_compact_and_complete() {
         let text = instructions();
         let lines = text.lines().count();
-        assert!((8..=30).contains(&lines), "{lines} lines");
-        // a rövid útmutató minden körben a kontextusban van: tartsd 2,5 kB alatt
-        assert!(text.len() <= 2500, "{} bytes", text.len());
+        assert!((4..=12).contains(&lines), "{lines} lines");
+        // minden munkamenet elején a kontextusban van, a profillal együtt 2 kB alatt kell maradnia: tartsd 1,2 kB alatt
+        assert!(text.len() <= 1200, "{} bytes", text.len());
         for item in [
             "`(^|::|\\.|->)",
-            "`root: ",
+            "`root:`",
             "`via ",
             "`?::",
-            "`raw: true`",
-            "`doc: true`",
-            "`depth`",
-            "`guess: true`",
             "`full: true`",
             "400",
+            // a ritkább módok, amelyekért az agentek a teljes súgót olvasták végig
+            "`effects`",
+            "`to`",
+            "`budget`",
+            "`format`",
+            "arch",
+            "flow",
         ] {
             assert!(text.contains(item), "missing {item}\n{text}");
         }
         for tool in TOOLS {
             assert!(text.contains(&format!("`{tool}`")), "{tool}");
         }
-        // a `next` alapból nincs a listán (`--next` nélkül rejtett): az útmutató sem hirdeti; az új módok benne vannak
+        // a `next` alapból nincs a listán (`--next` nélkül rejtett): az útmutató sem hirdeti
         assert!(!text.contains("`next`"), "{text}");
-        for item in [
-            "strings | constants | uses",
-            "`effects`",
-            "`to`",
-            "`budget`",
-        ] {
-            assert!(text.contains(item), "missing {item}\n{text}");
-        }
+        // a `full: true` ára is ott van: nem csalogat korlátlan kimenetre
+        assert!(text.contains("10k+"), "{text}");
         // csak MCP-nevek: CLI-kapcsoló, shell-parancs és idézett minta nem maradhat benne
         assert!(!text.contains("`--"), "CLI flag left\n{text}");
         assert!(!text.contains("bash "), "shell command left");
@@ -275,7 +283,11 @@ mod tests {
         assert!(text.contains("profile: "), "{text}");
         assert!(text.contains("controller"), "{text}");
         assert!(!text.contains("💡"), "{text}");
-        assert!(text.lines().count() <= 18, "{text}");
+        // indulási token: legfeljebb fejléc + profil + stack + rétegek címe + 6 réteg + a maradék száma
+        assert!(text.lines().count() <= 12, "{text}");
+        for dropped in ["patterns:", "unknown:", "vendor:", "--full"] {
+            assert!(!text.contains(dropped), "{dropped}: {text}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -283,7 +295,10 @@ mod tests {
     fn crlf_sources_give_the_same_text() {
         let crlf = marked_sources().replace('\n', "\r\n");
         assert_eq!(instructions_from(&crlf), instructions());
-        assert_eq!(manual_from(&SKILL.replace('\n', "\r\n")), manual());
+        assert_eq!(
+            manual_from(&SKILL.replace('\n', "\r\n")) + TOPIC_HINT,
+            manual()
+        );
     }
 
     #[test]
@@ -297,14 +312,17 @@ mod tests {
         let mut names: Vec<String> = TOPICS.iter().map(|(n, _)| format!("{n}.md")).collect();
         names.sort();
         assert_eq!(files, names);
+        // a SKILL.md egyszer sorolja fel a témákat (`ref/<name>.md`: a név backtickben); az MCP-s elérés a `manual` végén
+        assert!(SKILL.contains("`ref/<name>.md`"), "the reference line");
+        let read_next = SKILL.split("## Read next").nth(1).unwrap_or_default();
         for (name, _) in TOPICS {
-            assert!(SKILL.contains(&format!("(ref/{name}.md)")), "{name}");
-            assert!(
-                SKILL.contains(&format!("`{name}`")),
-                "{name} in the guide hint"
-            );
+            assert!(read_next.contains(&format!("`{name}`")), "{name}");
         }
-        assert!(SKILL.contains("guide {topic:"), "the MCP hint");
+        assert!(
+            !SKILL.contains("guide {topic:"),
+            "the MCP hint is not paid on every skill load"
+        );
+        assert!(manual().contains("guide {topic:"), "the MCP hint");
     }
 
     #[test]
@@ -346,8 +364,28 @@ mod tests {
         assert!(!text.contains("\nname: callgraph"));
         assert!(text.contains("## Read next"));
         assert!(text.contains("`--grep`"), "the long form keeps the CLI");
+        // a kérdés → hívás útválasztó: e nélkül az agentek a teljes súgót olvasták végig
+        for call in [
+            "--format arch",
+            "--format hotspots",
+            "--format unused",
+            "--format flow",
+            "--format events",
+            "--effects",
+            "--to B",
+            "--budget",
+            "field Order.status",
+            "--uses",
+            "callers Order.status",
+            "--lines",
+            "::__top__",
+        ] {
+            assert!(text.contains(call), "missing {call}");
+        }
+        assert!(text.contains("guide {topic:"), "the MCP hint");
+        // minden skill-betöltéskor fizetett szöveg: a keret emelése előtt vágj máshol
         assert!(
-            text.len() <= 15_000,
+            text.len() <= 3_600,
             "the core manual is {} bytes",
             text.len()
         );

@@ -78,14 +78,43 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
     }
     // a `--to` és az `--effects` kizárják egymást; a `--depth` valamelyikhez tartozik; a 0 értelmetlen, a túl
     // nagy a felső határra szorul
-    if to.as_deref().is_some_and(str::is_empty)
-        || to.is_some() && effects
-        || budget.is_some() && (effects || to.is_some() || depth.is_some() || budget == Some(0))
-        || depth.is_some() && !effects && to.is_none()
-        || depth == Some(0)
-        || full && !effects
-    {
-        return Err(usage());
+    let clash = if to.as_deref().is_some_and(str::is_empty) {
+        Some(crate::t!(
+            "--to <B> expects a target",
+            "a --to <B> egy célt vár"
+        ))
+    } else if to.is_some() && effects {
+        Some(crate::t!(
+            "--to <B> and --effects exclude each other: run them as two calls",
+            "a --to <B> és az --effects kizárja egymást: két külön hívás"
+        ))
+    } else if budget.is_some() && (effects || to.is_some() || depth.is_some()) {
+        Some(crate::t!(
+            "--budget [N] stands alone: no --effects, --to <B> or --depth with it",
+            "a --budget [N] magában áll: nincs mellette --effects, --to <B> vagy --depth"
+        ))
+    } else if budget == Some(0) || depth == Some(0) {
+        Some(crate::t!(
+            "--budget and --depth expect 1 or more",
+            "a --budget és a --depth legalább 1"
+        ))
+    } else if depth.is_some() && !effects && to.is_none() {
+        Some(crate::t!(
+            "--depth N needs --effects or --to <B>",
+            "a --depth N mellé --effects vagy --to <B> kell"
+        ))
+    } else if full && !effects {
+        Some(crate::t!(
+            "--full needs --effects; try: callgraph trace <target> --effects --full",
+            "a --full mellé --effects kell; így: callgraph trace <cél> --effects --full"
+        ))
+    } else {
+        None
+    };
+    if let Some(reason) = clash {
+        return Err(CallgraphError::Usage(format!(
+            "{reason} (callgraph help trace)"
+        )));
     }
     let effects = effects.then(|| depth.unwrap_or(DEFAULT_DEPTH).min(MAX_DEPTH));
     let to = to.map(|b| {

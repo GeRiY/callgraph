@@ -24,7 +24,8 @@
 # `--next` (or CALLGRAPH_NEXT=1): a result may end with `↪ rN possible next: [1] …`; `callgraph.sh next rN 1` runs it.
 # `callgraph.sh telemetry on|off|status|preview`: opt-in sending of the local stats (only the user turns it on).
 # `--project <dir>`: an existing folder (absolute or relative) works without registering it as an alias.
-# Help: skill/help/callgraph.en.txt and skill/help/callgraph.hu.txt (`callgraph.sh --help`).
+# Help: `callgraph.sh --help` = the short help (skill/help/callgraph-short.{en,hu}.txt, printed by the binary);
+# `callgraph.sh help all` = everything (skill/help/callgraph.{en,hu}.txt); `callgraph.sh help <command>` = one command.
 
 set -uo pipefail
 
@@ -138,7 +139,15 @@ if [[ $# -eq 1 && ( "$1" == --version || "$1" == -V || "$1" == version ) ]]; the
     msg "binary: $bin" "bináris: $bin"
     exit 0
 fi
+# súgó: a bináris rövid súgója (`help all` = a teljes, `help <parancs>` = egy parancs részletei); bináris híján
+# a teljes súgó-fájl
 for a in "$@"; do
-    case "$a" in --help|-h|help) print_help "${BASH_SOURCE[0]}"; exit 0 ;; esac
+    case "$a" in --help|-h|help)
+        if [[ -n "$(callgraph_bin)" ]]; then
+            [[ "$1" == help ]] && run_callgraph "$@"
+            run_callgraph --help
+        fi
+        print_help "${BASH_SOURCE[0]}"; exit 0 ;;
+    esac
 done
 run_callgraph wrap "$@"

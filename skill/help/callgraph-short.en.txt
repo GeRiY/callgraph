@@ -1,0 +1,19 @@
+callgraph — code map for agents (PHP, JS/TS/Vue, Rust, Swift, Python, Go): structure, callers, effects without reading files.
+  callgraph <file|dir>                        outline: classes, methods with line ranges, their calls
+  callgraph <file>::<method> --body           source of one method (::m1 ::m2 = more; --lines 10-40 = any range)
+  callgraph <dir> --grep <name> [--depth N]   who calls it (name or Type::method; N = callers of callers; --compact)
+  callgraph <dir> --strings <text>            where a string literal occurs (--const <name>: constants)
+  callgraph <dir> --uses <X>                  everything touching X (name | Class.field | 'key' | Class)
+  callgraph <dir> --format <f>                api (public contract) | flow (branches, loops, N+1) | arch (layers, cycles)
+                                              | hotspots (central methods) | unused (dead code) | events (event → listeners)
+  callgraph locate <term>...                  where to start: ranked files for the names in the task
+  callgraph callers <file>::<method>          callers of one definition, "?" = name-only (--depth N; also Class.field)
+  callgraph field <Class>.<field>             writes / reads of a field (Laravel model: every touchpoint)
+  callgraph trace <target>                    route::name | URI | Controller::method | page → the whole chain
+      --effects [--full]                      its side effects (db, event, queue, mail, http …) with file:line
+      --to <B> | --budget [N]                 call path to B | what to read to change it in ~N tokens
+  callgraph impact [--staged]                 what the git diff affects: callers, routes, pages, tests
+  callgraph profile                           architecture, layers, stack
+Any command: --project <dir|alias>; --full lifts the output cap; <path> --format json = machine output.
+Details: callgraph help <command> (show trace callers locate field impact profile uses deps gen rename note …);
+everything (long, ~29k chars): callgraph help all

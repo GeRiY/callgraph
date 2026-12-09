@@ -193,8 +193,15 @@ fn an_unknown_receiver_write_is_marked_as_a_guess() {
         "{out}"
     );
     // a név szerinti, besorolatlan hívások (`->send`) a láblécben
-    assert!(out.contains("? not followed: "), "{out}");
-    assert!(out.contains("name-only call"), "{out}");
+    let footer = out
+        .lines()
+        .find(|l| l.contains("name-only call"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(footer.starts_with("? "), "{out}");
+    assert!(
+        footer.contains(" not followed (->") && footer.contains(".php:"),
+        "{out}"
+    );
     // a `file::method` alak ugyanazt adja
     let by_file = project.trace(&[
         "app/Http/Controllers/OrderController.php::store",
@@ -932,7 +939,7 @@ fn a_three_class_method_cycle_is_found_with_call_sites() {
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("A::x → B::y → C::z → A::x"), "{out}");
     assert!(
-        line.contains("(app/Cyc/{A.php:9, B.php:9, C.php:9})"),
+        line.contains("(calls: app/Cyc/{A.php:9, B.php:9, C.php:9})"),
         "{out}"
     );
     assert!(out.lines().count() <= 25, "{out}");
@@ -969,7 +976,7 @@ fn a_constructor_injection_cycle_is_found() {
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("A → B → C → A"), "{out}");
     assert!(
-        line.contains("(app/Ctor/{A.php:7, B.php:7, C.php:7})"),
+        line.contains("(ctor: app/Ctor/{A.php:7, B.php:7, C.php:7})"),
         "{out}"
     );
 }
@@ -2187,4 +2194,278 @@ fn fa_relation_counts_are_db_reads_without_a_loop() {
     assert!(!out.contains("×loop"), "{out}");
     assert!(!out.contains("no side effects"), "{out}");
     assert!(!out.contains("name-only"), "{out}");
+}
+
+const OZ_ROUTES: &str = "<?php\n\nuse App\\Http\\Controllers\\OzController;\nuse Illuminate\\Support\\Facades\\Route;\n\nRoute::post('/oz', [OzController::class, 'store'])->name('oz.store');\n";
+
+const OZ_CONTROLLER: &str = "<?php
+
+namespace App\\Http\\Controllers;
+
+use App\\Services\\OzDesk;
+
+class OzController extends Controller
+{
+    public function store(OzDesk $desk)
+    {
+        $desk->place();
+
+        return redirect('/');
+    }
+}
+";
+
+const OZ_DESK: &str = "<?php
+
+namespace App\\Services;
+
+use App\\Events\\OzPlaced;
+use App\\Jobs\\OzSync;
+
+class OzDesk
+{
+    public function place(): void
+    {
+        event(new OzPlaced());
+        OzSync::dispatch(7);
+    }
+}
+";
+
+const OZ_EVENT: &str = "<?php
+
+namespace App\\Events;
+
+use Illuminate\\Foundation\\Events\\Dispatchable;
+
+class OzPlaced
+{
+    use Dispatchable;
+}
+";
+
+const OZ_LISTENER: &str = "<?php
+
+namespace App\\Listeners;
+
+use App\\Events\\OzPlaced;
+use App\\Mail\\OzMail;
+use Illuminate\\Support\\Facades\\Mail;
+
+class OzMailer
+{
+    public function handle(OzPlaced $event): void
+    {
+        Mail::to('a@example.com')->send(new OzMail());
+    }
+}
+";
+
+const OZ_MAIL: &str = "<?php
+
+namespace App\\Mail;
+
+class OzMail
+{
+}
+";
+
+const OZ_JOB: &str = "<?php
+
+namespace App\\Jobs;
+
+use Illuminate\\Contracts\\Queue\\ShouldQueue;
+use Illuminate\\Foundation\\Bus\\Dispatchable;
+use Illuminate\\Support\\Facades\\Http;
+
+class OzSync implements ShouldQueue
+{
+    use Dispatchable;
+
+    public function __construct(public int $no)
+    {
+    }
+
+    public function handle(): void
+    {
+        Http::post('https://stock.example/sync', ['no' => $this->no]);
+    }
+}
+";
+
+const OZ_MODEL: &str = "<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class OzCustomer extends Model
+{
+    public function save(array $options = [])
+    {
+        $this->email = strtolower($this->email);
+
+        return parent::save($options);
+    }
+}
+";
+
+const OZ_REPOSITORY: &str = "<?php
+
+namespace App\\Services;
+
+use App\\Models\\OzCustomer;
+
+class OzRepository
+{
+    public function save(OzCustomer $customer): OzCustomer
+    {
+        $customer->save();
+
+        return $customer;
+    }
+}
+";
+
+/// Route → controller → service, amely eventet vált ki (figyelő: levél) és jobot indít (HTTP); plusz egy modell
+/// felülírt `save`-vel és a repository-ja.
+fn oz_project() -> Project {
+    Project::laravel(&[
+        ("routes/web.php", OZ_ROUTES),
+        ("app/Http/Controllers/OzController.php", OZ_CONTROLLER),
+        ("app/Services/OzDesk.php", OZ_DESK),
+        ("app/Events/OzPlaced.php", OZ_EVENT),
+        ("app/Listeners/OzMailer.php", OZ_LISTENER),
+        ("app/Mail/OzMail.php", OZ_MAIL),
+        ("app/Jobs/OzSync.php", OZ_JOB),
+        ("app/Models/OzCustomer.php", OZ_MODEL),
+        ("app/Services/OzRepository.php", OZ_REPOSITORY),
+    ])
+}
+
+/// A kimenet `/`-es utakkal (Windowson a gráf útjai `\`-esek lehetnek).
+fn oz_trace(project: &Project, args: &[&str]) -> String {
+    project.trace(args).replace('\\', "/")
+}
+
+#[test]
+fn oz_plain_trace_shows_the_listener_and_the_job_with_their_direct_effects() {
+    let project = oz_project();
+    let out = oz_trace(&project, &["OzDesk::place"]);
+    assert!(
+        out.contains(
+            "entry place  app/Services/OzDesk.php:10 → fires OzPlaced · dispatches OzSync\n"
+        ),
+        "{out}"
+    );
+    // az event figyelője a helyével és a közvetlen hatásával (a sorszám a figyelő fájljában)
+    assert!(
+        out.contains(
+            "\n  → OzPlaced: OzMailer::handle  app/Listeners/OzMailer.php:11 ⇒ mail Mail::to OzMail :13\n"
+        ),
+        "{out}"
+    );
+    // a job belépő metódusa event-név nélkül
+    assert!(
+        out.contains("\n  → OzSync::handle  app/Jobs/OzSync.php:17 ⇒ http Http::post :19\n"),
+        "{out}"
+    );
+    // a belső jel nem kerül a kimenetbe; a tipp az utolsó sor
+    assert!(!out.contains('\u{1}'), "{out:?}");
+    assert_eq!(
+        out.lines().last(),
+        Some("more: --effects · --to <B> · --budget"),
+        "{out}"
+    );
+    assert!(out.lines().count() <= 30, "{out}");
+    // a route felől ugyanez a `calls` sor alatt
+    let route = oz_trace(&project, &["route::oz.store"]);
+    let lines: Vec<&str> = route.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("calls OzDesk::place  app/Services/OzDesk.php:10"))
+        .unwrap_or_else(|| panic!("{route}"));
+    assert!(
+        lines[at + 1].starts_with("  → OzPlaced: OzMailer::handle  app/Listeners/OzMailer.php:11"),
+        "{route}"
+    );
+    assert!(
+        lines[at + 2].starts_with("  → OzSync::handle  app/Jobs/OzSync.php:17"),
+        "{route}"
+    );
+    assert_eq!(
+        lines.last().copied(),
+        Some("more: --effects · --to <B> · --budget"),
+        "{route}"
+    );
+}
+
+#[test]
+fn oz_plain_trace_names_the_registration_site_and_has_no_tip_for_an_unknown_target() {
+    let project = oz_project();
+    // a fixture figyelője `Event::listen`-nel regisztrált: a regisztráció helye zárójelben
+    let out = oz_trace(&project, &["LoanDesk::checkout"]);
+    assert!(
+        out.contains(
+            "  → BookLoaned: SendLoanReceipt::handle  app/Listeners/SendLoanReceipt.php:9 (app/Providers/EventServiceProvider.php:19)"
+        ),
+        "{out}"
+    );
+    let unknown = oz_trace(&project, &["OzNope::missing"]);
+    assert_eq!(unknown.lines().count(), 1, "{unknown}");
+    assert!(!unknown.contains("more:"), "{unknown}");
+    // magyarul a tipp címkéje más, a kapcsolók ugyanazok
+    let hu = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+        .args(["trace", "OzDesk::place", "--project"])
+        .arg(&project.0)
+        .current_dir(&project.0)
+        .env("CALLGRAPH_LANG", "hu")
+        .env("CALLGRAPH_UPDATE_CHECK", "0")
+        .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
+        .output()
+        .unwrap();
+    let hu = String::from_utf8(hu.stdout).unwrap();
+    assert_eq!(
+        hu.lines().last(),
+        Some("több: --effects · --to <B> · --budget"),
+        "{hu}"
+    );
+}
+
+#[test]
+fn oz_a_model_override_of_save_is_a_db_write() {
+    let project = oz_project();
+    // `$customer->save()` a projekt felülírására oldódik fel: a hívás helyén db write, egyszer
+    let out = oz_trace(&project, &["OzRepository::save", "--effects"]);
+    assert_eq!(
+        line(&out, "db write"),
+        "db write   OzCustomer::save  app/Services/OzRepository.php:11",
+        "{out}"
+    );
+    assert!(!out.contains("no side effects"), "{out}");
+    // a felülírásból indulva a `parent::save(..)` a db write
+    let own = oz_trace(&project, &["OzCustomer::save", "--effects"]);
+    assert_eq!(
+        line(&own, "db write"),
+        "db write   Model::save  app/Models/OzCustomer.php:13",
+        "{own}"
+    );
+}
+
+#[test]
+fn oz_name_only_calls_are_named_in_the_footer() {
+    let project = orders();
+    let out = oz_trace(&project, &["OrderController::store", "--effects"]);
+    let footer = out
+        .lines()
+        .find(|l| l.contains("name-only call"))
+        .unwrap_or_else(|| panic!("{out}"));
+    // a név és a hely is ott áll, a régi összevont „not followed:” sor nélkül
+    assert!(footer.starts_with("? "), "{out}");
+    assert!(footer.contains(" not followed (->"), "{out}");
+    assert!(
+        footer.contains(" app/") && footer.contains(".php:"),
+        "{out}"
+    );
+    assert!(!out.contains("? not followed: 1 name-only"), "{out}");
 }

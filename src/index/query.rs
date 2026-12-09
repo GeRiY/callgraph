@@ -62,6 +62,9 @@ pub(super) struct Edge {
     /// A hívó metódus típusa normalizálva (`app::caller`) — a hierarchián át keresett szülő-hívásokhoz.
     caller_type: Option<String>,
     guessable: bool,
+    /// Bizonytalan keretrendszer-él (kliens → route HTTP-link sablon-literál URI-val / előtag-eltéréssel): a sora
+    /// minden szinten `?`-t kap, de nem név szerinti jelölt (`guessable`), így a `by_bare`-be nem kerül.
+    unsure: bool,
     /// Swift closure-bekötés (`socket.onFrame = { … }`): a bekötés sora és a closure utolsó sora.
     wire: Option<(u32, u32)>,
     /// Az index írta át a célt (Swift fogadó-lánc, Rust `T: A + B`, Kotlin útvonal): a hívás saját `target`-je más.
@@ -269,6 +272,7 @@ impl CallerIndex {
                             && call.category == "external_call"
                             && own_python.is_none())
                             || uncertain),
+                    unsure: false,
                     rewritten: chained.is_some(),
                     wire: (call.kind == "wire")
                         .then_some((call.line, call.end_line.unwrap_or(call.line))),
@@ -285,7 +289,15 @@ impl CallerIndex {
             .iter()
             .map(|&(path, graph)| (path, graph.namespace.as_deref().unwrap_or("")))
             .collect();
-        for link in wiring.links() {
+        // a bizonytalan HTTP-linkek (`http_links`, `unsure`) a `links`-ben nincsenek benne: ugyanilyen élként, `?`
+        // jelöléssel jönnek, hogy a controller-metódus hívói közt a kliens-függvény is látsszon
+        let unsure_http = wiring
+            .http_links()
+            .iter()
+            .filter(|http| http.unsure)
+            .map(|http| (&http.link, true));
+        let framework = wiring.links().iter().map(|link| (link, false));
+        for (link, unsure) in framework.chain(unsure_http) {
             let namespace = namespaces.get(link.file.as_str()).copied().unwrap_or("");
             edges.push(Edge {
                 row: CallerRow {
@@ -306,6 +318,7 @@ impl CallerIndex {
                     .as_deref()
                     .map(|container| normalize(&symbol_key(namespace, None, container))),
                 guessable: false,
+                unsure,
                 wire: None,
                 rewritten: true,
                 form: CallForm::Unknown,
@@ -442,7 +455,7 @@ impl CallerIndex {
         if let Some(via) = &hit.via {
             row.via = Some(via.to_string());
         }
-        row.guessed = hit.guessed;
+        row.guessed = hit.guessed || self.edges[hit.at as usize].unsure;
         row
     }
 
@@ -764,7 +777,7 @@ impl CallerIndex {
                 !related.is_empty()
                     || front.iter().any(|hit| {
                         let edge = &self.edges[hit.at as usize];
-                        !hit.guessed && edge.caller_key != edge.lookup
+                        !hit.guessed && !edge.unsure && edge.caller_key != edge.lookup
                     })
             }
         };
@@ -975,7 +988,8 @@ impl CallerIndex {
             }
             for hit in front.iter().chain(&extra) {
                 let mut row = self.row_of(hit, level);
-                row.guessed = self.edges[hit.at as usize].guessable;
+                let edge = &self.edges[hit.at as usize];
+                row.guessed = edge.guessable || edge.unsure;
                 result.push(row);
             }
         }

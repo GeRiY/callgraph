@@ -11,6 +11,12 @@
 //! publikus, és pontosan egy kétely (név szerinti `?` hívó, a név string-literál máshol, `__call`, közhelyes név);
 //! `low` — több kétely (csak `--full`).
 //!
+//! Nem jelölt a szülő-metódust felülíró metódus sem (a törzse `parent::név()`-et hív, vagy projekten kívüli ős ismert
+//! alap-metódusa: `Model::save`), és a relation-tulajdonságon át hívott (`$item->product->isInStock()`). Név szerinti
+//! hívónak nem számít a más osztályhoz kötött lánc (`Order::where(…)->get()` nem a `Subscription::get` hívója); a
+//! név string-literálja nem kétely, ha csak tömbkulcs / összehasonlított érték (a kétely a string helyét is kiírja).
+//! A kihagyott belépési pontokat és dinamikusan hívottakat a fejsor név szerint felsorolja, ha legfeljebb tíz van.
+//!
 //! Csak PHP-forrásra (a nem PHP nyelvek belépési pontjai — export, `pub fn` — túl sok álpozitívot adnának): ha a
 //! hatókörben nincs PHP-forrás, a fejsor ezt mondja (nem `0 high · 0 medium`-ot), vegyes hatókörben a fejsor végén áll
 //! a nem vizsgált, más nyelvű fájlok száma.
@@ -25,6 +31,7 @@ mod scan;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -95,7 +102,7 @@ struct Row {
     rel: String,
     /// Az egész osztályt összefoglaló sor: a metódusok száma.
     whole: Option<usize>,
-    /// Az egész osztály sora fedi (csak `--full` listázza külön).
+    /// Az egész osztály sora fedi (a metódus külön nem íródik ki, `--full`-lal sem).
     collapsed: bool,
 }
 
@@ -123,10 +130,50 @@ fn inbound(graph: &CallGraph, id: NodeId) -> Inbound {
 }
 
 /// Miért maradt ki egy jelölt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Skip {
-    Entry,
-    Dynamic,
+    /// Belépési pont (a keretrendszer hívja); az indok, ha nem magától értetődő (`overrides parent::save`), különben üres.
+    Entry(String),
+    /// Dinamikusan hívott; az indok (`$this->$method L74`).
+    Dynamic(String),
+    /// Relation-tulajdonságon át hívott (`$item->product->isInStock()`): használt, a jelentés nem említi.
+    Used,
+}
+
+/// A kihagyott jelöltek: (a metódus neve, az indok — üres, ha nincs mit mondani).
+type Skipped = Vec<(String, String)>;
+
+/// Ennyi kihagyott jelöltig a fejsor név szerint felsorolja őket.
+const MAX_SKIPPED_NAMES: usize = 10;
+
+/// A kihagyottak felsorolása: ` [A::x, A::y (indok), B::z (más indok)]` — az azonos indokú nevek után egyszer áll
+/// az indok; üres vagy `MAX_SKIPPED_NAMES`-nél hosszabb listánál üres szöveg.
+fn skipped_names(list: &[(String, String)]) -> String {
+    if list.is_empty() || list.len() > MAX_SKIPPED_NAMES {
+        return String::new();
+    }
+    let mut reasons: Vec<&str> = Vec::new();
+    for (_, reason) in list {
+        if !reasons.contains(&reason.as_str()) {
+            reasons.push(reason);
+        }
+    }
+    let groups: Vec<String> = reasons
+        .iter()
+        .map(|&reason| {
+            let names: Vec<&str> = list
+                .iter()
+                .filter(|(_, other)| other.as_str() == reason)
+                .map(|(name, _)| name.as_str())
+                .collect();
+            if reason.is_empty() {
+                names.join(", ")
+            } else {
+                format!("{} ({reason})", names.join(", "))
+            }
+        })
+        .collect();
+    format!(" [{}]", groups.join(", "))
 }
 
 /// Egy jelölt: nincs nem teszt hívója.
@@ -146,11 +193,112 @@ struct Judge<'a> {
     hierarchy: TypeHierarchy,
     /// Kisbetűs név → a jelölt-nevű definíciók és normalizált tulajdonos-típusuk (a felülírás-vizsgálathoz).
     by_name: HashMap<String, Vec<(NodeId, String)>>,
+    /// A forrásfájlok soronként (a `facts` sorszáma szerint), igény szerint egyszer beolvasva.
+    sources: RefCell<HashMap<usize, Option<Vec<String>>>>,
 }
 
 impl Judge<'_> {
     fn graph(&self) -> &CallGraph {
         self.project.graph
+    }
+
+    /// A `facts` lista `file`. fájljának `line`. sora (1-től); nem olvasható fájlnál `None`.
+    fn source_line(&self, file: usize, line: u32) -> Option<String> {
+        let mut sources = self.sources.borrow_mut();
+        let lines = sources.entry(file).or_insert_with(|| {
+            let path = Path::new(self.project.facts[file].0);
+            crate::io::read_source_lossy(path)
+                .or_else(|_| crate::io::read_source_lossy(&self.project.root().join(path)))
+                .ok()
+                .map(|text| text.lines().map(str::to_owned).collect())
+        });
+        lines.as_ref()?.get(line.checked_sub(1)? as usize).cloned()
+    }
+
+    /// A név szerinti hívók: (a jelölt osztályára illők száma, a más osztályhoz kötött fogadójúak száma — pl. a
+    /// `Subscription::get`-nek nem hívója az `Order::where(…)->get()`).
+    fn name_only_for(&self, lower: &str, class: &str) -> (u32, u32) {
+        let Some(list) = self.scan.name_only.get(lower) else {
+            return (0, 0);
+        };
+        let elsewhere = list
+            .iter()
+            .filter(|call| call.typed.as_deref().is_some_and(|typed| typed != class))
+            .count() as u32;
+        (list.len() as u32 - elsewhere, elsewhere)
+    }
+
+    /// Relation-tulajdonságon át hívják-e (`$item->product->isInStock()`, ahol a `product` relation célja a jelölt
+    /// osztálya): a név szerinti hívás forrássorából.
+    fn via_relation(&self, lower: &str, class: &str) -> bool {
+        let Some(list) = self.scan.name_only.get(lower) else {
+            return false;
+        };
+        list.iter().filter(|call| call.typed.is_none()).any(|call| {
+            self.source_line(call.file, call.line)
+                .and_then(|line| rules::receiver_property(&line, lower))
+                .and_then(|property| self.scan.relation_targets.get(&property))
+                .is_some_and(|targets| targets.contains(class))
+        })
+    }
+
+    /// A metódus szülő-metódust ír felül, amelyet a keretrendszer / a szülő polimorf módon hív: a törzse
+    /// `parent::név()`-et hív, vagy az osztálynak projekten kívüli őse van és a név ismert alap-metódus
+    /// (`Model::save`). Az indok szövege, különben `None`.
+    fn overrides(&self, cand: &Candidate<'_>, lang: Lang) -> Option<String> {
+        let info = self.graph().node(cand.id);
+        let container = info.container.as_deref()?;
+        let name: &str = &info.name;
+        let facts = self.project.facts[cand.file].1;
+        let parent_call = format!("parent::{name}");
+        let calls_parent = facts.calls.iter().any(|call| {
+            call.container.as_deref().map(plain_name) == Some(container)
+                && call.caller.as_deref().map(plain_name) == Some(name)
+                && call.target.eq_ignore_ascii_case(&parent_call)
+        });
+        if calls_parent {
+            return Some(crate::tfl!(
+                lang,
+                "overrides parent::{name}",
+                "felülírja: parent::{name}"
+            ));
+        }
+        if !rules::base_method(name) {
+            return None;
+        }
+        let namespace = facts.namespace.as_deref().unwrap_or("");
+        let owner = normalize_type(&symbol_key(namespace, None, container));
+        let outside = self
+            .hierarchy
+            .ancestors(&owner)
+            .into_iter()
+            .find(|(ancestor, _)| {
+                let short = ancestor.rsplit("::").next().unwrap_or(ancestor.as_str());
+                !self.scan.classes.contains(short)
+            })?;
+        let parent = outside.1;
+        Some(crate::tfl!(
+            lang,
+            "overrides {parent}::{name}",
+            "felülírja: {parent}::{name}"
+        ))
+    }
+
+    /// A név string-literál előfordulása ártalmatlan-e: tömbkulcs (`'total' =>`, `['total']`), összehasonlítás
+    /// (`=== 'open'`), vagy értékadás (`$this->status = 'open';`) olyan osztályban, amelyben nincs dinamikus hívás.
+    /// A forrássorból dönt; ha a sor nem olvasható, a kétely marad.
+    fn harmless_string(&self, at: &scan::Occurrence, lower: &str) -> bool {
+        let Some(line) = self.source_line(at.file, at.line) else {
+            return false;
+        };
+        match rules::string_role(&line, lower) {
+            rules::StringRole::Key | rules::StringRole::Compared => true,
+            rules::StringRole::Assigned => {
+                let class = (at.file, at.container.clone().unwrap_or_default());
+                !self.scan.dynamic_classes.contains_key(&class)
+            }
+            rules::StringRole::Other => false,
+        }
     }
 
     /// A szülő- / interfész-metódus, amelyet ez a metódus megvalósít, használt-e (hívják, vagy belépési pont).
@@ -190,7 +338,7 @@ impl Judge<'_> {
         false
     }
 
-    fn skip(&self, cand: &Candidate<'_>) -> Option<Skip> {
+    fn skip(&self, cand: &Candidate<'_>, lang: Lang) -> Option<Skip> {
         let graph = self.graph();
         let info = graph.node(cand.id);
         let rel = self.project.file_rel(info.file);
@@ -207,11 +355,17 @@ impl Judge<'_> {
                 info.name.to_string(),
             ))
         {
-            return Some(Skip::Entry);
+            return Some(Skip::Entry(String::new()));
         }
         let occurrences = self.scan.strings.get(&lower).map_or(&[][..], Vec::as_slice);
         if occurrences.iter().any(|at| at.place == Place::Route) || self.implements_used(cand) {
-            return Some(Skip::Entry);
+            return Some(Skip::Entry(String::new()));
+        }
+        if let Some(reason) = self.overrides(cand, lang) {
+            return Some(Skip::Entry(reason));
+        }
+        if cand.public && self.via_relation(&lower, &container.to_ascii_lowercase()) {
+            return Some(Skip::Used);
         }
         let same_class = occurrences
             .iter()
@@ -221,30 +375,40 @@ impl Judge<'_> {
         let dynamic_class = self
             .scan
             .dynamic_classes
-            .contains(&(cand.file, container.to_owned()));
+            .get(&(cand.file, container.to_owned()));
         // dinamikus hívású osztályban a név elejét adó string (`'export' . ucfirst($t)` → exportCsv) is hivatkozás
-        let prefixed = dynamic_class
+        let prefixed = dynamic_class.is_some()
             && self
                 .scan
                 .class_literals
                 .get(&(cand.file, container.to_owned()))
                 .is_some_and(|literals| literals.iter().any(|lit| lower.starts_with(lit.as_str())));
-        if (dynamic_class && same_class)
-            || prefixed
-            || self
-                .scan
-                .class_refs
-                .contains(&(container.to_ascii_lowercase(), lower.clone()))
-            || self.scan.template_calls.contains(&lower)
+        if let Some((what, line)) = dynamic_class
+            && (same_class || prefixed)
+        {
+            return Some(Skip::Dynamic(format!("{what} L{line}")));
+        }
+        if self
+            .scan
+            .class_refs
+            .contains(&(container.to_ascii_lowercase(), lower.clone()))
+        {
+            return Some(Skip::Dynamic(crate::tfl!(
+                lang,
+                "Class@method string",
+                "Osztály@metódus string"
+            )));
+        }
+        if self.scan.template_calls.contains(&lower)
             || occurrences.iter().any(|at| at.place == Place::Template)
         {
-            return Some(Skip::Dynamic);
+            return Some(Skip::Dynamic(crate::tfl!(lang, "template", "sablon")));
         }
         None
     }
 
-    /// A bizonyosság és az indok a kételyekből.
-    fn confidence(&self, cand: &Candidate<'_>, lang: Lang) -> (Confidence, String, u32) {
+    /// A bizonyosság, az indok, a kételyek száma és a név szerinti hívók száma.
+    fn confidence(&self, cand: &Candidate<'_>, lang: Lang) -> (Confidence, String, u32, u32) {
         let graph = self.graph();
         let info = graph.node(cand.id);
         let lower = info.name.to_ascii_lowercase();
@@ -267,7 +431,7 @@ impl Judge<'_> {
         let blind = self
             .scan
             .dynamic_classes
-            .contains(&(cand.file, container.to_owned()))
+            .contains_key(&(cand.file, container.to_owned()))
             && !self
                 .scan
                 .class_literals
@@ -291,10 +455,15 @@ impl Judge<'_> {
             } else {
                 Confidence::Medium
             };
-            return (confidence, notes.join(", "), doubts);
+            return (confidence, notes.join(", "), doubts, 0);
         }
-        let name_only = self.scan.name_only.get(&lower).copied().unwrap_or(0);
-        let in_string = self.scan.strings.contains_key(&lower);
+        let (name_only, elsewhere) = self.name_only_for(&lower, &container.to_ascii_lowercase());
+        // a név string-literálként: az első olyan előfordulás, amely nem csak tömbkulcs / összehasonlított érték
+        let in_string = self.scan.strings.get(&lower).and_then(|occurrences| {
+            occurrences
+                .iter()
+                .find(|at| !self.harmless_string(at, &lower))
+        });
         let mut notes: Vec<String> = Vec::new();
         let mut strong = 0;
         if name_only > 0 {
@@ -310,12 +479,17 @@ impl Judge<'_> {
                 )
             });
         }
-        if in_string {
+        if let Some(at) = in_string {
             strong += 1;
+            let place = format!(
+                "{}:{}",
+                self.project.rel(self.project.facts[at.file].0),
+                at.line
+            );
             notes.push(crate::tfl!(
                 lang,
-                "name in a string",
-                "a név string-literál"
+                "name in a string at {place}",
+                "a név string-literál itt: {place}"
             ));
         }
         if magic_call {
@@ -326,7 +500,8 @@ impl Judge<'_> {
             strong += 1;
             notes.push(blind_note);
         }
-        let common = is_common(&info.name);
+        // közhelyes név: kétely, kivéve ha az összes ilyen nevű feloldatlan hívás fogadója más osztályhoz kötött
+        let common = is_common(&info.name) && !(name_only == 0 && elsewhere > 0);
         if common {
             notes.push(crate::tfl!(lang, "common name", "közhelyes név"));
         }
@@ -340,7 +515,7 @@ impl Judge<'_> {
             notes.truncate(1);
         }
         let doubts = notes.len() as u32;
-        (confidence, notes.join(", "), doubts)
+        (confidence, notes.join(", "), doubts, name_only)
     }
 }
 
@@ -438,20 +613,22 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
         scan: Scan::build(project, &wanted),
         hierarchy: TypeHierarchy::from_graphs(project.facts.iter().map(|(_, graph)| *graph)),
         by_name,
+        sources: RefCell::new(HashMap::new()),
     };
-    let (mut entry, mut dynamic) = (0usize, 0usize);
+    let (mut entry, mut dynamic): (Skipped, Skipped) = (Vec::new(), Vec::new());
     let mut rows: Vec<Row> = Vec::new();
     let mut tests_only: Vec<String> = Vec::new();
     for cand in &candidates {
-        match judge.skip(cand) {
-            Some(Skip::Entry) => {
-                entry += 1;
+        match judge.skip(cand, lang) {
+            Some(Skip::Entry(reason)) => {
+                entry.push((def_label(graph, cand.id), reason));
                 continue;
             }
-            Some(Skip::Dynamic) => {
-                dynamic += 1;
+            Some(Skip::Dynamic(reason)) => {
+                dynamic.push((def_label(graph, cand.id), reason));
                 continue;
             }
+            Some(Skip::Used) => continue,
             None => {}
         }
         if cand.tests > 0 {
@@ -459,13 +636,7 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
             continue;
         }
         let info = graph.node(cand.id);
-        let (confidence, why, doubts) = judge.confidence(cand, lang);
-        let name_only = judge
-            .scan
-            .name_only
-            .get(&info.name.to_ascii_lowercase())
-            .copied()
-            .unwrap_or(0);
+        let (confidence, why, doubts, name_only) = judge.confidence(cand, lang);
         rows.push(Row {
             class: (
                 cand.file,
@@ -529,7 +700,7 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
         &scope.label(),
         &rows,
         &tests_only,
-        (entry, dynamic),
+        (entry.as_slice(), dynamic.as_slice()),
         lang,
         full,
     );
@@ -645,7 +816,7 @@ fn render(
     label: &str,
     rows: &[Row],
     tests_only: &[String],
-    skipped: (usize, usize),
+    skipped: (&[(String, String)], &[(String, String)]),
     lang: Lang,
     full: bool,
 ) -> String {
@@ -673,7 +844,9 @@ fn render(
         ),
     };
     let (medium, low) = (count(Confidence::Medium), count(Confidence::Low));
-    let (entry, dynamic) = skipped;
+    // a kihagyottak száma, és ha kevés van belőlük, név szerint: `dynamic 2 [A::x, A::y ($this->$method L74)]`
+    let entry = format!("{}{}", skipped.0.len(), skipped_names(skipped.0));
+    let dynamic = format!("{}{}", skipped.1.len(), skipped_names(skipped.1));
     let mut text = if full {
         crate::tfl!(
             lang,
@@ -720,9 +893,10 @@ fn render(
             row.label, row.place, name, row.why, mark
         )
     };
+    // az egész osztály sora által fedett metódusok `--full`-lal sem íródnak ki külön (141 sor lenne)
     let of = |wanted: Confidence| -> Vec<&Row> {
         rows.iter()
-            .filter(|row| row.confidence == wanted && (full || !row.collapsed))
+            .filter(|row| row.confidence == wanted && !row.collapsed)
             .collect()
     };
     let (highs, mediums, lows) = (

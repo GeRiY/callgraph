@@ -91,7 +91,7 @@ fn a_three_class_method_cycle_is_reported_with_its_call_sites() {
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("A::x → B::y → C::z → A::x"), "{line}");
     assert!(
-        line.contains("(lib/{A.php:4, B.php:8, C.php:12})"),
+        line.contains("(calls: lib/{A.php:4, B.php:8, C.php:12})"),
         "{line}"
     );
 }
@@ -195,7 +195,8 @@ fn the_group_size_is_shown_only_when_larger_than_the_witness() {
         .find(|l| l.contains("class cycle"))
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("A → B → A"), "{line}");
-    assert!(line.contains("; group of 3)"), "{line}");
+    // a csoport tagjai név szerint
+    assert!(line.contains("; group of 3: A, B, C)"), "{line}");
 }
 
 #[test]
@@ -258,7 +259,7 @@ fn a_class_cycle_and_a_ctor_cycle_over_the_same_classes_are_one_line() {
     assert!(!out.contains("class cycle"), "{out}");
     assert!(
         out.contains(
-            "ctor cycle A → B → A  (lib/{A.php:5, B.php:5}; calls both ways, no method loop)"
+            "ctor cycle A → B → A  (ctor: lib/{A.php:5, B.php:5}; calls both ways, no method loop)"
         ),
         "{out}"
     );
@@ -271,7 +272,7 @@ fn places_without_a_common_folder_stay_a_plain_list() {
         class("/p/src/B.php", "B", &[("y", 3, &[("App\\A::x", 8)])]),
     ];
     let out = arch(&files);
-    assert!(out.contains("(lib/A.php:4, src/B.php:8)"), "{out}");
+    assert!(out.contains("(calls: lib/A.php:4, src/B.php:8)"), "{out}");
 }
 
 #[test]
@@ -287,7 +288,58 @@ fn constructor_injection_cycles_are_reported_with_the_parameter_line() {
         .find(|l| l.contains("ctor cycle"))
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("A → B → C → A"), "{line}");
-    assert!(line.contains("(lib/{A.php:5, "), "{line}");
+    assert!(line.contains("(ctor: lib/{A.php:5, "), "{line}");
+}
+
+#[test]
+fn a_method_cycle_whose_classes_inject_each_other_is_one_ctor_and_method_line() {
+    // A::x → B::y → C::z → A::x, és A injektálja B-t, B a C-t, C az A-t
+    let mut files = three_cycle();
+    for (at, (owner, dep)) in [("A", "B $b"), ("B", "C $c"), ("C", "A $a")]
+        .into_iter()
+        .enumerate()
+    {
+        files[at]
+            .1
+            .methods
+            .push(method(Some(owner), "__construct", 2, &[dep]));
+    }
+    let out = arch(&files);
+    assert!(out.contains("cycles (1):"), "{out}");
+    assert!(
+        out.contains(
+            "ctor + method cycle A::x → B::y → C::z → A::x  (calls: lib/{A.php:4, B.php:8, C.php:12}; ctor: lib/{A.php:2, B.php:2, C.php:2})"
+        ),
+        "{out}"
+    );
+    // injektálás nélkül (vagy nem záródó injektálással) sima metódus-kör marad
+    let mut open = three_cycle();
+    open[0]
+        .1
+        .methods
+        .push(method(Some("A"), "__construct", 2, &["B $b"]));
+    let out = arch(&open);
+    assert!(out.contains("  method cycle A::x"), "{out}");
+    assert!(!out.contains("ctor"), "{out}");
+}
+
+#[test]
+fn a_larger_ctor_group_names_its_members() {
+    // A → B → C → D → A gyűrű és C ↔ E: öt tagú csoport, nincs minden tagon átmenő kör
+    let files = vec![
+        with_ctor("/p/lib/A.php", "A", &["B $b"], &[]),
+        with_ctor("/p/lib/B.php", "B", &["C $c"], &[]),
+        with_ctor("/p/lib/C.php", "C", &["D $d", "E $e"], &[]),
+        with_ctor("/p/lib/D.php", "D", &["A $a"], &[]),
+        with_ctor("/p/lib/E.php", "E", &["C $c"], &[]),
+    ];
+    let out = arch(&files);
+    let line = out
+        .lines()
+        .find(|l| l.contains("ctor cycle"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(line.contains("(ctor: lib/{"), "{line}");
+    assert!(line.contains("; group of 5: A, B, C, D, E)"), "{line}");
 }
 
 #[test]

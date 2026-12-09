@@ -12,7 +12,7 @@ const MIN_ALIKE: usize = 5;
 
 /// Egy összevont sorozat.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Series {
+pub(crate) struct Series {
     /// Az egyforma tagok sorszámai a bemenetben (növekvő).
     pub alike: Vec<usize>,
     /// A sorozat kiírt neve: `buildSection001…140`.
@@ -23,7 +23,7 @@ pub(super) struct Series {
 
 impl Series {
     /// A sor végi megjegyzés: `  (138 alike; 072, 119 differ; --full expands)`.
-    pub(super) fn note(&self, lang: Lang) -> String {
+    pub(crate) fn note(&self, lang: Lang) -> String {
         let n = self.alike.len();
         if self.differ.is_empty() {
             return crate::tfl!(
@@ -59,7 +59,7 @@ type Group<'a> = ((&'a str, usize), Vec<Numbered<'a>>);
 /// A tagok (`(név, kulcs)`: a kulcs a kiírt blokk a név és a sor nélkül; `None` = a tag nem vonható össze)
 /// sorozatai. Egy sorozat: azonos előtag és számjegy-szám, hézagmentes számozás, és a leggyakoribb kulcsot legalább
 /// `MIN_ALIKE` tag viseli — ezek az egyformák.
-pub(super) fn find(members: &[(&str, Option<String>)]) -> Vec<Series> {
+pub(crate) fn find(members: &[(&str, Option<String>)]) -> Vec<Series> {
     // (előtag, számjegyek száma) → a tagok, az első előfordulás sorrendjében
     let mut groups: Vec<Group<'_>> = Vec::new();
     for (at, (name, key)) in members.iter().enumerate() {

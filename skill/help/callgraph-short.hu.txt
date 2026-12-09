@@ -1,0 +1,19 @@
+callgraph — kódtérkép agenteknek (PHP, JS/TS/Vue, Rust, Swift, Python, Go): szerkezet, hívók, hatások fájlolvasás nélkül.
+  callgraph <fájl|mappa>                      outline: osztályok, metódusok sortartománnyal, a hívásaik
+  callgraph <fájl>::<metódus> --body          egy metódus forrása (::m1 ::m2 = több; --lines 10-40 = bármely sáv)
+  callgraph <mappa> --grep <név> [--depth N]  ki hívja (név vagy Típus::metódus; N = a hívók hívói; --compact)
+  callgraph <mappa> --strings <szöveg>        hol fordul elő egy string (--const <név>: konstansok)
+  callgraph <mappa> --uses <X>                minden, ami X-hez nyúl (név | Osztály.mező | 'kulcs' | Osztály)
+  callgraph <mappa> --format <f>              api (publikus szerződés) | flow (ágak, ciklusok, N+1) | arch (rétegek, körök)
+                                              | hotspots (központi metódusok) | unused (holt kód) | events (esemény → figyelők)
+  callgraph locate <kifejezés>...             hol kezdjem: rangsorolt fájlok a feladat neveire
+  callgraph callers <fájl>::<metódus>         egy definíció hívói, "?" = csak név szerint (--depth N; Osztály.mező is)
+  callgraph field <Osztály>.<mező>            egy mező írásai / olvasásai (Laravel-modell: minden érintési pont)
+  callgraph trace <cél>                       route::név | URI | Controller::metódus | oldal → a teljes lánc
+      --effects [--full]                      a mellékhatásai (db, event, queue, mail, http …) fájl:sorral
+      --to <B> | --budget [N]                 hívás-út B-ig | mit olvass a módosításához kb. N tokenben
+  callgraph impact [--staged]                 mit érint a git diff: hívók, route-ok, oldalak, tesztek
+  callgraph profile                           architektúra, rétegek, stack
+Bármely parancsnál: --project <mappa|alias>; --full leveszi a kimeneti korlátot; <út> --format json = gépi kimenet.
+Részletek: callgraph help <parancs> (show trace callers locate field impact profile uses deps gen rename note …);
+minden (hosszú, ~29 ezer karakter): callgraph help all

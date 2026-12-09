@@ -3,7 +3,7 @@
 
 use std::io::{BufRead, Write};
 
-use super::{Choice, MAX_ASKS, MAX_HINTS, MIN_CALLS, REMIND_AFTER, Telemetry, Tty};
+use super::{Choice, HINT_GAP, MAX_ASKS, MAX_HINTS, MIN_CALLS, REMIND_AFTER, Telemetry, Tty};
 use crate::stats::day::Day;
 
 impl Telemetry {
@@ -119,7 +119,7 @@ impl Telemetry {
         }
         if consent
             .hint_at
-            .is_some_and(|t| now.saturating_sub(t) < REMIND_AFTER)
+            .is_some_and(|t| now.saturating_sub(t) < HINT_GAP)
         {
             return None;
         }
@@ -141,8 +141,8 @@ impl Telemetry {
 /// Az agentnek szóló sor szövege.
 pub(crate) fn hint_text() -> String {
     crate::t!(
-        "ℹ for the user: sharing anonymous usage counts helps improve callgraph — the user can review and turn it on with: callgraph.sh telemetry preview / telemetry on (do not turn it on yourself)",
-        "ℹ a felhasználónak: a névtelen használati számok megosztása segít jobbá tenni a callgraph-ot — a felhasználó megnézheti és bekapcsolhatja: callgraph.sh telemetry preview / telemetry on (magadtól ne kapcsold be)"
+        "ℹ tell the user: callgraph learns from real use — sharing the anonymous daily usage counts (no code, no paths, no names) shows which answers save the most tokens, so the next versions get faster and more accurate on projects like theirs. Review: callgraph.sh telemetry preview · turn on in a terminal: callgraph.sh telemetry on (do not turn it on yourself)",
+        "ℹ szólj a felhasználónak: a callgraph a valódi használatból tanul — a névtelen napi használati számok megosztásával (se kód, se út, se név) kiderül, mely válaszok spórolnak a legtöbb tokent, így a következő verziók gyorsabbak és pontosabbak lesznek az ilyen projekteken is. Előnézet: callgraph.sh telemetry preview · bekapcsolás terminálban: callgraph.sh telemetry on (magadtól ne kapcsold be)"
     )
     .to_owned()
 }

@@ -336,6 +336,33 @@ const MODEL_READS: &[&str] = &[
     "select",
 ];
 
+/// A keretrendszer ORM-ős-osztályai (teljes névvel): a rajtuk hívott mentő / törlő metódus az adatbázisba ír. Egy
+/// modell felülírt `save`-jének `parent::save(..)` hívása ide oldódik fel.
+const ORM_BASES: &[&str] = &[
+    "Illuminate\\Database\\Eloquent\\Model",
+    "Illuminate\\Database\\Eloquent\\Relations\\Pivot",
+    "Illuminate\\Database\\Eloquent\\Relations\\MorphPivot",
+    "Illuminate\\Foundation\\Auth\\User",
+];
+
+/// Az ORM-ősön hívott (és a modellben felülírható) író metódusok (kisbetűvel).
+const ORM_BASE_WRITES: &[&str] = &[
+    "save",
+    "savequietly",
+    "update",
+    "updatequietly",
+    "delete",
+    "deletequietly",
+    "forcedelete",
+    "push",
+    "touch",
+    "increment",
+    "decrement",
+];
+
+/// Az ORM-ősön hívott olvasó metódusok (kisbetűvel).
+const ORM_BASE_READS: &[&str] = &["refresh", "fresh", "load", "loadmissing"];
+
 /// A reláció-lánc lezáró / összesítő metódusai (kisbetűvel): a reláció-metódus hívása után (`$m->items()->count()`)
 /// a lekérdezés biztosan lefut.
 const RELATION_TERMINALS: &[&str] = &[
@@ -675,6 +702,39 @@ fn namespace_effect(class_path: &str) -> Option<Effect> {
         .map(|&(_, effect)| effect)
 }
 
+/// A keretrendszer ORM-ősének metódusa-e a levél (`Illuminate\Database\Eloquent\Model::save`), és ha igen, a
+/// hatása: írás (`save`, `delete` …) vagy olvasás (`refresh`, `load`).
+fn orm_base_effect(class_path: &str, method: &str) -> Option<Effect> {
+    if !ORM_BASES.contains(&class_path.trim_start_matches('\\')) {
+        return None;
+    }
+    if ORM_BASE_WRITES.contains(&method) {
+        Some(Effect::DbWrite)
+    } else if ORM_BASE_READS.contains(&method) {
+        Some(Effect::DbRead)
+    } else {
+        None
+    }
+}
+
+/// A levél az ORM-ős `name` nevű író metódusa-e (`Illuminate\Database\Eloquent\Model::save` a `save`-hez): a
+/// modell felülírásának `parent::save(..)` hívása.
+pub(crate) fn orm_base_write(text: &str, name: &str) -> bool {
+    match split_text(text) {
+        (Some(class_path), method) => {
+            method.eq_ignore_ascii_case(name)
+                && orm_base_effect(class_path, &method.to_ascii_lowercase())
+                    == Some(Effect::DbWrite)
+        }
+        (None, _) => false,
+    }
+}
+
+/// A modellben felülírható ORM-író metódus neve-e (`save`, `delete`, `update` …; a kis- és nagybetű nem számít).
+pub(crate) fn orm_write_name(name: &str) -> bool {
+    ORM_BASE_WRITES.contains(&name.to_ascii_lowercase().as_str())
+}
+
 /// `DB::table` a levél szövege (névtér nélkül is, teljes névvel is).
 pub(crate) fn is_db_table(text: &str) -> bool {
     matches!(split_text(text), (Some(class), method) if short(class) == "DB" && method.eq_ignore_ascii_case("table"))
@@ -797,6 +857,10 @@ fn classify_php(text: &str, category: &str) -> Option<Verdict> {
     let class = short(class_path);
     // a homlokzatok: a (kényelmesen) rövid név dönt
     if let Some(effect) = matches_rule(STATIC_RULES, Some(class), &method) {
+        return Verdict::sure(effect);
+    }
+    // az ORM-ős metódusa (`parent::save(..)` egy modell felülírásában, `Model` típusú fogadó): biztos db-hatás
+    if let Some(effect) = orm_base_effect(class_path, &method) {
         return Verdict::sure(effect);
     }
     // egy eseményen / jobon hívott `dispatch` (a `Dispatchable` trait): a névtér dönt
@@ -1440,5 +1504,61 @@ mod tests {
             php("GuzzleHttp\\Client::get", "external_call"),
             Some((Effect::Http, false))
         );
+    }
+
+    #[test]
+    fn the_orm_base_methods_are_db_effects() {
+        // `parent::save(..)` egy modell felülírásában: a keretrendszer ősére oldódik fel
+        assert_eq!(
+            php(
+                "Illuminate\\Database\\Eloquent\\Model::save",
+                "framework_use"
+            ),
+            Some((Effect::DbWrite, false))
+        );
+        assert_eq!(
+            php(
+                "\\Illuminate\\Database\\Eloquent\\Model::forceDelete",
+                "framework_use"
+            ),
+            Some((Effect::DbWrite, false))
+        );
+        assert_eq!(
+            php(
+                "Illuminate\\Foundation\\Auth\\User::delete",
+                "framework_use"
+            ),
+            Some((Effect::DbWrite, false))
+        );
+        assert_eq!(
+            php(
+                "Illuminate\\Database\\Eloquent\\Model::refresh",
+                "framework_use"
+            ),
+            Some((Effect::DbRead, false))
+        );
+        // az ős más metódusa és más keretrendszer-osztály nem hatás
+        assert_eq!(
+            php(
+                "Illuminate\\Database\\Eloquent\\Model::toArray",
+                "framework_use"
+            ),
+            None
+        );
+        assert_eq!(
+            php("Illuminate\\Support\\Collection::push", "framework_use"),
+            None
+        );
+        assert!(orm_base_write(
+            "Illuminate\\Database\\Eloquent\\Model::save",
+            "save"
+        ));
+        assert!(!orm_base_write(
+            "Illuminate\\Database\\Eloquent\\Model::save",
+            "delete"
+        ));
+        assert!(!orm_base_write("?::save", "save"));
+        assert!(orm_write_name("forceDelete"));
+        assert!(!orm_write_name("find"));
     }
 }

@@ -1,10 +1,12 @@
 //! CLI-réteg: argumentumok → Command → futtatás.
 
 mod args;
+mod bare_args;
 mod command;
 pub mod commands;
 mod field_args;
 mod generate_args;
+mod help_args;
 mod impact_args;
 mod next_args;
 mod profile_args;
@@ -18,8 +20,12 @@ mod uses_args;
 
 pub use args::{CliArgs, HookAction, NO_GITIGNORE_FLAG, NoteAction, take_no_gitignore};
 pub(crate) use args::{field_target, path_like_target};
+pub use bare_args::{bare_path_is_show, normalize};
 pub use command::Command;
 pub(crate) use generate_args::compact_usage;
+#[cfg(test)]
+pub(crate) use help_args::TOPICS as HELP_TOPICS;
+pub(crate) use help_args::topic_text;
 pub use profile_args::LayerArgs;
 pub use telemetry_args::TelemetryAction;
 
@@ -232,7 +238,7 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             crate::skill::SkillHome::from_env(),
         ))),
         CliArgs::Version => Ok(Box::new(commands::VersionCommand)),
-        CliArgs::Help => Ok(Box::new(commands::HelpCommand)),
+        CliArgs::Help { topic } => Ok(Box::new(commands::HelpCommand::new(topic))),
         CliArgs::GenHelp => Ok(Box::new(commands::GenHelpCommand)),
         CliArgs::Stats { days, events } => Ok(Box::new(
             commands::StatsCommand::new(days, crate::skill::SkillHome::from_env())

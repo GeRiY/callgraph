@@ -363,7 +363,10 @@ pub(super) fn render_depth(view: DepthView<'_>) -> String {
             "⚠ … levágva {max} sornál, összesen {total} — szűkíts (almappa, pontosabb minta, kisebb --depth) vagy --full\n"
         ));
     }
-    output.push_str(guess_legend());
+    // a jelmagyarázat csak akkor, ha van `?`-es (csak név szerint illeszkedő) hívó a kimenetben
+    if callers.iter().any(|caller| caller.guessed) && output.lines().any(|l| l.ends_with("  ?")) {
+        output.push_str(guess_legend());
+    }
     output
 }
 

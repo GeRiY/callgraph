@@ -7,7 +7,7 @@ use crate::rename::{Kind, RenameRequest};
 
 use super::CliArgs;
 
-fn rename_usage() -> String {
+pub(super) fn rename_usage() -> String {
     crate::t!(
         "callgraph rename <route|class|method|term> <old> <new> [--dry] [--strings] [--keep-table] [--project alias]  (e.g. rename route profile.edit account.edit | rename route 'profile.*' 'account.*' | rename class 'App\\Models\\Fee' 'App\\Models\\Charge' | rename method 'App\\Services\\Pay::charge' bill | rename term post article; one `callgraph undo` reverts it)",
         "callgraph rename <route|class|method|term> <régi> <új> [--dry] [--strings] [--keep-table] [--project alias]  (pl. rename route profile.edit account.edit | rename route 'profile.*' 'account.*' | rename class 'App\\Models\\Fee' 'App\\Models\\Charge' | rename method 'App\\Services\\Pay::charge' bill | rename term post article; egy `callgraph undo` visszavonja)"

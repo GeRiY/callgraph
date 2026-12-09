@@ -448,3 +448,118 @@ fn a_trait_method_is_called_through_the_interface_of_its_users() {
     assert!(!louder.contains("Checkout::paypal()"), "{louder}");
     assert!(!louder.contains("Checkout::card()"), "{louder}");
 }
+
+/// `show app --grep <minta> --depth 3` a valódi binárissal, angol kimenettel; az utak `/`-rel (Windowson is).
+fn grep_depth(project: &TempDir, pattern: &str) -> String {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_callgraph"))
+        .args([
+            "show",
+            "app",
+            "--grep",
+            pattern,
+            "--depth",
+            "3",
+            "--project",
+        ])
+        .arg(&project.0)
+        .current_dir(&project.0)
+        .env("CALLGRAPH_LANG", "en")
+        .env("CALLGRAPH_UPDATE_CHECK", "0")
+        .env("CALLGRAPH_STATS", "0")
+        .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
+        .env_remove("CALLGRAPH_NO_GRAPH")
+        .output()
+        .expect("callgraph runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().replace('\\', "/")
+}
+
+/// A `level`. szint szakasza a `--depth` kimenetben (a fejsorától a következő `== ` fejsorig).
+fn level_part(out: &str, level: usize) -> &str {
+    let Some(start) = out.find(&format!("== level {level} ")) else {
+        return "";
+    };
+    let rest = &out[start..];
+    rest[3..].find("\n== ").map_or(rest, |end| &rest[..end + 3])
+}
+
+/// A `part` szakasz hívó-sora a fájl és a hívó neve szerint.
+fn caller_line(part: &str, file: &str, caller: &str) -> Option<String> {
+    let name = format!("{caller}()");
+    part.lines()
+        .find(|line| line.contains(file) && line.contains(&name))
+        .map(str::to_owned)
+}
+
+/// A kliens → route HTTP-link bizonytalan egyezése (sablon-literál URI) is hívó-él: a kérés függvénye a controller-
+/// metódus hívója a route mellett, `?` jelöléssel, és a saját hívói a következő szinten jönnek. A biztos egyezés
+/// (ige + teljes URI) jelöletlen marad.
+#[test]
+fn an_unsure_http_link_is_a_marked_caller_of_the_route_action() {
+    let project = TempDir::new();
+    let files = [
+        (
+            "app/Services/OrderService.php",
+            "<?php\nnamespace App\\Services;\nclass OrderService\n{\n    public function cancel(int $id): void\n    {\n    }\n\n    public function place(array $data): void\n    {\n    }\n}\n",
+        ),
+        (
+            "app/Http/Controllers/OrderController.php",
+            "<?php\nnamespace App\\Http\\Controllers;\nuse App\\Services\\OrderService;\nclass OrderController\n{\n    public function __construct(private OrderService $service)\n    {\n    }\n\n    public function cancel(int $order)\n    {\n        $this->service->cancel($order);\n    }\n\n    public function store()\n    {\n        $this->service->place([]);\n    }\n}\n",
+        ),
+        (
+            "routes/web.php",
+            "<?php\nuse App\\Http\\Controllers\\OrderController;\nuse Illuminate\\Support\\Facades\\Route;\n\nRoute::post('/orders/{order}/cancel', [OrderController::class, 'cancel']);\nRoute::post('/orders', [OrderController::class, 'store']);\n",
+        ),
+        (
+            "resources/js/api/orders.ts",
+            "import axios from 'axios';\n\nexport async function cancelOrder(id: number) {\n  await axios.post(`/orders/${id}/cancel`);\n}\n\nexport async function placeOrder() {\n  await axios.post('/orders', {});\n}\n",
+        ),
+        (
+            "resources/js/pages/show.ts",
+            "import { cancelOrder } from '../api/orders';\n\nexport async function onCancel(id: number) {\n  await cancelOrder(id);\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        let path = project.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    let out = grep_depth(&project, "OrderService::cancel");
+    assert!(
+        caller_line(level_part(&out, 1), "OrderController.php", "cancel").is_some(),
+        "{out}"
+    );
+    // 2. szint: a route mellett a sablon-literálos kérés függvénye, `?`-lel
+    let second = level_part(&out, 2);
+    assert!(second.contains("routes/web.php"), "{out}");
+    let client = caller_line(second, "resources/js/api/orders.ts", "cancelOrder")
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(client.ends_with("  ?"), "{out}");
+    assert!(
+        caller_line(second, "orders.ts", "placeOrder").is_none(),
+        "{out}"
+    );
+    // 3. szint: a kliens-függvény hívója (az már biztos hívás: nincs `?`)
+    let page = caller_line(
+        level_part(&out, 3),
+        "resources/js/pages/show.ts",
+        "onCancel",
+    )
+    .unwrap_or_else(|| panic!("{out}"));
+    assert!(!page.ends_with('?'), "{out}");
+
+    // a biztos egyezés (ige + teljes URI) jelöletlen
+    let out = grep_depth(&project, "OrderService::place");
+    let sure = caller_line(
+        level_part(&out, 2),
+        "resources/js/api/orders.ts",
+        "placeOrder",
+    )
+    .unwrap_or_else(|| panic!("{out}"));
+    assert!(!sure.ends_with('?'), "{out}");
+}

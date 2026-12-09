@@ -32,18 +32,88 @@ struct Entry {
     members: Vec<(String, String)>,
     names: Vec<String>,
     sites: Vec<String>,
+    /// A komponens összes tagjának neve rendezve, ha a komponens nagyobb a tanú-körnél (különben üres).
+    group: Vec<String>,
+    /// Metódus-kör: a tanú-kör osztály-gyűrűje sorrendben — (a fájl útja, ahogy a gráf ismeri; osztály), az
+    /// egymást követő azonos osztályok összevonva. Más körnél (és konténer nélküli függvényt érintő körnél) üres.
+    ring: Vec<(String, String)>,
+    /// A metódus-kör osztály-gyűrűje egyben konstruktor-injektálási kör is: az injektálás helyei (különben üres).
+    injected: Vec<String>,
 }
 
+/// A csoport tagjaiból ennyi név íródik ki (a többi `+N`).
+const MAX_GROUP_NAMES: usize = 8;
+
 impl Entry {
-    /// A kör sora; `note`: záró megjegyzés a zárójelben (`; no method loop`).
+    /// A kör sora: `method cycle A → B → A  (calls: mappa/{hely, hely}; group of N: tagok)`; hosszú körnél a közepe
+    /// `…`. A helyek fajtája címkézett: `calls:` a hívás sorai, `ctor:` az injektálás (konstruktor-paraméter)
+    /// sorai; ha a metódus-kör osztályai egymást injektálják is, mindkettő áll (`ctor + method cycle`). A csoport
+    /// (méret és tagok) csak akkor áll ott, ha a komponens nagyobb, mint a tanú-kör; a `note` záró megjegyzés a
+    /// zárójelben (`; no method loop`).
     fn line(&self, lang: crate::i18n::Lang, note: &str) -> String {
+        let both = !self.injected.is_empty();
         let label = match self.kind {
+            Kind::Method if both => {
+                crate::tfl!(lang, "ctor + method cycle", "ctor- + metódus-kör")
+            }
             Kind::Method => crate::tfl!(lang, "method cycle", "metódus-kör"),
             Kind::Class => crate::tfl!(lang, "class cycle", "osztály-kör"),
             Kind::Ctor => crate::tfl!(lang, "ctor cycle", "ctor-kör"),
         };
-        cycle_line(lang, &label, &self.names, &self.sites, self.size, note)
+        let names = &self.names;
+        let cut = names.len() > SHOWN_NODES + 1;
+        let shown = if cut { SHOWN_NODES } else { names.len() };
+        let mut text = names[..shown].join(" → ");
+        if cut {
+            text.push_str(" → …");
+        }
+        text.push_str(" → ");
+        text.push_str(&names[0]);
+        let site_kind = if self.kind == Kind::Ctor {
+            "ctor".to_owned()
+        } else {
+            crate::tfl!(lang, "calls", "hívások")
+        };
+        let mut places = format!(
+            "{site_kind}: {}",
+            factored(&self.sites[..shown.min(self.sites.len())], cut)
+        );
+        if both {
+            places.push_str("; ctor: ");
+            places.push_str(&factored(&self.injected, false));
+        }
+        if !self.group.is_empty() {
+            let group = self.size;
+            let mut members = self
+                .group
+                .iter()
+                .take(MAX_GROUP_NAMES)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            if self.group.len() > MAX_GROUP_NAMES {
+                members.push_str(&format!(", +{}", self.group.len() - MAX_GROUP_NAMES));
+            }
+            places.push_str(&crate::tfl!(
+                lang,
+                "; group of {group}: {members}",
+                "; {group} tagú csoport: {members}"
+            ));
+        }
+        places.push_str(note);
+        format!("{label} {text}  ({places})")
     }
+}
+
+/// A komponens tagjainak nevei rendezve, ha a komponens nagyobb a tanú-körnél (különben üres).
+fn group_names(size: usize, witness: usize, names: impl Iterator<Item = String>) -> Vec<String> {
+    if size <= witness {
+        return Vec::new();
+    }
+    let mut names: Vec<String> = names.collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// A helyek (`út:sor`) a közös mappájuk kiemelésével: `app/Flow/{A.php:20, B.php:14}`; közös mappa nélkül (vagy
@@ -68,36 +138,6 @@ fn factored(sites: &[String], cut: bool) -> String {
     let prefix = dirs[0][..common].join("/");
     let rest: Vec<&str> = sites.iter().map(|site| &site[prefix.len() + 1..]).collect();
     format!("{prefix}/{{{}{tail}}}", rest.join(", "))
-}
-
-/// A kör sora: `method cycle A → B → A  (mappa/{hely, hely}; group of N)`; hosszú körnél a közepe `…`, a
-/// csoport-méret csak akkor áll ott, ha a komponens nagyobb, mint a tanú-kör; a `note` a zárójel végére kerül.
-fn cycle_line(
-    lang: crate::i18n::Lang,
-    label: &str,
-    names: &[String],
-    sites: &[String],
-    group: usize,
-    note: &str,
-) -> String {
-    let cut = names.len() > SHOWN_NODES + 1;
-    let shown = if cut { SHOWN_NODES } else { names.len() };
-    let mut text = names[..shown].join(" → ");
-    if cut {
-        text.push_str(" → …");
-    }
-    text.push_str(" → ");
-    text.push_str(&names[0]);
-    let mut places = factored(&sites[..shown.min(sites.len())], cut);
-    if group > names.len() {
-        places.push_str(&crate::tfl!(
-            lang,
-            "; group of {group}",
-            "; {group} tagú csoport"
-        ));
-    }
-    places.push_str(note);
-    format!("{label} {text}  ({places})")
 }
 
 /// A két osztály ugyanabban a típus-családban van-e (ős / leszármazott / trait / interfész): az ilyen hívás
@@ -203,6 +243,27 @@ fn methods_and_classes(ctx: &Ctx<'_>) -> Vec<Entry> {
             .filter_map(|&m| class_of(ctx, members[m]).and_then(|o| class_ids.get(&o).copied()))
             .collect();
         covered.push((classes, spread));
+        // a tanú-kör osztály-gyűrűje (a ctor-körrel való összevetéshez); konténer nélküli függvénnyel nincs gyűrű
+        let mut ring: Vec<(String, String)> = Vec::new();
+        for &m in &cycle {
+            let info = graph.node(members[m]);
+            let Some(container) = info.container.as_deref() else {
+                ring.clear();
+                break;
+            };
+            let owner = (graph.file(info.file).to_owned(), container.to_owned());
+            if ring.last() != Some(&owner) {
+                ring.push(owner);
+            }
+        }
+        if ring.len() > 1 && ring.first() == ring.last() {
+            ring.pop();
+        }
+        let group = group_names(
+            list.len(),
+            cycle.len(),
+            list.iter().map(|&m| def_label(graph, members[m])),
+        );
         entries.push(Entry {
             classes: spread,
             size: list.len(),
@@ -210,6 +271,9 @@ fn methods_and_classes(ctx: &Ctx<'_>) -> Vec<Entry> {
             members: Vec::new(),
             names,
             sites: places,
+            group,
+            ring,
+            injected: Vec::new(),
         });
     }
     // osztály-szint: az osztály-hívások gráfja; csak az, amit a metódus-körök nem fednek le
@@ -303,6 +367,14 @@ fn methods_and_classes(ctx: &Ctx<'_>) -> Vec<Entry> {
             })
             .collect();
         members.sort();
+        let group = group_names(
+            list.len(),
+            cycle.len(),
+            list.iter().map(|&c| {
+                let node = graph.node(class_nodes[c]);
+                node.container.as_deref().unwrap_or("").to_owned()
+            }),
+        );
         entries.push(Entry {
             classes: list.len(),
             size: list.len(),
@@ -310,16 +382,18 @@ fn methods_and_classes(ctx: &Ctx<'_>) -> Vec<Entry> {
             members,
             names,
             sites: places,
+            group,
+            ring: Vec::new(),
+            injected: Vec::new(),
         });
     }
     entries
 }
 
-fn constructor_cycles(ctx: &Ctx<'_>) -> Vec<Entry> {
-    let hierarchy = TypeHierarchy::from_graphs(ctx.project.facts.iter().map(|(_, g)| *g));
-    let ctor = ctor::build(ctx.project.facts, &hierarchy);
+fn constructor_cycles(ctx: &Ctx<'_>, ctor: &ctor::Ctor) -> Vec<Entry> {
     let mut entries = Vec::new();
-    for (size, cycle) in ctor.cycles().into_iter().take(MAX_CYCLES) {
+    for (component, cycle) in ctor.cycles().into_iter().take(MAX_CYCLES) {
+        let size = component.len();
         let files: Vec<String> = cycle
             .iter()
             .map(|&c| ctx.project.rel(&ctor.classes[c].1))
@@ -339,6 +413,11 @@ fn constructor_cycles(ctx: &Ctx<'_>) -> Vec<Entry> {
         let mut members: Vec<(String, String)> =
             files.into_iter().zip(names.iter().cloned()).collect();
         members.sort();
+        let group = group_names(
+            size,
+            cycle.len(),
+            component.iter().map(|&c| ctor.classes[c].0.clone()),
+        );
         entries.push(Entry {
             classes: size,
             size,
@@ -346,18 +425,71 @@ fn constructor_cycles(ctx: &Ctx<'_>) -> Vec<Entry> {
             members,
             names,
             sites: places,
+            group,
+            ring: Vec::new(),
+            injected: Vec::new(),
         });
     }
     entries
 }
 
-/// A szakasz sorai. Ha egy osztály-kör és egy ctor-kör ugyanazokon az osztályokon áll, egy sor lesz belőlük: a
+/// A metódus-körök, amelyeknek az osztály-gyűrűje egyben konstruktor-injektálási kör is (`A` injektálja `B`-t,
+/// `B` a `C`-t, `C` az `A`-t, és a hívások ugyanezen a gyűrűn zárulnak): a sor mindkettőt mondja
+/// (`ctor + method cycle`, az injektálás helyeivel), és az ugyanezeken az osztályokon álló külön ctor-kör sora
+/// elmarad.
+fn merge_injected(ctx: &Ctx<'_>, ctor: &ctor::Ctor, entries: &mut Vec<Entry>) {
+    let mut merged: Vec<Vec<(String, String)>> = Vec::new();
+    for entry in entries.iter_mut().filter(|entry| entry.ring.len() > 1) {
+        let ids: Option<Vec<usize>> = entry
+            .ring
+            .iter()
+            .map(|(file, class)| {
+                ctor.classes
+                    .iter()
+                    .position(|(name, path)| name == class && path == file)
+            })
+            .collect();
+        let Some(ids) = ids else {
+            continue;
+        };
+        let pairs: Vec<(usize, usize)> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, &from)| (from, ids[(i + 1) % ids.len()]))
+            .collect();
+        let sites: Option<Vec<String>> = pairs
+            .iter()
+            .map(|pair| {
+                let (path, line) = ctor.sites.get(pair)?;
+                Some(format!("{}:{line}", ctx.project.rel(path)))
+            })
+            .collect();
+        let Some(sites) = sites else {
+            continue;
+        };
+        entry.injected = sites;
+        let mut members: Vec<(String, String)> = entry
+            .ring
+            .iter()
+            .map(|(file, class)| (ctx.project.rel(file), class.clone()))
+            .collect();
+        members.sort();
+        merged.push(members);
+    }
+    entries.retain(|entry| entry.kind != Kind::Ctor || !merged.contains(&entry.members));
+}
+
+/// A szakasz sorai. Ha egy metódus-kör osztályai egymást injektálják is, egy sor mondja mindkettőt
+/// (`merge_injected`). Ha egy osztály-kör és egy ctor-kör ugyanazokon az osztályokon áll, egy sor lesz belőlük: a
 /// ctor-kör az injektálás helyeivel és a `no method loop` megjegyzéssel (az osztályok hívják egymást, de egyetlen
 /// metódus-lánc sem záródik).
 pub(crate) fn section(ctx: &Ctx<'_>) -> Vec<String> {
     let lang = ctx.lang;
     let mut entries = methods_and_classes(ctx);
-    entries.extend(constructor_cycles(ctx));
+    let hierarchy = TypeHierarchy::from_graphs(ctx.project.facts.iter().map(|(_, g)| *g));
+    let ctor = ctor::build(ctx.project.facts, &hierarchy);
+    entries.extend(constructor_cycles(ctx, &ctor));
+    merge_injected(ctx, &ctor, &mut entries);
     if entries.is_empty() {
         return vec![crate::tfl!(lang, "cycles: none", "körök: nincs")];
     }

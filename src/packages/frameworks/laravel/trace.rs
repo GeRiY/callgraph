@@ -52,6 +52,35 @@ const PASSIVE_SEGMENTS: [&str; 9] = [
     "Resources",
 ];
 
+/// A sor végi jel (a sima `trace` belső jelölése, a kimenetbe nem kerül): utána a metódus osztálya (teljes név), újabb
+/// jel, majd a hatáskör metódusai vesszővel. A `trace` az ilyen sor alá írja a kiváltott eventek figyelőit és az
+/// indított jobokat (a hívásgráf bekötés-éleiből), a jelet pedig levágja.
+pub(crate) const WIRE_MARK: char = '\u{1}';
+
+/// Eventet válthat ki vagy jobot indíthat-e a hívás: `event(..)` / `dispatch(..)` függvény, `…dispatch…` nevű
+/// metódus (`X::dispatch`, `Event::dispatch`, `$bus->dispatch`), vagy egy `Events` / `Jobs` névterű osztály
+/// példányosítása. Bő becslés: csak azt dönti el, megéri-e a hívásgráfot megnyitni.
+fn is_trigger(call: &Call) -> bool {
+    let name = call
+        .target
+        .rsplit(['>', ':', '.', '\\'])
+        .next()
+        .unwrap_or(&call.target)
+        .to_ascii_lowercase();
+    match call.kind.as_str() {
+        "func_call" => matches!(
+            name.as_str(),
+            "event" | "dispatch" | "dispatch_sync" | "broadcast"
+        ),
+        "method_call" | "nullsafe_method_call" | "static_call" => name.starts_with("dispatch"),
+        "new" => {
+            let class = call.resolved.as_deref().unwrap_or(&call.target);
+            matches!(effect_label(class), Some("fires" | "dispatches"))
+        }
+        _ => false,
+    }
+}
+
 /// Egy metódus helye az osztályában.
 #[derive(Debug, Clone)]
 struct MethodAt {
@@ -79,6 +108,8 @@ struct ClassCalls {
     line: u32,
     methods: Vec<MethodAt>,
     calls: Vec<Callee>,
+    /// A metódusok, amelyek törzse eventet válthat ki vagy jobot indíthat (`is_trigger`).
+    triggers: BTreeSet<String>,
 }
 
 impl ClassCalls {
@@ -130,6 +161,8 @@ pub(crate) struct AppCalls {
     implementers: HashMap<String, Vec<String>>,
     /// A JS / Vue fájlok HTTP-kérései és modul-hívásai (a route `called from` sorához).
     clients: Vec<ClientFile>,
+    /// A sorok végére kerüljön-e a `WIRE_MARK` jel (csak a `trace` kéri, amely a jelet fel is oldja).
+    mark_wires: bool,
 }
 
 /// A név teljes alakja a fájl névterében és `use`-aival.
@@ -256,6 +289,12 @@ impl AppCalls {
                 .filter(|call| call.container.as_deref() == Some(name))
                 .filter_map(|call| callee_of(graph, namespace, &full, call))
                 .collect();
+            let triggers = graph
+                .calls
+                .iter()
+                .filter(|call| call.container.as_deref() == Some(name) && is_trigger(call))
+                .filter_map(|call| call.caller.clone())
+                .collect();
             for interface in container.implements.iter().flatten() {
                 // a gráf már teljes nevet ad; a puszta név a fájl névterében és `use`-aival értendő
                 let interface = if interface.contains('\\') {
@@ -276,9 +315,35 @@ impl AppCalls {
                     line: container.line,
                     methods,
                     calls,
+                    triggers,
                 },
             );
         }
+    }
+
+    /// Innentől a hatás-sorok végére `WIRE_MARK` jel kerül, ha a metódus eventet válthat ki / jobot indíthat (a
+    /// hívó oldja fel és vágja le: `trace`).
+    pub(crate) fn mark_wires(&mut self) {
+        self.mark_wires = true;
+    }
+
+    /// A `WIRE_MARK` jel a metódus sorának végére: `\u{1}Teljes\Osztály\u{1}metódus,segéd`; üres, ha a jelölés nincs
+    /// bekapcsolva, az osztály ismeretlen, vagy a metódus hatásköre biztosan nem vált ki eventet / jobot.
+    pub(crate) fn wire_mark(&self, class: &str, method: &str) -> String {
+        if !self.mark_wires {
+            return String::new();
+        }
+        let Some(class) = self.find_class(class) else {
+            return String::new();
+        };
+        let Some(info) = self.classes.get(class) else {
+            return String::new();
+        };
+        let scope = self.scope(class, method);
+        if !scope.iter().any(|name| info.triggers.contains(name)) {
+            return String::new();
+        }
+        format!("{WIRE_MARK}{class}{WIRE_MARK}{}", scope.join(","))
     }
 
     /// Egy JS / TS / Vue fájl (a gyökérhez relatív út, a lemezbeli út és a gráfja): a HTTP-kérései — a forrásából,
@@ -810,10 +875,12 @@ impl Laravel {
             }
         }
         parts.extend(calls.effects(class, method));
+        // a sor végi jel: a `trace` ide írja a figyelők / jobok sorait
+        let mark = calls.wire_mark(class, method);
         if parts.is_empty() {
-            String::new()
+            mark
         } else {
-            format!(" → {}", parts.join(" · "))
+            format!(" → {}{mark}", parts.join(" · "))
         }
     }
 
@@ -1202,6 +1269,49 @@ mod tests {
                 .call_lines(&calls, "Nope", "destroy", &files)
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn the_wire_mark_is_only_on_lines_of_methods_that_may_fire_and_only_when_asked() {
+        let mut calls = app_calls();
+        let (laravel, files) = laravel_with_route();
+        // jelölés nélkül (alapállapot) nincs jel
+        assert_eq!(calls.wire_mark("NotifyOrganizers", "send"), "");
+        calls.mark_wires();
+        // a jobot indító metódus sora: jel, az osztály teljes neve, jel, a hatáskör metódusai
+        assert_eq!(
+            calls.wire_mark("NotifyOrganizers", "send"),
+            "\u{1}App\\Actions\\NotifyOrganizers\u{1}send"
+        );
+        // értesítés-példányosítás nem event / job; ismeretlen osztálynál sincs jel
+        assert_eq!(calls.wire_mark("CancelRegistration", "handle"), "");
+        assert_eq!(calls.wire_mark("Nope", "handle"), "");
+        let lines = laravel.call_lines(&calls, CONTROLLER, "destroy", &files);
+        assert_eq!(
+            lines[1],
+            "  calls NotifyOrganizers::send  app/Actions/NotifyOrganizers.php:7 → dispatches PingJob\u{1}App\\Actions\\NotifyOrganizers\u{1}send"
+        );
+        assert!(!lines[0].contains(WIRE_MARK), "{lines:?}");
+    }
+
+    #[test]
+    fn triggers_are_event_and_dispatch_calls_and_event_or_job_instances() {
+        let trigger = |kind: &str, target: &str, resolved: Option<&str>| {
+            is_trigger(&from("X", "run", kind, target, resolved, 5))
+        };
+        assert!(trigger("func_call", "event", None));
+        assert!(trigger("func_call", "dispatch", None));
+        assert!(trigger("static_call", "PingJob::dispatch", None));
+        assert!(trigger("static_call", "Event::dispatch", None));
+        assert!(trigger("method_call", "dispatchSync", None));
+        assert!(trigger("new", "Placed", Some("App\\Events\\Placed")));
+        assert!(!trigger(
+            "new",
+            "Changed",
+            Some("App\\Notifications\\Changed")
+        ));
+        assert!(!trigger("func_call", "config", None));
+        assert!(!trigger("method_call", "save", None));
     }
 
     #[test]

@@ -88,12 +88,20 @@ pub(super) fn with_targets(
             .collect();
         ask(graph, &starts, &rel)
     };
+    with_graph(root, &resolve).unwrap_or_else(fallback)
+}
+
+/// A projekt hívásgráfja az `ask`-nak: a tárolt gráf (zár alatt), tároló nélkül a fájlokból egyszer felépítve;
+/// `None`, ha a projekt nem olvasható. A hívó előtte engedje el a gráfot (a gráf-zár nem újrabelépő). A sima `trace`
+/// figyelő-sorai is ezt használják.
+pub(super) fn with_graph(root: &Path, ask: &dyn Fn(&CallGraph) -> String) -> Option<String> {
+    let analyzer = Analyzer::shared();
     if std::env::var_os("CALLGRAPH_NO_GRAPH").is_none()
         && let Some(shared) = crate::graph::shared(root)
     {
         let mut guard = crate::graph::lock(&shared);
         if let Ok(graph) = guard.call_graph(analyzer) {
-            return resolve(graph);
+            return Some(ask(graph));
         }
     }
     // tároló nélkül (írásvédett projekt, `CALLGRAPH_NO_GRAPH=1`): a gráf egyszer, a fájlokból
@@ -105,9 +113,9 @@ pub(super) fn with_targets(
                 .map(|file| (file.path.to_string_lossy().into_owned(), file.graph))
                 .collect();
             let graph = CallGraph::build(owned.iter().map(|(path, graph)| (path.as_str(), *graph)));
-            resolve(&graph)
+            ask(&graph)
         })
-        .unwrap_or_else(|_| fallback())
+        .ok()
 }
 
 fn answer(

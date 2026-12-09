@@ -50,6 +50,15 @@ impl CallgraphServer {
         if !crate::next::enabled() {
             tool_router.remove_route("next");
         }
+        // a `notes` jegyzet nélkül csak „nincs találat”-ot adhat, a `projects` alias nélkül, projekt-munkakönyvtárban
+        // üres listát: ilyenkor egyik sincs a listán (indulási token; a helyzetet a végrehajtó ismeri)
+        let listing = runner.listing();
+        if !listing.notes {
+            tool_router.remove_route("notes");
+        }
+        if !listing.projects {
+            tool_router.remove_route("projects");
+        }
         // indulási diéta: a generált sémákból kikerül, ami a modellnek nem mond semmit (lásd `slim_schema`)
         for route in tool_router.map.values_mut() {
             let mut schema = route.attr.input_schema.as_ref().clone();
@@ -123,10 +132,9 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "START HERE: every name and domain term of the task in ONE call (identifiers, file names, error messages, a plain sentence; translate non-English words) → the top 5 files, ranked, each with reasons. Example: {\"terms\": [\"RefundController\", \"refund\"]}. `all: true` = every match. Next: `outline` of the top file."
+        description = "START HERE: every name and domain term of the task in ONE call (identifiers, file names, error messages, a plain sentence; translate non-English words) → the top 5 files, ranked, each with reasons. Example: {\"terms\": [\"RefundController\", \"refund\"]}. Next: `outline` of the top file."
     )]
     async fn locate(&self, Parameters(p): Parameters<LocateParams>) -> CallToolResult {
         self.execute(CommandKind::Locate, ShowQuery::locate(p))
@@ -137,10 +145,9 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Structure of a file or directory without reading it: classes, methods with line ranges, calls by category. Use after `locate`, instead of Read. `method` = that method's classified callees. Example: {\"path\": \"app/Order.php\", \"method\": \"cancel\"}. Big directory: `format: summary`."
+        description = "Structure of a file or directory without reading it: classes, methods with line ranges, calls by category. Use after `locate`, instead of Read. Example: {\"path\": \"app/Order.php\", \"method\": \"cancel\"}. Big directory: `format: summary`."
     )]
     async fn outline(&self, Parameters(p): Parameters<OutlineParams>) -> CallToolResult {
         self.execute(CommandKind::Outline, ShowQuery::outline(p))
@@ -151,10 +158,9 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Line-numbered source of one or more methods (compact, numbers exact). Use instead of Read for a method's logic: ask for one or two, never a whole module. `raw: true` = exact text, `__top__` = top-level code, `lines: \"a-b\"` = a range. Example: {\"path\": \"app/Order.php\", \"method\": [\"cancel\", \"refund\"]}."
+        description = "Line-numbered source of one or more methods (compact, numbers exact). Use instead of Read for a method's logic: ask for one or two, never a whole module. Example: {\"path\": \"app/Order.php\", \"method\": [\"cancel\", \"refund\"]}."
     )]
     async fn method_body(&self, Parameters(p): Parameters<MethodBodyParams>) -> CallToolResult {
         self.execute(CommandKind::MethodBody, ShowQuery::method_body(p))
@@ -165,10 +171,9 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Who calls it / what breaks if it changes: caller file, method, line range, call line. `pattern` `(^|::|\\.|->)name$` = every call of the name, also with an unknown receiver (use it first); `Order::cancel` = only calls resolved to that type, can miss some. Know the definition? `path` + `method` instead: certain callers, then `?` ones (receiver unknown). `depth` 2–5 = callers of callers, `compact: true` = names + lines only. Example: {\"pattern\": \"(^|::|\\\\.|->)cancel$\", \"path\": \"app\"}."
+        description = "Who calls it / what breaks if it changes: caller file, method, line range, call line. `pattern` `(^|::|\\.|->)name$` = every call of the name, also with an unknown receiver (use it first); `Order::cancel` = only calls resolved to that type, can miss some. Know the definition? `path` + `method` instead: certain callers, then `?` ones (receiver unknown). Example: {\"pattern\": \"(^|::|\\\\.|->)cancel$\", \"path\": \"app\"}."
     )]
     async fn find_callers(&self, Parameters(p): Parameters<FindCallersParams>) -> CallToolResult {
         self.execute(CommandKind::FindCallers, ShowQuery::find_callers(p))
@@ -179,10 +184,9 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Where a string literal (error message, key) or a constant is used / defined (substring; strings: regex if it has | ( [ …); `uses`: every touch of `x` / `Class.x` / `'key'`. Example: {\"kind\": \"strings\", \"pattern\": \"Order not found\"}. Calls of a function: `find_callers`; where to start a task: `locate`."
+        description = "Where a string literal (error message, key) or a constant is used / defined; `uses`: every touch of a name. Example: {\"kind\": \"strings\", \"pattern\": \"Order not found\"}. Calls of a function: `find_callers`; where to start a task: `locate`."
     )]
     async fn search(&self, Parameters(p): Parameters<SearchParams>) -> CallToolResult {
         self.execute(CommandKind::Search, ShowQuery::search(p))
@@ -193,10 +197,9 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Framework wiring of a directory: routes, middleware, validation, jobs, events, providers, magic, di, views; Laravel + Inertia: inertia, ziggy, forms, models; any project: i18n, classes, props, livewire, filament. Example: {\"view\": \"routes\", \"path\": \"routes\"}. What each view shows and checks: `guide` {\"topic\": \"reference\"}."
+        description = "Framework wiring of a directory, one `view` per call (Laravel + Inertia only: inertia, ziggy, forms, models). Example: {\"view\": \"routes\", \"path\": \"routes\"}. What each view shows and checks: `guide` {\"topic\": \"formats\"}."
     )]
     async fn framework_view(
         &self,
@@ -210,10 +213,9 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Task slice of a route, controller action or page in <= 30 lines: route → middleware → action → FormRequest rules → models → Inertia page, props. Start here for \"work on this route/page\". Example: {\"target\": \"route::shelves.store\"}; also `GET:/shelves`, `ShelfController::store`, `Pages/Shelves/Browse.vue`, `livewire:counter`. `effects` (side effects), `to` (call path), `budget` (what to read to change it) also take `file::method`."
+        description = "Task slice of a route, controller action or page in <= 30 lines: route → middleware → action → FormRequest rules → models → Inertia page, props. Start here for \"work on this route/page\". Example: {\"target\": \"route::shelves.store\"}. `effects` (side effects), `to` (call path), `budget` (what to read to change it) also take `file::method`."
     )]
     async fn trace(&self, Parameters(p): Parameters<TraceParams>) -> CallToolResult {
         self.execute(CommandKind::FrameworkView, ShowQuery::trace(p))
@@ -224,7 +226,6 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
         description = "Where a PHP class field is declared, written and read: `file:line` + method (`?` = receiver not provably that class). A Laravel model also gets migration, fillable, rules, Resource, factory, TS types, forms, and what is missing. Example: {\"target\": \"Order.status\"}."
@@ -238,7 +239,6 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
         description = "After editing: the git diff's changed symbols with their callers (`depth` 1–3, `?` = name-only), routes / pages of a changed action, and the tests that call them. Example: {\"diff\": \"main...HEAD\"}; default = working tree vs HEAD."
@@ -252,7 +252,6 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
         description = "Notes people / agents left on files or methods (read-only): `path[::method]  time  📝 text`. Example: {\"pattern\": \"refund\"}; no `pattern` = all."
@@ -265,7 +264,6 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
         description = "Registered project aliases and roots. Call it when the server's working directory is not the project, then pass `project` to every tool."
@@ -283,10 +281,9 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Project profile (~15 lines): architecture, layers with folders and file counts, patterns, notable packages (`stack:`); `packages: true` = every direct dependency. Call it first in an unfamiliar project, then pass `layer` (e.g. \"service\") to `outline` / `search` / `find_callers`."
+        description = "Project profile (~15 lines): architecture, layers with folders and file counts, patterns, notable packages (`stack:`). Call it first in an unfamiliar project, then pass `layer` (e.g. \"service\") to `outline` / `search` / `find_callers`."
     )]
     async fn project_profile(&self, Parameters(p): Parameters<ProfileParams>) -> CallToolResult {
         let started = Instant::now();
@@ -316,10 +313,9 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Where code uses a composer / npm dependency: per API symbol the count and first file; `calls: true` = every call. Use before upgrading a package. Example: {\"package\": \"guzzle\"}."
+        description = "Where code uses a composer / npm dependency: per API symbol the count and first file. Use before upgrading a package. Example: {\"package\": \"guzzle\"}."
     )]
     async fn package_usage(&self, Parameters(p): Parameters<PackageUsageParams>) -> CallToolResult {
         let started = Instant::now();
@@ -338,7 +334,6 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
         description = "Run a suggested next step by number: some results end with `↪ r7 possible next: [1] … [2] …` (server run with `--next`). Ignore it if no suggestion fits. Example: {\"result_id\": \"r7\", \"choice\": [1, 3]}. Ids expire after 24 hours."
@@ -430,10 +425,9 @@ impl CallgraphServer {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "The callgraph manual. `topic` = one reference file instead: php, blade, livewire, filament, js, jsx, vue, css, rust, swift, kotlin, python, go, gen, mcp, reference. Example: {\"topic\": \"php\"}."
+        description = "The callgraph manual. `topic` = one reference file instead: php, blade, livewire, filament, js, jsx, vue, css, rust, swift, kotlin, python, go, gen, mcp, formats, reference. Example: {\"topic\": \"php\"}."
     )]
     async fn guide(&self, Parameters(p): Parameters<GuideParams>) -> CallToolResult {
         let started = Instant::now();
@@ -467,19 +461,70 @@ fn to_result(result: Result<String, String>) -> CallToolResult {
 
 /// A `tools/list` diétája: a generált bemeneti sémából kikerül, ami csak indulási token (minden kliensnél, minden
 /// munkamenetben), és a modellnek nem mond semmit: a `$schema`, a `default: null | false`, a `format` (`uint8`…),
-/// a `minimum: 0` és a `maximum: 255` (az `u8` határai; a valódi határ, pl. a `trace` 1..8-a, marad), és az
-/// opcionális mezők `null`-ága (`["string","null"]` → `"string"`). A deszerializáló nem változik: a kihagyott és a
-/// kifejezett `null` érték továbbra is elfogadott (`Option` + `#[serde(default)]`).
+/// a `minimum: 0` és a `maximum: 255` (az `u8` határai; a valódi határ, pl. a `trace` 1..8-a, marad), az üres
+/// string alapérték (`default: ""`), és az opcionális mezők `null`-ága (`["string","null"]` → `"string"`). A `$defs`
+/// tábla hivatkozásai helyben kifejtve (`inline_refs`: ugyanaz a séma, laposabban, `$ref` nélkül). A deszerializáló
+/// nem változik: a kihagyott és a kifejezett `null` érték továbbra is elfogadott (`Option` + `#[serde(default)]`).
 fn slim_schema(schema: &mut JsonObject) {
     schema.shift_remove("$schema");
+    inline_refs(schema);
     slim_node(schema);
+}
+
+/// A `$defs` feloldása: minden `{"$ref": "#/$defs/X"}` helyére az `X` sémája kerül (a csomópont saját kulcsai, pl. a
+/// leírás, megmaradnak), a `$defs` tábla pedig kikerül: a felsorolás / `anyOf` ott áll, ahol a modell a mezőt olvassa.
+fn inline_refs(schema: &mut JsonObject) {
+    let Some(Value::Object(defs)) = schema.shift_remove("$defs") else {
+        return;
+    };
+    inline_node(schema, &defs, 0);
+}
+
+/// Egy csomópont és minden gyereke (objektum-értékek és tömb-elemek). A mélység-korlát az önmagára hivatkozó típus
+/// ellen véd (ilyen paraméter-típus nincs).
+fn inline_node(node: &mut JsonObject, defs: &JsonObject, depth: usize) {
+    const MAX_DEPTH: usize = 12;
+    if depth > MAX_DEPTH {
+        return;
+    }
+    let target = node
+        .get("$ref")
+        .and_then(Value::as_str)
+        .and_then(|reference| reference.strip_prefix("#/$defs/"))
+        .and_then(|name| defs.get(name))
+        .and_then(Value::as_object)
+        .cloned();
+    if let Some(target) = target {
+        node.shift_remove("$ref");
+        for (key, value) in target {
+            node.entry(key).or_insert(value);
+        }
+    }
+    for value in node.values_mut() {
+        match value {
+            Value::Object(child) => inline_node(child, defs, depth + 1),
+            Value::Array(items) => {
+                for item in items {
+                    if let Value::Object(child) = item {
+                        inline_node(child, defs, depth + 1);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Egy séma-csomópont és a gyerekei (`properties`, `$defs`, `anyOf` / `oneOf`, `items`). A `properties` és a `$defs`
 /// kulcsai nevek, nem séma-kulcsszavak: az `outline` `format` nevű mezője ezért megmarad.
 fn slim_node(node: &mut JsonObject) {
     node.shift_remove("format");
-    if matches!(node.get("default"), Some(Value::Null | Value::Bool(false))) {
+    let empty_default = match node.get("default") {
+        Some(Value::Null | Value::Bool(false)) => true,
+        Some(Value::String(text)) => text.is_empty(),
+        _ => false,
+    };
+    if empty_default {
         node.shift_remove("default");
     }
     for (key, limit) in [("minimum", 0), ("maximum", 255)] {
@@ -522,6 +567,10 @@ fn drop_null_alternative(node: &mut JsonObject) {
     };
     if let Some(kept) = kept {
         node.insert("type".to_owned(), kept);
+        // a helyben kifejtett felsorolás `null` eleme is az opcionális mező `null`-ága
+        if let Some(Value::Array(values)) = node.get_mut("enum") {
+            values.retain(|value| !value.is_null());
+        }
     }
     let hoisted = match node.get("anyOf") {
         Some(Value::Array(alternatives))
@@ -537,7 +586,10 @@ fn drop_null_alternative(node: &mut JsonObject) {
     };
     if let Some(other) = hoisted {
         node.shift_remove("anyOf");
-        node.extend(other);
+        // a csomópont saját kulcsa (a mező leírása) nyer a helyben kifejtett típuséval szemben
+        for (key, value) in other {
+            node.entry(key).or_insert(value);
+        }
     }
 }
 
@@ -594,12 +646,81 @@ mod tests {
         let format = &outline["properties"]["format"];
         assert!(format["description"].is_string(), "{text}");
         assert!(format.get("anyOf").is_none(), "{text}");
-        let inline = format.get("enum").is_some();
-        assert!(inline || format["$ref"].is_string(), "{text}");
-        assert!(text.contains("\"hotspots\""), "{text}");
+        // a felsorolás helyben áll (`$defs` / `$ref` nélkül), `null` elem nélkül
+        let values = format["enum"].as_array().expect("an inline enum");
+        assert!(values.contains(&Value::from("hotspots")), "{text}");
+        assert!(values.iter().all(Value::is_string), "{text}");
+        assert_eq!(format["type"], "string");
+        assert!(!text.contains("$ref") && !text.contains("$defs"), "{text}");
         assert!(!text.contains("\"null\""), "{text}");
         assert_eq!(outline["properties"]["full"]["type"], "boolean");
-        assert_eq!(outline["properties"]["project"]["type"], "string");
+        // a `project` csak típus: a neve elmondja (leírás nélkül, 12 eszközben)
+        let project = &outline["properties"]["project"];
+        assert_eq!(project["type"], "string");
+        assert!(project.get("description").is_none(), "{text}");
+    }
+
+    /// A `$defs` hivatkozásai helyben kifejtve, egymásba ágyazva is (`next`: `Choice` → `ChoiceItem`); a mező saját
+    /// leírása megmarad, az üres string alapérték kikerül.
+    #[test]
+    fn slim_schema_inlines_the_definitions() {
+        for schema in [
+            schema_for!(LocateParams),
+            schema_for!(MethodBodyParams),
+            schema_for!(SearchParams),
+            schema_for!(FrameworkViewParams),
+            schema_for!(NextParams),
+        ] {
+            let (_, text) = slimmed(&schema);
+            assert!(!text.contains("$ref") && !text.contains("$defs"), "{text}");
+        }
+        let (locate, text) = slimmed(&schema_for!(LocateParams));
+        let terms = &locate["properties"]["terms"];
+        assert!(terms["description"].is_string(), "{text}");
+        assert_eq!(terms["anyOf"].as_array().map(Vec::len), Some(2), "{text}");
+        let (search, text) = slimmed(&schema_for!(SearchParams));
+        assert_eq!(
+            search["properties"]["kind"]["enum"],
+            serde_json::json!(["strings", "constants", "uses"]),
+            "{text}"
+        );
+        let (view, text) = slimmed(&schema_for!(FrameworkViewParams));
+        assert!(text.contains("\"filament\""), "{text}");
+        assert!(view["properties"]["view"]["enum"].is_array(), "{text}");
+        let (callers, text) = slimmed(&schema_for!(FindCallersParams));
+        assert!(
+            callers["properties"]["pattern"].get("default").is_none(),
+            "{text}"
+        );
+    }
+
+    /// Kézzel írt séma: a hivatkozás helyére a definíció kerül, a csomópont saját kulcsa nyer, a `null`-ág eltűnik.
+    #[test]
+    fn inline_refs_keep_the_own_keys_of_the_node() {
+        let Value::Object(mut schema) = serde_json::json!({
+            "$defs": {
+                "Kind": {"type": "string", "enum": ["a", "b"], "description": "the type's own text"},
+                "Many": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"$ref": "#/$defs/Kind"}}]},
+            },
+            "type": "object",
+            "properties": {
+                "kind": {"description": "which", "anyOf": [{"$ref": "#/$defs/Kind"}, {"type": "null"}]},
+                "many": {"description": "names", "$ref": "#/$defs/Many", "default": ""},
+            },
+        }) else {
+            panic!("an object");
+        };
+        slim_schema(&mut schema);
+        let text = serde_json::to_string(&schema).unwrap();
+        assert!(!text.contains("$ref") && !text.contains("$defs"), "{text}");
+        let kind = &schema["properties"]["kind"];
+        assert_eq!(kind["description"], "which", "{text}");
+        assert_eq!(kind["enum"], serde_json::json!(["a", "b"]), "{text}");
+        assert!(kind.get("anyOf").is_none(), "{text}");
+        let many = &schema["properties"]["many"];
+        assert_eq!(many["description"], "names", "{text}");
+        assert!(many.get("default").is_none(), "{text}");
+        assert_eq!(many["anyOf"][1]["items"]["type"], "string", "{text}");
     }
 
     /// Egyik eszköz sémájában sem marad `default: null | false`, `$schema` vagy `null`-ág; a string | tömb `anyOf`
@@ -637,6 +758,7 @@ mod tests {
                 assert!(!text.contains(noise), "{noise}: {text}");
             }
             assert!(text.contains("\"description\""), "{text}");
+            assert!(!text.contains("\"default\":\"\""), "{text}");
         }
         let (_, body) = slimmed(&schema_for!(MethodBodyParams));
         assert!(

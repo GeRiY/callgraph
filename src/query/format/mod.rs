@@ -20,7 +20,7 @@ mod outline_procedural;
 mod parse_errors;
 mod reexports;
 mod selection;
-mod series;
+pub(crate) mod series;
 mod signature;
 mod source;
 mod stats;

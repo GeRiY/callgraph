@@ -6,7 +6,7 @@ use crate::stats::{DEFAULT_DAYS, MAX_DAYS};
 
 use super::CliArgs;
 
-fn stats_usage() -> String {
+pub(super) fn stats_usage() -> String {
     crate::tf!(
         "callgraph stats [--events] [--days N]  (local usage stats of the last N days, 1–{MAX_DAYS}, default {DEFAULT_DAYS}; --events: the local event log, max 14 days, and the top command transitions; nothing is sent unless telemetry is on)",
         "callgraph stats [--events] [--days N]  (helyi használati statisztika az elmúlt N napról, 1–{MAX_DAYS}, alapból {DEFAULT_DAYS}; --events: a helyi eseménynapló, max. 14 nap, és a leggyakoribb parancs-átmenetek; semmi nem megy el, hacsak a telemetria nincs bekapcsolva)"

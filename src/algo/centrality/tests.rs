@@ -92,6 +92,46 @@ fn the_ranking_puts_the_hub_first_and_skips_tests() {
     assert!(leaf.score < ranked[0].score);
 }
 
+/// Hat hívó a `Hub::run`-ra egy osztályban, a megadott metódusnevekkel; mellette egy `One::go → Core::run`.
+fn callers_named(names: &[&str]) -> Vec<(String, crate::model::FileGraph)> {
+    let defs: Vec<(&str, u32, &[(&str, u32)])> = names
+        .iter()
+        .zip(1u32..)
+        .map(|(name, n)| (*name, n * 10, &[("App\\Hub::run", 4)][..]))
+        .collect();
+    vec![
+        class("/p/Gen.php", "Gen", &defs),
+        class("/p/Hub.php", "Hub", &[("run", 3, &[])]),
+        class("/p/One.php", "One", &[("go", 3, &[("App\\Core::run", 4)])]),
+        class("/p/Core.php", "Core", &[("run", 3, &[])]),
+    ]
+}
+
+#[test]
+fn a_numbered_sibling_series_counts_as_one_caller() {
+    let stats = |names: &[&str], label: &str| {
+        let files = callers_named(names);
+        let graph = CallGraph::build(borrowed(&files));
+        let ranked = rank(&graph);
+        let hit = ranked
+            .iter()
+            .find(|r| def_label(&graph, r.node) == label)
+            .copied()
+            .expect(label);
+        (hit.score, hit.incoming)
+    };
+    // `build1` … `build6`: generált sorozat, egy hívó — a `Hub::run` rangja az egy hívójú `Core::run`-é
+    let series = ["build1", "build2", "build3", "build4", "build5", "build6"];
+    assert_eq!(stats(&series, "Hub::run").1, 1);
+    assert_eq!(stats(&series, "Hub::run").0, stats(&series, "Core::run").0);
+    // hat különböző nevű hívó: hat hívó, és nagyobb rang, mint az egy hívójú metódusé
+    let named = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"];
+    assert_eq!(stats(&named, "Hub::run").1, 6);
+    assert!(stats(&named, "Hub::run").0 > stats(&named, "Core::run").0);
+    // a sorozat tagjai megmaradnak a rangsorban, a saját hívószámukkal
+    assert_eq!(stats(&series, "Gen::build3").1, 0);
+}
+
 #[test]
 fn via_edges_count_in_the_caller_and_callee_numbers() {
     // két leszármazott `$this->helper()`-rel hívja a szülő (pl. trait / bázis) metódusát: a feloldatlan

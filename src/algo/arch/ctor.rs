@@ -120,14 +120,14 @@ pub(crate) fn build(facts: &[Facts<'_>], hierarchy: &TypeHierarchy) -> Ctor {
 }
 
 impl Ctor {
-    /// A legalább két osztályos körök (komponensenként egy tanú-körrel): (komponens-méret, kör).
-    pub(crate) fn cycles(&self) -> Vec<(usize, Vec<usize>)> {
+    /// A legalább két osztályos körök (komponensenként egy tanú-körrel): (a komponens tagjai, kör).
+    pub(crate) fn cycles(&self) -> Vec<(Vec<usize>, Vec<usize>)> {
         scc::components(&self.adj)
             .into_iter()
             .map(|members| {
                 let mut cycle = scc::witness(&self.adj, &members);
                 scc::rotate_to_min(&mut cycle, |c| self.classes[c].clone());
-                (members.len(), cycle)
+                (members, cycle)
             })
             .filter(|(_, cycle)| !cycle.is_empty())
             .collect()

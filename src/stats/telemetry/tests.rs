@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use super::{
-    Choice, HttpSender, MIN_CALLS, REMIND_AFTER, SendOutcome, Telemetry, TelemetryEnv, Tty,
+    Choice, HINT_GAP, HttpSender, MAX_HINTS, MIN_CALLS, REMIND_AFTER, SendOutcome, Telemetry,
+    TelemetryEnv, Tty,
 };
 use crate::stats::buckets::{LatencyBucket, SizeBucket};
 use crate::stats::day::Day;
@@ -261,7 +262,7 @@ fn asks_only_in_a_terminal_and_reminds_once_after_not_now() {
 }
 
 #[test]
-fn the_agent_hint_is_rare_and_stops_after_never_or_on() {
+fn the_agent_hint_is_daily_capped_and_stops_after_never_or_on() {
     let dir = temp_dir("hint");
     let telemetry = Telemetry::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
     populate(&dir, MIN_CALLS as usize - 5);
@@ -269,12 +270,21 @@ fn the_agent_hint_is_rare_and_stops_after_never_or_on() {
     populate(&dir, 10);
     let hint = telemetry.agent_hint(NOW).unwrap();
     assert!(hint.contains("telemetry on"), "{hint}");
-    assert!(telemetry.agent_hint(NOW + 60).is_none(), "once per 14 days");
-    assert!(telemetry.agent_hint(NOW + REMIND_AFTER).is_some());
-    assert!(telemetry.agent_hint(NOW + 2 * REMIND_AFTER).is_some());
+    assert!(hint.contains("do not turn it on yourself"), "{hint}");
+    assert!(telemetry.agent_hint(NOW + 60).is_none(), "once a day");
+    for n in 1..MAX_HINTS {
+        assert!(
+            telemetry
+                .agent_hint(NOW + u64::from(n) * HINT_GAP)
+                .is_some(),
+            "day {n}"
+        );
+    }
     assert!(
-        telemetry.agent_hint(NOW + 3 * REMIND_AFTER).is_none(),
-        "at most 3"
+        telemetry
+            .agent_hint(NOW + u64::from(MAX_HINTS) * HINT_GAP)
+            .is_none(),
+        "at most MAX_HINTS"
     );
     let _ = std::fs::remove_dir_all(&dir);
 

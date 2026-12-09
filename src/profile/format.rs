@@ -9,6 +9,8 @@ use super::project::{LayerSummary, ProjectProfile};
 
 /// A tömör nézet legfeljebb ennyi réteg-sort ír ki.
 const COMPACT_LAYERS: usize = 9;
+/// Az MCP-kapcsolódáskori profil legfeljebb ennyi réteg-sort ír ki (minden munkamenet elején fizetett szöveg).
+const STARTUP_LAYERS: usize = 6;
 /// A mappa-oszlop legnagyobb szélessége.
 const FOLDER_WIDTH: usize = 40;
 
@@ -26,8 +28,16 @@ pub(crate) fn render(profile: &ProjectProfile, lang: Lang, full: bool, tip: Tip)
 
 /// Az MCP-kapcsolódáskori tömör profil: mint a `render` tipp nélkül, de a stack-sor a legrövidebb formában (minden
 /// munkamenet elején megjelenik; a pontos verziók a `profile`-ban, a teljes lista a `--packages`-ben).
+/// Indulási token: csak a fejléc (`profile:`, `stack:`) és a legfeljebb [`STARTUP_LAYERS`] legnagyobb réteg (a
+/// `layer` szűrő nevei); a minták, az ismeretlen és a kihagyott mappák a `project_profile` eszközben maradnak.
 pub(crate) fn render_startup(profile: &ProjectProfile, lang: Lang) -> String {
-    render_with(profile, lang, false, Tip::Hide, true)
+    if profile.files == 0 {
+        return render_with(profile, lang, false, Tip::Hide, true);
+    }
+    let mut out = String::new();
+    header(&mut out, profile, lang, true);
+    layer_rows(&mut out, profile, lang, STARTUP_LAYERS, "");
+    out
 }
 
 fn render_with(
@@ -100,9 +110,15 @@ fn header(out: &mut String, profile: &ProjectProfile, lang: Lang, compact_stack:
 }
 
 fn compact(out: &mut String, profile: &ProjectProfile, lang: Lang) {
+    layer_rows(out, profile, lang, COMPACT_LAYERS, " (profile --full)");
+    compact_tail(out, profile, lang);
+}
+
+/// A réteg-tábla: legfeljebb `limit` sor, utána a kimaradtak száma (`more`: a folytatás helye, pl. ` (profile --full)`).
+fn layer_rows(out: &mut String, profile: &ProjectProfile, lang: Lang, limit: usize, more: &str) {
     if !profile.layers.is_empty() {
         out.push_str(lang.pick("layers (files):\n", "rétegek (fájlok):\n"));
-        let shown: Vec<&LayerSummary> = profile.layers.iter().take(COMPACT_LAYERS).collect();
+        let shown: Vec<&LayerSummary> = profile.layers.iter().take(limit).collect();
         let role_width = shown.iter().map(|l| l.label.len()).max().unwrap_or(0);
         let folder_width = shown
             .iter()
@@ -122,14 +138,18 @@ fn compact(out: &mut String, profile: &ProjectProfile, lang: Lang) {
             out.push_str(line.trim_end());
             out.push('\n');
         }
-        let rest = profile.layers.len().saturating_sub(COMPACT_LAYERS);
+        let rest = profile.layers.len().saturating_sub(limit);
         if rest > 0 {
             let _ = match lang {
-                Lang::En => writeln!(out, "  … +{rest} more layers (profile --full)"),
-                Lang::Hu => writeln!(out, "  … +{rest} további réteg (profile --full)"),
+                Lang::En => writeln!(out, "  … +{rest} more layers{more}"),
+                Lang::Hu => writeln!(out, "  … +{rest} további réteg{more}"),
             };
         }
     }
+}
+
+/// A tömör nézet vége a réteg-tábla után: minták, hívásirány, ismeretlen és kihagyott mappák.
+fn compact_tail(out: &mut String, profile: &ProjectProfile, lang: Lang) {
     patterns_line(out, profile, lang);
     flow_line(out, profile, lang);
     if !profile.unknown.is_empty() {

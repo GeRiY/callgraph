@@ -371,6 +371,10 @@ impl QueryRunner for NoticeRunner {
         self.inner.startup_note()
     }
 
+    fn listing(&self) -> super::runner::Listing {
+        self.inner.listing()
+    }
+
     fn next(&self, project: Option<&str>, id: &str, choices: &[usize]) -> Result<String, String> {
         self.inner
             .next(project, id, choices)

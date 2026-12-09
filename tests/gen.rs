@@ -236,7 +236,7 @@ fn unknown_names_are_listed_not_guessed() {
 #[test]
 fn the_help_documents_the_generator() {
     let out = Command::new(env!("CARGO_BIN_EXE_callgraph"))
-        .arg("--help")
+        .args(["help", "all"])
         .env("CALLGRAPH_LANG", "en")
         .output()
         .expect("callgraph runs");

@@ -9,7 +9,7 @@ use crate::generate::{GenRequest, Mode, Place, ReplaceAt, Target};
 
 use super::CliArgs;
 
-fn gen_usage() -> String {
+pub(super) fn gen_usage() -> String {
     crate::t!(
         "callgraph gen '<expr>' [--dry|--diff] [--write <file> | --into <file>[::Class] [--after <method> | --before <method> | --at L<n>] [--upsert] | --replace <file>(:L<a>-L<b> | ::<method>) [--expect <sha256-prefix>]] [--project alias]  (e.g. gen 'c!:Pay<Base> > ctor(-Client $http) + +charge(Order $o):Receipt' --write app/Pay.php)",
         "callgraph gen '<kifejezés>' [--dry|--diff] [--write <fájl> | --into <fájl>[::Osztály] [--after <metódus> | --before <metódus> | --at L<n>] [--upsert] | --replace <fájl>(:L<a>-L<b> | ::<metódus>) [--expect <sha256-előtag>]] [--project alias]  (pl. gen 'c!:Pay<Base> > ctor(-Client $http) + +charge(Order $o):Receipt' --write app/Pay.php)"
@@ -17,7 +17,7 @@ fn gen_usage() -> String {
     .to_owned()
 }
 
-fn undo_usage() -> String {
+pub(super) fn undo_usage() -> String {
     crate::t!(
         "callgraph undo [<file>] [--project alias]  (restores the newest backup from .callgraph/backups/)",
         "callgraph undo [<fájl>] [--project alias]  (visszaállítja a legújabb mentést a .callgraph/backups/ mappából)"

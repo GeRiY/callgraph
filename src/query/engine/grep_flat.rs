@@ -6,6 +6,7 @@ use super::grep_text::{calls_in, header_line, row_runs, with_headers};
 use crate::i18n::Lang;
 use crate::notes::NoteMarks;
 use crate::profile::{Count, LayerRun, LayerScope};
+use crate::query::format::series::{self, Series};
 use crate::query::format::{grep_outline, short_php_target, shown_line};
 use crate::query::snippet::{self, SourceLines};
 use crate::tf;
@@ -159,24 +160,52 @@ fn compact_lines(
             out.push_str(&header_line("", &run.label, n, Count::Calls, lang));
         }
         let file = row.graph.file.as_str();
-        for ((container, caller), calls) in caller_groups(row) {
-            let sites = snippet::merge(calls.iter().map(|call| {
-                let target = call.resolved.as_deref().unwrap_or(&call.target);
-                let line = shown_line(source, &row.graph.file, &calls, call);
-                (
-                    line,
-                    (target, row.via_of(call), call.is_reference()),
-                    source.get(&row.graph.file, line),
-                )
-            }));
+        let groups: Vec<CallerSites<'_>> = caller_groups(row)
+            .into_iter()
+            .map(|(who, calls)| {
+                let sites = snippet::merge(calls.iter().map(|call| {
+                    let target = call.resolved.as_deref().unwrap_or(&call.target);
+                    let line = shown_line(source, &row.graph.file, &calls, call);
+                    (
+                        line,
+                        (target, row.via_of(call), call.is_reference()),
+                        source.get(&row.graph.file, line),
+                    )
+                }));
+                (who, sites)
+            })
+            .collect();
+        // `--full` (nincs sorkorlát): minden hívó külön sorban
+        let series = if max.is_some() {
+            caller_series(&groups)
+        } else {
+            Vec::new()
+        };
+        for (nth_group, ((container, caller), sites)) in groups.iter().enumerate() {
+            let (container, caller) = (*container, *caller);
+            let run = series.iter().find(|run| run.alike.contains(&nth_group));
+            if run.is_some_and(|run| run.alike.first() != Some(&nth_group)) {
+                continue;
+            }
             let note = marks.caller_mark(file, container, caller);
             let head = match caller.filter(|name| *name != "__top__") {
                 Some(name) => {
                     let owner = container.map_or_else(String::new, |c| format!("{c}::"));
+                    let name = run.map_or(name, |run| run.label.as_str());
                     format!("{file}: {owner}{name}(){note}  ")
                 }
                 None => format!("{file}{note}: "),
             };
+            // a sorozat sora: az első és az utolsó tag hívás-sora, a végén a tagok száma
+            let span = run.map(|run| {
+                let line = |at: &usize| {
+                    let site = groups[*at].1.first()?;
+                    site.lines.first().copied()
+                };
+                let first = run.alike.first().and_then(line).unwrap_or(0);
+                let last = run.alike.last().and_then(line).unwrap_or(first);
+                (format!("L{first}-{last}"), run.note(lang))
+            });
             // egy hívónál a `fájl: Osztály::metódus()` fej csak az első sorban, a többi behúzva (ne ismétlődjön)
             for (nth, site) in sites.iter().enumerate() {
                 if max.is_some_and(|max| shown >= max) {
@@ -194,10 +223,13 @@ fn compact_lines(
                     format!("  ← {}", shown_target(row, target, &clashing))
                 };
                 let lead = if nth == 0 { head.as_str() } else { "  " };
+                let (lines, tail) = match &span {
+                    Some((lines, tail)) => (lines.clone(), tail.as_str()),
+                    None => (snippet::line_list(&site.lines), ""),
+                };
                 let _ = writeln!(
                     out,
-                    "{lead}{}{arrow}{}{}",
-                    snippet::line_list(&site.lines),
+                    "{lead}{lines}{arrow}{}{}{tail}",
                     if reference { snippet::REF_MARK } else { "" },
                     snippet::marks(lang, via, site.code.as_deref())
                 );
@@ -206,6 +238,39 @@ fn compact_lines(
         }
     }
     out
+}
+
+/// Egy hívó metódus (konténer, név) összevont hívás-helyei; a hely kulcsa (cél, `via`, hivatkozás-e).
+type CallerSites<'a> = (
+    (Option<&'a str>, Option<&'a str>),
+    Vec<snippet::Site<(&'a str, Option<&'a str>, bool)>>,
+);
+
+/// A számozott testvér-sorozatok a hívók között (`buildSection001` … `buildSection140`, lásd `format::series`):
+/// azok a hívók, amelyeknek egyetlen hívás-helyük van, ugyanabban a konténerben, ugyanarra a célra, ugyanazzal a
+/// kódsorral. Egy sorozatból egy sor lesz.
+fn caller_series(groups: &[CallerSites<'_>]) -> Vec<Series> {
+    let members: Vec<(&str, Option<String>)> = groups
+        .iter()
+        .map(|((container, caller), sites)| {
+            let name = caller.unwrap_or_default();
+            let key = match sites.as_slice() {
+                [site] if site.lines.len() == 1 && name != "__top__" => {
+                    let (target, via, reference) = site.key;
+                    site.code.as_deref().map(|code| {
+                        format!(
+                            "{}\u{0}{target}\u{0}{}\u{0}{reference}\u{0}{code}",
+                            container.unwrap_or_default(),
+                            via.unwrap_or_default()
+                        )
+                    })
+                }
+                _ => None,
+            };
+            (name, key)
+        })
+        .collect();
+    series::find(&members)
 }
 
 /// A túl hosszú `--grep` outline helyett: hívó metódusonként a hívások egy-egy sorban
@@ -301,4 +366,45 @@ fn push_limited(out: &mut String, line: &str, max: usize) -> bool {
         "⚠ … levágva {max} sornál\n"
     ));
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn group<'a>(caller: &'a str, line: u32, code: &str) -> CallerSites<'a> {
+        (
+            (Some("Mega"), Some(caller)),
+            vec![snippet::Site {
+                lines: vec![line],
+                key: ("Mega::normalize", None, false),
+                code: Some(code.to_owned()),
+            }],
+        )
+    }
+
+    #[test]
+    fn numbered_sibling_callers_with_the_same_call_are_one_series() {
+        let names: Vec<String> = (1..=6).map(|n| format!("build{n:02}")).collect();
+        let mut groups: Vec<CallerSites<'_>> = names
+            .iter()
+            .zip(1u32..)
+            .map(|(name, n)| group(name, n * 10, "return $this->normalize($out);"))
+            .collect();
+        groups.push(group("other", 90, "return $this->normalize($out);"));
+        let found = caller_series(&groups);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].alike, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(found[0].label, "build01…06");
+        // eltérő kódsor: az a tag kimarad a sorozatból (a saját sorában marad)
+        groups[2] = group("build03", 30, "$this->normalize([]);");
+        let found = caller_series(&groups);
+        assert_eq!(found[0].alike, [0, 1, 3, 4, 5]);
+        assert_eq!(found[0].differ, ["03"]);
+        // több hívás-hely egy hívóban: nem sorozat-tag
+        for entry in &mut groups {
+            entry.1[0].lines.push(99);
+        }
+        assert!(caller_series(&groups).is_empty());
+    }
 }

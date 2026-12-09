@@ -6,7 +6,7 @@ use crate::error::{CallgraphError, Result};
 
 use super::CliArgs;
 
-fn next_usage() -> String {
+pub(super) fn next_usage() -> String {
     crate::t!(
         "callgraph next <result-id> <choice>[,<choice>] [--project alias]  (e.g. next r7 1 or next r7 1,3: runs suggestion 1 (and 3) of result r7); callgraph next --eval [--project alias]: offline evaluation of the local suggestion log",
         "callgraph next <eredmény-id> <választás>[,<választás>] [--project alias]  (pl. next r7 1 vagy next r7 1,3: az r7 eredmény 1. (és 3.) javaslatát futtatja); callgraph next --eval [--project alias]: a helyi javaslat-napló offline kiértékelése"

@@ -98,10 +98,13 @@ fn initialize_list_and_call_outline() {
     for item in [
         "find_callers",
         "(^|::|\\.|->)",
-        "`root: ",
+        "`root:`",
         "`via ",
-        "`raw: true`",
         "`guide`",
+        // a ritkább módok egy sorban (a sémák késleltetett betöltésénél csak ez a szöveg van a modell előtt)
+        "`effects`",
+        "`budget`",
+        "`format` (flow, arch, hotspots, unused)",
     ] {
         assert!(instructions.contains(item), "{item}: {instructions}");
     }
@@ -130,28 +133,28 @@ fn initialize_list_and_call_outline() {
             "impact",
             "locate",
             "method_body",
-            "notes",
             "outline",
             "package_usage",
             "project_profile",
-            "projects",
             "search",
             "trace"
-        ]
+        ],
+        "no notes and no alias in a project directory: `notes` and `projects` are not listed"
     );
-    // minden eszköz csak olvas: a négy annotáció explicit (katalógusok, pl. az OpenAI-é, enélkül elutasítják)
+    // minden eszköz csak olvas: a három annotáció explicit (katalógusok, pl. az OpenAI-é, enélkül elutasítják); az
+    // `idempotentHint` csak író eszközön mond valamit (a specifikáció szerint), itt indulási bájt lenne
     for tool in list["result"]["tools"].as_array().unwrap() {
         let a = &tool["annotations"];
         assert_eq!(
             (
                 &a["readOnlyHint"],
                 &a["destructiveHint"],
-                &a["idempotentHint"],
                 &a["openWorldHint"]
             ),
-            (&json!(true), &json!(false), &json!(true), &json!(false)),
+            (&json!(true), &json!(false), &json!(false)),
             "{tool}"
         );
+        assert!(a.get("idempotentHint").is_none(), "{tool}");
     }
 
     // `guide`: az alap SKILL.md a beállított nyelven, frontmatter és jelölők nélkül
@@ -163,7 +166,16 @@ fn initialize_list_and_call_outline() {
         "{manual}"
     );
     assert!(manual.contains("## Read next"), "{manual}");
-    assert!(manual.len() < 15_000, "{manual}");
+    assert!(manual.len() < 3_600, "{manual}");
+    // a témák MCP-s elérése a kézikönyv végén (a SKILL.md-ben nincs: ott a fájlok olvashatók)
+    assert!(manual.contains("guide {topic:"), "{manual}");
+    let formats = s.call(33, "guide", json!({"topic": "formats"}));
+    assert_ne!(formats["isError"], json!(true), "{formats}");
+    assert!(
+        text(&formats).starts_with("# callgraph — formats and views"),
+        "{formats}"
+    );
+    assert!(text(&formats).len() < 4_000, "{formats}");
     assert!(!manual.contains("<!--"), "{manual}");
 
     // `guide` `topic`-kal: pontosan a referencia-fájl; ismeretlen témára hibaüzenet
@@ -264,6 +276,9 @@ fn errors_are_tool_errors_and_the_server_keeps_running() {
     let alias = s.call(5, "outline", json!({"path": "src", "project": "nope"}));
     assert_eq!(alias["isError"], json!(true));
     assert!(text(&alias).contains("Unknown project alias"));
+    // alias nélkül a `projects` eszköz nincs a listán: a hiba nem arra mutat
+    assert!(!text(&alias).contains("'projects' tool"), "{alias}");
+    assert!(text(&alias).contains("no alias is registered"), "{alias}");
 
     let callers = s.call(
         6,
@@ -703,9 +718,10 @@ fn locate_hit_rank_is_recorded_in_the_local_stats() {
 #[test]
 fn startup_token_budget_does_not_grow() {
     // raising these needs the owners' sign-off and a CHANGELOG note (startup token budget)
-    // becsült: ~12 910 (2026-12-09, 14 eszköz, séma-diéta után; előtte 14 975) + ~3%
-    const TOOLS_LIST_MAX_CHARS: usize = 13_300;
-    const INSTRUCTIONS_MAX_CHARS: usize = 3_200;
+    // ~10 422 (2026-12-09, 12 eszköz: bemenet-diéta, `notes` / `projects` nélkül; előtte 13 123, 14 eszköz) + ~3%
+    const TOOLS_LIST_MAX_CHARS: usize = 10_750;
+    // a kliensek ~2 kB-nál levágják (a profil a végén áll): a repón ~1 670, a keret maga a vágási határ
+    const INSTRUCTIONS_MAX_CHARS: usize = 2_000;
     let mut s = Session::start();
     s.send(
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
@@ -765,14 +781,20 @@ fn slim_schemas_and_explicit_null_for_optional_params() {
             .into_iter()
             .flatten()
         {
+            // a `project` (alias, minden eszközben ugyanaz) csak típus: a neve elmondja
+            if name == "project" {
+                assert!(property.get("description").is_none(), "{tool}");
+                assert_eq!(property["type"], "string", "{tool}");
+                continue;
+            }
             assert!(
                 property["description"].is_string(),
                 "{name} has no description: {tool}"
             );
-            if name == "project" {
-                assert_eq!(property["description"], "Project alias.", "{tool}");
-                assert_eq!(property["type"], "string", "{tool}");
-            }
+        }
+        // a felsorolások és a string | tömb alak helyben állnak: nincs `$defs` tábla és `$ref`, se üres alapérték
+        for noise in ["$defs", "$ref", "\"default\":\"\""] {
+            assert!(!schema.contains(noise), "{noise}: {tool}");
         }
     }
     let tool = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap();
@@ -785,6 +807,26 @@ fn slim_schemas_and_explicit_null_for_optional_params() {
     let outline = serde_json::to_string(&tool("outline")["inputSchema"]).unwrap();
     assert!(outline.contains("\"format\":{"), "{outline}");
     assert!(outline.contains("\"unused\""), "{outline}");
+    let view = &tool("framework_view")["inputSchema"]["properties"]["view"];
+    assert!(
+        view["enum"]
+            .as_array()
+            .is_some_and(|v| v.contains(&json!("events"))),
+        "{view}"
+    );
+    let terms = &tool("locate")["inputSchema"]["properties"]["terms"];
+    assert_eq!(terms["anyOf"].as_array().map(Vec::len), Some(2), "{terms}");
+    // a `framework_view` a kis `formats` témára mutat, nem a teljes referenciára
+    let views = tool("framework_view")["description"].as_str().unwrap();
+    assert!(views.contains("{\"topic\": \"formats\"}"), "{views}");
+    // a `full` ára a sémában: nem csalogat korlátlan kimenetre
+    let full = &tool("outline")["inputSchema"]["properties"]["full"]["description"];
+    assert!(full.as_str().is_some_and(|d| d.contains("10k+")), "{full}");
+    // az útválasztó mondatok szó szerint
+    let description = |name: &str| tool(name)["description"].as_str().unwrap().to_owned();
+    assert!(description("locate").starts_with("START HERE: "));
+    assert!(description("outline").contains("instead of Read"));
+    assert!(description("method_body").contains("instead of Read"));
     // a leírások a mostani képességeket mondják
     let search = tool("search").to_string();
     assert!(search.contains("`uses`: every touch of"), "{search}");
@@ -844,7 +886,7 @@ fn next_tool_is_listed_only_when_enabled() {
     let mut on = Session::start_with(dir, &[("CALLGRAPH_NEXT", std::ffi::OsStr::new("1"))]);
     let listed = names(&mut on);
     assert!(listed.contains(&"next".to_owned()));
-    assert_eq!(listed.len(), 15);
+    assert_eq!(listed.len(), 13);
 }
 
 /// A `generate` eszköz alapból nincs a listán (a lista változatlan, lásd fent); `CALLGRAPH_GENERATE=1`-gyel megjelenik,
@@ -874,10 +916,11 @@ fn generate_tool_appears_only_when_enabled() {
         s.response(2)["result"]["tools"].as_array().unwrap().clone()
     };
 
-    // alapból: nincs `generate` (és `next` sem: a meglévő tizennégy olvasó eszköz marad)
+    // alapból: nincs `generate` (és `next` sem): a tizenkét állandó olvasó eszköz, plusz a `projects` (a mappában még
+    // nincs kódfájl, vagyis nem projekt: az alias-lista ilyenkor kell)
     let mut off = Session::start_in(&dir);
     let tools = list(&mut off);
-    assert_eq!(tools.len(), 14);
+    assert_eq!(tools.len(), 13);
     assert!(
         tools
             .iter()
@@ -887,7 +930,7 @@ fn generate_tool_appears_only_when_enabled() {
 
     let mut on = Session::start_with(&dir, &[("CALLGRAPH_GENERATE", std::ffi::OsStr::new("1"))]);
     let tools = list(&mut on);
-    assert_eq!(tools.len(), 17);
+    assert_eq!(tools.len(), 16);
     let rename = tools.iter().find(|t| t["name"] == "rename").unwrap();
     assert_eq!(
         rename["annotations"]["readOnlyHint"],
@@ -1244,6 +1287,155 @@ fn find_callers_field_pattern_and_mistyped_path_match_the_cli() {
         text(&anchored).contains("OrderService::place()"),
         "{anchored}"
     );
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A `notes` és a `projects` csak akkor van a `tools/list`-ben, ha adhat választ: jegyzet nélkül / alias nélkül egy
+/// projekt-mappában egyik sincs (indulási token), jegyzettel a `notes`, regisztrált aliasszal vagy nem projekt
+/// munkakönyvtárban a `projects` megjelenik.
+#[test]
+fn notes_and_projects_are_listed_only_when_they_can_answer() {
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let base = std::env::temp_dir().join(format!("callgraph-mcp-list-{}-{id}", std::process::id()));
+    let project = base.join("project");
+    std::fs::create_dir_all(project.join("app")).unwrap();
+    std::fs::write(project.join("composer.json"), "{}").unwrap();
+    std::fs::write(
+        project.join("app/Order.php"),
+        "<?php\nclass Order { public function cancel() {} }\n",
+    )
+    .unwrap();
+    let empty = base.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let names = |s: &mut Session| -> Vec<String> {
+        s.send(
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"}}}),
+        );
+        s.response(1);
+        s.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        s.send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+        s.response(2)["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let has = |names: &[String], tool: &str| names.iter().any(|name| name == tool);
+
+    // projekt, jegyzet és alias nélkül: egyik sem
+    let plain = names(&mut Session::start_in(&project));
+    assert!(
+        !has(&plain, "notes") && !has(&plain, "projects"),
+        "{plain:?}"
+    );
+    assert_eq!(plain.len(), 12, "{plain:?}");
+
+    // nem projekt munkakönyvtár (pl. Claude Desktop): a `projects` kell az aliasokhoz
+    let outside = names(&mut Session::start_in(&empty));
+    assert!(
+        has(&outside, "projects") && !has(&outside, "notes"),
+        "{outside:?}"
+    );
+
+    // regisztrált alias: a `projects` a projekt-mappában is ott van
+    let registry = base.join("projects.json");
+    std::fs::write(
+        &registry,
+        json!({"shop": project.display().to_string()}).to_string(),
+    )
+    .unwrap();
+    let aliased = names(&mut Session::start_with(
+        &project,
+        &[("CALLGRAPH_REGISTRY", registry.as_os_str())],
+    ));
+    assert!(
+        has(&aliased, "projects") && !has(&aliased, "notes"),
+        "{aliased:?}"
+    );
+
+    // jegyzet a projektben: a `notes` megjelenik, és válaszol
+    std::fs::create_dir_all(project.join(".callgraph")).unwrap();
+    let added = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+        .args(["note", "add", "app/Order.php::cancel", "refund first"])
+        .current_dir(&project)
+        .env("CALLGRAPH_LANG", "en")
+        .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
+        .output()
+        .unwrap();
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let mut noted = Session::start_in(&project);
+    let listed = names(&mut noted);
+    assert!(
+        has(&listed, "notes") && !has(&listed, "projects"),
+        "{listed:?}"
+    );
+    let notes = noted.call(3, "notes", json!({}));
+    assert_ne!(notes["isError"], json!(true), "{notes}");
+    assert!(text(&notes).contains("refund first"), "{notes}");
+    drop(noted);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Az `impact` az MCP-n: a szerver stdin-je a protokoll (az olvasó szál zárolva tartja, amíg a következő üzenetre
+/// vár), ezért az eszköz nem a CLI-parancson át fut, amely a `--diff -` miatt az stdin-t zárolná — korábban a hívás
+/// csak a kliens következő üzenetekor tért vissza. Nem git-mappában azonnal egysoros hibát ad.
+#[test]
+fn impact_answers_at_once_also_outside_a_git_repository() {
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir =
+        std::env::temp_dir().join(format!("callgraph-mcp-impact-{}-{id}", std::process::id()));
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    std::fs::write(dir.join("composer.json"), "{}").unwrap();
+    std::fs::write(
+        dir.join("app/Order.php"),
+        "<?php\nclass Order { public function cancel() {} }\n",
+    )
+    .unwrap();
+    let mut s = Session::start_in(&dir);
+    s.send(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"}}}),
+    );
+    s.response(1);
+    s.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    // a válasznak úgy kell megjönnie, hogy a kliens közben semmit sem küld
+    let started = std::time::Instant::now();
+    let calls = [
+        json!({}),
+        json!({"staged": true}),
+        json!({"diff": "HEAD~1"}),
+    ];
+    for (id, arguments) in (10u64..).zip(calls) {
+        let result = s.call(id, "impact", arguments);
+        // nincs repó (vagy nincs git): egysoros `impact: …` hiba, a „usage:” előtag nélkül
+        assert_eq!(result["isError"], json!(true), "{result}");
+        let message = text(&result);
+        assert!(message.starts_with("impact: "), "{message}");
+        assert_eq!(message.lines().count(), 1, "{message}");
+    }
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "impact took {:?}",
+        started.elapsed()
+    );
+    // a `-` forrás (stdin) MCP-n nem létezik
+    let stdin = s.call(20, "impact", json!({"diff": "-"}));
+    assert_eq!(stdin["isError"], json!(true), "{stdin}");
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -5,9 +5,7 @@
 ## MCP server (`callgraph mcp`)
 
 <!-- mcp:tools -->
-Tools (paths relative to the project root; `project` = a registered alias, list: `projects`):
-- `locate` `{terms}` (`all: true`: every match); `outline` `{path}` (`method`, `format`: `api` / `flow` / `summary`); `method_body` `{path, method}` (a name or a list; `doc: true`, `raw: true`); `find_callers` `{pattern}` (`depth` 2–5, `guess: true`).
-- Also: `search` `{kind: strings | constants | uses, pattern}`, `framework_view` `{view, path}`, `trace` (`effects`, `to`, `budget`), `field`, `impact`, `project_profile`, `notes`, `guide` (`topic`).
+Also: `search` (a string literal, a constant, every use of a name), `trace` (a route / action / page end to end; `effects`, `to`, `budget`), `field` (`Class.field`), `framework_view` (routes, validation, events …), `outline` with `format` (flow, arch, hotspots, unused), `impact` (after editing), `project_profile`, `guide` (manual).
 <!-- /mcp -->
 Tool details (the long form of the list above):
 
@@ -38,12 +36,12 @@ root: a registered alias (`project`, list: `projects`) or the server's working d
   that class); a Laravel model also gets migration, fillable, rules, Resource, factory, TS types, forms.
 - `project_profile`: architecture, layers with folders, patterns (~15 lines); then narrow queries with `layer`.
 - `impact` `{diff?, staged?, depth?}`: what the current change affects: the git diff (working tree vs HEAD; `staged: true`; `diff`: `main...HEAD`, `HEAD~3`) as changed symbols with their callers (`depth` 1–3, `?` = name-only), routes / pages / FormRequest rules of a changed controller method, and the tests that call them. Call it after editing.
-- `notes`: notes left on files / methods (`📝`, read-only). `guide`: the core manual (CLI examples); `topic` (`php`, `blade`, `js`, `vue`, `css`, `rust`, `swift`, `kotlin`, `python`, `go`, `gen`, `mcp`, `reference`) returns one reference file.
+- `notes`: notes left on files / methods (`📝`, read-only); listed only when the working directory or a registered project has notes. `projects`: the registered aliases; listed only when an alias exists or the working directory is not a project. `guide`: the core manual (CLI examples); `topic` (`php`, `blade`, `js`, `vue`, `css`, `rust`, `swift`, `kotlin`, `python`, `go`, `gen`, `mcp`, `formats`, `reference`) returns one reference file (`formats`: what each `format` / `view` shows, limits).
 - `next` `{result_id, choice}` (listed only when the server runs with `callgraph mcp --next`): some results end with
   `↪ r7 possible next: [1] … [2] …` (read-only navigation); run one by number (`choice: 1` or `[1, 3]`), only if it
   fits your task; otherwise ignore the line.
 Output is capped at 400 lines (directory → summary, file → method index, search → 1 line per match): narrow `path`,
-`method` or `pattern` first; `full: true` only when justified.
+`method` or `pattern` first; `full: true` prints everything (often 10k+ characters), only when justified.
 
 CLI equivalents: `locate` = `bash $CG locate <term>…`, `outline` = `bash $CG <path>` (`method` = `<path>::name`), `method_body` = `::name --body`,
 `find_callers` = `--grep`, `search` = `--strings` / `--const` / `--uses`, `framework_view` = `--format <view>`, `trace` = `bash $CG trace <target>`, `impact` = `bash $CG impact`, `notes` = `--notes`.

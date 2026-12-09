@@ -237,9 +237,16 @@ impl Formatter for Strings {
             out.push_str(invalid);
             return out;
         }
+        // `--full` (a sorok `std_calls` jelzője): minden találat külön sorban
+        let full = rows.iter().any(|row| row.std_calls);
+        let runs = if full { Vec::new() } else { series_runs(&hits) };
         let mut out = String::new();
         let mut prev: Option<&str> = None;
-        for hit in &hits {
+        for (at, hit) in hits.iter().enumerate() {
+            let run = runs.iter().find(|run| run.hits.contains(&at));
+            if run.is_some_and(|run| run.hits.first() != Some(&at)) {
+                continue;
+            }
             if prev != Some(hit.file.as_str()) {
                 writeln!(
                     out,
@@ -250,11 +257,87 @@ impl Formatter for Strings {
                 .unwrap();
                 prev = Some(hit.file.as_str());
             }
-            writeln!(out, "  L{} {} {}", hit.line, hit.caller, hit.value).unwrap();
+            match run {
+                Some(run) => {
+                    let last = run.hits.last().map_or(hit.line, |&at| hits[at].line);
+                    let n = run.hits.len();
+                    let note = lang.pick("(--full expands)", "(--full kibontja)");
+                    writeln!(
+                        out,
+                        "  L{}-{last} {} {} ×{n}  {note}",
+                        hit.line, run.label, hit.value
+                    )
+                    .unwrap();
+                }
+                None => writeln!(out, "  L{} {} {}", hit.line, hit.caller, hit.value).unwrap(),
+            }
         }
         out.push_str(invalid);
         out
     }
+}
+
+/// Egy összevont találat-sorozat: a számozott testvér-metódusok (`MegaReport::buildSection001…140`) azonos értékű
+/// találatai.
+struct Run {
+    /// A találatok sorszámai (növekvő).
+    hits: Vec<usize>,
+    /// A sorozat neve a konténerrel: `MegaReport::buildSection001…140`.
+    label: String,
+}
+
+/// Egy találat-csoport: (fájl, konténer, érték) és a találatok sorszámai.
+type RunGroup<'a> = ((&'a str, &'a str, &'a str), Vec<usize>);
+
+/// A hívó metódus neve a konténer nélkül.
+fn method_name(caller: &str) -> &str {
+    caller.rsplit("::").next().unwrap_or(caller)
+}
+
+/// A számozott testvér-sorozatok (`series::find`) a találatok között: egy fájl azonos konténerű, azonos értékű
+/// találatai, ha a hívó metódusok neve csak a záró számban tér el és a számozás hézagmentes.
+fn series_runs(hits: &[Hit]) -> Vec<Run> {
+    // az első előfordulás sorrendjében
+    let mut groups: Vec<RunGroup<'_>> = Vec::new();
+    for (at, hit) in hits.iter().enumerate() {
+        let Some((container, _)) = hit.caller.rsplit_once("::") else {
+            continue;
+        };
+        let id = (hit.file.as_str(), container, hit.value.as_str());
+        match groups.iter_mut().find(|(seen, _)| *seen == id) {
+            Some((_, list)) => list.push(at),
+            None => groups.push((id, vec![at])),
+        }
+    }
+    let mut runs = Vec::new();
+    for ((_, container, _), list) in groups {
+        // metódusonként egy tag (egy metódus több azonos találata a taggal együtt vonódik össze)
+        let mut names: Vec<&str> = Vec::new();
+        for &at in &list {
+            let name = method_name(&hits[at].caller);
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        let members: Vec<(&str, Option<String>)> = names
+            .iter()
+            .map(|name| (*name, Some(String::new())))
+            .collect();
+        for series in super::series::find(&members) {
+            let alike: Vec<&str> = series.alike.iter().map(|&at| names[at]).collect();
+            let mut found: Vec<usize> = list
+                .iter()
+                .copied()
+                .filter(|&at| alike.contains(&method_name(&hits[at].caller)))
+                .collect();
+            found.sort_unstable();
+            runs.push(Run {
+                hits: found,
+                label: format!("{container}::{}", series.label),
+            });
+        }
+    }
+    runs
 }
 
 #[cfg(test)]
@@ -271,6 +354,41 @@ mod tests {
         for pattern in ["a.b", "plain text", "a-b", "100%", "a/b"] {
             assert!(!looks_like_regex(pattern), "{pattern}");
         }
+    }
+
+    fn hit(caller: &str, line: u32, value: &str) -> Hit {
+        Hit {
+            file: "a.php".to_owned(),
+            line,
+            caller: caller.to_owned(),
+            value: value.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_numbered_sibling_series_with_one_value_is_one_run() {
+        let mut hits: Vec<Hit> = (1..=6)
+            .map(|n| hit(&format!("Mega::build{n:02}"), n * 10, "total"))
+            .collect();
+        hits.push(hit("Mega::other", 90, "total"));
+        hits.push(hit("Mega::build03", 91, "sum"));
+        let runs = series_runs(&hits);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].hits, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(runs[0].label, "Mega::build01…06");
+        // hézag a számozásban vagy négy tag: nincs összevonás
+        let gap: Vec<Hit> = [1u32, 2, 4, 5, 6]
+            .into_iter()
+            .map(|n| hit(&format!("Mega::build{n}"), n * 10, "v"))
+            .collect();
+        assert!(series_runs(&gap).is_empty());
+        let short: Vec<Hit> = (1..=4)
+            .map(|n| hit(&format!("Mega::build{n}"), n * 10, "v"))
+            .collect();
+        assert!(series_runs(&short).is_empty());
+        // konténer nélküli hívó (`<file>`, sima függvény) nem sorozat-tag
+        let bare: Vec<Hit> = (1..=6).map(|n| hit(&format!("f{n}"), n, "v")).collect();
+        assert!(series_runs(&bare).is_empty());
     }
 
     #[test]

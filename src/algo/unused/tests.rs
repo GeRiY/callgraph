@@ -91,6 +91,11 @@ fn report_of(files: &[(String, FileGraph)], full: bool) -> String {
     report(&project, &Scope::all(), Lang::En, full)
 }
 
+/// A jelentés sorai a fejsor nélkül (a fejsor név szerint felsorolja a kihagyott belépési pontokat / dinamikusakat).
+fn body(out: &str) -> &str {
+    out.split_once('\n').map_or("", |(_, rest)| rest)
+}
+
 const SERVICE: &str = "/p/app/Services/OrderService.php";
 
 #[test]
@@ -116,7 +121,7 @@ fn an_uncalled_public_method_is_high_and_a_called_one_is_not_listed() {
         out.contains("OrderService::legacyTotal  app/Services/OrderService.php:10  (high: public)"),
         "{out}"
     );
-    assert!(!out.contains("settle"), "{out}");
+    assert!(!body(&out).contains("settle"), "{out}");
     assert!(
         out.lines()
             .next()
@@ -215,9 +220,13 @@ fn a_string_with_the_method_name_in_the_same_class_is_dynamic() {
             .within(Some("OrderService".to_owned()), Some("run2".to_owned())),
     );
     let out = report_of(&[(SERVICE.to_owned(), builder.build())], false);
-    assert!(!out.contains("applyCoupon"), "{out}");
+    assert!(!body(&out).contains("applyCoupon"), "{out}");
     assert!(out.contains("OrderService::legacyTotal"), "{out}");
-    assert!(out.contains("dynamic 1"), "{out}");
+    // a kihagyott metódus a fejsorban név szerint, a dinamikus hívás helyével
+    assert!(
+        out.contains("dynamic 1 [OrderService::applyCoupon (call_user_func L7)]"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -238,9 +247,12 @@ fn a_literal_prefix_in_a_dynamic_class_skips_methods_of_any_visibility() {
             .within(Some("OrderService".to_owned()), Some("run2".to_owned())),
     );
     let out = report_of(&[(SERVICE.to_owned(), builder.build())], false);
-    assert!(!out.contains("exportCsv"), "{out}");
-    assert!(!out.contains("exportJson"), "{out}");
-    assert!(out.contains("dynamic 2"), "{out}");
+    assert!(!body(&out).contains("exportCsv"), "{out}");
+    assert!(!body(&out).contains("exportJson"), "{out}");
+    assert!(
+        out.contains("dynamic 2 [") && out.contains(" ($method L6)]"),
+        "{out}"
+    );
     // a literál miatt a dinamikus osztály többi metódusa nem csökken `medium`-ra
     assert!(
         out.contains("OrderService::legacyTotal  app/Services/OrderService.php:30  (high: public)"),
@@ -283,7 +295,7 @@ fn a_class_at_method_string_in_config_keeps_the_method() {
         ],
         false,
     );
-    assert!(!out.contains("seasonalDiscount"), "{out}");
+    assert!(!body(&out).contains("seasonalDiscount"), "{out}");
     assert!(out.contains("Discounts::staleDiscount"), "{out}");
 }
 
@@ -299,7 +311,199 @@ fn a_name_in_a_string_elsewhere_lowers_the_confidence() {
         false,
     );
     assert!(out.contains("PricingService::vat"), "{out}");
-    assert!(out.contains("(medium: public, name in a string)"), "{out}");
+    assert!(
+        out.contains("(medium: public, name in a string at app/Other.php:3)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_string_that_is_only_a_key_or_a_compared_value_is_no_doubt() {
+    use super::rules::{StringRole, string_role};
+    for (line, role) in [
+        ("    'total' => $this->total,", StringRole::Key),
+        (
+            "    $ledger->post('revenue', $report['total']);",
+            StringRole::Key,
+        ),
+        ("    return $this->status === 'open';", StringRole::Compared),
+        ("    if ('open' == $status) {", StringRole::Compared),
+        ("    case 'open':", StringRole::Compared),
+        ("    $this->status = 'open';", StringRole::Assigned),
+        ("    $method = 'open' . ucfirst($type);", StringRole::Other),
+        (
+            "    return Ticket::where('status', 'open')->get();",
+            StringRole::Other,
+        ),
+        ("    'handler' => 'open',", StringRole::Other),
+        ("    call_user_func([$this, \"open\"]);", StringRole::Other),
+        // a legerősebb kétely nyer; a név nélküli sor (többsoros literál) kétely marad
+        ("    $a['open'] = f('open');", StringRole::Other),
+        ("    return 1;", StringRole::Other),
+    ] {
+        let name = if line.contains("total") {
+            "total"
+        } else {
+            "open"
+        };
+        assert_eq!(string_role(line, name), role, "{line}");
+    }
+}
+
+#[test]
+fn a_relation_property_receiver_is_read_from_the_source_line() {
+    use super::rules::receiver_property;
+    assert_eq!(
+        receiver_property(
+            "if (!$item->product->isInStock($item->quantity)) {",
+            "isInStock"
+        )
+        .as_deref(),
+        Some("product")
+    );
+    assert_eq!(
+        receiver_property("$order->customer?->notify ($x);", "notify").as_deref(),
+        Some("customer")
+    );
+    for line in [
+        "$product->isInStock(1);",
+        "$this->isInStock(1);",
+        "$item->product->isInStockNow(1);",
+        "$item->product->isInStock;",
+    ] {
+        assert_eq!(receiver_property(line, "isInStock"), None, "{line}");
+    }
+}
+
+/// Egy `App\Models` névterű osztály, amelynek a szülője a projekten kívüli Eloquent `Model`.
+fn model_builder(path: &str, name: &str, defs: &[Def<'_>]) -> FileGraphBuilder {
+    let mut builder = FileGraphBuilder::new(path);
+    builder.namespace_if_unset(Some("App\\Models".to_owned()));
+    let mut declared = container(name);
+    declared.extends = Some(vec!["Illuminate\\Database\\Eloquent\\Model".to_owned()]);
+    builder.container(declared);
+    for (method_name, visibility, line) in defs {
+        let mut def = method(Some(name), method_name, *line, &[]);
+        def.visibility = visibility.map(str::to_owned);
+        builder.method(def);
+    }
+    builder
+}
+
+#[test]
+fn an_override_of_a_parent_method_is_an_entry_point() {
+    // `parent::persist()` a törzsben: felülírás, a szülő polimorf módon hívja
+    let mut item = model_builder(
+        "/p/app/Models/OrderItem.php",
+        "OrderItem",
+        &[
+            ("persist", None, 10),
+            ("save", None, 20),
+            ("oldPrice", None, 30),
+        ],
+    );
+    item.call(
+        Call::new("static_call", "parent::persist", "framework_use")
+            .at(12)
+            .within(Some("OrderItem".to_owned()), Some("persist".to_owned())),
+    );
+    let out = report_of(
+        &[("/p/app/Models/OrderItem.php".to_owned(), item.build())],
+        false,
+    );
+    assert!(!body(&out).contains("OrderItem::persist"), "{out}");
+    assert!(!body(&out).contains("OrderItem::save"), "{out}");
+    assert!(
+        out.contains("OrderItem::persist (overrides parent::persist)"),
+        "{out}"
+    );
+    // projekten kívüli ős + ismert alap-metódus (`Model::save`)
+    assert!(
+        out.contains("OrderItem::save (overrides Model::save)"),
+        "{out}"
+    );
+    assert!(out.contains("entry points 2 ["), "{out}");
+    assert!(
+        out.contains("OrderItem::oldPrice  app/Models/OrderItem.php:30  (high: public)"),
+        "{out}"
+    );
+    // projektbeli ős nélkül a `save` nem felülírás
+    let plain = report_of(
+        &[class(SERVICE, "OrderService", &[("save", None, 10)])],
+        false,
+    );
+    assert!(body(&plain).contains("OrderService::save"), "{plain}");
+}
+
+/// Névvel hívott metódus egy keretrendszer-lánc eredményén (`Order::where(…)->get()`).
+fn chained_call(builder: &mut FileGraphBuilder, class: &str, caller: &str, name: &str, line: u32) {
+    builder.call(
+        Call::new("method_call", name, "external_call")
+            .at(line)
+            .within(Some(class.to_owned()), Some(caller.to_owned()))
+            .on(Some(Call::chain_on("App\\Models\\Order::where"))),
+    );
+}
+
+#[test]
+fn a_call_on_another_class_chain_is_not_a_name_only_caller() {
+    let mut caller = class_builder("/p/app/Repo.php", "Repo", &[("all", None, 5)]);
+    chained_call(&mut caller, "Repo", "all", "get", 6);
+    chained_call(&mut caller, "Repo", "all", "extend", 7);
+    resolved_call(&mut caller, "Repo", "boot2", "App\\Repo::all", 8);
+    let files = [
+        class(
+            "/p/app/Models/Subscription.php",
+            "Subscription",
+            &[("get", None, 10), ("extend", None, 20)],
+        ),
+        // az `Order` saját `get`-je és `extend`-je: a lánc az ő osztályához kötött, a kétely marad
+        class(
+            "/p/app/Models/Order.php",
+            "Order",
+            &[("get", None, 10), ("extend", None, 20)],
+        ),
+        ("/p/app/Repo.php".to_owned(), caller.build()),
+    ];
+    let out = report_of(&files, true);
+    assert!(
+        out.contains("Subscription::get  app/Models/Subscription.php:10  (high: public)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Subscription::extend  app/Models/Subscription.php:20  (high: public)"),
+        "{out}"
+    );
+    for own in [
+        "Order::extend  app/Models/Order.php:20  (high",
+        "Order::get  app/Models/Order.php:10  (high",
+    ] {
+        assert!(!out.contains(own), "{own}: {out}");
+    }
+}
+
+#[test]
+fn skipped_names_group_equal_reasons_and_stop_at_ten() {
+    let list = |pairs: &[(&str, &str)]| -> Skipped {
+        pairs
+            .iter()
+            .map(|(name, reason)| ((*name).to_owned(), (*reason).to_owned()))
+            .collect()
+    };
+    assert_eq!(skipped_names(&[]), "");
+    assert_eq!(
+        skipped_names(&list(&[
+            ("S::exportCsv", "$this->$method L74"),
+            ("S::warmCache", "call_user_func L79"),
+            ("S::exportJson", "$this->$method L74"),
+            ("C::index", ""),
+        ])),
+        " [S::exportCsv, S::exportJson ($this->$method L74), S::warmCache (call_user_func L79), C::index]"
+    );
+    let many: Skipped = (0..11)
+        .map(|n| (format!("C::m{n}"), String::new()))
+        .collect();
+    assert_eq!(skipped_names(&many), "");
 }
 
 #[test]
@@ -327,7 +531,7 @@ fn framework_entry_points_are_skipped() {
         "getStatusLabelAttribute",
         "toMail",
     ] {
-        assert!(!out.contains(skipped), "{skipped}: {out}");
+        assert!(!body(&out).contains(skipped), "{skipped}: {out}");
     }
     assert!(out.contains("entry points 5"), "{out}");
 }
@@ -348,7 +552,7 @@ fn an_eloquent_relation_is_not_unused() {
         &[("/p/app/Models/Order.php".to_owned(), builder.build())],
         false,
     );
-    assert!(!out.contains("Order::items"), "{out}");
+    assert!(!body(&out).contains("Order::items"), "{out}");
     assert!(out.contains("Order::legacy"), "{out}");
 }
 
@@ -367,7 +571,7 @@ fn a_route_file_string_makes_a_controller_method_an_entry_point() {
         ],
         false,
     );
-    assert!(!out.contains("OrderController::archive"), "{out}");
+    assert!(!body(&out).contains("OrderController::archive"), "{out}");
     assert!(out.contains("OrderController::purge"), "{out}");
 }
 
@@ -389,7 +593,7 @@ fn a_method_called_from_a_blade_template_is_skipped() {
         ],
         false,
     );
-    assert!(!out.contains("isOverdue"), "{out}");
+    assert!(!body(&out).contains("isOverdue"), "{out}");
     assert!(out.contains("Order::isStale"), "{out}");
 }
 
@@ -419,7 +623,7 @@ fn an_interface_implementation_of_a_called_interface_method_is_not_unused() {
         ],
         false,
     );
-    assert!(!out.contains("Stripe::charge"), "{out}");
+    assert!(!body(&out).contains("Stripe::charge"), "{out}");
     assert!(out.contains("Stripe::refund"), "{out}");
 }
 
@@ -486,9 +690,10 @@ fn an_unreferenced_class_with_three_dead_methods_is_one_line() {
         out.lines().nth(1).unwrap().starts_with("MegaReport  "),
         "{out}"
     );
+    // `--full`-lal is egy sor marad (a 141 metódusú osztály 141 sora nem íródik ki)
     let full = report_of(&[mega()], true);
     assert!(full.contains("(whole class unused: 3 methods)"), "{full}");
-    assert!(full.contains("MegaReport::buildA"), "{full}");
+    assert!(!full.contains("MegaReport::buildA"), "{full}");
 }
 
 #[test]
@@ -597,7 +802,7 @@ fn an_implementation_nothing_references_is_never_instantiated() {
     assert!(out.contains("parents: Gateway)"), "{out}");
     assert!(!out.contains("Stripe  app/Stripe.php"), "{out}");
     // a metódusa interfész-megvalósítás: külön sorban nem szerepel
-    assert!(!out.contains("Crypto::charge"), "{out}");
+    assert!(!body(&out).contains("Crypto::charge"), "{out}");
     assert!(out.contains("(1 whole class)"), "{out}");
 }
 

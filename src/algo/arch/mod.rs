@@ -19,7 +19,9 @@ mod violations;
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::graph::{CallGraph, Certainty, FIRST_WIRE, FLAG_SYNTHETIC, FLAG_TEST, NodeId};
+use super::graph::{
+    CallGraph, Certainty, FIRST_WIRE, FLAG_SYNTHETIC, FLAG_TEST, NodeId, category_name,
+};
 use super::project::{Project, Scope};
 use crate::i18n::Lang;
 use crate::index::TypeHierarchy;
@@ -182,6 +184,8 @@ fn layers_section(ctx: &Ctx<'_>) -> Vec<String> {
     let mut methods: HashMap<Layer, usize> = HashMap::new();
     let mut folders: HashMap<Layer, HashMap<&str, usize>> = HashMap::new();
     let mut flows: HashMap<(Layer, Layer), usize> = HashMap::new();
+    // a réteg-párok hívásai közül ennyi event-kiváltás (`wire_event`: a kiváltó hely → az event figyelője)
+    let mut by_event: HashMap<(Layer, Layer), usize> = HashMap::new();
     for id in graph.ids() {
         if !real(graph, id) || !ctx.in_scope(id) {
             continue;
@@ -204,6 +208,9 @@ fn layers_section(ctx: &Ctx<'_>) -> Vec<String> {
             }
             if let Some(to) = ctx.layer_of(edge.to).filter(|to| to.layer != from.layer) {
                 *flows.entry((from.layer, to.layer)).or_default() += 1;
+                if wired && category_name(edge.category) == "wire_event" {
+                    *by_event.entry((from.layer, to.layer)).or_default() += 1;
+                }
             }
         }
     }
@@ -266,7 +273,20 @@ fn layers_section(ctx: &Ctx<'_>) -> Vec<String> {
             .iter()
             .take(MAX_FLOWS)
             .map(|((from, to), count)| {
-                format!("{}→{} {count}", label(*from, &mixed), label(*to, &mixed))
+                // az event-kiváltásból jövő él nem közvetlen hívás: `service→listener 2 (events)`
+                let events = by_event.get(&(*from, *to)).copied().unwrap_or(0);
+                let note = if events == 0 {
+                    String::new()
+                } else if events == *count {
+                    crate::tfl!(lang, " (events)", " (eventek)")
+                } else {
+                    crate::tfl!(lang, " ({events} events)", " ({events} event)")
+                };
+                format!(
+                    "{}→{} {count}{note}",
+                    label(*from, &mixed),
+                    label(*to, &mixed)
+                )
             })
             .collect();
         lines.push(crate::tfl!(

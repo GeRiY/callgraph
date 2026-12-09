@@ -49,6 +49,9 @@ fn main() -> ExitCode {
             std::env::set_var(callgraph::generate::GENERATE_ENV, "1");
         }
     }
+    // a parancsszó nélküli alak (`<út> --grep x`, `<fájl>::m --body`) `show …` lesz: a mérés és a javaslat-sor is
+    // ugyanazt látja, mint a `show` szóval indított hívásnál
+    let args = cli::normalize(args);
     callgraph::update::cleanup_stale_binary();
     let probe = CliProbe::start(&args);
     let command = match CliArgs::parse(args.clone()).and_then(cli::build_command) {

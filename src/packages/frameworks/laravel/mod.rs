@@ -49,7 +49,7 @@ use parts::{FormContracts, ModelCatalog, RouteRefs, RouteTable};
 pub(crate) use routes::{Action, Route, short_class};
 pub(crate) use rule_fields::rule_sources;
 pub(crate) use schema::{plural, snake};
-pub(crate) use trace::AppCalls;
+pub(crate) use trace::{AppCalls, WIRE_MARK};
 
 /// Egy route-fájl (`text`: a forrása, `imports`: a `use`-ai) controller-akciói: (a route sora, a teljes osztálynév, a
 /// metódus). A hívó-index (`crate::index::PhpWiring`) ebből köti a route-ot a controller-metódushoz ott, ahol a route

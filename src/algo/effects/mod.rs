@@ -37,8 +37,8 @@ use crate::index::UNKNOWN_RECEIVER;
 use crate::model::DYNAMIC_CALL;
 pub(crate) use rules::Effect;
 use rules::{
-    RULED, classify, db_chain_write, display, family_of, is_db_table, label_of, relation_terminal,
-    short, unfollowed_method, unruled_extension, vendor_class,
+    RULED, classify, db_chain_write, display, family_of, is_db_table, label_of, orm_base_write,
+    orm_write_name, relation_terminal, short, unfollowed_method, unruled_extension, vendor_class,
 };
 
 /// Az alapértelmezett és a legnagyobb hívásmélység.
@@ -54,6 +54,8 @@ const MAX_SITES: usize = 4;
 const MAX_DYNAMIC_SITES: usize = 3;
 /// A láblécben legfeljebb ennyi nem követett vendor-hívás, a többi `… +N`.
 const MAX_VENDOR_CALLS: usize = 3;
+/// A láblécben legfeljebb ennyi név szerinti (nem követett) hívás, a többi `… +N`.
+const MAX_NAME_ONLY: usize = 3;
 /// A bekötés-kategóriák száma (event, observer, job, notification, route).
 const WIRE_KINDS: u8 = 5;
 /// A kezdő metódusok felső határa (egy URI sok route-ra is illeszkedhet).
@@ -126,6 +128,8 @@ pub(crate) struct Report {
     pub depth: usize,
     /// Név szerinti (`?::név`) hívások, amelyeknek nincs hatás-besorolása: nem követettek.
     pub name_only: usize,
+    /// Ugyanezek a hívások név és hely szerint (`->settle`, hívási hely), a bejárás sorrendjében.
+    pub name_only_calls: Vec<(String, (u32, u32))>,
     /// A mélység-határon álló metódusok, amelyeknek vannak további hívásai.
     pub beyond: usize,
     /// A bejárás a csomópont-határon megállt.
@@ -310,6 +314,9 @@ struct Walk<'g> {
     relations: Vec<RelationCall>,
     /// A projekt osztályainak (konténereinek) rövid nevei; az első vendor-jelöltnél készül el.
     containers: Option<HashSet<&'g str>>,
+    /// A modell felülírt ORM-író metódusai (`Customer::save`), amelyek hívása már a hívási helyen db write lett: a
+    /// törzsük `parent::save(..)` hívása nem számít még egyszer.
+    overrides: HashSet<NodeId>,
 }
 
 /// A kezdő metódusokból `depth` hívásnyira elérhető mellékhatások. A `depth` 1 és `MAX_DEPTH` közé szorul.
@@ -330,6 +337,7 @@ pub(crate) fn analyze(graph: &CallGraph, starts: &[NodeId], depth: usize) -> Rep
         hop: None,
         relations: Vec::new(),
         containers: None,
+        overrides: HashSet::new(),
     };
     for &start in starts {
         walk.best.insert(start, (0, false));
@@ -375,6 +383,24 @@ fn is_wire(edge: &Edge) -> bool {
     edge.category
         .checked_sub(FIRST_WIRE)
         .is_some_and(|wire| wire < WIRE_KINDS)
+}
+
+/// A modell felülírt ORM-író metódusát hívja-e az él (`$customer->save()` → a projekt `Customer::save`-je): a cél
+/// neve ORM-író (`save`, `delete`, `update` …), és vagy a hívás modell-kategóriájú, vagy a felülírás törzse az
+/// ORM-ős azonos nevű metódusát hívja (`parent::save(..)`).
+fn is_orm_override(graph: &CallGraph, edge: &Edge) -> bool {
+    let target = graph.node(edge.to);
+    if target.is_leaf() || target.container.is_none() || !orm_write_name(&target.name) {
+        return false;
+    }
+    if family_of(graph.node_file(edge.to)) != rules::Family::Php {
+        return false;
+    }
+    category_name(edge.category) == "model_use"
+        || graph.callees(edge.to).iter().any(|inner| {
+            let leaf = graph.node(inner.to);
+            leaf.is_leaf() && orm_base_write(&leaf.name, &target.name)
+        })
 }
 
 /// Eloquent reláció-metódus-e a definíció: a törzse reláció-építőt hív (`$this->hasMany(..)`: `orm_relation`).
@@ -506,6 +532,12 @@ impl<'g> Walk<'g> {
                 continue;
             }
             if target.is_leaf() {
+                // a felülírás `parent::save(..)` hívása: a hívási helyen már db write (lásd lejjebb)
+                if self.overrides.contains(&node)
+                    && orm_base_write(&target.name, &graph.node(node).name)
+                {
+                    continue;
+                }
                 // dinamikus hívás: a cél futásidőben dől el; a helye a láblécbe kerül (soronként egyszer)
                 if category_name(edge.category) == DYNAMIC_CALL {
                     if !self.report.dynamic.contains(&edge.call_site) {
@@ -570,6 +602,19 @@ impl<'g> Walk<'g> {
             {
                 self.report.dynamic_followed.push(edge.call_site);
             }
+            // a modell felülírt ORM-író metódusának hívása (`$customer->save()` → `Customer::save`): a felülírás
+            // maga az ORM-metódus, ezért a hívás db write akkor is, ha a törzsében nincs felismerhető hívás
+            if is_orm_override(graph, edge) {
+                self.overrides.insert(edge.to);
+                self.hit(
+                    Effect::DbWrite,
+                    Source::Call,
+                    def_label(graph, edge.to),
+                    edge.call_site,
+                    unsure,
+                    edge.in_loop,
+                );
+            }
             // reláció-metódus hívása: lekérdezés; ciklusban, vagy ha lezáró hívás követi, számít (a bejárás végén
             // dől el)
             if is_relation(graph, edge.to) {
@@ -616,17 +661,31 @@ impl<'g> Walk<'g> {
             }
             match chained {
                 Some(class) => self.vendor_call(format!("{class}::{bare}"), site),
-                None => {
-                    self.name_only.insert((site, edge.to));
-                }
+                None => self.name_only_call(site, edge.to, family),
             }
             return;
         }
         if self.vendor_short(name, family).is_some() {
             self.vendor_call(label_of(name, family), site);
         } else if unfollowed_method(name, category, family) {
-            self.name_only.insert((site, edge.to));
+            self.name_only_call(site, edge.to, family);
         }
+    }
+
+    /// Egy név szerinti (nem követett) hívás: hívási hely és cél szerint egyszer, a láblécbe a nevével
+    /// (`->settle`; nem PHP-ben a cél szövege, `builder.finish`).
+    fn name_only_call(&mut self, site: (u32, u32), to: NodeId, family: rules::Family) {
+        if !self.name_only.insert((site, to)) {
+            return;
+        }
+        let graph = self.graph;
+        let name: &str = &graph.node(to).name;
+        let label = match name.strip_prefix(UNKNOWN_RECEIVER) {
+            Some(bare) if family == rules::Family::Php => format!("->{bare}"),
+            Some(bare) => format!(".{bare}"),
+            None => name.to_owned(),
+        };
+        self.report.name_only_calls.push((label, site));
     }
 
     /// A levél osztályának rövid neve, ha projekten kívüli (vendor) osztály metódusa: névteres, nem a keretrendszer
@@ -908,7 +967,14 @@ pub(crate) fn kind_text(effect: Effect, entries: &[Entry]) -> String {
 /// `mail Mail::to OrderConfirmationMail :13 · log Log::info :15`; a sorszám a metódus fájljában értendő. Ha nincs
 /// közvetlen hatása, `None`.
 pub(crate) fn direct_line(graph: &CallGraph, node: NodeId) -> Option<String> {
+    direct_summary(graph, node).0
+}
+
+/// A [`direct_line`], és mellette az, hogy a metódus hív-e tovább olyan projekt-metódust, amelynek saját hívásai
+/// vannak (a közvetlen hatások listája ilyenkor nem a teljes kép). A sima `trace` figyelő-soraihoz.
+pub(crate) fn direct_summary(graph: &CallGraph, node: NodeId) -> (Option<String>, bool) {
     let report = analyze(graph, &[node], 1);
+    let deeper = report.beyond > 0;
     let mut parts: Vec<String> = Vec::new();
     let mut total = 0;
     for effect in Effect::ALL {
@@ -926,13 +992,52 @@ pub(crate) fn direct_line(graph: &CallGraph, node: NodeId) -> Option<String> {
         }
     }
     if parts.is_empty() {
-        return None;
+        return (None, deeper);
     }
     let mut line = parts.join(" · ");
     if total > parts.len() {
         line.push_str(&format!(" … +{}", total - parts.len()));
     }
-    Some(line)
+    (Some(line), deeper)
+}
+
+/// Egy metódusból keretrendszer-bekötésen át elért figyelő vagy job (a sima `trace` `→` soraihoz).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Wired {
+    /// Az event neve (`OrderPlaced`, `'order.archived'`); jobnál `None`.
+    pub event: Option<String>,
+    /// A figyelő / a job metódusa (`SendOrderConfirmation::handle`).
+    pub to: NodeId,
+    /// A figyelő kifejezett regisztrációjának helye (`$listen`, `Event::listen`), ha van.
+    pub registered: Option<(u32, u32)>,
+    /// Bizonytalan (találgatott) bekötés.
+    pub guess: bool,
+}
+
+/// A metódus saját törzséből kiváltott eventek figyelői és az indított jobok, a hívások sorrendjében, (event, cél)
+/// szerint egyszer. Ugyanazok a bekötés-élek, amelyeket a hatás-bejárás (`--effects`) követ.
+pub(crate) fn wired_from(graph: &CallGraph, node: NodeId) -> Vec<Wired> {
+    let mut out: Vec<Wired> = Vec::new();
+    for edge in graph.callees(node) {
+        let event = match edge.category.checked_sub(FIRST_WIRE) {
+            Some(0) => Some(event_label(graph, node, edge)),
+            Some(2) => None,
+            _ => continue,
+        };
+        if out
+            .iter()
+            .any(|seen| seen.to == edge.to && seen.event == event)
+        {
+            continue;
+        }
+        out.push(Wired {
+            event,
+            to: edge.to,
+            registered: graph.wire_note(node, edge).and_then(|note| note.registered),
+            guess: edge.certainty == Certainty::Guess,
+        });
+    }
+    out
 }
 
 /// A dinamikus hívások lábléc-sorai a helyekkel: a nem követettek (`? 1 dynamic call not followed
@@ -1034,6 +1139,53 @@ fn vendor_line(
             lang,
             "? {n} vendor calls not followed ({calls})",
             "? {n} vendor-hívás nincs követve ({calls})"
+        )
+    })
+}
+
+/// A név szerinti (ismeretlen fogadójú, nem követett) hívások lábléc-sora a nevekkel és a helyekkel (`? 2 name-only
+/// calls not followed (->settle app/Services/OrderService.php:44, ->foo :12)`); ha nincs ilyen hívás, `None`.
+fn name_only_line(
+    graph: &CallGraph,
+    report: &Report,
+    rel: &dyn Fn(&str) -> String,
+    lang: Lang,
+) -> Option<String> {
+    let n = report.name_only;
+    if n == 0 {
+        return None;
+    }
+    let mut previous: Option<u32> = None;
+    let mut calls = report
+        .name_only_calls
+        .iter()
+        .take(MAX_NAME_ONLY)
+        .map(|(label, site)| format!("{label} {}", site_text(graph, rel, *site, &mut previous)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if report.name_only_calls.len() > MAX_NAME_ONLY {
+        calls.push_str(&format!(
+            " … +{}",
+            report.name_only_calls.len() - MAX_NAME_ONLY
+        ));
+    }
+    // kézzel épített jelentésnél (csak darabszám) a zárójel elmarad
+    let calls = if calls.is_empty() {
+        String::new()
+    } else {
+        format!(" ({calls})")
+    };
+    Some(if n == 1 {
+        crate::tfl!(
+            lang,
+            "? {n} name-only call not followed{calls}",
+            "? {n} név szerinti hívás nincs követve{calls}"
+        )
+    } else {
+        crate::tfl!(
+            lang,
+            "? {n} name-only calls not followed{calls}",
+            "? {n} név szerinti hívás nincs követve{calls}"
         )
     })
 }
@@ -1170,15 +1322,8 @@ pub(crate) fn render_full(
             )
         });
     }
+    lines.extend(name_only_line(graph, report, rel, lang));
     let mut parts: Vec<String> = Vec::new();
-    if report.name_only > 0 {
-        let n = report.name_only;
-        parts.push(if n == 1 {
-            crate::tfl!(lang, "{n} name-only call", "{n} név szerinti hívás")
-        } else {
-            crate::tfl!(lang, "{n} name-only calls", "{n} név szerinti hívás")
-        });
-    }
     if report.beyond > 0 {
         let n = report.beyond;
         parts.push(if n == 1 {

@@ -266,6 +266,12 @@ fn name_only_calls_are_guessed_writes_or_counted_as_not_followed() {
     );
     // `$x->touch()`: ismeretlen fogadó és nem jellegzetes név: nem követett hívás
     assert_eq!(report.name_only, 1);
+    assert_eq!(report.name_only_calls.len(), 1);
+    let (name, site) = &report.name_only_calls[0];
+    assert_eq!(
+        (name.as_str(), graph.file(site.0), site.1),
+        ("->touch", "/p/app/Ctl.php", 13)
+    );
 }
 
 #[test]
@@ -303,7 +309,7 @@ fn render_shows_one_line_per_effect_with_a_footer_only_when_needed() {
     );
     assert_eq!(
         lines.last().copied(),
-        Some("? not followed: 1 name-only call (--depth / callers to check)")
+        Some("? 1 name-only call not followed (->touch app/Ctl.php:13)")
     );
     let hu = render(&graph, &report, "Ctl::store", &rel, Lang::Hu);
     assert!(
@@ -523,7 +529,10 @@ fn singular_counts_in_the_footer() {
     };
     let text = render(&graph, &report, "x", &|p: &str| p.to_owned(), Lang::En);
     assert!(
-        text.ends_with("? not followed: 1 name-only call, 1 method beyond depth 4 (--depth / callers to check)\n"),
+        text.ends_with(
+            "? 1 name-only call not followed\n\
+             ? not followed: 1 method beyond depth 4 (--depth / callers to check)\n"
+        ),
         "{text}"
     );
 }
@@ -617,7 +626,7 @@ fn one_dynamic_call_is_singular_and_many_are_capped() {
     let text = render(&graph, &both, "x", &rel, Lang::En);
     assert!(
         text.ends_with(
-            "? not followed: 1 name-only call (--depth / callers to check)\n\
+            "? 1 name-only call not followed\n\
              ? 1 dynamic call not followed (app/Ctl.php:13)\n"
         ),
         "{text}"
@@ -1371,7 +1380,7 @@ fn unclassified_vendor_calls_are_named_in_the_footer_and_client_verbs_are_http_g
     assert!(footer.ends_with(" :10)"), "{text}");
     assert!(
         text.lines()
-            .any(|l| l == "? not followed: 1 name-only call (--depth / callers to check)"),
+            .any(|l| l == "? 1 name-only call not followed (->touch app/Sync.php:14)"),
         "{text}"
     );
     let hu = render(&graph, &report, "Sync::push", &rel, Lang::Hu);
@@ -1461,5 +1470,95 @@ fn a_relation_call_closed_by_an_aggregate_is_a_db_read_outside_a_loop_too() {
         text.lines()
             .any(|l| l == "db read    Order::items  app/Helper.php:7 · Order::notes  :8"),
         "{text}"
+    );
+}
+
+#[test]
+fn a_model_override_of_save_is_a_db_write_at_the_call_and_through_parent() {
+    // `Customer::save` felülírás: a törzse `parent::save(..)`; `Quiet::delete` felülírás felismerhető hívás nélkül
+    let parent: &[Spec<'_>] = &[(
+        "static_call",
+        "framework_use",
+        "parent::save",
+        Some("Illuminate\\Database\\Eloquent\\Model::save"),
+        None,
+        7,
+    )];
+    let customer = class_with("/p/app/Customer.php", "Customer", &[("save", parent)]);
+    let none: &[Spec<'_>] = &[];
+    let quiet = class_with("/p/app/Quiet.php", "Quiet", &[("delete", none)]);
+    let calls: &[Spec<'_>] = &[
+        (
+            "method_call",
+            "model_use",
+            "save",
+            Some("App\\Customer::save"),
+            Some("$customer"),
+            6,
+        ),
+        (
+            "method_call",
+            "model_use",
+            "delete",
+            Some("App\\Quiet::delete"),
+            Some("$quiet"),
+            7,
+        ),
+    ];
+    let repo = class_with("/p/app/Repo.php", "Repo", &[("store", calls)]);
+    let files = [customer, quiet, repo];
+    let graph = graph_of(&files);
+    // a hívási helyen egy db write célonként; a `parent::save` nem számít még egyszer
+    let report = analyze(&graph, &start(&graph, "App\\Repo::store"), 4);
+    assert_eq!(
+        labels(&report, Effect::DbWrite),
+        ["Customer::save", "Quiet::delete"]
+    );
+    let writes = report.entries(Effect::DbWrite);
+    assert!(writes.iter().all(|write| !write.guess), "{writes:?}");
+    assert_eq!(
+        (graph.file(writes[0].site.0), writes[0].site.1),
+        ("/p/app/Repo.php", 6)
+    );
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let text = render(&graph, &report, "Repo::store", &rel, Lang::En);
+    assert!(
+        text.lines()
+            .any(|l| l == "db write   Customer::save  app/Repo.php:6 · Quiet::delete  :7"),
+        "{text}"
+    );
+    // a felülírásból indulva a `parent::save(..)` maga a db write
+    let own = analyze(&graph, &start(&graph, "App\\Customer::save"), 4);
+    assert_eq!(labels(&own, Effect::DbWrite), ["Model::save"]);
+    assert_eq!(own.entries(Effect::DbWrite)[0].site.1, 7);
+}
+
+#[test]
+fn name_only_calls_are_listed_in_the_footer_up_to_three() {
+    let call = |name: &'static str, line: u32| -> Spec<'static> {
+        ("method_call", "external_call", name, None, Some("$x"), line)
+    };
+    let calls: &[Spec<'_>] = &[
+        call("settle", 6),
+        call("recount", 7),
+        call("flush", 8),
+        call("notifyAll", 9),
+    ];
+    let files = [file("/p/app/Close.php", "Close", "run", calls)];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\Close::run"), 2);
+    assert_eq!(report.name_only, 4);
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let text = render(&graph, &report, "Close::run", &rel, Lang::En);
+    assert!(
+        text.ends_with(
+            "? 4 name-only calls not followed (->settle app/Close.php:6, ->recount :7, ->flush :8 … +1)\n"
+        ),
+        "{text}"
+    );
+    let hu = render(&graph, &report, "Close::run", &rel, Lang::Hu);
+    assert!(
+        hu.contains("? 4 név szerinti hívás nincs követve (->settle app/Close.php:6"),
+        "{hu}"
     );
 }

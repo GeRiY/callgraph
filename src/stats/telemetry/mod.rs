@@ -52,10 +52,12 @@ pub(crate) const SEND_INTERVAL: u64 = DAY_SECS;
 pub(crate) const ATTEMPT_INTERVAL: u64 = 60 * 60;
 /// A „most nem” utáni emlékeztető és két agent-tipp között legalább ennyi.
 pub(crate) const REMIND_AFTER: u64 = 14 * DAY_SECS;
-/// Legfeljebb ennyi agent-tipp összesen.
-pub(crate) const MAX_HINTS: u32 = 3;
+/// Két agent-tipp között legalább ennyi (naponta egy; Geri seq 1915).
+pub(crate) const HINT_GAP: u64 = DAY_SECS;
+/// Legfeljebb ennyi agent-tipp összesen (kb. két hónap napi egy, ha addig sem dönt).
+pub(crate) const MAX_HINTS: u32 = 60;
 /// Agent-tipp csak legalább ennyi rögzített hívás után.
-pub(crate) const MIN_CALLS: u64 = 50;
+pub(crate) const MIN_CALLS: u64 = 10;
 /// Legfeljebb ennyi kérdés összesen (az első + a „most nem” utáni egy).
 pub(crate) const MAX_ASKS: u32 = 2;
 

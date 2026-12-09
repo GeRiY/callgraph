@@ -105,23 +105,6 @@ is written first, no duplicates. When the agent greps (Grep, or Bash `grep` / `r
 whole source file (4 KB or more, no offset / limit) in a project with a callgraph index, the hook adds one line
 (`additionalContext`) pointing to `locate` / the outline; once per pattern per session; never blocks, always exits 0.
 
-## Limits
-
-<!-- mcp:limits -->
-Dynamic calls (`obj[key]()`) are not resolved; `--guess` adds name-only matches. `⚠ syntax error`: the file parsed only partly, read it directly.
-<!-- /mcp -->
-Details: dynamic calls and magic methods are marked `dynamic_call` in the outline (PHP, JS / TS / Vue, Python;
-listed last, the target is the called expression); they are not caller edges, so `--grep` / `--depth` / `locate` ignore
-them — `--depth` only notes how many callers contain one ("check them by hand"). For the exact control logic you need
-`--body` (compact, comments kept; `--raw` gives the exact text).
-The code before and after the broken part is still mapped (JS / TS / Vue, Rust: from the next top-level function,
-class or item on); only the broken part is missing. The exit code stays 0; in CI add `--strict` (or set
-`CALLGRAPH_STRICT=1`): `show`, `locate` and `profile` then exit with code 3 when a file they read has a syntax error,
-with the same output.
-
-`--signatures` (or `CALLGRAPH_SIGNATURES=1`) prints the signature (params, return type) on the outline method lines.
-
-
 ## Registering a project (`projects.sh`)
 
 The current directory is the project root. To use short paths from anywhere, register the project once:
@@ -255,29 +238,6 @@ bash $CG --project myapp app --grep 'Repo::find' --depth 2 --by-layer # callers 
 
 `--layers` / `--by-layer` only group and order, never hide results. Details: "Project profile — details" above.
 
-## Which `--format` is for what
+## Formats, framework views, limits
 
-| Format | What it gives |
-|---|---|
-| `outline` (default) | structure + calls by category |
-| `api` | public contract + docblock, without implementation |
-| `flow` | if/match/switch branches with line ranges (condition → what it calls); narrow with `::method` |
-| `summary` | directory: one line per file |
-| `hotspots` | file: top 20 methods by in/out degree and cyclomatic complexity; directory: top 15 by PageRank (`pr` 0-1000, in/out) |
-| `unused` | directory: methods no non-test code calls (high / medium, `--full` adds low), skipping framework entry points (routes, listeners, mail / notification hooks, relations, accessors, scopes), interface implementations, dynamic / string / Blade-called names; test-only callers listed apart |
-| `arch` | directory: layers + layer-to-layer calls, upward / layer-skipping call violations (also via global helper functions), call cycles with witness path and call sites (method, class, constructor injection) |
-| `coverage` | undocumented public methods |
-| `stats` | category statistics |
-| `mermaid` / `dot` | for visualization (inheritance and call edges) |
-| `json` / `jsonl` | raw graph (not limited); `jsonl` is callgraph's native output |
-
-Framework views (`--format routes|middleware|validation|jobs|events|providers|magic|di|views`, Laravel + Inertia
-`ziggy|forms|models|inertia`, any project `i18n`, `classes`): [php.md](php.md). A `📝 <time> · <text>` line (or a
-trailing `📝 N`) is a note left by a person or an agent: read it before changing that code (see Notes above).
-
-## Output limit
-
-Above 400 lines the directory outline switches to `summary`, the single-file outline to a method index, `--grep` to
-1 line per match; `--body` / `--lines` / `--strings` / `--depth` stop at 400 lines. Narrow down (`::name`, `--grep`,
-subdirectory); `--full` turns the limit off, only when justified. The threshold: `CALLGRAPH_OUT_LIMIT`. A leading
-`KEY=value` argument is passed on as an environment variable (e.g. `bash $CG CALLGRAPH_OUT_LIMIT=100 …`).
+Which `--format` is for what, the 400-line output limit, and what is not resolved: [formats.md](formats.md).

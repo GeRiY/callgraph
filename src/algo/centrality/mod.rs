@@ -1,7 +1,9 @@
 //! Központiság: PageRank a hívásgráfon. A hívó a hívottnak adja a rangját, így az magas, amit sok (maga is fontos)
 //! metódus hív: a projekt közös magja. Élsúly: biztos hívás 1.0, közvetett (`Via`) 0.5, a találgatás kimarad. A
 //! tesztek, a feloldatlan / külső (`Leaf`) célok és az önhívások nem számítanak; a kimenő él nélküli csomópont
-//! rangja egyenletesen oszlik szét.
+//! rangja egyenletesen oszlik szét. A számozott testvér-sorozat (`buildSection001` … `buildSection140`: egy osztály
+//! azonos hívottakat hívó, csak a záró számban eltérő nevű metódusai — jellemzően generált kód) EGY hívónak számít
+//! a rangban és a hívószámban is, különben a közös segédmetódusuk kapná a legnagyobb rangot.
 //!
 //! A `show <mappa> --format hotspots` a legfontosabb 15 metódust írja ki: `pr` (0–1000, a legnagyobbhoz
 //! viszonyítva), a biztos és közvetett (`Via`) hívók (`in`) és hívottak (`out`) száma, hely.
@@ -69,9 +71,49 @@ pub(crate) struct Ranked {
     pub node: NodeId,
     /// 0–1000, a legnagyobb rangú csomóponthoz viszonyítva.
     pub score: u32,
-    /// Biztos hívók / hívottak száma (különböző metódusok).
+    /// Biztos hívók / hívottak száma (különböző metódusok; egy számozott testvér-sorozat egynek számít).
     pub incoming: u32,
     pub outgoing: u32,
+}
+
+/// A számozott testvér-sorozatok (`query::format::series`): csomópont-sorszám → a sorozata első tagjának sorszáma
+/// (sorozaton kívül önmaga). Sorozat: egy fájl egy osztályának legalább öt, csak a záró számban eltérő nevű,
+/// hézagmentesen számozott metódusa, amelyek ugyanazokat a (nem találgatott) célokat hívják.
+fn series_of(graph: &CallGraph, nodes: &[NodeId]) -> Vec<usize> {
+    let mut merged: Vec<usize> = (0..nodes.len()).collect();
+    // (fájl, konténer) → a metódusok sorszámai
+    let mut owners: HashMap<(u32, &str), Vec<usize>> = HashMap::new();
+    for (at, &id) in nodes.iter().enumerate() {
+        let info = graph.node(id);
+        if let Some(container) = info.container.as_deref() {
+            owners.entry((info.file, container)).or_default().push(at);
+        }
+    }
+    for list in owners.values() {
+        let members: Vec<(&str, Option<String>)> = list
+            .iter()
+            .map(|&at| {
+                let mut callees: Vec<NodeId> = graph
+                    .callees(nodes[at])
+                    .iter()
+                    .filter(|edge| edge.certainty != Certainty::Guess)
+                    .map(|edge| edge.to)
+                    .collect();
+                callees.sort_unstable();
+                callees.dedup();
+                (&*graph.node(nodes[at]).name, Some(format!("{callees:?}")))
+            })
+            .collect();
+        for series in crate::query::format::series::find(&members) {
+            let Some(&first) = series.alike.first() else {
+                continue;
+            };
+            for &member in &series.alike {
+                merged[list[member]] = list[first];
+            }
+        }
+    }
+    merged
 }
 
 /// A hívásgráf definíciói (nem teszt, nem `Leaf`) PageRank szerint csökkenő sorrendben (holtversenynél a
@@ -86,7 +128,24 @@ pub(crate) fn rank(graph: &CallGraph) -> Vec<Ranked> {
         .collect();
     let index: HashMap<NodeId, usize> =
         nodes.iter().enumerate().map(|(at, &id)| (id, at)).collect();
-    let mut out: Adjacency = vec![Vec::new(); nodes.len()];
+    // a számozott testvér-sorozat egy csomópont a rangszámításban: `slot[at]` a metódus (összevont) helye
+    let merged = series_of(graph, &nodes);
+    let mut slot = vec![usize::MAX; nodes.len()];
+    let mut slots = 0;
+    for (at, &first) in merged.iter().enumerate() {
+        if first == at {
+            slot[at] = slots;
+            slots += 1;
+        }
+    }
+    let slot_of = |at: usize| slot[merged[at]];
+    let mut in_series = vec![false; slots];
+    for (at, &first) in merged.iter().enumerate() {
+        if first != at {
+            in_series[slot[first]] = true;
+        }
+    }
+    let mut out: Adjacency = vec![Vec::new(); slots];
     let mut callees: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
     let mut callers: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
     for (from, &id) in nodes.iter().enumerate() {
@@ -94,7 +153,9 @@ pub(crate) fn rank(graph: &CallGraph) -> Vec<Ranked> {
             let Some(&to) = index.get(&edge.to) else {
                 continue;
             };
-            if to == from {
+            let (from_slot, to_slot) = (slot_of(from), slot_of(to));
+            // önhívás, vagy a sorozat tagjai egymás közt
+            if from_slot == to_slot {
                 continue;
             }
             let weight = match edge.certainty {
@@ -102,13 +163,28 @@ pub(crate) fn rank(graph: &CallGraph) -> Vec<Ranked> {
                 Certainty::Via => VIA_WEIGHT,
                 Certainty::Guess => continue,
             };
-            out[from].push((to, weight));
+            // a sorozat tagjainak azonos célú élei egyetlen él (a legerősebb súllyal)
+            let seen = if in_series[from_slot] {
+                out[from_slot]
+                    .iter()
+                    .position(|(target, _)| *target == to_slot)
+            } else {
+                None
+            };
+            match seen {
+                Some(known) => {
+                    let kept = &mut out[from_slot][known].1;
+                    *kept = kept.max(weight);
+                }
+                None => out[from_slot].push((to_slot, weight)),
+            }
             // a számlálóba a biztos és a közvetett (`Via`, pl. trait-metódus hívása `$this->m()`-ként) él is beleszámít
-            callees[from].push(to);
-            callers[to].push(from);
+            callees[from].push(to_slot);
+            callers[to].push(from_slot);
         }
     }
-    let scores = pagerank(&out);
+    let ranks = pagerank(&out);
+    let scores: Vec<f64> = (0..nodes.len()).map(|at| ranks[slot_of(at)]).collect();
     let top = scores.iter().copied().fold(0.0_f64, f64::max);
     let mut order: Vec<usize> = (0..nodes.len()).collect();
     order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));

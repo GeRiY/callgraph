@@ -497,11 +497,12 @@ pub(super) fn dynamic_footer(dynamic: usize) -> String {
     )
 }
 
-/// A `?` jelölés magyarázata a kimenet végén.
+/// A `?` jelölés magyarázata a kimenet végén; csak akkor áll ott, ha a kimenetben van `?`-es sor (a hívó törzsére
+/// mutató tipp elmaradt: azt a skill tanítja).
 pub(super) fn guess_legend() -> &'static str {
     t!(
-        "💡 \"?\" = unresolved, name-only match (may be wrong). A caller's body: <file>::<method> --body\n",
-        "💡 \"?\" = feloldatlan, csak név szerinti egyezés (lehet hamis). Egy hívó törzse: <fájl>::<metódus> --body\n"
+        "💡 \"?\" = unresolved, name-only match (may be wrong)\n",
+        "💡 \"?\" = feloldatlan, csak név szerinti egyezés (lehet hamis)\n"
     )
 }
 

@@ -56,11 +56,13 @@ fn default_cache_is_created_inside_each_project_and_preserves_output() {
     let uncached = run(&[Path::new("--no-cache"), paths[0], paths[1]]);
     assert!(uncached.status.success(), "{:?}", uncached.stderr);
 
-    let cached = run(&paths);
+    // `--json`: a nyers JSON-elemzés (a puszta út alapból outline; a `--json` mindkét beállításnál ezt kéri)
+    let json = [Path::new("--json"), paths[0], paths[1]];
+    let cached = run(&json);
     assert!(cached.status.success(), "{:?}", cached.stderr);
     assert_eq!(cached.stdout, uncached.stdout);
 
-    let cached_again = run(&paths);
+    let cached_again = run(&json);
     assert!(cached_again.status.success(), "{:?}", cached_again.stderr);
     assert_eq!(cached_again.stdout, cached.stdout);
 

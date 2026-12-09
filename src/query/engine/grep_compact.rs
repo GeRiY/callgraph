@@ -110,6 +110,8 @@ fn owner_prefix(container: Option<&str>) -> String {
 /// previous level; `?` marks name-only (guessed) callers.
 pub(super) fn render_compact(view: &DepthView<'_>) -> String {
     let mut output = String::new();
+    // volt-e `?`-lel jelölt (csak név szerint illeszkedő) hívó: a jelmagyarázat csak ekkor kell
+    let mut any_guessed = false;
     for level in 1..=view.depth {
         if level == 1 {
             output.push_str(&tf!(
@@ -272,6 +274,7 @@ pub(super) fn render_compact(view: &DepthView<'_>) -> String {
             entries.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
         }
         write_level(&mut output, &entries);
+        any_guessed |= entries.iter().any(|entry| entry.guessed);
         if !hidden.is_empty() {
             let files: std::collections::BTreeSet<&str> =
                 hidden.iter().map(|row| row.file.as_str()).collect();
@@ -319,10 +322,12 @@ pub(super) fn render_compact(view: &DepthView<'_>) -> String {
             view.max
         ));
     }
-    output.push_str(t!(
-        "💡 \"?\" = name-only match. Body: <file>::<method> --body\n",
-        "💡 \"?\" = csak név szerinti egyezés. Törzs: <fájl>::<metódus> --body\n"
-    ));
+    if any_guessed {
+        output.push_str(t!(
+            "💡 \"?\" = name-only match (may be wrong)\n",
+            "💡 \"?\" = csak név szerinti egyezés (lehet hamis)\n"
+        ));
+    }
     output
 }
 

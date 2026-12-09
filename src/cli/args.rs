@@ -1,5 +1,7 @@
-//! Parancssori argumentumok: elemzés (`callgraph [--lang <id,...>] [--cache <fájl>] [--no-cache] <fájl|mappa> [...]`)
-//! és cache-takarítás (`callgraph prune [--cache <fájl>] [--dry-run]`).
+//! Parancssori argumentumok: az alparancsok (`show`, `callers`, `locate` …), a parancsszó nélküli alak
+//! (`callgraph <út|fájl::metódus> [kapcsolók]` = `show`, lásd `bare_args`), a nyers JSON-elemzés
+//! (`callgraph [--json] [--lang <id,...>] [--cache <fájl>] [--no-cache] <fájl|mappa> [...]`) és a cache-takarítás
+//! (`callgraph prune [--cache <fájl>] [--dry-run]`).
 
 use std::path::PathBuf;
 
@@ -7,8 +9,10 @@ use crate::error::{CallgraphError, Result};
 use crate::lang::LanguageRegistry;
 use crate::query::format::BodyMode;
 
+use super::bare_args::{bare_path_is_show, normalize, unknown_format};
 use super::field_args::parse_field;
 use super::generate_args::{parse_gen, parse_undo};
+use super::help_args::{brief, parse_help};
 use super::impact_args::parse_impact;
 use super::next_args::parse_next;
 use super::profile_args::{LayerArgs, parse_profile};
@@ -18,21 +22,33 @@ use super::telemetry_args::{TelemetryAction, parse_telemetry};
 use super::trace_args::parse_trace;
 use super::uses_args::{parse_deps, parse_uses};
 
-fn usage() -> &'static str {
-    crate::t!(
-        "callgraph [--lang <id,...>] [--cache <file>] [--no-cache] <file|dir> [...] | callgraph prune [--cache <file>] [--dry-run] | callgraph set-lang [en|hu] | callgraph self-update [--check] | callgraph note add|list|rm … | callgraph refresh [--project <alias|dir>] [--background] [<path>…] | callgraph locate <term>... [--all] [--project <alias|dir>] | callgraph hook install|uninstall|status | callgraph stats [--events] [--days N] | callgraph mcp [--auto-update] [--allow <dir>]... | callgraph --version  (any command: --no-gitignore = ignore the .gitignore files)",
-        "callgraph [--lang <id,...>] [--cache <fájl>] [--no-cache] <fájl|mappa> [...] | callgraph prune [--cache <fájl>] [--dry-run] | callgraph set-lang [en|hu] | callgraph self-update [--check] | callgraph note add|list|rm … | callgraph refresh [--project <alias|mappa>] [--background] [<út>…] | callgraph locate <kifejezés>... [--all] [--project <alias|mappa>] | callgraph hook install|uninstall|status | callgraph stats [--events] [--days N] | callgraph mcp [--auto-update] [--allow <mappa>]... | callgraph --version  (bármely parancsnál: --no-gitignore = a .gitignore fájlok nélkül)"
+/// A nyers JSON-elemzés használata (`callgraph help json`); a puszta út nézetét a `bare_path_is_show` dönti el.
+pub(super) fn usage() -> String {
+    let plain = if bare_path_is_show() {
+        crate::t!(
+            "without them `callgraph <file|dir>` is the outline: callgraph help show",
+            "nélkülük a `callgraph <fájl|mappa>` az outline: callgraph help show"
+        )
+    } else {
+        crate::t!(
+            "a plain `callgraph <file|dir>` gives it too",
+            "a puszta `callgraph <fájl|mappa>` is ezt adja"
+        )
+    };
+    crate::tf!(
+        "callgraph [--json] [--lang <id,...>] [--cache <file>] [--no-cache] <file|dir> [...]  (the raw analysis as JSON lines, one object per file, with method bodies: machine output; any of these switches selects it, {plain}; any command: --no-gitignore = ignore the .gitignore files)",
+        "callgraph [--json] [--lang <id,...>] [--cache <fájl>] [--no-cache] <fájl|mappa> [...]  (a nyers elemzés JSON-sorokként, fájlonként egy objektum, metódustörzsekkel: gépi kimenet; e kapcsolók bármelyike ezt kéri, {plain}; bármely parancsnál: --no-gitignore = a .gitignore fájlok nélkül)"
     )
 }
 
-fn prune_usage() -> &'static str {
+pub(super) fn prune_usage() -> &'static str {
     crate::t!(
         "callgraph prune [<dir|file> ...] [--cache <file>] [--dry-run]",
         "callgraph prune [<mappa|fájl> ...] [--cache <fájl>] [--dry-run]"
     )
 }
 
-fn callers_usage() -> &'static str {
+pub(super) fn callers_usage() -> &'static str {
     crate::t!(
         "callgraph callers <file>::<method> [--depth N] [--project <dir>] [--full]  (the callers of that definition: certain ones, then name-only \"?\"; <method> may be Type::method or name@L<line>) | callgraph callers <Class>.<field> [--depth N]  (PHP, who can change it: level 0 = the writes, then the callers of the writing methods) | callgraph callers <pattern> [--depth N] [--project <dir>] [--by-layer] [--format json]  (Type::method: sectioned text like <file>::<method>; other patterns, --by-layer, --format json: JSON lines)",
         "callgraph callers <fájl>::<metódus> [--depth N] [--project <mappa>] [--full]  (a definíció hívói: a biztosak, utána a csak név szerintiek \"?\"; a <metódus> Típus::metódus vagy név@L<sor> is lehet) | callgraph callers <Osztály>.<mező> [--depth N]  (PHP, ki változtathatja meg: 0. szint = az írások, utána az író metódusok hívói) | callgraph callers <minta> [--depth N] [--project <mappa>] [--by-layer] [--format json]  (Típus::metódus: szakaszolt szöveg, mint a <fájl>::<metódus>; más minta, --by-layer, --format json: JSON-sorok)"
@@ -111,32 +127,65 @@ pub(crate) fn field_target(pattern: &str) -> bool {
         && identifier(field)
 }
 
-fn show_usage() -> &'static str {
+pub(super) fn show_usage() -> &'static str {
     crate::t!(
         "callgraph show [--project <root>] [--label <name>] [--format <f>] [--body [--doc|--raw]|--lines <n>-<m>|--strings <pattern>|--const <pattern>|--uses <X>] [--grep <pattern>] [--category <cat,...>] [--depth N] [--guess] [--compact] [--notes <pattern>] [--layer <name,...>] [--layers] [--by-layer] [--full] <path[::m]>...",
         "callgraph show [--project <gyökér>] [--label <név>] [--format <f>] [--body [--doc|--raw]|--lines <n>-<m>|--strings <minta>|--const <minta>|--uses <X>] [--grep <minta>] [--category <kat,...>] [--depth N] [--guess] [--compact] [--notes <minta>] [--layer <név,...>] [--layers] [--by-layer] [--full] <út[::m]>..."
     )
 }
 
-fn note_usage() -> &'static str {
+pub(super) fn note_usage() -> &'static str {
     crate::t!(
         "callgraph note add <file>[::<method>] \"<text>\" | note list [<path>] | note rm <id>  [--project <alias|root>]",
         "callgraph note add <fájl>[::<metódus>] \"<szöveg>\" | note list [<út>] | note rm <id>  [--project <alias|gyökér>]"
     )
 }
 
-fn refresh_usage() -> &'static str {
+pub(super) fn refresh_usage() -> &'static str {
     crate::t!(
         "callgraph refresh [--project <alias|root>] [--background] [<file|dir> ...]  (no path: every changed / new / deleted file of the project)",
         "callgraph refresh [--project <alias|gyökér>] [--background] [<fájl|mappa> ...]  (út nélkül: a projekt minden változott / új / törölt fájlja)"
     )
 }
 
-fn hook_usage() -> &'static str {
+pub(super) fn hook_usage() -> &'static str {
     crate::t!(
         "callgraph hook install|install-session|install-nudge|uninstall-nudge|uninstall|status [--settings <file>]  (Claude Code hooks: PostToolUse background refresh after Edit / Write / MultiEdit; SessionStart recommended settings and update notice; install-nudge = opt-in PreToolUse hint Grep/Read to locate; default settings: ~/.claude/settings.json) | callgraph hook post-edit|session-start|pre-nudge  (run by the hooks) | callgraph hook never hook|mcp|telemetry  (stop recommending it) | callgraph hook reset [item]  (recommend again)",
         "callgraph hook install|install-session|install-nudge|uninstall-nudge|uninstall|status [--settings <fájl>]  (Claude Code-hookok: PostToolUse háttér-frissítés Edit / Write / MultiEdit után; SessionStart ajánlott beállítások és frissítés-értesítés; install-nudge = opt-in PreToolUse tipp Grep/Read helyett locate; alapértelmezett beállítások: ~/.claude/settings.json) | callgraph hook post-edit|session-start|pre-nudge  (a hookok futtatják) | callgraph hook never hook|mcp|telemetry  (többé ne ajánlja) | callgraph hook reset [tétel]  (újra ajánlja)"
     )
+}
+
+pub(super) fn setup_usage() -> &'static str {
+    crate::t!(
+        "callgraph setup [--client claude,cursor,codex,vscode,windsurf] [--project <dir> | --user] [--dry-run] [--uninstall] [--yes]  (writes the MCP server entry and a use-callgraph-first rule for each client; default: the clients found, project scope; --dry-run writes nothing; --uninstall removes only what setup wrote; never asks, --yes is accepted for scripts)",
+        "callgraph setup [--client claude,cursor,codex,vscode,windsurf] [--project <mappa> | --user] [--dry-run] [--uninstall] [--yes]  (kliensenként kiírja az MCP-szerver bejegyzést és egy callgraph-először szabályt; alapból a megtalált kliensek, projekt-hatókör; --dry-run nem ír; --uninstall csak a setup bejegyzéseit veszi ki; nem kérdez, a --yes szkriptekhez elfogadott)"
+    )
+}
+
+pub(super) fn mcp_usage() -> &'static str {
+    crate::t!(
+        "callgraph mcp [--auto-update] [--allow <dir>]...  (MCP server on stdio; --auto-update: update itself at start, at most once a day; --allow: let the tools read this extra folder outside the project root, repeatable, or set CALLGRAPH_MCP_ALLOW; default: strict)",
+        "callgraph mcp [--auto-update] [--allow <mappa>]...  (MCP-szerver stdio-n; --auto-update: indításkor frissíti magát, naponta legfeljebb egyszer; --allow: az eszközök a projekt-gyökéren kívüli ezen mappát is olvashatják, ismételhető, vagy a CALLGRAPH_MCP_ALLOW környezeti változó; alapból szigorú)"
+    )
+}
+
+/// A `show` út nélkül: egysoros hiba a leggyakoribb alakokkal.
+fn missing_path() -> CallgraphError {
+    CallgraphError::Usage(
+        crate::t!(
+            "missing <path>: callgraph <file|dir>[::method] [--grep <name> | --format <f> | --body …] (callgraph help show)",
+            "hiányzik az <út>: callgraph <fájl|mappa>[::metódus] [--grep <név> | --format <f> | --body …] (callgraph help show)"
+        )
+        .into(),
+    )
+}
+
+/// A `show --depth` hibás értéke.
+fn bad_depth(value: &str) -> CallgraphError {
+    CallgraphError::Usage(crate::tf!(
+        "--depth expects a positive integer (got: {value}) (callgraph help show)",
+        "a --depth pozitív egészet vár (kaptam: {value}) (callgraph help show)"
+    ))
 }
 
 /// Globális kapcsoló minden projektet bejáró parancshoz (`show`, `locate`, `profile`, `refresh`, `callers`, elemzés):
@@ -367,8 +416,8 @@ pub enum CliArgs {
     Telemetry { action: TelemetryAction },
     /// `--version` / `-V`: a verzió és a platform.
     Version,
-    /// `--help` / `-h` / `help`: a teljes súgó.
-    Help,
+    /// `--help` / `-h` / `help`: a rövid súgó; `help <téma>` / `<parancs> --help`: a téma (`all` = a teljes súgó).
+    Help { topic: Option<String> },
     /// `gen --help` / `gen -h`: a generátor súgó-szakasza.
     GenHelp,
     /// `mcp [--auto-update] [--allow <mappa>]…`: MCP-szerver stdio-n; `--auto-update`: indításkor naponta egyszer
@@ -394,15 +443,7 @@ pub enum CliArgs {
 impl CliArgs {
     /// `setup [--client <lista>] [--project <mappa> | --user] [--dry-run] [--uninstall] [--yes]`.
     fn parse_setup(args: &[String]) -> Result<Self> {
-        let usage = || {
-            CallgraphError::Usage(
-                crate::t!(
-                    "callgraph setup [--client claude,cursor,codex,vscode,windsurf] [--project <dir> | --user] [--dry-run] [--uninstall] [--yes]  (writes the MCP server entry and a use-callgraph-first rule for each client; default: the clients found, project scope; --dry-run writes nothing; --uninstall removes only what setup wrote; never asks, --yes is accepted for scripts)",
-                    "callgraph setup [--client claude,cursor,codex,vscode,windsurf] [--project <mappa> | --user] [--dry-run] [--uninstall] [--yes]  (kliensenként kiírja az MCP-szerver bejegyzést és egy callgraph-először szabályt; alapból a megtalált kliensek, projekt-hatókör; --dry-run nem ír; --uninstall csak a setup bejegyzéseit veszi ki; nem kérdez, a --yes szkriptekhez elfogadott)"
-                )
-                .into(),
-            )
-        };
+        let usage = || CallgraphError::Usage(setup_usage().into());
         let (mut clients, mut project, mut user, mut dry_run, mut uninstall) =
             (Vec::new(), None, false, false, false);
         let mut rest = args.iter();
@@ -453,15 +494,7 @@ impl CliArgs {
 
     /// `mcp [--auto-update] [--allow <mappa>]…` (a `--allow=<mappa>` alak is jó).
     fn parse_mcp(args: &[String]) -> Result<Self> {
-        let usage = || {
-            CallgraphError::Usage(
-                crate::t!(
-                    "callgraph mcp [--auto-update] [--allow <dir>]... (MCP server on stdio; --auto-update: update itself at start, at most once a day; --allow: let the tools read this extra folder outside the project root, repeatable, or set CALLGRAPH_MCP_ALLOW; default: strict)",
-                    "callgraph mcp [--auto-update] [--allow <mappa>]... (MCP-szerver stdio-n; --auto-update: indításkor frissíti magát, naponta legfeljebb egyszer; --allow: az eszközök a projekt-gyökéren kívüli ezen mappát is olvashatják, ismételhető, vagy a CALLGRAPH_MCP_ALLOW környezeti változó; alapból szigorú)"
-                )
-                .into(),
-            )
-        };
+        let usage = || CallgraphError::Usage(mcp_usage().into());
         let (mut auto_update, mut allow) = (false, Vec::new());
         let mut rest = args.iter();
         while let Some(arg) = rest.next() {
@@ -478,15 +511,25 @@ impl CliArgs {
         Ok(Self::Mcp { auto_update, allow })
     }
 
-    /// A program neve nélküli argumentumlistából állít elő parancsot.
+    /// A program neve nélküli argumentumlistából állít elő parancsot. A parancsszó nélküli alak (`<út> --grep x`,
+    /// `<fájl>::m --body`, `<fájl>`) `show`-ként értelmeződik (`bare_args`); a hosszú használati hiba egy sorra rövidül
+    /// (`help_args::brief`).
     pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Self> {
         let args: Vec<String> = args.into_iter().collect();
         if args.len() == 1 && matches!(args[0].as_str(), "--version" | "-V" | "version") {
             return Ok(Self::Version);
         }
-        if args.len() == 1 && matches!(args[0].as_str(), "--help" | "-h" | "help") {
-            return Ok(Self::Help);
+        if let Some(help) = parse_help(&args) {
+            return help;
         }
+        let args = normalize(args);
+        let command = args.first().cloned().unwrap_or_default();
+        Self::dispatch(&args)
+            .map_err(|error| brief(&command, args.get(1..).unwrap_or_default(), error))
+    }
+
+    /// Az első szó szerinti alparancs; ami nem alparancs, az a nyers JSON-elemzés útjai és kapcsolói.
+    fn dispatch(args: &[String]) -> Result<Self> {
         if args.first().is_some_and(|a| a == "mcp") {
             return Self::parse_mcp(&args[1..]);
         }
@@ -568,7 +611,7 @@ impl CliArgs {
                 args: args[1..].to_vec(),
             });
         }
-        Self::parse_analyze(args)
+        Self::parse_analyze(args.to_vec())
     }
 
     fn parse_show(args: &[String]) -> Result<Self> {
@@ -655,15 +698,11 @@ impl CliArgs {
                     i += 1;
                 }
                 "--depth" if i + 1 < args.len() => {
-                    depth = args[i + 1]
-                        .parse()
-                        .map_err(|_| CallgraphError::Usage(show_usage().into()))?;
+                    depth = args[i + 1].parse().map_err(|_| bad_depth(&args[i + 1]))?;
                     i += 2;
                 }
                 x if x.starts_with("--depth=") => {
-                    depth = x[8..]
-                        .parse()
-                        .map_err(|_| CallgraphError::Usage(show_usage().into()))?;
+                    depth = x[8..].parse().map_err(|_| bad_depth(&x[8..]))?;
                     i += 1;
                 }
                 "--lines" if i + 1 < args.len() => {
@@ -729,6 +768,10 @@ impl CliArgs {
                 _ => return Err(CallgraphError::Usage(show_usage().into())),
             }
         }
+        // a hibás formátumnév itt bukik el: a lista a valódi formátumoké, a gyakori tévesztés a jó nézetre mutat
+        if let Some(message) = unknown_format(&format, crate::i18n::lang()) {
+            return Err(CallgraphError::Usage(message));
+        }
         if let Some(target) = touches {
             return Ok(Self::Touches {
                 target,
@@ -740,7 +783,7 @@ impl CliArgs {
         if paths.is_empty() {
             // réteg-kapcsolóhoz (`--layer`, `--layers`, `--by-layer`) út nélkül a projekt gyökere (mint a `profile`-nál)
             if !layers.any() {
-                return Err(CallgraphError::Usage(show_usage().into()));
+                return Err(missing_path());
             }
             paths.push(project.clone().unwrap_or_else(|| PathBuf::from(".")));
         }
@@ -1032,34 +1075,30 @@ impl CliArgs {
         }
     }
 
+    /// A nyers JSON-elemzés: `[--json] [--lang <id,...>] [--cache <fájl>] [--no-cache] <fájl|mappa>…`. A `--json`
+    /// csak ezt a módot választja ki (`bare_args`), saját jelentése nincs.
     fn parse_analyze(args: Vec<String>) -> Result<Self> {
         let mut paths = Vec::new();
         let mut lang = None;
         let mut cache = None;
         let mut no_cache = false;
-        let mut it = args.into_iter();
+        let expects_value = |flag: &str| {
+            CallgraphError::Usage(crate::tf!(
+                "{flag} expects a value (callgraph help json)",
+                "a {flag} értéket vár (callgraph help json)"
+            ))
+        };
+        let mut it = args.into_iter().filter(|arg| arg != "--json");
         while let Some(arg) = it.next() {
             if arg == "--no-cache" {
                 no_cache = true;
             } else if arg == "--lang" {
-                let value = it.next().ok_or_else(|| {
-                    CallgraphError::Usage(crate::tf!(
-                        "--lang expects a value; {}",
-                        "a --lang értéket vár; {}",
-                        usage()
-                    ))
-                })?;
+                let value = it.next().ok_or_else(|| expects_value("--lang"))?;
                 lang = Some(parse_lang(&value)?);
             } else if let Some(value) = arg.strip_prefix("--lang=") {
                 lang = Some(parse_lang(value)?);
             } else if arg == "--cache" {
-                let value = it.next().ok_or_else(|| {
-                    CallgraphError::Usage(crate::tf!(
-                        "--cache expects a value; {}",
-                        "a --cache értéket vár; {}",
-                        usage()
-                    ))
-                })?;
+                let value = it.next().ok_or_else(|| expects_value("--cache"))?;
                 cache = Some(PathBuf::from(value));
             } else if let Some(value) = arg.strip_prefix("--cache=") {
                 cache = Some(PathBuf::from(value));
@@ -1069,17 +1108,21 @@ impl CliArgs {
             {
                 // ismeretlen kapcsoló: nem út, így nem indul el az elemzés (és nem ömlik ki nyers JSONL)
                 return Err(CallgraphError::Usage(crate::tf!(
-                    "unknown option {}; for a view use `callgraph show <path> --format <name>`; {}",
-                    "ismeretlen kapcsoló: {}; nézethez: `callgraph show <út> --format <név>`; {}",
-                    arg,
-                    usage()
+                    "unknown option {arg}; --json / --lang / --cache / --no-cache (raw JSON) take only paths; views: callgraph <path> --format <name> (callgraph --help)",
+                    "ismeretlen kapcsoló: {arg}; a --json / --lang / --cache / --no-cache (nyers JSON) mellett csak út állhat; nézet: callgraph <út> --format <név> (callgraph --help)"
                 )));
             } else {
                 paths.push(PathBuf::from(arg));
             }
         }
         if paths.is_empty() {
-            return Err(CallgraphError::Usage(usage().into()));
+            return Err(CallgraphError::Usage(
+                crate::t!(
+                    "callgraph <file|dir>[::method] [options] | callgraph <command> …  (callgraph --help)",
+                    "callgraph <fájl|mappa>[::metódus] [kapcsolók] | callgraph <parancs> …  (callgraph --help)"
+                )
+                .into(),
+            ));
         }
         Ok(Self::Analyze {
             paths,
@@ -1122,10 +1165,9 @@ fn parse_lang(value: &str) -> Result<Vec<String>> {
     let ids: Vec<String> = value.split(',').map(str::trim).map(str::to_owned).collect();
     if ids.iter().any(String::is_empty) {
         return Err(CallgraphError::Usage(crate::tf!(
-            "empty --lang id; available ids: {}; {}",
-            "üres --lang id; lehetséges id-k: {}; {}",
-            available.join(", "),
-            usage()
+            "empty --lang id; available ids: {}",
+            "üres --lang id; lehetséges id-k: {}",
+            available.join(", ")
         )));
     }
     if let Some(unknown) = ids
@@ -1133,10 +1175,9 @@ fn parse_lang(value: &str) -> Result<Vec<String>> {
         .find(|id| !available.iter().any(|known| known == id))
     {
         return Err(CallgraphError::Usage(crate::tf!(
-            "unknown language id: {unknown}; available ids: {}; {}",
-            "ismeretlen nyelv-id: {unknown}; lehetséges id-k: {}; {}",
-            available.join(", "),
-            usage()
+            "unknown language id: {unknown}; available ids: {}",
+            "ismeretlen nyelv-id: {unknown}; lehetséges id-k: {}",
+            available.join(", ")
         )));
     }
     Ok(ids)
@@ -1155,7 +1196,7 @@ mod tests {
         assert!(parse(&[]).is_err());
         assert!(parse(&["--no-cache"]).is_err());
         assert_eq!(
-            parse(&["a"]).unwrap(),
+            parse(&["a", "--json"]).unwrap(),
             CliArgs::Analyze {
                 paths: vec![PathBuf::from("a")],
                 lang: None,
@@ -1163,6 +1204,128 @@ mod tests {
                 no_cache: false
             }
         );
+        // a puszta út nézete egyetlen kapcsolón múlik (`bare_path_is_show`): outline vagy a régi nyers JSON
+        assert_eq!(
+            matches!(parse(&["a"]).unwrap(), CliArgs::Show { .. }),
+            bare_path_is_show()
+        );
+        assert_eq!(
+            matches!(parse(&["a"]).unwrap(), CliArgs::Analyze { .. }),
+            !bare_path_is_show()
+        );
+    }
+
+    #[test]
+    fn the_bare_form_with_a_show_option_or_selector_is_show() {
+        let show = |a: &[&str]| match parse(a).unwrap() {
+            CliArgs::Show {
+                paths,
+                format,
+                grep,
+                body,
+                depth,
+                ..
+            } => (paths, format, grep, body, depth),
+            other => panic!("{a:?}: {other:?}"),
+        };
+        let path = |p: &str| vec![PathBuf::from(p)];
+        assert_eq!(
+            show(&[".", "--grep", "save", "--depth", "2"]),
+            (path("."), "outline".into(), Some("save".into()), false, 2)
+        );
+        assert_eq!(
+            show(&["app", "--format", "arch"]),
+            (path("app"), "arch".into(), None, false, 1)
+        );
+        assert_eq!(
+            show(&["a.php::m", "--body"]),
+            (path("a.php::m"), "outline".into(), None, true, 1)
+        );
+        // a szelektor magában, Windows-úttal is
+        assert_eq!(show(&["a.php::m"]).0, path("a.php::m"));
+        assert_eq!(
+            show(&["C:\\app\\Order.php::save"]).0,
+            path("C:\\app\\Order.php::save")
+        );
+        assert_eq!(show(&["C:\\app\\Order.php", "--format", "json"]).1, "json");
+        // ugyanaz, mint a `show` szóval
+        assert_eq!(
+            parse(&["app", "--strings", "x", "--full"]).unwrap(),
+            parse(&["show", "app", "--strings", "x", "--full"]).unwrap()
+        );
+        assert!(matches!(
+            parse(&["app", "--uses", "Order.status"]).unwrap(),
+            CliArgs::Touches { .. }
+        ));
+        // a nyers JSON kapcsolója erősebb: mellette a show-kapcsoló hiba, nem néma JSON
+        assert!(parse(&["app", "--no-cache", "--grep", "x"]).is_err());
+    }
+
+    fn usage_error(a: &[&str]) -> String {
+        match parse(a) {
+            Err(CallgraphError::Usage(text)) => text,
+            other => panic!("{a:?}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn usage_errors_are_one_short_line() {
+        for args in [
+            &[][..],
+            &["--bogus"],
+            &["show"],
+            &["show", "a.php", "--bogus"],
+            &["a.php", "--bogus"],
+            &["app", "--grep"],
+            &["app", "--depth", "x"],
+            &["app", "--format", "nplus1"],
+            &["trace"],
+            &["trace", "x", "--full"],
+            &["trace", "x", "--bogus"],
+            &["callers"],
+            &["callers", "a::b", "--grep", "x"],
+            &["locate"],
+            &["field"],
+            &["impact", "--depth", "9"],
+            &["profile", "--bogus"],
+            &["hook"],
+            &["setup", "x"],
+            &["mcp", "x"],
+            &["prune", "--bogus"],
+            &["note"],
+            &["rename"],
+            &["stats", "--days", "0"],
+            &["a", "--lang"],
+            &["a", "--json", "--grep", "x"],
+        ] {
+            let text = usage_error(args);
+            assert!(text.chars().count() <= 200, "{args:?}: {text}");
+            assert!(!text.contains('\n'), "{args:?}: {text}");
+        }
+        assert_eq!(
+            usage_error(&["a.php", "--grep", "x", "--bogus"]),
+            crate::t!(
+                "unknown option --bogus for show (callgraph help show)",
+                "ismeretlen kapcsoló: --bogus (show) (callgraph help show)"
+            )
+        );
+        assert!(usage_error(&["app", "--format", "nplus1"]).contains("--format flow"));
+        assert!(usage_error(&["app", "--format", "cycles"]).contains("--format arch"));
+        assert!(usage_error(&["trace", "x", "--full"]).contains("--effects"));
+    }
+
+    #[test]
+    fn help_takes_a_topic() {
+        let topic = |a: &[&str]| match parse(a).unwrap() {
+            CliArgs::Help { topic } => topic,
+            other => panic!("{a:?}: {other:?}"),
+        };
+        assert_eq!(topic(&["help", "all"]), Some("all".to_owned()));
+        assert_eq!(topic(&["help", "trace"]), Some("trace".to_owned()));
+        assert_eq!(topic(&["trace", "--help"]), Some("trace".to_owned()));
+        assert_eq!(topic(&["app", "--grep", "x", "-h"]), None);
+        assert!(parse(&["help", "nope"]).is_err());
+        assert_eq!(parse(&["gen", "--help"]).unwrap(), CliArgs::GenHelp);
     }
 
     #[test]
@@ -1471,14 +1634,14 @@ mod tests {
         assert_eq!(parse(&["--version"]).unwrap(), CliArgs::Version);
         assert_eq!(parse(&["-V"]).unwrap(), CliArgs::Version);
         assert_eq!(parse(&["version"]).unwrap(), CliArgs::Version);
-        assert_eq!(parse(&["--help"]).unwrap(), CliArgs::Help);
-        assert_eq!(parse(&["-h"]).unwrap(), CliArgs::Help);
-        assert_eq!(parse(&["help"]).unwrap(), CliArgs::Help);
-        // több argumentummal a `version` egy elemzendő út (mint eddig)
-        assert!(matches!(
-            parse(&["version", "x"]).unwrap(),
-            CliArgs::Analyze { .. }
-        ));
+        for flag in ["--help", "-h", "help"] {
+            assert_eq!(parse(&[flag]).unwrap(), CliArgs::Help { topic: None });
+        }
+        // több argumentummal a `version` egy út (mint eddig): a puszta alak szabálya szerint
+        assert_eq!(
+            matches!(parse(&["version", "x"]).unwrap(), CliArgs::Show { .. }),
+            bare_path_is_show()
+        );
         assert_eq!(
             parse(&["mcp"]).unwrap(),
             CliArgs::Mcp {

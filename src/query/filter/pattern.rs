@@ -17,6 +17,22 @@ pub(crate) fn is_plain_identifier(pattern: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// A név vége: utána nem állhat azonosító-karakter (egész-név egyezés a minta jobb szélén).
+const NAME_END: &str = "(?:$|[^A-Za-z0-9_$])";
+
+/// `Type::method` / `Ns\Type::method` alakú minta: csak azonosító-karakter, `\` és `::`, regex-metakarakter
+/// nélkül, a végén metódusnévvel. Az ilyen minta metódusrésze egész névre illik (a bal széle részszó marad:
+/// `Service::cancel` megtalálja az `OrderService::cancel`-t).
+pub(crate) fn is_scoped_name(pattern: &str) -> bool {
+    let Some((scope, method)) = pattern.rsplit_once("::") else {
+        return false;
+    };
+    !scope.is_empty()
+        && !method.is_empty()
+        && method.chars().all(is_ident)
+        && scope.chars().all(|c| is_ident(c) || c == '\\' || c == ':')
+}
+
 /// A névtér-elválasztó alakú `\`-ek kétszerezése: egy `\`, amelyet azonosító-karakter előz meg és NAGYBETŰ követ
 /// (`App\Svc`, `o\B`, `p\S`), literális `\\` lesz. Változatlan marad a már kétszerezett `\\`, a szándékos
 /// escape (`\.`, `\d`, `\w`, `\s`, `\b`; kisbetű után kisbetű: `a\d`), a nem azonosító-karakter utáni `\S`
@@ -32,7 +48,12 @@ pub(crate) fn namespace_pattern(pattern: &str) -> Cow<'_, str> {
             "(?-i:(?:^|[^A-Za-z0-9_$]){escaped}(?:$|[^A-Za-z0-9_$]))"
         ));
     }
+    // `Type::method` / `Ns\Type::method`: a metódusnév egész név (a `cancel` nem találja a `cancelAll`-t)
+    let scoped = is_scoped_name(pattern);
     if !pattern.contains('\\') {
+        if scoped {
+            return Cow::Owned(format!("{pattern}{NAME_END}"));
+        }
         return Cow::Borrowed(pattern);
     }
     let chars: Vec<char> = pattern.chars().collect();
@@ -67,6 +88,10 @@ pub(crate) fn namespace_pattern(pattern: &str) -> Cow<'_, str> {
         }
         after_ident = false;
     }
+    if scoped {
+        out.push_str(NAME_END);
+        return Cow::Owned(out);
+    }
     if changed {
         Cow::Owned(out)
     } else {
@@ -92,13 +117,16 @@ mod tests {
 
     #[test]
     fn namespace_separators_become_literal() {
-        assert_eq!(namespace_pattern(r"App\Svc\Real::m"), r"App\\Svc\\Real::m");
+        assert_eq!(
+            namespace_pattern(r"App\Svc\Real::m"),
+            format!(r"App\\Svc\\Real::m{NAME_END}")
+        );
         assert_eq!(namespace_pattern(r"o\B"), r"o\\B");
         assert_eq!(namespace_pattern(r"p\S"), r"p\\S");
         assert_eq!(namespace_pattern(r"c\R"), r"c\\R");
         assert_eq!(
             namespace_pattern(r"Illuminate\Support\Facades\DB::raw"),
-            r"Illuminate\\Support\\Facades\\DB::raw"
+            format!(r"Illuminate\\Support\\Facades\\DB::raw{NAME_END}")
         );
     }
 
@@ -109,11 +137,11 @@ mod tests {
             r"a\d+",
             r"\w+\s\b",
             r"app\svc",
-            r"App\\Svc\\Real::m",
+            r"App\\Svc\\Real::m$",
             r"\Svc",
             r"x\S+",
             r"a\P{L}",
-            r"plain::name",
+            r"plain::name.*",
             r"\\Svc",
             "a\\",
         ] {
@@ -191,12 +219,51 @@ mod tests {
 
     #[test]
     fn scoped_and_dotted_patterns_are_unchanged() {
-        for same in ["Store::fetch", "a.b", "Store::fetch$", "route::orders.show"] {
+        for same in [
+            "a.b",
+            "Store::fetch$",
+            "route::orders.show",
+            "Store::fetch.*",
+        ] {
             assert!(!is_plain_identifier(same), "{same}");
             assert_eq!(namespace_pattern(same), same, "{same}");
         }
-        assert!(matches("Store::fetch", "Store::fetch_all"));
+        assert!(matches("Store::fetch.*", "Store::fetch_all"));
         assert!(matches("a.b", "xa.bx"));
+    }
+
+    #[test]
+    fn scoped_name_matches_the_whole_method_name() {
+        for pattern in ["OrderService::cancel", r"App\Services\OrderService::cancel"] {
+            assert!(
+                matches(pattern, r"App\Services\OrderService::cancel"),
+                "{pattern}"
+            );
+            assert!(
+                !matches(pattern, r"App\Services\OrderService::cancelAll"),
+                "{pattern}"
+            );
+            assert!(
+                !matches(pattern, r"App\Services\OrderService::cancel_all"),
+                "{pattern}"
+            );
+        }
+        // a bal szél részszó marad, a kis-nagybetű nem számít
+        assert!(matches("Service::cancel", "OrderService::cancel"));
+        assert!(matches("orderservice::cancel", "OrderService::cancel"));
+        assert!(matches("Store::fetch", "Store::fetch"));
+        assert!(!matches("Store::fetch", "Store::fetch_all"));
+        // regex a metódusrészben: marad a részszó-keresés
+        assert!(matches("OrderService::cancel.*", "OrderService::cancelAll"));
+        assert!(matches(
+            "OrderService::(cancel|place)",
+            "OrderService::cancelAll"
+        ));
+        assert!(matches("^OrderService::cancel", "OrderService::cancelAll"));
+        assert!(is_scoped_name("A::b") && is_scoped_name(r"N\A::b"));
+        for not in ["A::", "::b", "A::b$", "a.b", "plain", "A::b|c"] {
+            assert!(!is_scoped_name(not), "{not}");
+        }
     }
 
     #[test]

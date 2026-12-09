@@ -23,8 +23,8 @@ ugyanaz a tömör kimenet, amit a `callgraph show` kiír (ez a token-hatékony r
 | `framework_view` | `view` (`routes`\|`middleware`\|`validation`\|`jobs`\|`events`\|`providers`\|`magic`\|`di`\|`views`\|`inertia`), `path`, `project?`, `full?` | framework-nézet | `show <út> --format <nézet>` |
 | `trace` | `target` (route-név `route::x`, `route:GET:/uri`, URI, `Ctrl::metódus`, `Pages/X.vue`, `livewire:counter`, `filament:posts`; az `effects` / `to` / `budget` mellett `fájl::metódus` is), `project?`, `effects?`, `depth?` (1–8), `to?`, `budget?` | feladat-szelet ≤ 30 sorban: route → middleware → controller-akció → FormRequest-szabályok (`*` = kötelező) → modellek táblával → Inertia-oldal props-szal → gyerek-komponensek; JS-szerver route a kliens-hívóival; ismeretlen cél: a legközelebbi nevek (statisztikában: `framework_view`) | `trace <cél>` |
 | `impact` | `diff?` (revízió-tartomány: `main...HEAD`, `HEAD~3`; nélküle a munkafa + index a HEAD-hez képest), `staged?`, `depth?` (1–3), `project?` | mit érint a változtatás: a git diff módosult szimbólumai a hívóikkal (`?` = csak név szerint), a módosult controller-metódus route-jai / Inertia-oldalai / FormRequest-szabályai és a hívó tesztek (statisztikában: `find_callers`) | `impact [--diff <tartomány>] [--staged] [--depth N]` |
-| `notes` (pilot) | `pattern?` (regex a szövegre / horgonyra; üres = mind), `path?`, `project?` | a fájlokhoz / metódusokhoz írt jegyzetek: `út[::metódus]  idő  📝 szöveg`, `[orphaned]`, ha a metódus már nincs | `show <út> --notes <minta>` |
-| `projects` | — | a regisztrált aliasok és gyökereik | `projects.sh list` |
+| `notes` (pilot) | `pattern?` (regex a szövegre / horgonyra; üres = mind), `path?`, `project?` | a fájlokhoz / metódusokhoz írt jegyzetek: `út[::metódus]  idő  📝 szöveg`, `[orphaned]`, ha a metódus már nincs; csak akkor van a listán, ha a munkakönyvtárban vagy egy regisztrált projektben van jegyzet (a szerver indulásakor) | `show <út> --notes <minta>` |
+| `projects` | — | a regisztrált aliasok és gyökereik; csak akkor van a listán, ha van regisztrált alias, vagy a munkakönyvtár nem projekt | `projects.sh list` |
 | `guide` | `topic` (nem kötelező) | az alap skill-útmutató (`SKILL.md` törzse, frontmatter nélkül), vagy a `topic` referencia-fájlja | `skill/SKILL.md` |
 | `project_profile` | `project?`, `full?` | projekt-profil: architektúra, rétegek mappával és fájlszámmal, minták, a rétegek közti hívásirány, ismeretlen mappák (~15 sor; `full`: mappánként) | `profile [--full]` |
 
@@ -36,9 +36,17 @@ Az eszköz-leírások (`tools/list`) rövidek, de mindegyikben van egy példa-h�
 a név szerinti mintával kezdd; `method_body`: a `method` string vagy lista, alapból tömör, a `raw` adja a pontos
 szöveget; `outline`: a metódus a `method` paraméterbe megy, nem `path::method` alakban).
 
+Indulási keret (minden munkamenetben fizetett bemenet; `tests/mcp_server.rs::startup_token_budget_does_not_grow` őrzi):
+a `tools/list` leírásai nem ismétlik, amit egy paraméter leírása már elmond; a `project` paraméter csak típus (a neve
+elmondja); a `notes` és a `projects` csak akkor van a listán, ha adhat választ (`QueryRunner::listing`); a csak olvasó
+eszközökön három annotáció áll (`readOnlyHint`, `destructiveHint`, `openWorldHint` — a katalógusok ezeket kérik; az
+`idempotentHint` csak író eszközön mond valamit). Az `initialize` útmutatója a profillal együtt 2 kB alatt marad: a
+kliensek ott levágják, és a profil a végén áll.
+
 A bemeneti sémák a `tools/list`-ben karcsúsítva mennek ki (`src/mcp/server.rs::slim_schema`; indulási token minden
-kliensnél): nincs `$schema`, `default: null | false`, `format` (`uint8`…), `minimum: 0` / `maximum: 255`, és az
-opcionális mezők típusa `"string"` a `["string","null"]` helyett. A deszerializáló nem változott: a kihagyott mező
+kliensnél): nincs `$schema`, `default: null | false`, `format` (`uint8`…), `minimum: 0` / `maximum: 255`, üres string
+alapérték (`default: ""`) és `$defs` tábla (a felsorolások és a string | tömb alak helyben kifejtve, `$ref` nélkül), és
+az opcionális mezők típusa `"string"` a `["string","null"]` helyett. A deszerializáló nem változott: a kihagyott mező
 és a kifejezett `null` egyaránt elfogadott.
 
 - A `path` a projekt-gyökérhez képest értendő; elhagyva (ahol opcionális) a teljes gyökér.
@@ -46,31 +54,35 @@ opcionális mezők típusa `"string"` a `["string","null"]` helyett. A deszerial
   szerver munkakönyvtára.
 - **Kimeneti korlát:** mint a CLI-ben — 400 sor fölött a mappás outline `summary`-ra, az egyfájlos metódus-indexre
   vált (a küszöb: `CALLGRAPH_OUT_LIMIT`). A `full: true` a `--full` megfelelője, csak indokolt esetben.
+- **`impact`:** a szerver közvetlenül a `crate::impact`-ot hívja, nem a CLI-parancsot (az a `--diff -` miatt a
+  folyamat stdin-jét zárolná, amit MCP-n a protokoll olvasója tart: a hívás a következő kliens-üzenetig állna). Nem
+  git-mappában azonnal egysoros hibát ad.
 - A nyelv (angol / magyar) a szokásos beállítást követi: `CALLGRAPH_LANG` › `callgraph set-lang` › angol.
 
 ## Használati útmutató a kliensnek (`instructions`, `guide`)
 
 A CLI-s agent a `SKILL.md`-ből tanulja meg a használatot; MCP-n ez nincs meg, ezért a szerver az `initialize`
-válaszának `instructions` mezőjében tömör útmutatót küld (kb. 50 sor, ~4,5 KB; a Claude Code ezt az agent
-rendszer-promptjába teszi): a munkamegosztás (sima szöveg → Grep, „honnan induljak?” → `locate`, szerkezet / hívók /
-hatás → callgraph), melyik eszköz mire, szokásos menet (`locate` → `outline` → `method_body` → `find_callers`), a
-hívók keresése a név szerinti mintával (`(^|::|\.|->)név$`) és a `Típus::metódus` korlátja, a keresőkimenet olvasása
-(`root:` / `gyökér:` sor, `L12 │ kód`, `via <Típus>`, `?::név`, `… +N more`), a tömör törzs vs. `doc` / `raw`, a
-kimeneti korlát és a statikus elemzés korlátai.
+válaszának `instructions` mezőjében tömör útmutatót küld (3 bekezdés, ~1,15 kB + a projekt-profil; a Claude Code ezt
+az agent rendszer-promptjába teszi, és ~2 kB-nál levágja): az első lépés szó szerint a skillből (`locate` → `outline` →
+`method_body` → `find_callers` a név szerinti mintával, `(^|::|\.|->)név$`; Grep csak pontos szövegre, Read csak ismert
+sávra), egy `Also:` sor a ritkább eszközökkel és módokkal (`search`, `trace` + `effects` / `to` / `budget`, `field`,
+`framework_view`, `outline` + `format`, `impact`, `project_profile`, `guide`), és a kimenet olvasása (`root:` sor,
+`L12-30`, `?` / `?::név`, `via X`, a 400 soros korlát és a `full: true` ára).
 
-- **Egy forrás:** a szöveg a skill-utasítás forrásából készül (`skill/SKILL.md` és `skill/ref/*.md`, fordításkor
+- **Egy forrás:** a szöveg a skill-utasítás forrásából készül (`skill/SKILL.md` és `skill/ref/mcp.md`, fordításkor
   beágyazva, `src/mcp/guide.rs`). A skill csak angolul létezik, az útmutató is angol. Az oda tartozó szakaszokat
-  `<!-- mcp:<név> -->` … `<!-- /mcp -->` jelöli (`start`, `tools`, `callers`, `output`, `limits`; az útmutatóban ebben a
-  sorrendben): a `tools` a `skill/ref/mcp.md`-ben, a `limits` a `skill/ref/reference.md`-ben, a többi az alap
+  `<!-- mcp:<név> -->` … `<!-- /mcp -->` jelöli (`start`, `tools`, `output`; az útmutatóban ebben a sorrendben): a
+  `tools` (egy `Also:` sor a ritkább eszközökkel és módokkal) a `skill/ref/mcp.md`-ben, a másik kettő az alap
   SKILL.md-ben van; a CLI-kapcsolók az MCP-nevekre cserélve (`--grep` → `find_callers`, `--body` → `method_body`,
-  `--raw` → `raw: true`, `--depth` → `depth`, …). Teszt őrzi, hogy minden szakasz pontosan egyszer szerepel, a szöveg a
-  méretkereten belül van, és nem marad benne CLI-kapcsoló.
+  `--full` → `full: true`, …). Teszt őrzi, hogy minden szakasz pontosan egyszer szerepel, a szöveg a méretkereten
+  belül van (~1,15 kB a profil nélkül), és nem marad benne CLI-kapcsoló.
 - **Nyelv:** az útmutató mindig angol; a `CALLGRAPH_LANG` / `set-lang` csak a profil-összegzés szövegét és a CLI-kimenetet érinti.
 - **Projekt-profil a végén:** ha a szerver munkakönyvtára projekt-mappa (`composer.json`, `package.json`,
   `Cargo.toml`, `Package.swift`, `.git` vagy `.callgraph`), az útmutató végére a tömör profil kerül (csak a nevekből,
-  elemzés nélkül, egyszer számolva); különben egy mondat a `project_profile` eszközről. Az `initialize` emiatt nem
-  bukhat el.
-- **`guide` eszköz:** `topic` nélkül az alap `SKILL.md`-törzs (~13 KB, a jelölő-sorok nélkül); `topic`-kal (`php`, `blade`, `js`, `vue`, `css`, `rust`, `swift`, `kotlin`, `python`, `go`, `gen`, `mcp`, `reference`) pontosan az adott `skill/ref/<téma>.md` fájl — a beágyazott forrásból, így a fájlrendszer-hozzáférés nélküli kliensnek is elérhető; ismeretlen témára hibaüzenet a témák listájával.
+  elemzés nélkül, egyszer számolva): a `profile:` és a `stack:` sor, és a legfeljebb 6 legnagyobb réteg (a `layer`
+  szűrő nevei); a minták, az ismeretlen és a kihagyott mappák a `project_profile` eszközben vannak. Különben egy
+  mondat a `project_profile` eszközről. Az `initialize` emiatt nem bukhat el.
+- **`guide` eszköz:** `topic` nélkül az alap `SKILL.md`-törzs (~3 kB, a jelölő-sorok nélkül, a végén a témák MCP-s elérésével); `topic`-kal (`php`, `blade`, `livewire`, `filament`, `js`, `jsx`, `vue`, `css`, `rust`, `swift`, `kotlin`, `python`, `go`, `gen`, `mcp`, `formats`, `reference`) pontosan az adott `skill/ref/<téma>.md` fájl — a beágyazott forrásból, így a fájlrendszer-hozzáférés nélküli kliensnek is elérhető; ismeretlen témára hibaüzenet a témák listájával. A `formats` (~3 kB: melyik `format` / `view` mit ad, kimeneti korlát, a statikus elemzés korlátai) a `framework_view` leírásának célpontja, hogy ne a teljes `reference` (~19 kB) töltődjön be.
 
 ## Biztonság
 

@@ -20,7 +20,7 @@ pub enum TelemetryAction {
     Ask,
 }
 
-fn telemetry_usage() -> String {
+pub(super) fn telemetry_usage() -> String {
     crate::t!(
         "callgraph telemetry status|preview|on|off|reset  (opt-in sending of the local usage counts; only the user can turn it on; reset = undecided again)",
         "callgraph telemetry status|preview|on|off|reset  (a helyi használati számok opt-in beküldése; csak a felhasználó kapcsolhatja be; reset = újra döntetlen)"

@@ -7,7 +7,7 @@ use crate::error::{CallgraphError, Result};
 
 use super::CliArgs;
 
-fn profile_usage() -> &'static str {
+pub(super) fn profile_usage() -> &'static str {
     crate::t!(
         "callgraph profile [--project <alias|dir>] [--full] [--with-vendor] [--packages]  (architecture, layers and patterns from folder and file names, checked against the graph; --with-vendor: embedded third-party code counts too; --packages: every direct composer / npm dependency with its installed version)",
         "callgraph profile [--project <alias|mappa>] [--full] [--with-vendor] [--packages]  (architektúra, rétegek és minták a mappa- és fájlnevekből, a gráffal ellenőrizve; --with-vendor: a beágyazott külső kód is számít; --packages: minden közvetlen composer / npm függőség a telepített verzióval)"
