@@ -488,6 +488,7 @@ fn h04_one_file_one_project_relative_key_across_packages() {
         ".",
         "--grep",
         "^ui/src/lib/seedsearch.ts::matchSeeds$",
+        "--full",
     ]);
     assert!(
         out.contains(&format!("FILE  {}", sep("ui/src/lib/useReminders.ts"))),
@@ -509,7 +510,13 @@ fn h05_deps_does_not_report_resolved_aliases_as_missing() {
 
 #[test]
 fn h05_alias_import_and_relative_import_share_one_key() {
-    let out = Fixture::monorepo().run(&["show", ".", "--grep", "^common/calendar.ts::isSeason$"]);
+    let out = Fixture::monorepo().run(&[
+        "show",
+        ".",
+        "--grep",
+        "^common/calendar.ts::isSeason$",
+        "--full",
+    ]);
     assert!(
         out.contains(&format!("FILE  {}", sep("ui/src/lib/useReminders.ts"))),
         "{out}"
@@ -522,7 +529,7 @@ fn h05_alias_import_and_relative_import_share_one_key() {
 
 #[test]
 fn h06_literal_dynamic_import_resolves_to_the_page() {
-    let out = Fixture::monorepo().run(&["show", ".", "--grep", "views/OverviewView.vue"]);
+    let out = Fixture::monorepo().run(&["show", ".", "--grep", "views/OverviewView.vue", "--full"]);
     assert!(
         out.contains(&format!("FILE  {}", sep("ui/src/router/index.ts"))),
         "{out}"
@@ -546,7 +553,13 @@ fn h07_deps_knows_the_vitest_environment_package() {
 
 #[test]
 fn h08_function_passed_as_value_is_a_ref_edge() {
-    let out = Fixture::monorepo().run(&["show", ".", "--grep", "(^|::|\\.|->)streamSensor$"]);
+    let out = Fixture::monorepo().run(&[
+        "show",
+        ".",
+        "--grep",
+        "(^|::|\\.|->)streamSensor$",
+        "--full",
+    ]);
     assert!(
         out.contains(&format!("FILE  {}", sep("svc/src/endpoints/beds.ts"))),
         "{out}"
@@ -564,7 +577,7 @@ fn h08_function_passed_as_value_is_a_ref_edge() {
 #[test]
 fn h09_class_constant_reference_is_found_by_grep_and_locate() {
     let fixture = Fixture::laravel();
-    let out = fixture.run(&["show", ".", "--grep", "CatalogueController"]);
+    let out = fixture.run(&["show", ".", "--grep", "CatalogueController", "--full"]);
     assert!(
         out.contains(&format!("FILE  {}", sep("config/library.php"))),
         "{out}"
@@ -611,7 +624,7 @@ fn h12_i18n_view_reads_ts_dictionary_modules() {
 
 #[test]
 fn h12_script_t_call_is_an_i18n_key() {
-    let out = Fixture::monorepo().run(&["show", "ui/src", "--grep", "i18n::bed.locked"]);
+    let out = Fixture::monorepo().run(&["show", "ui/src", "--grep", "i18n::bed.locked", "--full"]);
     assert!(
         out.contains(&format!(
             "FILE  {}",
@@ -764,7 +777,13 @@ fn h17_computed_value_array_method_is_not_a_vue_api() {
 fn h18_emit_key_is_component_scoped_and_wired_to_the_listener() {
     // Windows prints `\` as the path separator
     let out = Fixture::monorepo()
-        .run(&["show", "ui/src", "--grep", "CellMenu.vue::emit:remove$"])
+        .run(&[
+            "show",
+            "ui/src",
+            "--grep",
+            "CellMenu.vue::emit:remove$",
+            "--full",
+        ])
         .replace('\\', "/");
     assert!(
         out.contains("FILE  ui/src/components/CellMenu.vue"),
@@ -794,8 +813,17 @@ fn h19_enum_case_read_is_not_an_external_call() {
 
 #[test]
 fn h20_grep_shows_the_line_of_the_matched_chain_call() {
-    let out = Fixture::laravel().run(&["show", "app", "--grep", "(^|::|\\.|->)stocked$"]);
+    let pattern = "(^|::|\\.|->)stocked$";
+    let out = Fixture::laravel().run(&["show", "app", "--grep", pattern, "--full"]);
     assert!(out.contains("L16 │ ->stocked()"), "{out}");
+    // a mappa alap (találatonként egysoros) alakjában is a lánc-tag sora áll
+    let compact = Fixture::laravel().run(&["show", "app", "--grep", pattern]);
+    assert!(
+        compact
+            .lines()
+            .any(|line| line.contains("L16") && line.ends_with("│ ->stocked()")),
+        "{compact}"
+    );
 }
 
 #[test]
@@ -912,7 +940,7 @@ fn h29_php_config_outline_shows_key_paths() {
 /// A docblock-típusok (`@mixin`, `@var`) hívó-élei: a modell metódusát a resource és a controller is hívja.
 #[test]
 fn docblock_types_resolve_callers_of_a_model_method() {
-    let out = Fixture::laravel().run(&["show", ".", "--grep", "Book::coverUrl"]);
+    let out = Fixture::laravel().run(&["show", ".", "--grep", "Book::coverUrl", "--full"]);
     for file in [
         "app/Http/Resources/BookResource.php",
         "app/Http/Controllers/BookCoverController.php",

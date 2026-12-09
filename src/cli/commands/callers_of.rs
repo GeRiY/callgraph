@@ -113,18 +113,21 @@ pub(crate) fn defines(graph: &FileGraph, selector: &str) -> bool {
 /// Egy hívó metódus sortartománya (fájl, konténer, név), ha a gráf ismeri.
 type RangeOf<'a> = dyn Fn(&str, Option<&str>, &str) -> Option<(u32, u32)> + 'a;
 
+/// A hívó fájljában rövid néven írható cél (fájl, cél) → a rövid alak kezdete a célban (bájt), ha a fájl importálja
+/// az osztályt vagy az a saját névterében áll (`crate::query::format::short_php_target`).
+type ShortOf<'a> = dyn Fn(&str, &str) -> Option<usize> + 'a;
+
 /// Egy definíció kimenetének bemenete.
 struct View<'a> {
+    /// A kiírt utak alapja (`display_base`): a projekt-gyökér, vagy a munkamappa.
     root: &'a Path,
     /// A definíció fájljának kulcsa a gráfban (abszolút út).
     file: &'a str,
-    graph: &'a FileGraph,
     method: &'a Method,
-    /// A nyelv azonosítója (`rust`, `php`…), ha ismert.
-    language: Option<&'a str>,
     depth: usize,
     found: &'a DefinitionCallers,
     range: &'a RangeOf<'a>,
+    shorten: &'a ShortOf<'a>,
     source: &'a SourceLines,
     lang: Lang,
 }
@@ -265,17 +268,23 @@ impl CallersOfCommand {
                 self.method
             )));
         }
-        let language = analyzer
-            .registry()
-            .for_path(Path::new(&key))
-            .map(|language| language.id());
         let lang = crate::i18n::lang();
+        // a kiírt utak alapja (a gráf kulcsai a gyökérhez fűzött utak maradnak)
+        let shown_from = if self.project.is_some() {
+            root.to_path_buf()
+        } else {
+            display_base(root)
+        };
         // puszta név több konténerben: a jelöltek listája (nem egy önkényesen választott definíció)
-        if let Some(listing) = self.candidates(root, &key, file_graph, &definitions, lang) {
+        if let Some(listing) = self.candidates(&shown_from, &key, file_graph, &definitions, lang) {
             return Ok(listing);
         }
         let range = |file: &str, container: Option<&str>, name: &str| {
             graph.method_range(file, container, name)
+        };
+        let shorten = |file: &str, target: &str| -> Option<usize> {
+            let short = crate::query::format::short_php_target(graph.slim_graph(file)?, target)?;
+            Some(target.len() - short.len())
         };
         let _render = crate::timing::span("render");
         let mut text = String::new();
@@ -296,14 +305,13 @@ impl CallersOfCommand {
                 }
             }
             text.push_str(&render(&View {
-                root,
+                root: &shown_from,
                 file: &key,
-                graph: file_graph,
                 method,
-                language,
                 depth: self.depth,
                 found: &found,
                 range: &range,
+                shorten: &shorten,
                 source: &source,
                 lang,
             }));
@@ -359,7 +367,7 @@ impl CallersOfCommand {
                 "  {selector}  L{}-{}  [{}]",
                 method.line,
                 method.end_line.unwrap_or(method.line),
-                facts(graph, method, None)
+                facts(graph, method)
             )
             .unwrap();
         }
@@ -398,8 +406,8 @@ fn capped(mut text: String, max: usize, full: bool, lang: Lang) -> String {
     text
 }
 
-/// A definíció tényei a fejsorhoz: fajta · konténer-fajta és -név · nyelv.
-fn facts(graph: &FileGraph, method: &Method, language: Option<&str>) -> String {
+/// A definíció tényei a jelölt-listához: fajta · konténer-fajta és -név.
+fn facts(graph: &FileGraph, method: &Method) -> String {
     let mut facts = vec![kind_of(method).to_owned()];
     let container_kind = method.container.as_deref().and_then(|name| {
         graph
@@ -411,9 +419,6 @@ fn facts(graph: &FileGraph, method: &Method, language: Option<&str>) -> String {
     if let Some(kind) = container_kind {
         facts.push(kind);
     }
-    if let Some(language) = language {
-        facts.push(language.to_owned());
-    }
     facts.join(" · ")
 }
 
@@ -422,6 +427,16 @@ impl Command for CallersOfCommand {
         let text = self.text()?;
         out.write_all(text.as_bytes())?;
         Ok(0)
+    }
+}
+
+/// A kiírt utak alapja `--project` nélkül: a projekt-gyökér. Ha a gyökér a munkamappa alatt áll (marker nélküli projektben a
+/// gyökér-keresés a fájl mappájáig jut, és az utak puszta fájlnevek lennének), a munkamappa: az utak onnan nyithatók,
+/// ahonnan a parancs futott.
+fn display_base(root: &Path) -> PathBuf {
+    match std::env::current_dir() {
+        Ok(cwd) if root != cwd && root.starts_with(&cwd) => cwd,
+        _ => root.to_path_buf(),
     }
 }
 
@@ -442,9 +457,51 @@ fn pick(lang: Lang, en: &'static str, hu: &'static str) -> &'static str {
     }
 }
 
-/// `Konténer::név`, konténer nélkül `__top__::név` (mint a `--depth` kimenet hívó-sorai).
+/// `Konténer::név`, konténer nélkül csak a név (a procedurális függvény `format_price`, nem `__top__::format_price`).
 fn qualified(container: Option<&str>, name: &str) -> String {
-    format!("{}::{name}", container.unwrap_or("__top__"))
+    match container {
+        Some(container) => format!("{container}::{name}"),
+        None => name.to_owned(),
+    }
+}
+
+/// A fájl-szintű (metóduson kívüli) kód pszeudo-hívója.
+const TOP_LEVEL: &str = "__top__";
+
+/// Route-fájl-e (`routes/api.php`): a fájl-szintű „hívója” egy route-bejegyzés.
+fn is_route_file(file: &str) -> bool {
+    let path = Path::new(file);
+    path.extension().is_some_and(|ext| ext == "php")
+        && path
+            .parent()
+            .is_some_and(|dir| dir.components().any(|part| part.as_os_str() == "routes"))
+}
+
+/// A fájl-szintű hívó egy sora: `  routes/api.php:7 (route)  ← cél │ kód` (route-fájlon kívül `(top-level)`, az
+/// osztály-szintű kódnál `(Osztály top-level)`); a `tail` a cél-jelölés (`  ← cél`) vagy üres. A hely `fájl:sor`
+/// alakban áll: nincs hívó metódus, amelynek sortartománya lenne.
+fn top_level_line(view: &View<'_>, row: &CallerRow, tail: &str) -> String {
+    let code = view.source.get(&row.file, row.line);
+    let route = row.container.is_none() && is_route_file(&row.file);
+    let mark = match (&row.container, route) {
+        (_, true) => "route".to_owned(),
+        (Some(container), _) => {
+            format!("{container} {}", pick(view.lang, "top-level", "fájl-szint"))
+        }
+        (None, _) => pick(view.lang, "top-level", "fájl-szint").to_owned(),
+    };
+    // a route-bejegyzés mindig hivatkozás: ott a `(ref)` nem áll külön
+    let reference = if row.reference && !route {
+        snippet::REF_MARK
+    } else {
+        ""
+    };
+    format!(
+        "  {}:{} ({mark}){reference}{tail}{}\n",
+        relative(view.root, &row.file),
+        row.line,
+        snippet::marks(view.lang, row.via.as_deref(), code.as_deref())
+    )
 }
 
 /// A definíció fajtája: a metódus `kind`-ja (`fn`, `method`, `assoc`…), különben a `static` jelzőből.
@@ -502,9 +559,16 @@ fn grouped(view: &View<'_>, rows: &[&CallerRow], out: &mut String) {
         let Some(first) = group.first() else {
             continue;
         };
-        out.push_str(&caller_line(view, first, ""));
+        let top_level = first.caller == TOP_LEVEL;
+        if !top_level {
+            out.push_str(&caller_line(view, first, ""));
+        }
         for row in group.iter().take(snippet::MAX_PER_METHOD) {
-            out.push_str(&site_line(view, row));
+            if top_level {
+                out.push_str(&top_level_line(view, row, ""));
+            } else {
+                out.push_str(&site_line(view, row));
+            }
         }
         if group.len() > snippet::MAX_PER_METHOD {
             let rest: Vec<u32> = group[snippet::MAX_PER_METHOD..]
@@ -516,21 +580,63 @@ fn grouped(view: &View<'_>, rows: &[&CallerRow], out: &mut String) {
     }
 }
 
+/// A névteres cél osztály-része a vezető `\` nélkül (`App\Models\Order::save` → `App\Models\Order`); névtér
+/// nélküli célnál `None`.
+fn class_part(target: &str) -> Option<&str> {
+    let class = target.split_once("::").map_or(target, |(class, _)| class);
+    let class = class.trim_start_matches('\\');
+    class.contains('\\').then_some(class)
+}
+
+/// Azok a rövid osztálynevek, amelyeket a hívók céljai között több különböző névteres osztály visel: ezek célja
+/// teljes néven marad.
+fn clashing_names(rows: &[CallerRow]) -> std::collections::HashSet<&str> {
+    let mut seen: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    let mut clashing = std::collections::HashSet::new();
+    for class in rows.iter().filter_map(|row| class_part(&row.target)) {
+        let short = class.rsplit('\\').next().unwrap_or(class);
+        if *seen.entry(short).or_insert(class) != class {
+            clashing.insert(short);
+        }
+    }
+    clashing
+}
+
+/// A `← cél` kiírt alakja: a hívó fájlja által importált / saját névterű PHP-osztály rövid néven (`Order::save`), ha
+/// a rövid név a kimenet céljai között egyetlen osztályt jelent; különben a teljes név.
+fn shown_target<'t>(
+    view: &View<'_>,
+    row: &'t CallerRow,
+    clashing: &std::collections::HashSet<&str>,
+) -> &'t str {
+    let short = class_part(&row.target).and_then(|class| class.rsplit('\\').next());
+    match (view.shorten)(&row.file, &row.target) {
+        Some(at) if short.is_some_and(|name| !clashing.contains(name)) => &row.target[at..],
+        _ => &row.target,
+    }
+}
+
 /// Egy definíció kimenete: a definíció sora, a biztos hívók szintenként, a bizonytalanok külön szakaszban.
 fn render(view: &View<'_>) -> String {
     let method = view.method;
     // az egyedivé tevő `@L<sor>` jelölés nélkül: a sortartomány úgyis ott áll
     let label = qualified(method.container.as_deref(), plain_name(&method.name));
     let mut out = String::new();
+    // a fajta csak akkor áll ott, ha nem a szokásos (`const`, `static`, `assoc`…): a konténer a címkében, a nyelv a
+    // fájl kiterjesztésében úgyis ott van
+    let kind = match kind_of(method) {
+        "method" | "function" | "fn" => String::new(),
+        other => format!("  [{other}]"),
+    };
     writeln!(
         out,
-        "{}  {label}()  L{}-{}  [{}]",
+        "{}  {label}()  L{}-{}{kind}",
         relative(view.root, view.file),
         method.line,
-        method.end_line.unwrap_or(method.line),
-        facts(view.graph, method, view.language)
+        method.end_line.unwrap_or(method.line)
     )
     .unwrap();
+    let clashing = clashing_names(&view.found.certain);
     for level in 1..=view.depth {
         let mut rows: Vec<&CallerRow> = view
             .found
@@ -539,14 +645,11 @@ fn render(view: &View<'_>) -> String {
             .filter(|row| row.level == level)
             .collect();
         let lang = view.lang;
+        // a cél a kimenet első sora: az 1. szint fejléce nem ismétli
         let what = if level == 1 {
-            tfl!(
-                lang,
-                "directly calls: {label}()",
-                "közvetlenül hívja: {label}()"
-            )
+            pick(lang, "direct callers", "közvetlen hívók")
         } else {
-            pick(lang, "calls the previous level", "az előző szintet hívja").to_owned()
+            pick(lang, "calls the previous level", "az előző szintet hívja")
         };
         out.push_str(&tfl!(
             lang,
@@ -584,7 +687,12 @@ fn render(view: &View<'_>) -> String {
             ))
         });
         for row in rows {
-            out.push_str(&caller_line(view, row, &format!("  ← {}", row.target)));
+            let tail = format!("  ← {}", shown_target(view, row, &clashing));
+            if row.caller == TOP_LEVEL {
+                out.push_str(&top_level_line(view, row, &tail));
+                continue;
+            }
+            out.push_str(&caller_line(view, row, &tail));
             out.push_str(&site_line(view, row));
         }
     }
@@ -633,15 +741,15 @@ mod tests {
             .definition_callers("/p/src/rank.rs", &rank, method, depth)
             .unwrap();
         let range = |_: &str, _: Option<&str>, _: &str| -> Option<(u32, u32)> { None };
+        let shorten = |_: &str, _: &str| -> Option<usize> { None };
         render(&View {
             root: Path::new("/p"),
             file: "/p/src/rank.rs",
-            graph: &rank,
             method,
-            language: Some("rust"),
             depth,
             found: &found,
             range: &range,
+            shorten: &shorten,
             source: &SourceLines::default(),
             lang: Lang::En,
         })
@@ -659,10 +767,9 @@ mod tests {
     fn a_free_function_lists_path_calls_and_no_dot_calls() {
         let out = output(method_named("rank"), 1);
         assert!(
-            out.starts_with("src/rank.rs  rank::rank()  L9-11  [fn · module rank · rust]\n"),
+            out.starts_with("src/rank.rs  rank::rank()  L9-11\n== level 1 — direct callers\n"),
             "{out}"
         );
-        assert!(out.contains("== level 1 — "), "{out}");
         assert!(
             out.contains("  src/rank.rs  rank::run()  L14-14\n    L14"),
             "{out}"
@@ -676,7 +783,7 @@ mod tests {
     fn a_method_lists_the_unknown_receiver_call_in_the_uncertain_section() {
         let out = output(method_named("Role"), 1);
         assert!(
-            out.starts_with("src/rank.rs  Role::rank()  L4-6  [method · struct Role · rust]\n"),
+            out.starts_with("src/rank.rs  Role::rank()  L4-6\n"),
             "{out}"
         );
         let (certain, uncertain) = out.split_once("== uncertain (?)").expect(&out);
@@ -710,21 +817,85 @@ mod tests {
             .definition_callers("/p/app/Order.php", &order, method, 1)
             .unwrap();
         let range = |_: &str, _: Option<&str>, _: &str| -> Option<(u32, u32)> { None };
+        let shorten = |_: &str, _: &str| -> Option<usize> { None };
         let out = render(&View {
             root: Path::new("/p"),
             file: "/p/app/Order.php",
-            graph: &order,
             method,
-            language: Some("php"),
             depth: 1,
             found: &found,
             range: &range,
+            shorten: &shorten,
             source: &SourceLines::default(),
             lang: Lang::En,
         });
         assert!(out.contains("== probable (≈) — "), "{out}");
         assert!(out.contains("app/Svc.php  Svc::run()"), "{out}");
         assert!(!out.contains("uncertain (?)"), "{out}");
+    }
+
+    #[test]
+    fn a_route_or_top_level_caller_is_one_place_line() {
+        let php = |path: &str, text: &str| {
+            crate::lang::php::PhpBackend::with_defaults()
+                .analyze_source(path, text.as_bytes())
+                .graph
+        };
+        let helpers = php(
+            "/p/lib/helpers.php",
+            "<?php\n\nfunction format_price($amount)\n{\n    return $amount;\n}\n",
+        );
+        let page = php(
+            "/p/public/invoice.php",
+            "<?php\nrequire 'helpers.php';\n\necho format_price(3);\n",
+        );
+        let index = CallerIndex::build([
+            ("/p/lib/helpers.php", &helpers),
+            ("/p/public/invoice.php", &page),
+        ]);
+        let method = &helpers.methods[0];
+        let found = index
+            .definition_callers("/p/lib/helpers.php", &helpers, method, 1)
+            .unwrap();
+        let range = |_: &str, _: Option<&str>, _: &str| -> Option<(u32, u32)> { None };
+        let shorten = |_: &str, _: &str| -> Option<usize> { None };
+        let out = render(&View {
+            root: Path::new("/p"),
+            file: "/p/lib/helpers.php",
+            method,
+            depth: 1,
+            found: &found,
+            range: &range,
+            shorten: &shorten,
+            source: &SourceLines::default(),
+            lang: Lang::En,
+        });
+        // a procedurális függvény a puszta nevén áll, a fájl-szintű hívó `fájl:sor (top-level)` — nincs `__top__`
+        assert!(
+            out.starts_with("lib/helpers.php  format_price()  L3-6\n== level 1 — direct callers\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("  public/invoice.php:4 (top-level)\n"),
+            "{out}"
+        );
+        assert!(!out.contains("__top__"), "{out}");
+        // route-fájl: `routes/…php`, a mappa neve szegmensre illik
+        assert!(is_route_file("/p/routes/api.php"));
+        assert!(is_route_file("routes/web.php"));
+        assert!(!is_route_file("/p/app/routes.php"));
+        assert!(!is_route_file("/p/routes/web.ts"));
+    }
+
+    #[test]
+    fn the_paths_are_shown_from_the_working_folder_when_the_root_lies_below_it() {
+        let cwd = std::env::current_dir().unwrap();
+        // a gyökér a munkamappa alatt: az utak a munkamappától
+        assert_eq!(display_base(&cwd.join("src").join("graph")), cwd);
+        // a gyökér maga a munkamappa, vagy máshol van: marad
+        assert_eq!(display_base(&cwd), cwd);
+        let elsewhere = Path::new("/p-not-under-the-working-folder");
+        assert_eq!(display_base(elsewhere), elsewhere);
     }
 
     #[test]

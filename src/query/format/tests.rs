@@ -276,7 +276,7 @@ fn outline_labels_package_calls_but_not_the_framework_itself() {
     assert!(
         after
             .lines()
-            .any(|line| line.contains("guzzle: ") && line.contains("GuzzleHttp\\Client::request")),
+            .any(|line| line.contains("guzzle: ") && line.contains("Client::request")),
         "{after}"
     );
     // a `framework_use` sor már mondja, hogy framework: a `laravel:` címke elmarad
@@ -397,7 +397,7 @@ fn outline_links_inertia_render_calls_to_their_page_file() {
     assert!(
         after
             .lines()
-            .any(|line| line.contains("Inertia\\Inertia::render → Pages/Board.vue")),
+            .any(|line| line.contains("Inertia::render → Pages/Board.vue")),
         "{after}"
     );
     assert!(
@@ -513,4 +513,135 @@ fn php_outline_lists_top_level_functions() {
     // függvény nélküli fájlnál nincs szakasz
     let en = render(Lang::En, "outline", &[row("src/run.php", SCRIPT)]);
     assert!(!en.contains("functions ("), "{en}");
+}
+
+/// Egy osztály `count` darab `build<NNN>` metódussal, mind a `normalize`-t hívja; a `special` sorszámú a
+/// `rebuild`-et is.
+fn numbered_class(count: usize, special: usize) -> String {
+    let mut text = String::from(
+        "<?php\nnamespace App;\n\nclass Report\n{\n    public function normalize(array $out): array\n    {\n        return $out;\n    }\n",
+    );
+    for n in 1..=count {
+        let extra = if n == special {
+            "        $this->rebuild($rows);\n"
+        } else {
+            ""
+        };
+        text.push_str(&format!(
+            "    public function build{n:03}(array $rows): array\n    {{\n{extra}        return $this->normalize($rows);\n    }}\n"
+        ));
+    }
+    text.push_str(
+        "    public function rebuild(array $rows): array\n    {\n        return $rows;\n    }\n}\n",
+    );
+    text
+}
+
+#[test]
+fn outline_collapses_numbered_siblings_with_the_same_calls() {
+    let rows = [row("src/Report.php", &numbered_class(7, 3))];
+    let (en, hu) = both("outline", &rows);
+    // hat egyforma egy sorban (a közös hívás-listával egyszer), az eltérő a saját helyén, a saját hívásaival
+    assert!(
+        en.contains(concat!(
+            "  normalize()  L6-9\n",
+            "  build001…007()  L10-38  (6 alike; 003 differ; --full expands)\n",
+            "    internal_helper normalize\n",
+            "  build003()  L18-22\n",
+            "    internal_helper normalize, rebuild\n",
+            "  rebuild()  L39-42\n",
+        )),
+        "{en}"
+    );
+    assert!(!en.contains("build002()"), "{en}");
+    assert!(
+        hu.contains("  build001…007()  L10-38  (6 egyforma; 003 eltér; --full kibontja)\n"),
+        "{hu}"
+    );
+    // `--full`: minden tag külön
+    let mut full = row("src/Report.php", &numbered_class(7, 3));
+    full.std_calls = true;
+    let expanded = render(Lang::En, "outline", std::slice::from_ref(&full));
+    assert!(expanded.contains("  build002()  L14-17\n"), "{expanded}");
+    assert!(!expanded.contains("alike"), "{expanded}");
+    // a kijelölt metódusok sem vonódnak össze
+    let mut picked = row("src/Report.php", &numbered_class(7, 3));
+    picked.methods = Some((1..=7).map(|n| format!("build{n:03}")).collect());
+    let chosen = render(Lang::En, "outline", std::slice::from_ref(&picked));
+    assert!(chosen.contains("  build002()  L14-17\n"), "{chosen}");
+    assert!(!chosen.contains("alike"), "{chosen}");
+}
+
+#[test]
+fn outline_keeps_a_short_numbered_run_apart() {
+    // négy egyforma kevés az összevonáshoz
+    let en = render(
+        Lang::En,
+        "outline",
+        &[row("src/Report.php", &numbered_class(4, 0))],
+    );
+    assert!(en.contains("  build001()  L10-13\n"), "{en}");
+    assert!(en.contains("  build004()  L22-25\n"), "{en}");
+    assert!(!en.contains("alike"), "{en}");
+}
+
+#[test]
+fn php_targets_are_shortened_only_when_the_short_name_is_unambiguous_in_the_file() {
+    let graph_of = |path: &str| {
+        let mut builder = crate::model::FileGraphBuilder::new(path);
+        builder.namespace_if_unset(Some("App\\Services".to_owned()));
+        builder.import("Order".to_owned(), "App\\Models\\Order".to_owned());
+        builder.import("Helper".to_owned(), "Vendor\\Tool".to_owned());
+        builder.build()
+    };
+    let php = graph_of("/p/app/Services/Billing.php");
+    let short = |target: &str| super::short_php_target(&php, target).map(str::to_owned);
+    // importált osztály és a fájl saját névtere: rövid név
+    assert_eq!(
+        short("App\\Models\\Order::save").as_deref(),
+        Some("Order::save")
+    );
+    assert_eq!(
+        short("\\App\\Models\\Order::save").as_deref(),
+        Some("Order::save")
+    );
+    assert_eq!(short("App\\Models\\Order").as_deref(), Some("Order"));
+    assert_eq!(
+        short("App\\Services\\Ledger::post").as_deref(),
+        Some("Ledger::post")
+    );
+    // a rövid nevet más import viseli, álnéven importált, al-névtér, nincs névtér: a teljes név marad
+    assert_eq!(short("Other\\Order::save"), None);
+    assert_eq!(short("Vendor\\Tool::work"), None);
+    assert_eq!(short("App\\Services\\Sub\\Deep::run"), None);
+    assert_eq!(short("Order::save"), None);
+    assert_eq!(short("save"), None);
+    // nem PHP-fájl: nincs rövidítés
+    let ts = graph_of("/p/src/billing.ts");
+    assert_eq!(
+        super::short_php_target(&ts, "App\\Models\\Order::save"),
+        None
+    );
+}
+
+#[test]
+fn outline_lists_imported_and_same_namespace_targets_by_short_name() {
+    let text = "<?php\nnamespace App\\Services;\n\nuse App\\Models\\Order;\n\nclass Billing\n{\n    private Ledger $ledger;\n\n    public function run(Order $order): void\n    {\n        $order->save();\n        $this->ledger->post();\n    }\n}\n";
+    let en = render(
+        Lang::En,
+        "outline",
+        &[row("/p/app/Services/Billing.php", text)],
+    );
+    assert!(en.contains("NS:App\\Services"), "{en}");
+    assert!(en.contains("Order::save"), "{en}");
+    assert!(en.contains("Ledger::post"), "{en}");
+    assert!(!en.contains("App\\Models\\Order::save"), "{en}");
+    assert!(!en.contains("App\\Services\\Ledger::post"), "{en}");
+    // a gépi kimenetben a teljes név marad
+    let json = render(
+        Lang::En,
+        "json",
+        &[row("/p/app/Services/Billing.php", text)],
+    );
+    assert!(json.contains("App\\\\Models\\\\Order::save"), "{json}");
 }

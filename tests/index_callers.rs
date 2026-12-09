@@ -203,7 +203,7 @@ fn callers_of_a_module_function_stay_in_its_own_file() {
     fs::write(project.0.join("src").join("b.rs"), MOD_RS).unwrap();
     let out = callers_at(&project, "src/a.rs", "helper");
     assert!(
-        out.starts_with("src/a.rs  tests::helper()  L7-9  ["),
+        out.starts_with("src/a.rs  tests::helper()  L7-9\n"),
         "{out}"
     );
     assert!(out.contains("  src/a.rs  tests::check()  L"), "{out}");
@@ -255,7 +255,7 @@ fn a_line_marked_js_definition_is_addressed_by_container_or_line() {
     // a `B::save` biztos hívója a `this.save()`; a modul `save()` hívása nem
     let by_container = callers_at(&project, "a.ts", "B::save");
     assert!(
-        by_container.starts_with("a.ts  B::save()  L5-5  [method · class B"),
+        by_container.starts_with("a.ts  B::save()  L5-5\n"),
         "{by_container}"
     );
     let certain = certain_part(&by_container);
@@ -268,7 +268,7 @@ fn a_line_marked_js_definition_is_addressed_by_container_or_line() {
     assert_eq!(callers_at(&project, "a.ts", "save@L5"), by_container);
     // a modul függvénye: a puszta `save()` hívás a biztos hívója, a `this.save()` nem
     let module = callers_at(&project, "a.ts", "a::save");
-    assert!(module.starts_with("a.ts  a::save()  L9-9  ["), "{module}");
+    assert!(module.starts_with("a.ts  a::save()  L9-9\n"), "{module}");
     let certain = certain_part(&module);
     assert!(certain.contains("  a.ts  a::g()  L10-10\n"), "{module}");
     assert!(!certain.contains("B::run()"), "{module}");
@@ -312,4 +312,31 @@ fn callers_of_type_method_prints_sectioned_text_not_json() {
     assert_eq!(plain, anchored);
     let json = text("Order::saveTranslations".into(), &["--format", "json"]);
     assert!(json.trim_start().starts_with('{'), "{json}");
+}
+
+/// Keretrendszer-homlokzatból induló lánc (`DB::table(…)->where(…)->update()`) nem név szerinti (`?`) hívója egy
+/// projekt-metódusnak; az ismeretlen típusú változón át hívott `->update()` jelölt marad.
+#[test]
+fn a_facade_chain_is_not_a_name_only_caller() {
+    let project = TempDir::new();
+    let app = project.0.join("app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(
+        app.join("OrderController.php"),
+        "<?php\nnamespace App;\nclass OrderController\n{\n    public function update($id) { return $id; }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("RefundJob.php"),
+        "<?php\nnamespace App;\nuse Illuminate\\Support\\Facades\\DB;\nclass RefundJob\n{\n    public function handle()\n    {\n        DB::table('refunds')->where('id', 1)->update(['status' => 'approved']);\n    }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("Sloppy.php"),
+        "<?php\nnamespace App;\nclass Sloppy\n{\n    public function run($thing)\n    {\n        $thing->update(1);\n    }\n}\n",
+    )
+    .unwrap();
+    let out = callers_at(&project, "app/OrderController.php", "update");
+    assert!(!out.contains("RefundJob"), "{out}");
+    assert!(out.contains("Sloppy"), "{out}");
 }

@@ -250,22 +250,24 @@ fn a_quoted_name_finds_only_keys_and_caps_the_list() {
         out.contains("OrderController.php:8 $c = $request->input('status');"),
         "{out}"
     );
-    assert!(
-        out.contains("OrderController.php:9 $d = ['status' => 1];"),
-        "{out}"
-    );
     // a konfig-kulcs deklaráció
     assert!(
         out.contains("def   config/orders.php:2 return ['status' => 'x'];\n"),
         "{out}"
     );
-    // négy hely után a többi összesítve; a mező-hozzáférés nem kulcs
+    // négy hely: előbb fájlonként egy (a modell egyetlen kulcsa nem szorul ki), a többi összesítve; a mező-hozzáférés
+    // nem kulcs
+    assert!(out.contains("key   app/Models/Order.php:6 "), "{out}");
+    assert!(!out.contains("OrderController.php:9"), "{out}");
     assert!(out.contains("      +1 in 1 file\n"), "{out}");
-    assert!(!out.contains("Order.php:6"), "{out}");
     assert!(!out.contains("\nwrite"), "{out}");
 
     let full = project.run(&["--uses", "'status'", "--full"]);
     assert!(full.contains("key   app/Models/Order.php:6 "), "{full}");
+    assert!(
+        full.contains("OrderController.php:9 $d = ['status' => 1];"),
+        "{full}"
+    );
     assert!(!full.contains(" in "), "{full}");
 }
 
@@ -487,4 +489,229 @@ fn a_laravel_model_member_includes_every_field_touchpoint() {
     // a mező-olvasás a modellből (`call()`), a fillable-sor csak egyszer (a modell-sorban)
     assert!(uses.contains("read  app/Models/Client.php:13"), "{uses}");
     assert!(!uses.contains("\nkey   app/Models/Client.php:9"), "{uses}");
+}
+
+const TYPED_ORDER: &str = "<?php
+namespace App\\Models;
+class Order
+{
+    public string $status = 'new';
+}
+";
+
+const TYPED_TICKET: &str = "<?php
+namespace App\\Models;
+class Ticket
+{
+    public string $status = 'open';
+}
+";
+
+const TICKET_CONTROLLER: &str = "<?php
+namespace App\\Http;
+use App\\Models\\Ticket;
+class TicketController
+{
+    public function close(Ticket $ticket, $thing)
+    {
+        $ticket->status = 'closed';
+        $thing->status = 'x';
+    }
+}
+";
+
+const REPORT_CONTROLLER: &str = "<?php
+namespace App\\Http;
+use App\\Models\\Order;
+use App\\Models\\Ticket;
+class ReportController
+{
+    /** @var Order */
+    private $current;
+
+    public function __construct(private Order $latest, private Ticket $ticket)
+    {
+    }
+
+    public function summary()
+    {
+        $made = new Order();
+        return [$this->current->status, $this->latest->status, $this->ticket->status, $made->status];
+    }
+}
+";
+
+/// A fogadó típusa dönt, ha ismert: a más osztályra típusozott paraméter / property helye kimarad (nem `?`), a
+/// `@var` / promotált property és a `new X` helye biztos; típus nélkül a régi szabály (`?`).
+#[test]
+fn a_typed_receiver_decides_and_an_untyped_one_keeps_the_mark() {
+    let project = Project::files(&[
+        ("app/Models/Order.php", TYPED_ORDER),
+        ("app/Models/Ticket.php", TYPED_TICKET),
+        ("app/Http/TicketController.php", TICKET_CONTROLLER),
+        ("app/Http/ReportController.php", REPORT_CONTROLLER),
+    ]);
+    let out = project.run(&["--uses", "Order.status"]);
+    assert!(
+        out.starts_with("uses Order.status · def 1 · write 1 · read 1\n"),
+        "{out}"
+    );
+    // `Ticket $ticket`: a Ticket mezője, nem szerepel; a típus nélküli `$thing` bizonytalan
+    assert!(!out.contains("TicketController.php:8"), "{out}");
+    assert!(
+        out.contains("write app/Http/TicketController.php:9 TicketController::close = ?\n"),
+        "{out}"
+    );
+    // `@var Order`, promotált `Order $latest`, `new Order()`: mind biztos (egy sorban három olvasás → egy hely)
+    assert!(
+        out.contains("read  app/Http/ReportController.php:17 ReportController::summary\n"),
+        "{out}"
+    );
+    // a `field` ugyanígy dönt
+    let field = project.field(&["field", "Order.status"]);
+    assert!(!field.contains("TicketController.php:8"), "{field}");
+    assert!(
+        field.contains("write     app/Http/TicketController.php:9 TicketController::close =?"),
+        "{field}"
+    );
+    assert!(
+        field.contains("app/Http/ReportController.php:17 ReportController::summary"),
+        "{field}"
+    );
+    assert!(!field.contains("summary?"), "{field}");
+}
+
+const BILLING_INVOICE: &str = "<?php
+namespace App\\Billing;
+class Invoice
+{
+    public function total(): float { return 1.0; }
+}
+";
+
+const LEGACY_INVOICE: &str = "<?php
+namespace App\\Legacy;
+class Invoice
+{
+    public function total(): float { return 2.0; }
+}
+";
+
+const INVOICE_SERVICE: &str = "<?php
+namespace App\\Billing;
+class InvoiceService
+{
+    public function render(array $lines, $cart): string
+    {
+        $invoice = new Invoice($lines);
+        $sum = $cart->total;
+        return (string) $invoice->total();
+    }
+}
+";
+
+const LEGACY_EXPORTER: &str = "<?php
+namespace App\\Legacy;
+class LegacyExporter
+{
+    public function export(array $rows): string
+    {
+        $invoice = new Invoice($rows);
+        return (string) $invoice->total();
+    }
+}
+";
+
+/// `Osztály::metódus`: a hívások a hívó-indexből (a típusra feloldott hívás biztos), a `->total` tulajdonság-olvasás
+/// nem szerepel. Két azonos rövid nevű osztály: a rövid névre az első sor mindkettőt megnevezi, a teljes név egyet
+/// választ (a másik osztály hívója és deklarációja kimarad).
+#[test]
+fn a_method_takes_its_calls_from_the_index_and_a_full_name_picks_one_class() {
+    let project = Project::files(&[
+        ("app/Billing/Invoice.php", BILLING_INVOICE),
+        ("app/Legacy/Invoice.php", LEGACY_INVOICE),
+        ("app/Billing/InvoiceService.php", INVOICE_SERVICE),
+        ("app/Legacy/LegacyExporter.php", LEGACY_EXPORTER),
+    ]);
+    // a kimenetben a `\` `/`-re cserélve áll (lásd `run`)
+    let both = project.run(&["--uses", "Invoice::total"]);
+    let mut lines = both.lines();
+    let first = lines.next().unwrap_or_default();
+    assert!(
+        first.starts_with("2 classes named Invoice, merged below: "),
+        "{both}"
+    );
+    assert!(
+        first.contains("App/Billing/Invoice (app/Billing/Invoice.php:3)"),
+        "{both}"
+    );
+    assert!(
+        first.contains("App/Legacy/Invoice (app/Legacy/Invoice.php:3)"),
+        "{both}"
+    );
+    assert_eq!(
+        lines.next(),
+        Some("uses Invoice::total · def 2 · call 2"),
+        "{both}"
+    );
+    assert!(
+        both.contains(
+            "call  app/Billing/InvoiceService.php:9 return (string) $invoice->total();\n"
+        ),
+        "{both}"
+    );
+    assert!(
+        both.contains("call  app/Legacy/LegacyExporter.php:8 return (string) $invoice->total();\n"),
+        "{both}"
+    );
+    // a `$cart->total` tulajdonság-olvasás nem a metódus helye
+    assert!(!both.contains("\nread "), "{both}");
+    assert!(!both.contains("InvoiceService.php:8"), "{both}");
+
+    let one = project.run(&["--uses", "App\\Billing\\Invoice::total"]);
+    assert!(
+        one.starts_with("uses App/Billing/Invoice::total · def 1 · call 1\n"),
+        "{one}"
+    );
+    assert!(
+        one.contains(
+            "def   app/Billing/Invoice.php:5 public function total(): float { return 1.0; }\n"
+        ),
+        "{one}"
+    );
+    assert!(
+        one.contains("call  app/Billing/InvoiceService.php:9 return (string) $invoice->total();\n"),
+        "{one}"
+    );
+    assert!(!one.contains("Legacy"), "{one}");
+    assert!(!one.contains(" ?\n"), "{one}");
+}
+
+/// Fajtánként négy hely, de előbb fájlonként egy: egy fájl sok helye nem szorítja ki a másik fájl egyetlen helyét; a
+/// `key` sor kimarad, ha ugyanaz a `fájl:sor` már `write` / `read`.
+#[test]
+fn the_cap_takes_one_site_per_file_first_and_a_key_on_an_access_line_is_dropped() {
+    let project = Project::files(&[
+        (
+            "app/A.php",
+            "<?php\nclass A\n{\n    public $rate;\n    public function f($r) {\n        $a = ['rate' => 1];\n        $b = ['rate' => 2];\n        $c = ['rate' => 3];\n        $d = ['rate' => 4];\n        $e = ['rate' => $this->rate];\n    }\n}\n",
+        ),
+        (
+            "app/B.php",
+            "<?php\nclass B\n{\n    public function g(A $a) { return ['rate' => 5]; }\n}\n",
+        ),
+    ]);
+    let out = project.run(&["--uses", "A.rate"]);
+    // az A.php:10 olvasás is: ott nincs külön `key` sor
+    assert!(
+        out.starts_with("uses A.rate · def 1 · read 1 · key 5\n"),
+        "{out}"
+    );
+    assert!(out.contains("read  app/A.php:10 f\n"), "{out}");
+    assert!(!out.contains("key   app/A.php:10"), "{out}");
+    // a B.php egyetlen kulcsa a négy hely között van, az A.php negyedik kulcsa összesítve
+    assert!(out.contains("key   app/B.php:4 "), "{out}");
+    assert!(out.contains("key   app/A.php:8 "), "{out}");
+    assert!(!out.contains("key   app/A.php:9 "), "{out}");
+    assert!(out.contains("      +1 in 1 file\n"), "{out}");
 }

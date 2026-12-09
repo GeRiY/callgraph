@@ -170,10 +170,7 @@ fn board(composer: &str, package: &str) -> Project {
 fn outline_shows_the_page_file_of_each_render_call() {
     let project = board(COMPOSER_JSON, PACKAGE_JSON);
     let out = project.run(&["show", "app/Http/Controllers/BoardController.php"]);
-    assert!(
-        out.contains("Inertia\\Inertia::render → Pages/Board.vue"),
-        "{out}"
-    );
+    assert!(out.contains("Inertia::render → Pages/Board.vue"), "{out}");
     assert!(
         out.contains("inertia → Pages/Users/Index.vue (missing)"),
         "{out}"

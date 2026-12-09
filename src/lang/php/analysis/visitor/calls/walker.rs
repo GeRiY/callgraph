@@ -314,6 +314,12 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
             ))
         }
     }
+    fn walk_in_property_access(&self, n: &PropertyAccess<'arena>, s: &mut State) {
+        self.note_property_receiver(s, n.span().start.offset, n.object);
+    }
+    fn walk_in_null_safe_property_access(&self, n: &NullSafePropertyAccess<'arena>, s: &mut State) {
+        self.note_property_receiver(s, n.span().start.offset, n.object);
+    }
     fn walk_in_static_property_access(&self, n: &StaticPropertyAccess<'arena>, s: &mut State) {
         let (Some(c), Variable::Direct(v)) = (self.class(n.class), &n.property) else {
             return;

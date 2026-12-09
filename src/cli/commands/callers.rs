@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::analysis::Analyzer;
 use crate::cli::Command;
-use crate::error::Result;
+use crate::error::{CallgraphError, Result};
 use crate::graph::ProjectGraph;
 use crate::project::{Project, ProjectLocator, ProjectStore};
 
@@ -19,6 +19,8 @@ type Callers = (
     Option<crate::profile::LayerScope>,
     // a `Típus::metódus` minta definíciós fájljai (szöveges kimenethez; üres: JSON-sorok)
     Vec<PathBuf>,
+    // nulla találatnál, fájlnak látszó célnál: a leghasonlóbb indexelt fájlok (gyökérhez relatív, `/`-jellel)
+    Vec<String>,
 );
 
 /// A projekten belüli, minta szerinti hívókat JSONL-ként írja ki.
@@ -116,22 +118,94 @@ impl CallersCommand {
                 .map(|(key, _)| PathBuf::from(key))
                 .collect()
         };
-        Ok((
-            graph.caller_index().callers(&self.pattern, self.depth)?,
-            issues,
-            scope,
-            defining,
-        ))
+        let rows = graph.caller_index().callers(&self.pattern, self.depth)?;
+        // nulla találat és fájlnak látszó cél: az elgépelt úthoz a leghasonlóbb indexelt fájlok
+        let similar = match crate::cli::args::path_like_target(&self.pattern) {
+            Some((file, _)) if rows.is_empty() && defining.is_empty() => {
+                similar_files(project.root(), graph, file)
+            }
+            _ => Vec::new(),
+        };
+        Ok((rows, issues, scope, defining, similar))
     }
+
+    /// Nulla találat: a kimenet nem maradhat néma. Fájlnak látszó cél (`app/X.php::m`), amelynek a fájlja nincs
+    /// meg: hiba a leghasonlóbb indexelt fájlokkal (elgépelt út). Ha a fájl a projekt-gyökérhez képest megvan (a
+    /// parancs almappából futott), a definícióhoz horgonyzott keresés fut le. Egyébként egy sor a hibakimenetre
+    /// (a standard kimenet gépi JSONL: nulla találatnál üres marad).
+    fn nothing_found(
+        &self,
+        project: &Project,
+        similar: &[String],
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> Result<i32> {
+        let pattern = &self.pattern;
+        if let Some((file, method)) = crate::cli::args::path_like_target(pattern) {
+            let at_root = project.root().join(file);
+            if !Path::new(file).is_file() && !at_root.is_file() {
+                let mut message = crate::tf!(
+                    "Not found: {file} (and no call target matches '{pattern}')",
+                    "Nem található: {file} (és a(z) '{pattern}' mintára sincs hívás-cél)"
+                );
+                // a javaslat a teljes, újra kiadható cél: `<fájl>::<metódus>`
+                let targets: Vec<String> = similar
+                    .iter()
+                    .map(|path| format!("{path}::{method}"))
+                    .collect();
+                let line = crate::query::hint::did_you_mean(crate::i18n::lang(), &targets);
+                if !line.is_empty() {
+                    message.push('\n');
+                    message.push_str(&line);
+                }
+                return Err(CallgraphError::Usage(message));
+            }
+            if at_root.is_file() && !self.json && !self.by_layer {
+                let command = super::CallersOfCommand::new(
+                    at_root,
+                    method.to_owned(),
+                    self.depth,
+                    Some(project.root().to_path_buf()),
+                );
+                return command.run(out, err);
+            }
+        }
+        let line = crate::tf!(
+            "no call target matches '{pattern}'",
+            "a(z) '{pattern}' mintára nincs hívás-cél"
+        );
+        writeln!(err, "{line}")?;
+        Ok(0)
+    }
+}
+
+/// A nem létező `file` úthoz hasonló indexelt fájlok (gyökérhez relatívan, `/`-jellel; Windowson a `\`-es kulcsokból
+/// is): előbb az azonos nevű fájl más mappában, utána a hasonló nevűek (`query::hint::similar_paths`).
+fn similar_files(root: &Path, graph: &ProjectGraph, file: &str) -> Vec<String> {
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let base = canonical.as_path();
+    let relative = |path: &str| {
+        let path = Path::new(path);
+        path.strip_prefix(root)
+            .or_else(|_| path.strip_prefix(base))
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    let known: Vec<String> = graph.slim_graphs().map(|(key, _)| relative(key)).collect();
+    crate::query::hint::similar_paths(&relative(file), &known)
 }
 
 impl Command for CallersCommand {
     fn run(&self, out: &mut dyn Write, _err: &mut dyn Write) -> Result<i32> {
         let project = self.root();
-        let (mut rows, issues, scope, defining) = self.callers(&project)?;
+        let (mut rows, issues, scope, defining, similar) = self.callers(&project)?;
         // a JSONL-kimenet gépi: a szintaktikai hibás fájlok figyelmeztetése a hibakimenetre megy (kilépési kód: 0)
         let warning = crate::query::format::parse_trailer(&issues, crate::i18n::lang());
         _err.write_all(warning.as_bytes())?;
+        if rows.is_empty() && defining.is_empty() {
+            return self.nothing_found(&project, &similar, out, _err);
+        }
         if !defining.is_empty() {
             // legfeljebb 5 definíciós fájl (egy névnek több osztály is lehet gazdája): mind külön szakasz
             for file in defining.into_iter().take(5) {

@@ -166,17 +166,20 @@ fn is_marker(line: &str) -> bool {
 mod tests {
     use super::*;
 
-    const TOOLS: [&str; 10] = [
+    const TOOLS: [&str; 13] = [
         "locate",
         "outline",
         "method_body",
         "find_callers",
         "search",
         "framework_view",
+        "trace",
+        "field",
+        "impact",
+        "project_profile",
         "notes",
         "projects",
         "guide",
-        "next",
     ];
 
     #[test]
@@ -215,6 +218,16 @@ mod tests {
         }
         for tool in TOOLS {
             assert!(text.contains(&format!("`{tool}`")), "{tool}");
+        }
+        // a `next` alapból nincs a listán (`--next` nélkül rejtett): az útmutató sem hirdeti; az új módok benne vannak
+        assert!(!text.contains("`next`"), "{text}");
+        for item in [
+            "strings | constants | uses",
+            "`effects`",
+            "`to`",
+            "`budget`",
+        ] {
+            assert!(text.contains(item), "missing {item}\n{text}");
         }
         // csak MCP-nevek: CLI-kapcsoló, shell-parancs és idézett minta nem maradhat benne
         assert!(!text.contains("`--"), "CLI flag left\n{text}");

@@ -301,19 +301,34 @@ fn property_text(style: PropStyle, p: &Property) -> String {
     format!("{base} = {cut}…{flags}")
 }
 
+/// A JS / Vue prop-lista helye a fejsorban: ` L8` (a `defineProps` sora), több soros deklarációnál ` L8-12`. Más
+/// nyelv tulajdonságainál (és ha nem minden elem prop) üres: ott a tulajdonság a saját deklarációja.
+fn props_place(own: &[&Property]) -> String {
+    if own.is_empty() || !own.iter().all(|p| p.js) {
+        return String::new();
+    }
+    let first = own.iter().map(|p| p.line).min().unwrap_or(0);
+    let last = own.iter().map(|p| p.line).max().unwrap_or(0);
+    match (first, last) {
+        (0, _) => String::new(),
+        (first, last) if first == last => format!(" L{first}"),
+        (first, last) => format!(" L{first}-{last}"),
+    }
+}
+
 /// A konténer tulajdonságai a fájl nyelvének alakjában (`compact`, vagy nem PHP nyelv: 4 fölött tördelt sorban).
 pub(super) fn properties(s: &mut String, g: &FileGraph, c: &Container, compact: bool) {
     let style = PropStyle::of(&g.file);
-    let items: Vec<String> = g
+    let own: Vec<&Property> = g
         .properties
         .iter()
         .filter(|p| g.owns(c, p.container.as_deref(), p.line))
-        .map(|p| property_text(style, p))
         .collect();
+    let items: Vec<String> = own.iter().map(|p| property_text(style, p)).collect();
     if items.is_empty() {
         return;
     }
-    let head = format!("  properties ({}):", items.len());
+    let head = format!("  properties ({}){}:", items.len(), props_place(&own));
     // a nem PHP nyelvek rövid `név: típus` elemei mindig tördelt sorba kerülnek (egy dataclass 10+ mezője 1-2 sor)
     if (compact || style != PropStyle::Php) && items.len() > 4 {
         wrapped(s, &format!("{head} "), &items);
@@ -342,6 +357,24 @@ mod tests {
             default: None,
             js: false,
         }
+    }
+
+    #[test]
+    fn a_js_prop_list_carries_its_line_and_other_properties_do_not() {
+        let mut title = prop("title", Some("string"));
+        title.js = true;
+        title.line = 8;
+        let mut size = prop("size", Some("number"));
+        size.js = true;
+        size.line = 8;
+        assert_eq!(props_place(&[&title, &size]), " L8");
+        size.line = 10;
+        assert_eq!(props_place(&[&title, &size]), " L8-10");
+        // PHP / más nyelv: nincs hely a fejsorban
+        let plain = prop("name", Some("str"));
+        assert_eq!(props_place(&[&plain]), "");
+        assert_eq!(props_place(&[&title, &plain]), "");
+        assert_eq!(props_place(&[]), "");
     }
 
     #[test]

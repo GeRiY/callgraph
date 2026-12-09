@@ -243,7 +243,8 @@ fn note_marker_on_callers_locate_and_api() {
     let p = TempProject::new();
     fs::write(p.root.join("src/cart.php"), CART).unwrap();
     fs::write(p.root.join("src/checkout.php"), CHECKOUT).unwrap();
-    let grep = ["--grep", "run$", "src"];
+    // `--full`: a mappa `--grep` outline-alakja (alapból találatonként egy sor: a `flat` eset)
+    let grep = ["--grep", "run$", "src", "--full"];
     let flat = ["CALLGRAPH_OUT_LIMIT=4", "--grep", "run$", "src"];
     let deep = ["--grep", "run$", "--depth", "2", "--guess", "src"];
     let api = ["--format", "api", "src/cart.php"];
@@ -268,10 +269,10 @@ fn note_marker_on_callers_locate_and_api() {
     let out = p.show(&grep);
     assert!(line_with(&out, "total()  L").ends_with("  📝 1"), "{out}");
     assert!(!line_with(&out, "FILE  ").contains("📝"), "{out}");
-    // hívásonként egy sor (kompakt nézet)
+    // találatonként egy sor (a mappa alap nézete): a jelölő a hívó neve után
     let out = p.show(&flat);
     assert!(
-        line_with(&out, "Cart::total").contains("Cart::total  📝 1  L"),
+        line_with(&out, "Cart::total").contains("Cart::total()  📝 1  L"),
         "{out}"
     );
     // --depth 2: az 1. szinten a metódus-jegyzet, a 2. szinten (csak fájl-jegyzet) a fájlé

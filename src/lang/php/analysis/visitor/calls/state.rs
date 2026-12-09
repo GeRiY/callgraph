@@ -32,6 +32,8 @@ pub(super) struct State {
     pub(super) shadowed: Vec<Vec<(String, Option<String>)>>,
     /// A függvény-deklaráció belépése előtti állapot: a hívó, a típusok és a hívható változók.
     pub(super) fn_frames: Vec<FnFrame>,
+    /// Csak kérésre (`receiver_types`) gyűlik: a tulajdonság-hozzáférés kezdő offsete → a fogadó feloldott osztálya.
+    pub(super) property_receivers: Option<HashMap<u32, String>>,
 }
 
 /// A függvény-deklaráció (`function f() {}`) belépése előtti kontextus.
@@ -59,6 +61,7 @@ impl Default for State {
             class_props: HashMap::new(),
             shadowed: Vec::new(),
             fn_frames: Vec::new(),
+            property_receivers: None,
         }
     }
 }

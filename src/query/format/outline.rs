@@ -167,31 +167,34 @@ fn outline(
             }
             continue;
         }
+        // a metódusok blokkjai külön szövegbe: a számozott testvér-sorozatok (`series`) egy sorba vonhatók
+        let mut blocks: Vec<(&Method, String)> = Vec::with_capacity(methods.len());
         for m in methods {
-            method_line(&mut s, m);
+            let mut b = String::new();
+            method_line(&mut b, m);
             // React: a custom hook is marked, a function component lists its props
             if super::outline_members::is_react_hook(g, m) {
-                s.pop();
-                s.push_str(" [hook]\n");
+                b.pop();
+                b.push_str(" [hook]\n");
             }
             if let Some(props) = super::outline_members::component_props(g, m) {
-                writeln!(s, "    {props}").unwrap();
+                writeln!(b, "    {props}").unwrap();
             }
             if !notes.is_empty() {
                 let n = crate::notes::method_count(notes, m.container.as_deref(), &m.name);
                 if n > 0 {
                     // a metódus-sor végére (a sorvége elé)
-                    s.pop();
-                    s.push_str(&crate::notes::mark(n));
-                    s.push('\n');
+                    b.pop();
+                    b.push_str(&crate::notes::mark(n));
+                    b.push('\n');
                 }
             }
-            crate::notes::method_lines(&mut s, &row.notes, m.container.as_deref(), &m.name, "    ");
+            crate::notes::method_lines(&mut b, &row.notes, m.container.as_deref(), &m.name, "    ");
             // Laravel route-akció: egy sor a route-okkal (route-tábla / route nélkül nincs sor)
             if let Some(route) = row.laravel.as_ref().and_then(|laravel| {
                 laravel.route_line(g.namespace.as_deref(), m.container.as_deref()?, &m.name)
             }) {
-                writeln!(s, "    {route}").unwrap();
+                writeln!(b, "    {route}").unwrap();
             }
             // Inertia-űrlapok: a controller-akció alatt a küldő page-fájlok, a küldő függvény alatt az
             // űrlap-szerződés egy sora (kötések / űrlap nélkül nincs sor)
@@ -201,10 +204,10 @@ fn outline(
                     .as_deref()
                     .and_then(|c| laravel.form_line(g.namespace.as_deref(), c, &m.name))
                 {
-                    writeln!(s, "    {form}").unwrap();
+                    writeln!(b, "    {form}").unwrap();
                 }
                 for form in laravel.form_lines(&g.file, m.container.as_deref(), &m.name, lang) {
-                    writeln!(s, "    {form}").unwrap();
+                    writeln!(b, "    {form}").unwrap();
                 }
             }
             let (listed, skipped) = categories(row, m, lang, show_std);
@@ -224,13 +227,13 @@ fn outline(
                         )
                     });
                 match target {
-                    Some(target) => writeln!(s, "    {category} {list} → {target}"),
-                    None => writeln!(s, "    {category} {list}"),
+                    Some(target) => writeln!(b, "    {category} {list} → {target}"),
+                    None => writeln!(b, "    {category} {list}"),
                 }
                 .unwrap();
             }
             if let Some(lines) = source {
-                call_lines(&mut s, row, &method_calls(g, m), lines, lang, "    ");
+                call_lines(&mut b, row, &method_calls(g, m), lines, lang, "    ");
             }
             // kompakt alakban a megjegyzések (💬) elmaradnak
             for comment in g
@@ -241,11 +244,20 @@ fn outline(
                 .filter(|comment| comment.container.as_deref() == m.container.as_deref())
             {
                 match &comment.tag {
-                    Some(tag) => writeln!(s, "    💬 [{tag}] {}", comment.text),
-                    None => writeln!(s, "    💬 {}", comment.text),
+                    Some(tag) => writeln!(b, "    💬 [{tag}] {}", comment.text),
+                    None => writeln!(b, "    💬 {}", comment.text),
                 }
                 .unwrap();
             }
+            blocks.push((m, b));
+        }
+        // `--full`, a `--grep` nézet és a kijelölt metódusok: minden tag külön
+        if row.std_calls || source.is_some() || row.methods.is_some() {
+            for (_, block) in &blocks {
+                s.push_str(block);
+            }
+        } else {
+            super::series::write_methods(&mut s, &blocks, true, lang);
         }
     }
     super::outline_procedural::functions(row, &mut s);
@@ -676,12 +688,39 @@ fn short_go_target(row: &QueryResult, call: &Call) -> Option<String> {
     Some(rest.to_owned())
 }
 
-/// A hívás kiírt célja: a feloldott (különben a nyers) cél; Inertia render-hívásnál utána a page-fájl rövid alakja
-/// (`Inertia\Inertia::render → Pages/Board.vue`, nem létező fájlnál `(missing)`); Ziggy `route('név')` hívásnál a
+/// PHP: a névteres cél (`App\Models\Order::save`, `App\Events\OrderPlaced`) rövid alakja (`Order::save`,
+/// `OrderPlaced`), ha a rövid osztálynév ebben a fájlban egyértelműen ugyanezt az osztályt jelenti: a fájl importálja
+/// (`use App\Models\Order;`), vagy az osztály a fájl saját névterében áll és a nevét más import nem foglalja le.
+/// Minden más esetben (nincs import, álnév, más osztály viseli a rövid nevet) `None`: a teljes név marad. A gráf
+/// kulcsa (a hívó-keresés) a teljes név marad.
+pub(crate) fn short_php_target<'t>(g: &FileGraph, target: &'t str) -> Option<&'t str> {
+    if !g.file.to_ascii_lowercase().ends_with(".php") {
+        return None;
+    }
+    let class = target.split_once("::").map_or(target, |(class, _)| class);
+    let (namespace, short) = class.trim_start_matches('\\').rsplit_once('\\')?;
+    if short.is_empty() || namespace.is_empty() {
+        return None;
+    }
+    let full = class.trim_start_matches('\\');
+    let known = match g.imports.get(short) {
+        Some(imported) => imported.trim_start_matches('\\') == full,
+        None => g.namespace.as_deref() == Some(namespace),
+    };
+    known.then(|| &target[class.len() - short.len()..])
+}
+
+/// A hívás kiírt célja: a feloldott (különben a nyers) cél; PHP-ben az importált / saját névterű osztály rövid
+/// néven (`short_php_target`); Inertia render-hívásnál utána a page-fájl rövid alakja
+/// (`Inertia::render → Pages/Board.vue`, nem létező fájlnál `(missing)`); Ziggy `route('név')` hívásnál a
 /// route linkje (`route::register → POST /register · RegisteredUserController@store`). Kötések nélkül a régi.
 pub(super) fn shown_target(row: &QueryResult, call: &Call, lang: Lang) -> String {
-    let target = short_go_target(row, call)
-        .unwrap_or_else(|| call.resolved.as_deref().unwrap_or(&call.target).to_owned());
+    let target = short_go_target(row, call).unwrap_or_else(|| {
+        let full = call.resolved.as_deref().unwrap_or(&call.target);
+        short_php_target(&row.graph, full)
+            .unwrap_or(full)
+            .to_owned()
+    });
     let target = target.as_str();
     // Ziggy `route('név')` hívásnál a Laravel route-tábla linkje (` → POST /uri · X@m`, vagy ` ⚠ no route`)
     if let Some(link) = row.route_link(call, lang) {

@@ -119,13 +119,114 @@ fn answer(
         return unknown_line(target, lang);
     }
     let report = effects::analyze(graph, starts, depth);
-    effects::render(
-        graph,
-        &report,
-        &effects::start_label(graph, starts),
-        rel,
-        lang,
-    )
+    // több azonos rövid nevű osztály: mindegyikből indul a bejárás, a fejléc ezt kimondja
+    let label = match ambiguity(graph, target, starts, rel) {
+        Some(found) => format!("{}::{} {}", found.class, found.method, found.note(lang)),
+        None => effects::start_label(graph, starts),
+    };
+    effects::render(graph, &report, &label, rel, lang)
+}
+
+/// Legfeljebb ennyi fájl a kétértelműség sorában, a többi `… +N`.
+const MAX_AMBIGUOUS_FILES: usize = 4;
+
+/// Egy rövid osztálynévre (`Invoice::total`) több osztály illik: a név és a definíciók fájljai (a projekthez
+/// viszonyítva, a gráf sorrendjében). Mindig legalább két fájl.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Ambiguity {
+    pub class: String,
+    pub method: String,
+    pub files: Vec<String>,
+}
+
+impl Ambiguity {
+    /// A fejlécbe fűzött megjegyzés: `(2 classes named Invoice)`. A darabszám legalább 2, ezért nincs egyes szám.
+    pub(super) fn note(&self, lang: Lang) -> String {
+        let (n, class) = (self.files.len(), &self.class);
+        crate::tfl!(
+            lang,
+            "({n} classes named {class})",
+            "({n} {class} nevű osztály)"
+        )
+    }
+
+    /// Az egyetlen sor, ha a kérdés csak egy osztályra értelmes (`--budget`):
+    /// `2 classes named Invoice: app/Billing/Invoice.php, app/Legacy/Invoice.php — use file::method`.
+    pub(super) fn line(&self, lang: Lang) -> String {
+        let (n, class) = (self.files.len(), &self.class);
+        let mut files = self
+            .files
+            .iter()
+            .take(MAX_AMBIGUOUS_FILES)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        if n > MAX_AMBIGUOUS_FILES {
+            files.push_str(&format!(" … +{}", n - MAX_AMBIGUOUS_FILES));
+        }
+        crate::tfl!(
+            lang,
+            "{n} classes named {class}: {files} — use file::method",
+            "{n} {class} nevű osztály: {files} — a fájl::metódus alakot használd"
+        )
+    }
+}
+
+/// A cél kétértelmű-e: rövid osztálynév (`Invoice::total`, névtér és fájl nélkül), amelyre a kezdő metódusok több
+/// fájl osztályaiból jöttek. A route, a `fájl::metódus` és a teljes nevű (`App\Billing\Invoice::total`) cél nem az.
+pub(super) fn ambiguity(
+    graph: &CallGraph,
+    target: &str,
+    starts: &[NodeId],
+    rel: &dyn Fn(&str) -> String,
+) -> Option<Ambiguity> {
+    let (class, method) = split_target(target)?;
+    if class.is_empty() || class.contains(['.', '/', '\\']) || starts.len() < 2 {
+        return None;
+    }
+    // a kezdők a rövid név szerinti találatok (a route-akciók nem); a fájlok a `MAX_STARTS` határ nélkül
+    let all = by_class(graph, class, method);
+    if !starts.iter().all(|id| all.contains(id)) {
+        return None;
+    }
+    let mut files: Vec<String> = Vec::new();
+    for &id in &all {
+        let file = rel(graph.node_file(id));
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    }
+    (files.len() > 1).then(|| Ambiguity {
+        class: class.to_owned(),
+        method: method.to_owned(),
+        files,
+    })
+}
+
+/// A megjegyzések a kimenet első sorának végére (`path A → B  (2 hops) (2 classes named Invoice)`); üres listánál a
+/// kimenet változatlan.
+pub(super) fn with_header_notes(out: String, notes: &[String]) -> String {
+    if notes.is_empty() {
+        return out;
+    }
+    let (head, rest) = match out.split_once('\n') {
+        Some((head, rest)) => (head, Some(rest)),
+        None => (out.as_str(), None),
+    };
+    let mut text = format!("{head} {}", notes.join(" "));
+    if let Some(rest) = rest {
+        text.push('\n');
+        text.push_str(rest);
+    }
+    text
+}
+
+/// A `Osztály::metódus` / `Osztály@metódus` / `fájl::metódus` cél két fele, körülvágva.
+fn split_target(target: &str) -> Option<(&str, &str)> {
+    let (left, method) = target
+        .rsplit_once("::")
+        .or_else(|| target.rsplit_once('@'))?;
+    Some((left.trim(), method.trim()))
 }
 
 fn unknown_line(target: &str, lang: Lang) -> String {
@@ -193,17 +294,50 @@ fn find_starts(graph: &CallGraph, actions: &[(String, String)], target: &str) ->
     if !out.is_empty() {
         return out;
     }
-    let Some((left, method)) = target.rsplit_once("::").or_else(|| target.rsplit_once('@')) else {
+    let Some((left, method)) = split_target(target) else {
         return out;
     };
-    let (left, method) = (left.trim(), method.trim());
     let ids = if left.contains('.') {
         by_file(graph, left, method)
     } else {
-        graph
-            .node_of(target)
-            .map_or_else(|| by_class(graph, short_class(left), method), |id| vec![id])
+        // a pontos kulcs (`App\Billing\Invoice::total`; a `\App\…` és az `…@total` alak is), különben a rövid név
+        // szerinti osztályok, névteres célnál a névtérhez illő fájlra szűkítve
+        let key = format!("{}::{method}", left.trim_start_matches('\\'));
+        graph.node_of(&key).map_or_else(
+            || by_namespace(graph, left, by_class(graph, short_class(left), method)),
+            |id| vec![id],
+        )
     };
     add_starts(&mut out, ids);
     out
+}
+
+/// Névteres cél pontos kulcs nélkül (más kis-/nagybetű): a rövid név szerinti jelöltek közül azok, amelyek fájljának
+/// útja a legtöbb névtér-taggal egyezik hátulról (`App\Billing\Invoice` ↔ `app/Billing/Invoice.php`). Névtér nélküli
+/// célnál, egyetlen jelöltnél, vagy ha csak az osztálynév egyezik, a lista változatlan.
+fn by_namespace(graph: &CallGraph, class: &str, ids: Vec<NodeId>) -> Vec<NodeId> {
+    let wanted: Vec<String> = class
+        .split('\\')
+        .filter(|segment| !segment.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    if wanted.len() < 2 || ids.len() < 2 {
+        return ids;
+    }
+    let score = |id: NodeId| -> usize {
+        // Windowson a gráf útjai `\`-esek
+        let path = graph.node_file(id).replace('\\', "/").to_ascii_lowercase();
+        let path = path
+            .rsplit_once('.')
+            .map_or(path.as_str(), |(stem, _)| stem);
+        path.rsplit('/')
+            .zip(wanted.iter().rev())
+            .take_while(|(part, segment)| *part == segment.as_str())
+            .count()
+    };
+    let best = ids.iter().map(|&id| score(id)).max().unwrap_or(0);
+    if best < 2 {
+        return ids;
+    }
+    ids.into_iter().filter(|&id| score(id) == best).collect()
 }

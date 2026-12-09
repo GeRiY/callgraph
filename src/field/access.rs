@@ -4,8 +4,11 @@
 //! Csak azokat a `.php` fájlokat elemzi (AST-vel: `property_sites`), amelyekben a mező vagy az osztály neve szövegként
 //! előfordul. Egy hozzáférés az osztályé, ha a fogadó `$this` / `self` / `static` / `parent` az osztály családjában
 //! (maga, ősei, leszármazottai, trait-jei), vagy `Osztály::$mező`; más osztály `$this->mező`-je annak saját mezője, kimarad.
-//! Változón át (`$order->status`) biztos, ha a változó neve az osztályra utal (`$order`, `$newOrder`), vagy a mezőt a
-//! családon kívül senki sem deklarálja és mágikus (`__get` / `__set`) osztály sincs; különben `?` jelet kap.
+//! Változón / kifejezésen át (`$order->status`, `$this->current->status`) a fogadó típusa dönt, ha ismert (típusos
+//! paraméter, promotált konstruktor-paraméter, típusos / `@var` property, `new X`): az osztály vagy leszármazottja →
+//! biztos; deklaráltan más osztály → nem az osztály mezője, kimarad. Ismeretlen típusnál biztos, ha a változó neve az
+//! osztályra utal (`$order`, `$newOrder`), vagy a mezőt a családon kívül senki sem deklarálja és mágikus (`__get` /
+//! `__set`) osztály sincs; különben `?` jelet kap.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -33,6 +36,8 @@ pub(crate) struct Parsed {
 pub(crate) struct Access {
     /// Az osztály deklarációi: `fájl:sor`.
     pub classes: Vec<(String, u32)>,
+    /// A deklarációk teljes neve (`App\Billing\Invoice`), a `classes`-szal párhuzamosan.
+    pub fqns: Vec<String>,
     /// A deklaráció: `fájl:sor` és a típus / láthatóság.
     pub declared: Option<(String, u32, String)>,
     pub writes: Vec<Hit>,
@@ -74,13 +79,9 @@ fn memchr_contains(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Az osztály családja: maga, ősei, leszármazottai (név szerint, a projektben) és a családtagok trait-jei.
-pub(crate) fn family(class: &str, all: &[&ClassDecl]) -> HashSet<String> {
-    let parent: HashMap<&str, &str> = all
-        .iter()
-        .filter_map(|c| Some((c.name.as_str(), c.parent.as_deref()?)))
-        .collect();
-    // leszármazottak (fixpontig) — csak az osztályéi: az ős (`Model`) többi leszármazottja testvér, nem családtag
+/// Az osztály és leszármazottai (név szerint, fixpontig) — csak az osztályéi: az ős (`Model`) többi leszármazottja
+/// testvér, nem családtag.
+fn descendants(class: &str, all: &[&ClassDecl]) -> HashSet<String> {
     let mut set: HashSet<String> = HashSet::from([class.to_owned()]);
     loop {
         let before = set.len();
@@ -93,6 +94,16 @@ pub(crate) fn family(class: &str, all: &[&ClassDecl]) -> HashSet<String> {
             break;
         }
     }
+    set
+}
+
+/// Az osztály családja: maga, ősei, leszármazottai (név szerint, a projektben) és a családtagok trait-jei.
+pub(crate) fn family(class: &str, all: &[&ClassDecl]) -> HashSet<String> {
+    let parent: HashMap<&str, &str> = all
+        .iter()
+        .filter_map(|c| Some((c.name.as_str(), c.parent.as_deref()?)))
+        .collect();
+    let mut set = descendants(class, all);
     // ősök
     let mut current = class;
     while let Some(up) = parent.get(current) {
@@ -120,18 +131,83 @@ pub(crate) fn names_the_class(var: &str, class: &str) -> bool {
     var == class || (var.len() > class.len() && var.ends_with(&class))
 }
 
+/// Azonos névtér-e (kis-/nagybetű-függetlenül, vezető `\` nélkül); a névtér nélküli fájl névtere üres.
+fn same_namespace(have: Option<&str>, wanted: &str) -> bool {
+    have.unwrap_or("")
+        .trim_matches('\\')
+        .eq_ignore_ascii_case(wanted.trim_matches('\\'))
+}
+
+/// A fogadó ismert típusának viszonya az osztályhoz.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Typed {
+    /// Az osztály vagy leszármazottja: a hely biztosan az osztályé.
+    Ours,
+    /// Deklaráltan más osztály: a hely nem az osztály mezője.
+    Foreign,
+    /// Nincs típus, vagy nem dönt (ős, a család interfésze, csak következtetett idegen típus).
+    Unknown,
+}
+
 /// A `class.field` hozzáférései a `root` alatti PHP-fájlokban.
 pub(crate) fn scan(root: &Path, class: &str, field: &str) -> Access {
+    scan_in(root, None, class, field)
+}
+
+/// A `scan` névtérrel szűkítve (`App\Billing\Invoice`): az azonos rövid nevű, más névterű osztály idegen.
+pub(crate) fn scan_in(root: &Path, namespace: Option<&str>, class: &str, field: &str) -> Access {
     let parsed = parse_all(root, class, field);
-    let all: Vec<&ClassDecl> = parsed.iter().flat_map(|p| p.classes.iter()).collect();
-    let family = family(class, &all);
-    let classes: Vec<(String, u32)> = parsed
+    // teljes névvel kérve: a más névterű, azonos nevű osztály nem a kért osztály
+    let alien = |c: &ClassDecl| {
+        c.name == class && namespace.is_some_and(|ns| !same_namespace(c.namespace.as_deref(), ns))
+    };
+    let all: Vec<&ClassDecl> = parsed
         .iter()
-        .flat_map(|p| {
-            p.classes
-                .iter()
-                .filter(|c| c.name == class)
-                .map(|c| (p.file.clone(), c.line))
+        .flat_map(|p| p.classes.iter())
+        .filter(|&c| !alien(c))
+        .collect();
+    let family = family(class, &all);
+    let down = descendants(class, &all);
+    // a család interfészei: az ilyen típusú fogadó lehet az osztály (nem dönt)
+    let contracts: HashSet<&str> = all
+        .iter()
+        .filter(|c| family.contains(&c.name))
+        .flat_map(|c| c.implements.iter().map(String::as_str))
+        .collect();
+    let typed = |site: &PropertySite| -> Typed {
+        let Some(full) = site.receiver_type.as_deref() else {
+            return Typed::Unknown;
+        };
+        let full = full.trim_start_matches('\\');
+        let (ns, name) = match full.rsplit_once('\\') {
+            Some((ns, name)) => (Some(ns), name),
+            None => (None, full),
+        };
+        if name == class {
+            return match namespace {
+                Some(wanted) if !same_namespace(ns, wanted) => Typed::Foreign,
+                _ => Typed::Ours,
+            };
+        }
+        if down.contains(name) {
+            Typed::Ours
+        } else if family.contains(name) || contracts.contains(name) || site.inferred {
+            Typed::Unknown
+        } else {
+            Typed::Foreign
+        }
+    };
+    let own: Vec<(&Parsed, &ClassDecl)> = parsed
+        .iter()
+        .flat_map(|p| p.classes.iter().map(move |c| (p, c)))
+        .filter(|&(_, c)| c.name == class && !alien(c))
+        .collect();
+    let classes: Vec<(String, u32)> = own.iter().map(|(p, c)| (p.file.clone(), c.line)).collect();
+    let fqns: Vec<String> = own
+        .iter()
+        .map(|(_, c)| match c.namespace.as_deref() {
+            Some(ns) => format!("{ns}\\{}", c.name),
+            None => c.name.clone(),
         })
         .collect();
     let mut declared = None;
@@ -140,7 +216,7 @@ pub(crate) fn scan(root: &Path, class: &str, field: &str) -> Access {
     let mut magic = false;
     for p in &parsed {
         for c in &p.classes {
-            let ours = family.contains(&c.name);
+            let ours = family.contains(&c.name) && !alien(c);
             if c.magic && !ours {
                 magic = true;
             }
@@ -164,7 +240,11 @@ pub(crate) fn scan(root: &Path, class: &str, field: &str) -> Access {
 
     let family_files: HashSet<String> = parsed
         .iter()
-        .filter(|p| p.classes.iter().any(|c| family.contains(&c.name)))
+        .filter(|p| {
+            p.classes
+                .iter()
+                .any(|c| family.contains(&c.name) && !alien(c))
+        })
         .map(|p| p.file.clone())
         .collect();
     let mut writes = Vec::new();
@@ -175,8 +255,13 @@ pub(crate) fn scan(root: &Path, class: &str, field: &str) -> Access {
         let mut r: Vec<Site> = Vec::new();
         // írásonként és olvasásonként külön: az előző hely helye (osztály, függvény)
         let mut previous: [Option<(Option<&str>, Option<&str>)>; 2] = [None, None];
+        // a fájl azonos nevű osztálya idegen (más névtér): a benne álló `$this->mező` nem a kért osztályé
+        let alien_file = p.classes.iter().any(&alien);
         for site in &p.sites {
-            let inside = site.class.as_deref().is_some_and(|c| family.contains(c));
+            let inside = site
+                .class
+                .as_deref()
+                .is_some_and(|c| family.contains(c) && !(alien_file && c == class));
             let unsure = match &site.receiver {
                 Receiver::This => {
                     if !inside {
@@ -194,8 +279,16 @@ pub(crate) fn scan(root: &Path, class: &str, field: &str) -> Access {
                     }
                     false
                 }
-                Receiver::Var(var) => !(names_the_class(var, class) || unique),
-                Receiver::Expr => !unique,
+                Receiver::Var(var) => match typed(site) {
+                    Typed::Ours => false,
+                    Typed::Foreign => continue,
+                    Typed::Unknown => !(names_the_class(var, class) || unique),
+                },
+                Receiver::Expr => match typed(site) {
+                    Typed::Ours => false,
+                    Typed::Foreign => continue,
+                    Typed::Unknown => !unique,
+                },
             };
             // ugyanabban a metódusban a következő hely csak a műveletet írja ki
             let place = (site.class.as_deref(), site.function.as_deref());
@@ -249,6 +342,7 @@ pub(crate) fn scan(root: &Path, class: &str, field: &str) -> Access {
     reads.sort_by_key(unsure_share);
     Access {
         classes,
+        fqns,
         declared,
         writes,
         reads,
@@ -416,6 +510,51 @@ mod tests {
             text.contains("src/Billing.php:5 Billing::close = · :6 .=?"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_typed_receiver_decides_before_the_name_and_uniqueness_rules() {
+        const DESK: &str = "<?php\nclass Desk\n{\n    /** @var Order */\n    private $current;\n    public function close(Ticket $ticket, Order $o) {\n        $ticket->status = 'closed';\n        $o->status = 'done';\n        return $this->current->status;\n    }\n}\n";
+        let dir = project(&[
+            ("src/Order.php", ORDER),
+            ("src/Base.php", BASE),
+            ("src/Ticket.php", OTHER),
+            ("src/Desk.php", DESK),
+        ]);
+        let text = report(dir.path(), "Order", "status");
+        // `Ticket $ticket`: a Ticket mezője — nem `?`, hanem kimarad
+        assert!(!text.contains("Desk.php:7"), "{text}");
+        // `Order $o` és a `@var Order` property: biztos, bár a Ticket is deklarál `status`-t
+        assert!(
+            text.contains("write     src/Desk.php:8 Desk::close =\n"),
+            "{text}"
+        );
+        assert!(text.contains("src/Desk.php:9 Desk::close\n"), "{text}");
+    }
+
+    #[test]
+    fn a_full_name_leaves_out_the_same_named_class_of_another_namespace() {
+        const BILLING: &str = "<?php\nnamespace App\\Billing;\nclass Invoice\n{\n    public $total;\n    public function add() { $this->total = 1; }\n}\n";
+        const LEGACY: &str = "<?php\nnamespace App\\Legacy;\nclass Invoice\n{\n    public $total;\n    public function add() { $this->total = 2; }\n}\n";
+        let dir = project(&[
+            ("app/Billing/Invoice.php", BILLING),
+            ("app/Legacy/Invoice.php", LEGACY),
+        ]);
+        let both = scan(dir.path(), "Invoice", "total");
+        assert_eq!(
+            both.fqns,
+            vec![
+                "App\\Billing\\Invoice".to_owned(),
+                "App\\Legacy\\Invoice".to_owned()
+            ]
+        );
+        assert_eq!(both.write_count, 2);
+        let one = scan_in(dir.path(), Some("App\\Billing"), "Invoice", "total");
+        assert_eq!(one.classes, vec![("app/Billing/Invoice.php".to_owned(), 3)]);
+        assert_eq!(one.write_count, 1);
+        assert_eq!(one.writes[0].file, "app/Billing/Invoice.php");
+        assert!(one.family_files.contains("app/Billing/Invoice.php"));
+        assert!(!one.family_files.contains("app/Legacy/Invoice.php"));
     }
 
     #[test]

@@ -128,7 +128,7 @@ impl Drop for Project {
 #[test]
 fn typed_property_call_matches_the_type_qualified_pattern() {
     let project = Project::new();
-    let out = project.run(&["show", "src", "--grep", "Repo::find"]);
+    let out = project.run(&["show", "src", "--grep", "Repo::find", "--full"]);
     // egyetlen fájl a kimenetben: az út abszolút marad (nincs `root:` sor)
     assert!(
         out.lines()
@@ -150,7 +150,13 @@ fn typed_property_call_matches_the_type_qualified_pattern() {
 #[test]
 fn concrete_method_search_finds_ts_calls_through_the_interface() {
     let project = Project::new();
-    let out = project.run(&["show", "src", "--grep", "PlaylistResolver::getPlayables"]);
+    let out = project.run(&[
+        "show",
+        "src",
+        "--grep",
+        "PlaylistResolver::getPlayables",
+        "--full",
+    ]);
     // konstruktor paraméter-property az interfész típusával
     assert!(out.contains("  index()  L7-9\n"), "{out}");
     assert!(
@@ -247,7 +253,7 @@ fn class_named_like_its_file_lists_each_member_once() {
     assert!(at("  helper()") < at("class Playlist"), "{out}");
     assert!(at("class Playlist") < at("  play()"), "{out}");
     // `--grep`: a hívó egyszer, csak az osztály alatt
-    let out = project.run(&["show", "src", "--grep", "^helper$"]);
+    let out = project.run(&["show", "src", "--grep", "^helper$", "--full"]);
     assert_eq!(out.matches("  play()  L2-4").count(), 1, "{out}");
     assert!(!out.contains("module Playlist"), "{out}");
     let out = project.run(&["callers", "helper"]);

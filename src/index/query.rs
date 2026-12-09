@@ -652,6 +652,7 @@ impl CallerIndex {
             .filter(|edge| {
                 by_name(edge)
                     && edge.wire.is_none()
+                    && !super::uncertain::framework_chain(edge.receiver.as_deref())
                     && same_family(&edge.row.file, file)
                     && !own_elsewhere(edge)
                     && self.shapes.allows(&anchor, &edge.row.file, name, edge.form)

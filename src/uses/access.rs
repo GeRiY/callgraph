@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::{Item, Kind};
 use crate::field::Hit;
-use crate::field::access::{Access, parse_all, scan};
+use crate::field::access::{Access, parse_all, scan_in};
 
 /// A „nincs ilyen osztály” válaszban legfeljebb ennyi deklaráló osztály.
 const MAX_DECLARERS: usize = 6;
@@ -30,9 +30,10 @@ fn push_hits(items: &mut Vec<Item>, kind: Kind, hits: &[Hit]) {
     }
 }
 
-/// `Osztály.x`: a deklaráció, az írások és az olvasások az osztály családjára szűrve.
-pub(super) fn member(root: &Path, class: &str, name: &str) -> Member {
-    let access = scan(root, class, name);
+/// `Osztály.x`: a deklaráció, az írások és az olvasások az osztály családjára szűrve; `namespace`: a teljes névvel
+/// kért osztály névtere (`App\Billing\Invoice.x` → `App\Billing`), az azonos rövid nevű osztályok közül ez számít.
+pub(super) fn member(root: &Path, namespace: Option<&str>, class: &str, name: &str) -> Member {
+    let access = scan_in(root, namespace, class, name);
     let mut items = Vec::new();
     if let Some((file, line, what)) = &access.declared {
         items.push(Item {

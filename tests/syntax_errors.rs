@@ -166,7 +166,7 @@ fn json_has_parse_errors_with_the_line() {
 fn grep_finds_calls_in_the_broken_file_and_prints_the_trailer() {
     let project = Project::new();
     for (graph, mode) in MODES {
-        let out = project.run(&["show", ".", "--grep", GREP_A], graph);
+        let out = project.run(&["show", ".", "--grep", GREP_A, "--full"], graph);
         assert!(out.contains("src/tail.js"), "{mode}: {out}");
         assert!(out.contains("  b()  L2-2"), "{mode}: {out}");
         let trailer = out

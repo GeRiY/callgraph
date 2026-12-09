@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::trace_effects::with_targets;
+use super::trace_effects::{ambiguity, with_header_notes, with_targets};
 use crate::algo::{CallGraph, NodeId, path};
 use crate::i18n::Lang;
 
@@ -44,7 +44,16 @@ fn answer(
         );
     }
     let outcome = path::find(graph, starts, targets, depth);
-    path::render(graph, &outcome, (from, to), depth, rel, lang)
+    // több azonos rövid nevű osztály valamelyik végen: a keresés mindből indul / mindbe érkezhet, a fejléc kimondja
+    let notes: Vec<String> = [(from, starts), (to, targets)]
+        .into_iter()
+        .filter_map(|(name, nodes)| ambiguity(graph, name, nodes, rel))
+        .map(|found| found.note(lang))
+        .collect();
+    with_header_notes(
+        path::render(graph, &outcome, (from, to), depth, rel, lang),
+        &notes,
+    )
 }
 
 fn unknown_line(target: &str, lang: Lang) -> String {

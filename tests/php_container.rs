@@ -105,13 +105,7 @@ fn the_outline_shows_the_resolved_target() {
         "--format",
         "outline",
     ]);
-    assert!(
-        outline.contains("App/Services/UserService::createUser"),
-        "{outline}"
-    );
+    assert!(outline.contains("UserService::createUser"), "{outline}");
     let outline = project.show(&["app/Console/SeedUsers.php", "--format", "outline"]);
-    assert!(
-        outline.contains("App/Http/Controllers/UserController::store"),
-        "{outline}"
-    );
+    assert!(outline.contains("UserController::store"), "{outline}");
 }

@@ -19,9 +19,9 @@ ugyanaz a tömör kimenet, amit a `callgraph show` kiír (ez a token-hatékony r
 | `outline` | `path`, `project?`, `format?` (`outline`\|`api`\|`flow`\|`summary`\|`hotspots`\|`arch`\|`stats`), `method?`, `full?` | fájl / mappa szerkezete; `method`-dal egy metódus hívás-gráfja | `show <út>[::m] --format <f>` |
 | `method_body` | `path`, `method` (egy név stringként vagy névtömb), `project?`, `doc?`, `raw?`, `full?` | a metódus(ok) forrása sorszámozva, tömören (docblock és üres sorok nélkül, a törzsbeli megjegyzések maradnak; a kihagyott docblockot a fejléc jelzi); `doc: true`: docblockkal, `raw: true`: szűretlenül | `show <út>::m --body [--doc\|--raw]` |
 | `find_callers` | `pattern`, `path?`, `project?`, `depth?` (1–5), `guess?`, `full?` | ki hívja; `depth` > 1: hatáselemzés | `show <út> --grep <minta> --depth N [--guess]` |
-| `search` | `kind` (`strings`\|`constants`), `pattern`, `path?`, `project?`, `full?` | string-literál / konstans helye | `show <út> --strings` / `--const` |
+| `search` | `kind` (`strings`\|`constants`\|`uses`), `pattern`, `path?`, `project?`, `layer?`, `full?` | string-literál / konstans helye; `uses`: egy név (`x`, `Class.x`, `'key'`) minden érintése | `show <út> --strings` / `--const` / `--uses` |
 | `framework_view` | `view` (`routes`\|`middleware`\|`validation`\|`jobs`\|`events`\|`providers`\|`magic`\|`di`\|`views`\|`inertia`), `path`, `project?`, `full?` | framework-nézet | `show <út> --format <nézet>` |
-| `trace` | `target` (route-név `route::x`, `route:GET:/uri`, URI, `Ctrl::metódus`, `Pages/X.vue`, `livewire:counter`, `filament:posts`), `project?` | feladat-szelet ≤ 30 sorban: route → middleware → controller-akció → FormRequest-szabályok (`*` = kötelező) → modellek táblával → Inertia-oldal props-szal → gyerek-komponensek; JS-szerver route a kliens-hívóival; ismeretlen cél: a legközelebbi nevek (statisztikában: `framework_view`) | `trace <cél>` |
+| `trace` | `target` (route-név `route::x`, `route:GET:/uri`, URI, `Ctrl::metódus`, `Pages/X.vue`, `livewire:counter`, `filament:posts`; az `effects` / `to` / `budget` mellett `fájl::metódus` is), `project?`, `effects?`, `depth?` (1–8), `to?`, `budget?` | feladat-szelet ≤ 30 sorban: route → middleware → controller-akció → FormRequest-szabályok (`*` = kötelező) → modellek táblával → Inertia-oldal props-szal → gyerek-komponensek; JS-szerver route a kliens-hívóival; ismeretlen cél: a legközelebbi nevek (statisztikában: `framework_view`) | `trace <cél>` |
 | `impact` | `diff?` (revízió-tartomány: `main...HEAD`, `HEAD~3`; nélküle a munkafa + index a HEAD-hez képest), `staged?`, `depth?` (1–3), `project?` | mit érint a változtatás: a git diff módosult szimbólumai a hívóikkal (`?` = csak név szerint), a módosult controller-metódus route-jai / Inertia-oldalai / FormRequest-szabályai és a hívó tesztek (statisztikában: `find_callers`) | `impact [--diff <tartomány>] [--staged] [--depth N]` |
 | `notes` (pilot) | `pattern?` (regex a szövegre / horgonyra; üres = mind), `path?`, `project?` | a fájlokhoz / metódusokhoz írt jegyzetek: `út[::metódus]  idő  📝 szöveg`, `[orphaned]`, ha a metódus már nincs | `show <út> --notes <minta>` |
 | `projects` | — | a regisztrált aliasok és gyökereik | `projects.sh list` |
@@ -35,6 +35,11 @@ rétegek szerint, a hívotthoz legközelebbi elöl, `[réteg]` címkével; CLI: 
 Az eszköz-leírások (`tools/list`) rövidek, de mindegyikben van egy példa-hívás és a fő buktató (pl. `find_callers`:
 a név szerinti mintával kezdd; `method_body`: a `method` string vagy lista, alapból tömör, a `raw` adja a pontos
 szöveget; `outline`: a metódus a `method` paraméterbe megy, nem `path::method` alakban).
+
+A bemeneti sémák a `tools/list`-ben karcsúsítva mennek ki (`src/mcp/server.rs::slim_schema`; indulási token minden
+kliensnél): nincs `$schema`, `default: null | false`, `format` (`uint8`…), `minimum: 0` / `maximum: 255`, és az
+opcionális mezők típusa `"string"` a `["string","null"]` helyett. A deszerializáló nem változott: a kihagyott mező
+és a kifejezett `null` egyaránt elfogadott.
 
 - A `path` a projekt-gyökérhez képest értendő; elhagyva (ahol opcionális) a teljes gyökér.
 - A `project` egy regisztrált alias (`projects.sh add <alias> <út>`, a `projects.json`-ból); nélküle a gyökér a

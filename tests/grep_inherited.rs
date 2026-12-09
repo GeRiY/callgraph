@@ -81,6 +81,7 @@ fn qualified_search_finds_inherited_this_calls_in_subclasses() {
         "controllers",
         "--grep",
         "FrontendController::redirectToNewDashboard",
+        "--full",
     ]);
     assert!(
         out.contains("L8 via EventeditController │ return $this->redirectToNewDashboard($id);"),
@@ -102,6 +103,7 @@ fn qualified_search_on_the_subclass_finds_its_own_this_call() {
         "controllers",
         "--grep",
         "OwnController::redirectToNewDashboard",
+        "--full",
     ]);
     assert!(
         out.contains("L13 │ return $this->redirectToNewDashboard(1);"),

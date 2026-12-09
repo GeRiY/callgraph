@@ -2,6 +2,10 @@
 //! A szabályok adat-táblák (osztály-név × metódus-név), hogy könnyű legyen bővíteni; a nevek a Laravel-homlokzatok
 //! (`DB`, `Mail`, `Cache` …), a Guzzle-kliens, a PHP natív függvényei és a JS `fetch` / `axios` / böngésző-API-k.
 //! A `?::név` (ismeretlen fogadó) csak a jellegzetes írás-igéknél ad (bizonytalan) hatást.
+//!
+//! Python, Rust, Go: a szabványkönyvtár és a legelterjedtebb csomagok (fájl, HTTP, adatbázis, folyamat-indítás,
+//! napló). A modul / csomag nevével hívott cél (`os.remove`, `std::fs::write`, `exec.Command`) biztos; a csak
+//! változónév szerint felismert fogadó (`session.commit`, `logger.info`, `db.Exec`) mindig `?`-es.
 
 use crate::index::UNKNOWN_RECEIVER;
 
@@ -16,6 +20,8 @@ pub(crate) enum Effect {
     Http,
     Cache,
     Files,
+    /// Külső folyamat indítása (`subprocess.run`, `Command::new`, `exec.Command`).
+    Exec,
     Log,
     Emit,
     Navigate,
@@ -24,7 +30,7 @@ pub(crate) enum Effect {
 
 impl Effect {
     /// Minden fajta, a kimenet sorrendjében.
-    pub(crate) const ALL: [Effect; 12] = [
+    pub(crate) const ALL: [Effect; 13] = [
         Effect::DbWrite,
         Effect::DbRead,
         Effect::Event,
@@ -33,6 +39,7 @@ impl Effect {
         Effect::Http,
         Effect::Cache,
         Effect::Files,
+        Effect::Exec,
         Effect::Log,
         Effect::Emit,
         Effect::Navigate,
@@ -50,6 +57,7 @@ impl Effect {
             Effect::Http => "http",
             Effect::Cache => "cache",
             Effect::Files => "files",
+            Effect::Exec => "exec",
             Effect::Log => "log",
             Effect::Emit => "emit",
             Effect::Navigate => "navigate",
@@ -63,8 +71,15 @@ impl Effect {
 pub(crate) enum Family {
     Php,
     Js,
+    Python,
+    Rust,
+    Go,
+    /// Nincs szabály-tábla (Swift, Kotlin …): a kimenet ezt kimondja, nem állít „nincs mellékhatás”-t.
     Other,
 }
+
+/// A szabály-táblával bíró nyelvek a „nincs szabály” sorhoz.
+pub(crate) const RULED: &str = "PHP / JS / Python / Rust / Go";
 
 /// A fájl nyelvcsaládja a kiterjesztéséből.
 pub(crate) fn family_of(path: &str) -> Family {
@@ -72,8 +87,21 @@ pub(crate) fn family_of(path: &str) -> Family {
     match ext.to_ascii_lowercase().as_str() {
         "php" => Family::Php,
         "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "vue" | "svelte" => Family::Js,
+        "py" | "pyi" => Family::Python,
+        "rs" => Family::Rust,
+        "go" => Family::Go,
         _ => Family::Other,
     }
+}
+
+/// A fájl kiterjesztése ponttal (`.swift`), ha a nyelvére nincs szabály-tábla.
+pub(crate) fn unruled_extension(path: &str) -> Option<String> {
+    if family_of(path) != Family::Other {
+        return None;
+    }
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let (stem, ext) = name.rsplit_once('.')?;
+    (!stem.is_empty() && !ext.is_empty()).then(|| format!(".{}", ext.to_ascii_lowercase()))
 }
 
 /// A besorolás eredménye.
@@ -336,6 +364,265 @@ const CLASS_SEGMENTS: &[(&str, Effect)] = &[
     ("Notifications", Effect::Mail),
 ];
 
+/// HTTP-igék a Python `requests` / `httpx` modulon (kisbetűvel).
+const PY_HTTP_VERBS: &[&str] = &[
+    "get", "post", "put", "patch", "delete", "head", "options", "request", "stream",
+];
+
+/// A naplózás szintjei (Python `logging` és a naplózó-objektumok; kisbetűvel).
+const LOG_LEVELS: &[&str] = &[
+    "debug",
+    "info",
+    "warning",
+    "warn",
+    "error",
+    "exception",
+    "critical",
+    "fatal",
+    "log",
+];
+
+/// Python: modul × függvény (`os.remove`, `requests.post`); a modul a teljes fogadó (`urllib.request`).
+const PY_MODULE_RULES: &[Rule] = &[
+    rule(
+        Effect::Files,
+        &["os"],
+        &[
+            "remove",
+            "unlink",
+            "rename",
+            "renames",
+            "replace",
+            "mkdir",
+            "makedirs",
+            "rmdir",
+            "removedirs",
+            "chmod",
+            "chown",
+            "symlink",
+            "link",
+            "truncate",
+        ],
+    ),
+    rule(
+        Effect::Exec,
+        &["os"],
+        &[
+            "system",
+            "popen",
+            "execv",
+            "execve",
+            "execvp",
+            "execl",
+            "execlp",
+            "spawnl",
+            "spawnv",
+            "spawnlp",
+            "spawnvp",
+            "startfile",
+        ],
+    ),
+    rule(
+        Effect::Files,
+        &["shutil"],
+        &["copy", "copy2", "copyfile", "copytree", "move", "rmtree"],
+    ),
+    rule(Effect::Http, &["requests", "httpx"], PY_HTTP_VERBS),
+    rule(
+        Effect::Http,
+        &["urllib.request", "urllib"],
+        &["urlopen", "urlretrieve"],
+    ),
+    rule(
+        Effect::Exec,
+        &["subprocess"],
+        &[
+            "run",
+            "popen",
+            "call",
+            "check_call",
+            "check_output",
+            "getoutput",
+            "getstatusoutput",
+        ],
+    ),
+    rule(Effect::Log, &["logging"], LOG_LEVELS),
+];
+
+/// Django-kezelő (`Order.objects.<ige>`): író és olvasó igék.
+const DJANGO_WRITES: &[&str] = &[
+    "create",
+    "bulk_create",
+    "bulk_update",
+    "update",
+    "delete",
+    "get_or_create",
+    "update_or_create",
+];
+const DJANGO_READS: &[&str] = &[
+    "get",
+    "filter",
+    "exclude",
+    "all",
+    "count",
+    "first",
+    "last",
+    "exists",
+    "values",
+    "values_list",
+    "aggregate",
+    "annotate",
+    "order_by",
+    "select_related",
+    "prefetch_related",
+    "raw",
+];
+
+/// Adatbázis-kapcsolatra utaló változónevek (Python: SQLAlchemy session, DB-API kurzor; Go: `database/sql`, gorm).
+const DB_HANDLES: &[&str] = &[
+    "session",
+    "db",
+    "tx",
+    "conn",
+    "connection",
+    "cursor",
+    "cur",
+    "engine",
+    "stmt",
+    "pool",
+    "database",
+];
+
+/// Python: író / olvasó igék egy adatbázis-kapcsolat nevű változón (mindig bizonytalan).
+const PY_DB_WRITES: &[&str] = &[
+    "add",
+    "add_all",
+    "merge",
+    "commit",
+    "flush",
+    "execute",
+    "executemany",
+    "bulk_save_objects",
+    "bulk_insert_mappings",
+];
+const PY_DB_READS: &[&str] = &[
+    "query",
+    "scalars",
+    "scalar",
+    "fetchall",
+    "fetchone",
+    "fetchmany",
+];
+
+/// Naplózóra utaló változónevek.
+const LOGGER_NAMES: &[&str] = &["logger", "log", "_logger", "_log"];
+
+/// Rust: a `fs` modul (std, tokio, async-std) fájlműveletei.
+const RUST_FS: &[&str] = &[
+    "write",
+    "read",
+    "read_to_string",
+    "read_dir",
+    "remove_file",
+    "remove_dir",
+    "remove_dir_all",
+    "create_dir",
+    "create_dir_all",
+    "rename",
+    "copy",
+    "hard_link",
+    "set_permissions",
+];
+
+/// Rust: a `reqwest` / `ureq` kérés-igéi.
+const RUST_HTTP: &[&str] = &[
+    "get", "post", "put", "patch", "delete", "head", "request", "execute", "send", "call",
+];
+
+/// Go: csomag × függvény (`os.WriteFile`, `exec.Command`; kisbetűvel).
+const GO_PACKAGE_RULES: &[Rule] = &[
+    rule(
+        Effect::Files,
+        &["os"],
+        &[
+            "writefile",
+            "create",
+            "createtemp",
+            "openfile",
+            "open",
+            "readfile",
+            "readdir",
+            "remove",
+            "removeall",
+            "mkdir",
+            "mkdirall",
+            "mkdirtemp",
+            "rename",
+            "chmod",
+            "chown",
+            "truncate",
+            "symlink",
+            "link",
+        ],
+    ),
+    rule(
+        Effect::Files,
+        &["ioutil"],
+        &["writefile", "readfile", "readdir", "tempfile", "tempdir"],
+    ),
+    rule(Effect::Exec, &["os"], &["startprocess"]),
+    rule(Effect::Exec, &["exec"], &["command", "commandcontext"]),
+    rule(Effect::Exec, &["syscall"], &["exec", "forkexec"]),
+    rule(
+        Effect::Http,
+        &["http"],
+        &[
+            "get",
+            "post",
+            "postform",
+            "head",
+            "newrequest",
+            "newrequestwithcontext",
+        ],
+    ),
+    rule(
+        Effect::Log,
+        &["log"],
+        &[
+            "print", "printf", "println", "fatal", "fatalf", "fatalln", "panic", "panicf",
+            "panicln",
+        ],
+    ),
+    rule(
+        Effect::Log,
+        &["slog"],
+        &[
+            "debug",
+            "info",
+            "warn",
+            "error",
+            "log",
+            "debugcontext",
+            "infocontext",
+            "warncontext",
+            "errorcontext",
+        ],
+    ),
+];
+
+/// Go: író / olvasó igék egy adatbázis-kapcsolat nevű változón (`database/sql`; mindig bizonytalan).
+const GO_DB_WRITES: &[&str] = &["exec", "execcontext"];
+const GO_DB_READS: &[&str] = &["query", "queryrow", "querycontext", "queryrowcontext"];
+/// Go: a gorm igéi; csak a `db` / `tx` nevű változón (a `session.Save`, `pool.Get` más is lehet).
+const GORM_WRITES: &[&str] = &["create", "save", "delete", "update", "updates"];
+const GORM_READS: &[&str] = &["first", "find"];
+
+/// Go: naplózó-metódusok egy naplózó nevű változón.
+const GO_LOGGER_METHODS: &[&str] = &[
+    "print", "printf", "println", "debug", "debugf", "info", "infof", "warn", "warnf", "error",
+    "errorf", "fatal", "fatalf",
+];
+
 fn matches_rule(rules: &[Rule], class: Option<&str>, method: &str) -> Option<Effect> {
     rules
         .iter()
@@ -400,8 +687,30 @@ pub(crate) fn classify(text: &str, category: &str, family: Family) -> Option<Ver
     match family {
         Family::Php => classify_php(text, category),
         Family::Js => classify_js(text, category),
+        Family::Python => classify_python(text),
+        Family::Rust => classify_rust(text),
+        Family::Go => classify_go(text),
         Family::Other => None,
     }
+}
+
+/// A kimenetben mutatott név a hívó nyelve szerint: Rustban az út utolsó két tagja (`std::fs::write` →
+/// `fs::write`, `std::process::Command::new` → `Command::new`), másutt a [`display`].
+pub(crate) fn label_of(text: &str, family: Family) -> String {
+    if family != Family::Rust || text.starts_with(UNKNOWN_RECEIVER) {
+        return display(text);
+    }
+    let segments: Vec<&str> = text.split("::").collect();
+    let from = segments.len().saturating_sub(2);
+    segments[from..].join("::")
+}
+
+/// Python / Go: fel nem oldott, objektumon hívott metódus (`builder.finish`), amelyre szabály sincs: a hívás mögé
+/// a bejárás nem lát be, ezért „nem követett” (mint a PHP `?::név`). A beépített / szabványkönyvtári hívás nem az.
+pub(crate) fn unfollowed_method(text: &str, category: &str, family: Family) -> bool {
+    matches!(family, Family::Python | Family::Go)
+        && category == "external_call"
+        && text.contains('.')
 }
 
 fn classify_php(text: &str, category: &str) -> Option<Verdict> {
@@ -477,6 +786,163 @@ fn classify_js(text: &str, category: &str) -> Option<Verdict> {
         || lower == "navigateto"
     {
         return Verdict::sure(Effect::Navigate);
+    }
+    None
+}
+
+/// A pontozott cél fogadója és neve kisbetűvel: `order.objects.create` → (`order.objects`, `create`); a lánc végén
+/// álló `.write_text` fogadója üres, a pont nélküli névé is.
+fn dotted(lower: &str) -> (&str, &str) {
+    lower.rsplit_once('.').unwrap_or(("", lower))
+}
+
+/// A fogadó utolsó tagja (`self.session` → `session`).
+fn last_segment(receiver: &str) -> &str {
+    receiver.rsplit('.').next().unwrap_or(receiver)
+}
+
+fn classify_python(text: &str) -> Option<Verdict> {
+    let lower = text.to_ascii_lowercase();
+    if !lower.contains('.') {
+        // beépített / közvetlenül importált függvény
+        return match lower.as_str() {
+            "open" => Verdict::sure(Effect::Files),
+            "urlopen" | "urlretrieve" => Verdict::sure(Effect::Http),
+            _ => None,
+        };
+    }
+    let (receiver, name) = dotted(&lower);
+    if let Some(effect) = matches_rule(PY_MODULE_RULES, Some(receiver), name) {
+        return Verdict::sure(effect);
+    }
+    let last = last_segment(receiver);
+    // Django: a `Modell.objects` kezelő igéi
+    if last == "objects" {
+        if DJANGO_WRITES.contains(&name) {
+            return Verdict::sure(Effect::DbWrite);
+        }
+        if DJANGO_READS.contains(&name) {
+            return Verdict::sure(Effect::DbRead);
+        }
+        return None;
+    }
+    // innen csak a változó neve (és az ige) jelez: mindig bizonytalan
+    if DB_HANDLES.contains(&last) {
+        if PY_DB_WRITES.contains(&name) {
+            return Verdict::guessed(Effect::DbWrite);
+        }
+        if PY_DB_READS.contains(&name) {
+            return Verdict::guessed(Effect::DbRead);
+        }
+    }
+    if LOGGER_NAMES.contains(&last) && LOG_LEVELS.contains(&name) {
+        return Verdict::guessed(Effect::Log);
+    }
+    match name {
+        // pathlib: a `Path` típusa nem ismert, a név jellegzetes
+        "write_text" | "write_bytes" => Verdict::guessed(Effect::Files),
+        // modell-példány mentése (Django); a fogadó típusa nem ismert
+        "save" if !receiver.is_empty() && receiver != "self" => Verdict::guessed(Effect::DbWrite),
+        _ => None,
+    }
+}
+
+fn classify_rust(text: &str) -> Option<Verdict> {
+    // az ismeretlen fogadójú metódus (`?::status`) nem hatás: a lánc elejét (`Command::new`) soroljuk be
+    if text.starts_with(UNKNOWN_RECEIVER) {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    if let Some(mac) = lower.strip_suffix('!') {
+        let (path, name) = mac.rsplit_once("::").unwrap_or(("", mac));
+        if matches!(path, "" | "log" | "tracing" | "slog")
+            && matches!(name, "trace" | "debug" | "info" | "warn" | "error")
+        {
+            return Verdict::sure(Effect::Log);
+        }
+        // `sqlx::query!("…")`: az SQL szövege dönti el, hogy ír-e — bizonytalan írás
+        if path == "sqlx" && name.starts_with("query") {
+            return Verdict::guessed(Effect::DbWrite);
+        }
+        return None;
+    }
+    let segments: Vec<&str> = lower.split("::").collect();
+    let (&name, path) = segments.split_last()?;
+    let (&head, &owner) = (path.first()?, path.last()?);
+    if (owner == "fs" || head == "fs_err") && RUST_FS.contains(&name) {
+        return Verdict::sure(Effect::Files);
+    }
+    let opens = match owner {
+        "file" => matches!(name, "create" | "create_new" | "open" | "options"),
+        "openoptions" => name == "new",
+        _ => false,
+    };
+    if opens {
+        // feloldott út (`std::fs::File::create`): biztos; a puszta `File::create` importja nem ismert
+        return if path.contains(&"fs") {
+            Verdict::sure(Effect::Files)
+        } else {
+            Verdict::guessed(Effect::Files)
+        };
+    }
+    if owner == "command" && name == "new" {
+        // `clap::Command::new` nem folyamat-indítás: csak a `process` modulé biztos, a puszta név találgatás
+        return if path.contains(&"process") {
+            Verdict::sure(Effect::Exec)
+        } else if path.len() == 1 {
+            Verdict::guessed(Effect::Exec)
+        } else {
+            None
+        };
+    }
+    if matches!(head, "reqwest" | "ureq") && RUST_HTTP.contains(&name) {
+        return Verdict::sure(Effect::Http);
+    }
+    if head == "sqlx" && name.starts_with("query") {
+        return Verdict::guessed(Effect::DbWrite);
+    }
+    if head == "diesel" && matches!(name, "insert_into" | "replace_into" | "update" | "delete") {
+        return Verdict::sure(Effect::DbWrite);
+    }
+    None
+}
+
+fn classify_go(text: &str) -> Option<Verdict> {
+    let lower = text.to_ascii_lowercase();
+    let (receiver, name) = dotted(&lower);
+    if receiver.is_empty() {
+        return None;
+    }
+    if let Some(effect) = matches_rule(GO_PACKAGE_RULES, Some(receiver), name) {
+        return Verdict::sure(effect);
+    }
+    // `io.Copy` / `io.WriteString`: a cél bármilyen `Writer` lehet (fájl, válasz): bizonytalan
+    if receiver == "io" && matches!(name, "copy" | "copyn" | "writestring") {
+        return Verdict::guessed(Effect::Files);
+    }
+    // innen csak a változó neve (és az ige) jelez: mindig bizonytalan
+    let last = last_segment(receiver);
+    if DB_HANDLES.contains(&last) {
+        if GO_DB_WRITES.contains(&name) {
+            return Verdict::guessed(Effect::DbWrite);
+        }
+        if GO_DB_READS.contains(&name) {
+            return Verdict::guessed(Effect::DbRead);
+        }
+    }
+    if matches!(last, "db" | "tx") {
+        if GORM_WRITES.contains(&name) {
+            return Verdict::guessed(Effect::DbWrite);
+        }
+        if GORM_READS.contains(&name) {
+            return Verdict::guessed(Effect::DbRead);
+        }
+    }
+    if last.contains("client") && name == "do" {
+        return Verdict::guessed(Effect::Http);
+    }
+    if LOGGER_NAMES.contains(&last) && GO_LOGGER_METHODS.contains(&name) {
+        return Verdict::guessed(Effect::Log);
     }
     None
 }
@@ -665,7 +1131,18 @@ mod tests {
     fn families_follow_the_extension_and_labels_drop_namespaces() {
         assert_eq!(family_of("app/X.php"), Family::Php);
         assert_eq!(family_of("a/b.vue"), Family::Js);
-        assert_eq!(family_of("src/x.rs"), Family::Other);
+        assert_eq!(family_of("src/x.rs"), Family::Rust);
+        assert_eq!(family_of("tools/x.PY"), Family::Python);
+        assert_eq!(family_of("cmd/main.go"), Family::Go);
+        assert_eq!(family_of("App/View.swift"), Family::Other);
+        // a szabály nélküli nyelv kiterjesztése a „nincs szabály” sorhoz (Windows-úttal is)
+        assert_eq!(
+            unruled_extension("C:\\p\\App\\View.SWIFT").as_deref(),
+            Some(".swift")
+        );
+        assert_eq!(unruled_extension("src/x.rs"), None);
+        assert_eq!(unruled_extension("Makefile"), None);
+        assert_eq!(unruled_extension("dir.v2/.hidden"), None);
         assert_eq!(
             display("Illuminate\\Support\\Facades\\Mail::to"),
             "Mail::to"
@@ -674,5 +1151,178 @@ mod tests {
         assert_eq!(display("event"), "event()");
         assert_eq!(display("?::save"), "?::save");
         assert_eq!(display("axios.post"), "axios.post");
+    }
+
+    #[test]
+    fn python_rules_cover_files_http_db_exec_and_log() {
+        let py = |text: &str| {
+            classify(text, "external_call", Family::Python).map(|v| (v.effect, v.guess))
+        };
+        // a modul nevével hívott cél biztos
+        for (text, effect) in [
+            ("open", Effect::Files),
+            ("os.remove", Effect::Files),
+            ("shutil.rmtree", Effect::Files),
+            ("requests.post", Effect::Http),
+            ("httpx.get", Effect::Http),
+            ("urllib.request.urlopen", Effect::Http),
+            ("subprocess.run", Effect::Exec),
+            ("subprocess.Popen", Effect::Exec),
+            ("os.system", Effect::Exec),
+            ("logging.info", Effect::Log),
+            ("Order.objects.create", Effect::DbWrite),
+            ("Order.objects.filter", Effect::DbRead),
+        ] {
+            assert_eq!(py(text), Some((effect, false)), "{text}");
+        }
+        // csak a változó neve jelez: bizonytalan
+        for (text, effect) in [
+            ("session.commit", Effect::DbWrite),
+            ("self.session.add", Effect::DbWrite),
+            ("cursor.execute", Effect::DbWrite),
+            ("session.query", Effect::DbRead),
+            ("logger.warning", Effect::Log),
+            ("self.logger.info", Effect::Log),
+            ("p.write_bytes", Effect::Files),
+            (".write_text", Effect::Files),
+            ("order.save", Effect::DbWrite),
+        ] {
+            assert_eq!(py(text), Some((effect, true)), "{text}");
+        }
+        // nem hatás: kiírás, a kliens építése, tetszőleges objektum metódusa, a saját `save`
+        for text in [
+            "print",
+            "httpx.Client",
+            "builder.finish",
+            "exporter.write",
+            "json.dump",
+            "self.save",
+            "os.getenv",
+            "Order.objects.none",
+        ] {
+            assert_eq!(py(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn rust_rules_cover_files_http_db_exec_and_log() {
+        let rs =
+            |text: &str| classify(text, "native_rust", Family::Rust).map(|v| (v.effect, v.guess));
+        for (text, effect) in [
+            ("std::fs::write", Effect::Files),
+            ("std::fs::read_to_string", Effect::Files),
+            ("fs::rename", Effect::Files),
+            ("tokio::fs::remove_file", Effect::Files),
+            ("std::fs::File::create", Effect::Files),
+            ("std::fs::OpenOptions::new", Effect::Files),
+            ("std::process::Command::new", Effect::Exec),
+            ("tokio::process::Command::new", Effect::Exec),
+            ("reqwest::get", Effect::Http),
+            ("reqwest::Client::post", Effect::Http),
+            ("reqwest::blocking::get", Effect::Http),
+            ("diesel::insert_into", Effect::DbWrite),
+            ("log::info!", Effect::Log),
+            ("tracing::warn!", Effect::Log),
+            ("error!", Effect::Log),
+        ] {
+            assert_eq!(rs(text), Some((effect, false)), "{text}");
+        }
+        // fel nem oldott import, vagy az SQL szövegétől függő hatás: bizonytalan
+        for (text, effect) in [
+            ("File::create", Effect::Files),
+            ("Command::new", Effect::Exec),
+            ("sqlx::query", Effect::DbWrite),
+            ("sqlx::query_as", Effect::DbWrite),
+            ("sqlx::query!", Effect::DbWrite),
+        ] {
+            assert_eq!(rs(text), Some((effect, true)), "{text}");
+        }
+        for text in [
+            "clap::Command::new",
+            "reqwest::Client::new",
+            "?::status",
+            "?::execute",
+            "write_all",
+            "println!",
+            "format!",
+            "store::save",
+            "std::fs::metadata",
+        ] {
+            assert_eq!(rs(text), None, "{text}");
+        }
+        // a címke az út utolsó két tagja
+        assert_eq!(label_of("std::fs::write", Family::Rust), "fs::write");
+        assert_eq!(
+            label_of("std::process::Command::new", Family::Rust),
+            "Command::new"
+        );
+        assert_eq!(label_of("log::info!", Family::Rust), "log::info!");
+        assert_eq!(label_of("os.WriteFile", Family::Go), "os.WriteFile");
+        assert_eq!(label_of("open", Family::Python), "open()");
+    }
+
+    #[test]
+    fn go_rules_cover_files_http_db_exec_and_log() {
+        let go = |text: &str| classify(text, "native_go", Family::Go).map(|v| (v.effect, v.guess));
+        for (text, effect) in [
+            ("os.WriteFile", Effect::Files),
+            ("os.Create", Effect::Files),
+            ("os.MkdirAll", Effect::Files),
+            ("ioutil.WriteFile", Effect::Files),
+            ("http.Get", Effect::Http),
+            ("http.NewRequest", Effect::Http),
+            ("exec.Command", Effect::Exec),
+            ("log.Printf", Effect::Log),
+            ("slog.Info", Effect::Log),
+        ] {
+            assert_eq!(go(text), Some((effect, false)), "{text}");
+        }
+        for (text, effect) in [
+            ("s.db.Exec", Effect::DbWrite),
+            ("tx.Exec", Effect::DbWrite),
+            ("db.Query", Effect::DbRead),
+            ("db.QueryRow", Effect::DbRead),
+            ("client.Do", Effect::Http),
+            ("http.DefaultClient.Do", Effect::Http),
+            ("io.WriteString", Effect::Files),
+            ("logger.Infof", Effect::Log),
+        ] {
+            assert_eq!(go(text), Some((effect, true)), "{text}");
+        }
+        // nem hatás: kiszolgáló-regisztráció, környezet, kiírás, a kérés URL-jének `Query()`-je
+        for text in [
+            "http.HandleFunc",
+            "os.Getenv",
+            "fmt.Println",
+            "r.URL.Query",
+            "cmd.Run",
+            "sql.Open",
+            "main",
+        ] {
+            assert_eq!(go(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn unresolved_object_methods_are_not_followed_only_in_python_and_go() {
+        assert!(unfollowed_method(
+            "builder.finish",
+            "external_call",
+            Family::Python
+        ));
+        assert!(unfollowed_method("cmd.Run", "external_call", Family::Go));
+        // beépített / szabványkönyvtári hívás, pont nélküli név, más nyelv: nem
+        assert!(!unfollowed_method(
+            "exporter.write",
+            "native_python",
+            Family::Python
+        ));
+        assert!(!unfollowed_method(
+            "helper",
+            "external_call",
+            Family::Python
+        ));
+        assert!(!unfollowed_method("api.get", "external_call", Family::Js));
+        assert!(!unfollowed_method("?::arg", "external_call", Family::Rust));
     }
 }

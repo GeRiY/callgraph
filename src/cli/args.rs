@@ -62,6 +62,36 @@ fn definition_target(target: &str, project: Option<&std::path::Path>) -> Option<
     None
 }
 
+/// A reguláris kifejezés jelei, amelyek fájl-útban nem szoktak állni: ilyen bal oldal minta, nem út.
+const PATTERN_MARKS: [char; 12] = ['(', ')', '[', ']', '{', '}', '|', '^', '$', '*', '+', '?'];
+
+/// A `callers` mintája fájlnak látszó céllal — `(fájl, metódus)` —, ha a `::` előtti rész útvonal: van benne `/`,
+/// vagy regisztrált forrás-kiterjesztésre végződik (`app\Payments\Gateway.php` is), és nincs benne reguláris
+/// kifejezés jele. A névteres `App\Services\Mailer::send` és a `(^|::|\.|->)save$` minta nem az. A fájl létezését
+/// nem vizsgálja: a minta-keresés ezzel dönti el nulla találatnál, hogy elgépelt útról van-e szó (akkor hiba a
+/// leghasonlóbb indexelt fájllal), vagy csak nincs hívó. A létező JS-kulcs (`useForm.js::submit`) így minta marad.
+pub(crate) fn path_like_target(pattern: &str) -> Option<(&str, &str)> {
+    let extensions = LanguageRegistry::with_defaults().extensions();
+    for (at, _) in pattern.match_indices("::") {
+        let (file, method) = (&pattern[..at], &pattern[at + 2..]);
+        if file.is_empty() || method.is_empty() {
+            continue;
+        }
+        if file.contains(PATTERN_MARKS) {
+            return None;
+        }
+        // Windows-út (`\`) is: a kiterjesztés az utolsó tagé
+        let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+        let source = name.rsplit_once('.').is_some_and(|(stem, ext)| {
+            !stem.is_empty() && extensions.contains(&ext.to_ascii_lowercase().as_str())
+        });
+        if source || file.contains('/') {
+            return Some((file, method));
+        }
+    }
+    None
+}
+
 fn show_usage() -> &'static str {
     crate::t!(
         "callgraph show [--project <root>] [--label <name>] [--format <f>] [--body [--doc|--raw]|--lines <n>-<m>|--strings <pattern>|--const <pattern>|--uses <X>] [--grep <pattern>] [--category <cat,...>] [--depth N] [--guess] [--compact] [--notes <pattern>] [--layer <name,...>] [--layers] [--by-layer] [--full] <path[::m]>...",
@@ -882,6 +912,8 @@ impl CliArgs {
     /// `callers <minta|fájl::metódus> [kapcsolók]`: a cél az egyetlen pozicionális argumentum (bárhol állhat). Ha
     /// a cél `<fájl>::<metódus>` és a fájl létezik (a munkakönyvtárhoz vagy a `--project` mappához képest), a
     /// keresés a definícióhoz horgonyzott; a `--def` ezt kikényszeríti (hiányzó fájlnál hiba, nem minta-keresés).
+    /// A fájlnak látszó, de nem létező cél ([`path_like_target`]) minta marad (JS-kulcs is lehet): a
+    /// `CallersCommand` nulla találatnál hibát ad rá a leghasonlóbb indexelt fájllal (itt még nincs index).
     fn parse_callers(args: &[String]) -> Result<Self> {
         let mut pattern: Option<&String> = None;
         let mut depth = 1;
@@ -1541,5 +1573,50 @@ mod tests {
         assert!(parse(&["callers"]).is_err());
         assert!(parse(&["callers", "a", "b"]).is_err());
         assert!(parse(&["callers", "a", "--depth", "0"]).is_err());
+    }
+
+    #[test]
+    fn a_callers_pattern_with_a_path_on_the_left_is_recognised() {
+        // `/` a bal oldalon, vagy forrás-kiterjesztés (Windows-úttal, nagybetűs kiterjesztéssel is)
+        assert_eq!(
+            path_like_target("app/Payments/PaymentGateway.php::charge"),
+            Some(("app/Payments/PaymentGateway.php", "charge"))
+        );
+        assert_eq!(
+            path_like_target("useForm.js::submit"),
+            Some(("useForm.js", "submit"))
+        );
+        assert_eq!(
+            path_like_target("app\\Payments\\Gateway.PHP::charge"),
+            Some(("app\\Payments\\Gateway.PHP", "charge"))
+        );
+        assert_eq!(
+            path_like_target("src/store::save"),
+            Some(("src/store", "save"))
+        );
+        // a metódus `Konténer::név` is lehet: a fájl az első `::` előtti rész
+        assert_eq!(
+            path_like_target("app/X.php::App\\Svc::run"),
+            Some(("app/X.php", "App\\Svc::run"))
+        );
+        // nem út: típus, névteres típus, reguláris minta, ismeretlen kiterjesztés, hiányzó fél
+        for pattern in [
+            "Order::cancel",
+            "App\\Services\\Mailer::send",
+            "(^|::|\\.|->)save$",
+            "a/(b|c).php::run",
+            "Order.status::x",
+            ".php::run",
+            "app/X.php::",
+            "app/X.php",
+            "save",
+        ] {
+            assert_eq!(path_like_target(pattern), None, "{pattern}");
+        }
+        // a nem létező, fájlnak látszó cél az elemzésnél minta marad (a parancs dönt nulla találatnál)
+        assert!(matches!(
+            parse(&["callers", "app/Payments/PaymentGateway.php::charge"]).unwrap(),
+            CliArgs::Callers { .. }
+        ));
     }
 }

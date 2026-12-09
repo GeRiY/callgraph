@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use super::trace_effects::with_targets;
+use super::trace_effects::{ambiguity, with_targets};
 use crate::algo::{CallGraph, NodeId, context};
 use crate::i18n::Lang;
 
@@ -31,6 +31,11 @@ fn answer(
     let Some(&start) = starts.first() else {
         return unknown_line(target, lang);
     };
+    // több azonos rövid nevű osztály: a kontextus csak egyre értelmes, ezért egy sor mondja meg, melyik fájlok közül
+    // kell választani (nem az elsőt adjuk szó nélkül)
+    if let Some(found) = ambiguity(graph, target, starts, rel) {
+        return format!("{}\n", found.line(lang));
+    }
     context::build(graph, start, rel, &|path| read(root, path), budget, lang)
 }
 

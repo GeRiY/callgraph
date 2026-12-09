@@ -703,7 +703,8 @@ fn locate_hit_rank_is_recorded_in_the_local_stats() {
 #[test]
 fn startup_token_budget_does_not_grow() {
     // raising these needs the owners' sign-off and a CHANGELOG note (startup token budget)
-    const TOOLS_LIST_MAX_CHARS: usize = 15_500; // mért: 15 217 (2026-12-07, 14 eszköz)
+    // becsült: ~12 910 (2026-12-09, 14 eszköz, séma-diéta után; előtte 14 975) + ~3%
+    const TOOLS_LIST_MAX_CHARS: usize = 13_300;
     const INSTRUCTIONS_MAX_CHARS: usize = 3_200;
     let mut s = Session::start();
     s.send(
@@ -728,6 +729,92 @@ fn startup_token_budget_does_not_grow() {
     assert!(
         instructions_len <= INSTRUCTIONS_MAX_CHARS,
         "instructions are {instructions_len} chars (max {INSTRUCTIONS_MAX_CHARS})"
+    );
+}
+
+/// A `tools/list` sémái a diéta után: nincs `$schema`, `default: null | false`, `format`, `null`-ág; a leírások és a
+/// valódi határok megmaradnak. A kliens kifejezett `null`-ja egy opcionális mezőre ugyanaz, mint a kihagyott mező.
+#[test]
+fn slim_schemas_and_explicit_null_for_optional_params() {
+    let mut s = Session::start();
+    s.send(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"}}}),
+    );
+    s.response(1);
+    s.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    s.send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    let list = s.response(2);
+    let tools = list["result"]["tools"].as_array().unwrap();
+    for tool in tools {
+        let schema = serde_json::to_string(&tool["inputSchema"]).unwrap();
+        for noise in [
+            "$schema",
+            "\"default\":null",
+            "\"default\":false",
+            "\"null\"",
+            "uint",
+            "\"maximum\":255",
+        ] {
+            assert!(!schema.contains(noise), "{noise}: {tool}");
+        }
+        assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+        for (name, property) in tool["inputSchema"]["properties"]
+            .as_object()
+            .into_iter()
+            .flatten()
+        {
+            assert!(
+                property["description"].is_string(),
+                "{name} has no description: {tool}"
+            );
+            if name == "project" {
+                assert_eq!(property["description"], "Project alias.", "{tool}");
+                assert_eq!(property["type"], "string", "{tool}");
+            }
+        }
+    }
+    let tool = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap();
+    // a valódi határ marad; a `format` nevű mező nem séma-kulcsszó
+    let depth = &tool("trace")["inputSchema"]["properties"]["depth"];
+    assert_eq!(
+        (&depth["minimum"], &depth["maximum"]),
+        (&json!(1), &json!(8))
+    );
+    let outline = serde_json::to_string(&tool("outline")["inputSchema"]).unwrap();
+    assert!(outline.contains("\"format\":{"), "{outline}");
+    assert!(outline.contains("\"unused\""), "{outline}");
+    // a leírások a mostani képességeket mondják
+    let search = tool("search").to_string();
+    assert!(search.contains("`uses`: every touch of"), "{search}");
+    assert!(!search.contains("(PHP)"), "{search}");
+    let trace = tool("trace")["description"].as_str().unwrap();
+    assert!(trace.contains("also take `file::method`"), "{trace}");
+    assert!(trace.contains("Start here for"), "{trace}");
+
+    // kifejezett `null` minden opcionális mezőre: ugyanaz a szerkezet, mint nélkülük
+    let sample = "golden/samples/swift/TodoStore.swift";
+    let plain = s.call(3, "outline", json!({"path": sample}));
+    assert_ne!(plain["isError"], json!(true), "{plain}");
+    let nulls = s.call(
+        4,
+        "outline",
+        json!({"path": sample, "project": null, "format": null, "method": null, "layer": null}),
+    );
+    assert_ne!(nulls["isError"], json!(true), "{nulls}");
+    assert!(!text(&nulls).is_empty(), "{nulls}");
+    assert_eq!(text(&nulls).lines().next(), text(&plain).lines().next());
+    let traced = s.call(
+        5,
+        "trace",
+        json!({"target": "route::nope", "project": null, "effects": null, "depth": null, "to": null, "budget": null}),
+    );
+    // eszköz-eredmény (akár „nincs ilyen route”), nem paraméter-hiba
+    assert!(traced["content"].is_array(), "{traced}");
+    assert!(
+        !text(&traced).contains("invalid type"),
+        "explicit null was rejected: {traced}"
     );
 }
 

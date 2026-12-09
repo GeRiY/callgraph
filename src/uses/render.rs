@@ -11,13 +11,30 @@ const MAX_SITES: usize = 4;
 const MAX_WRITE_FILES: usize = 6;
 const MAX_WRITE_SITES: usize = 12;
 
-/// Hány elem íródik ki a fajta (fájl, sor szerint rendezett) csoportjából.
-fn shown(kind: Kind, group: &[&Item], full: bool) -> usize {
+/// Mely elemek íródnak ki a fajta (fájl, sor szerint rendezett) csoportjából. A `MAX_SITES` hely előbb fájlonként
+/// egyet kap (egy fájl sok helye ne szorítsa ki egy másik fájl egyetlen helyét), a maradék sorban töltődik fel.
+fn shown(kind: Kind, group: &[&Item], full: bool) -> Vec<bool> {
     if full {
-        return group.len();
+        return vec![true; group.len()];
     }
+    let mut picked = vec![false; group.len()];
     if kind != Kind::Write {
-        return group.len().min(MAX_SITES);
+        let mut left = MAX_SITES;
+        let mut last: Option<&str> = None;
+        for (slot, item) in picked.iter_mut().zip(group) {
+            if left == 0 {
+                break;
+            }
+            if last != Some(item.file.as_str()) {
+                *slot = true;
+                left -= 1;
+            }
+            last = Some(item.file.as_str());
+        }
+        for slot in picked.iter_mut().filter(|slot| !**slot).take(left) {
+            *slot = true;
+        }
+        return picked;
     }
     let mut files: Vec<&str> = Vec::new();
     let mut count = 0;
@@ -33,7 +50,10 @@ fn shown(kind: Kind, group: &[&Item], full: bool) -> usize {
         }
         count += 1;
     }
-    count
+    for slot in picked.iter_mut().take(count) {
+        *slot = true;
+    }
+    picked
 }
 
 /// A kimenet; üres találatra egy sor.
@@ -61,8 +81,13 @@ pub(super) fn render(input: &str, items: &[Item], full: bool) -> String {
             grouped(&mut out, *kind, group, full, lang);
             continue;
         }
-        let count = shown(*kind, group, full);
-        for item in &group[..count] {
+        let picked = shown(*kind, group, full);
+        let mut rest: Vec<&Item> = Vec::new();
+        for (&item, keep) in group.iter().zip(&picked) {
+            if !*keep {
+                rest.push(item);
+                continue;
+            }
             let _ = write!(out, "{:<6}{}:{}", kind.name(), item.file, item.line);
             if !item.text.is_empty() {
                 let _ = write!(out, " {}", item.text);
@@ -72,7 +97,7 @@ pub(super) fn render(input: &str, items: &[Item], full: bool) -> String {
             }
             out.push('\n');
         }
-        overflow(&mut out, &group[count..], lang);
+        overflow(&mut out, &rest, lang);
     }
     out
 }

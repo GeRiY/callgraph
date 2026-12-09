@@ -51,3 +51,45 @@ impl FileVisitor for CallsVisitor {
         }
     }
 }
+
+/// A fájl tulajdonság-hozzáféréseinek (`$x->mezo`, `$x?->mezo`) fogadó-típusa a hívás-bejáró típuskövetéséből (típusos
+/// paraméter, promotált konstruktor-paraméter, típusos / `@var` property, `new X`, `foreach` elem): a hozzáférés kezdő
+/// offsete → a feloldott osztálynév. A `field` / `--uses` mező-szkennere kéri (`property_sites`); az indexbe nem kerül.
+pub(crate) fn receiver_types(p: &ParsedFile<'_>) -> std::collections::HashMap<u32, String> {
+    let collector = Collector { parsed: p };
+    let (resolver, imports) = collector.source_resolver();
+    let mut state = State {
+        resolver,
+        imports,
+        property_receivers: Some(std::collections::HashMap::new()),
+        ..State::default()
+    };
+    ast_walker::walk_program(&collector, p.program, &mut state);
+    state.property_receivers.unwrap_or_default()
+}
+
+impl Collector<'_, '_> {
+    /// A hozzáférés fogadójának típusa a gyűjtőbe (ha kérték, és a típus ismert).
+    fn note_property_receiver(
+        &self,
+        s: &mut State,
+        at: u32,
+        object: &mago_syntax::cst::Expression<'_>,
+    ) {
+        if s.property_receivers.is_none() {
+            return;
+        }
+        let ty = self.set_receiver_type(s, object).or_else(|| {
+            // `(new X)->mezo`
+            matches!(
+                strip(object),
+                mago_syntax::cst::Expression::Instantiation(_)
+            )
+            .then(|| self.typed_expr(s, object))
+            .flatten()
+        });
+        if let (Some(ty), Some(found)) = (ty, s.property_receivers.as_mut()) {
+            found.insert(at, ty);
+        }
+    }
+}

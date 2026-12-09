@@ -1,19 +1,20 @@
-//! A `--grep` outline kompakt (hívásonként egy sor) alakja, ha az outline túl hosszú; és a `--compact` mélység
-//! nélkül: találatonként egy sor az úttal (`compact_lines`).
+//! A `--grep` outline kompakt (hívásonként egy sor) alakja, ha az outline túl hosszú; és a találatonként egysoros
+//! alak az úttal (`compact_lines`): mappa-lekérdezésnél ez az alap, egy fájlnál a `--compact` kéri.
 
 use super::QueryResult;
 use super::grep_text::{calls_in, header_line, row_runs, with_headers};
 use crate::i18n::Lang;
 use crate::notes::NoteMarks;
 use crate::profile::{Count, LayerRun, LayerScope};
-use crate::query::format::{grep_outline, shown_line};
+use crate::query::format::{grep_outline, short_php_target, shown_line};
 use crate::query::snippet::{self, SourceLines};
 use crate::tf;
 use std::fmt::Write as _;
 
 /// `--grep` mélység nélkül: a grep-outline; ha túl hosszú, hívásonként egy sor (`flat_lines`). `--by-layer`-rel
 /// (a sorok már rétegek szerint rendezve) mindkét alakban rétegenként egy `[service]  25 calls` fejléc.
-/// `compact` (`--compact`): az outline helyett találatonként egy sor (`compact_lines`).
+/// `compact` (mappa-lekérdezés `--full` nélkül, vagy `--compact`): az outline helyett találatonként egy sor
+/// (`compact_lines`), előtte a célok definíció-sorai (`defs`: `def fájl:sor név(…)`).
 // a ShowCommand kapcsolói egy az egyben (egyetlen hívóhely)
 #[allow(clippy::too_many_arguments)]
 pub(super) fn grep_flat(
@@ -25,13 +26,14 @@ pub(super) fn grep_flat(
     layers: Option<&LayerScope>,
     marks: &NoteMarks,
     compact: bool,
+    defs: &[String],
 ) -> String {
     if compact && !rows.is_empty() {
         let runs = row_runs(rows, layers);
         // `--full`: nincs sorkorlát
         let max = (!full)
             .then(|| limit.unwrap_or_else(|| crate::query::OutputLimit::from_env(false).limit));
-        return compact_lines(rows, source, lang, max, &runs, marks);
+        return compact_lines(rows, source, lang, max, &runs, marks, defs);
     }
     let text = grep_outline(rows, lang, source, Some(marks));
     if rows.is_empty() {
@@ -72,6 +74,46 @@ fn single_target(rows: &[QueryResult]) -> Option<&str> {
     targets.all(|target| target == first).then_some(first)
 }
 
+/// A névteres cél osztály-része a vezető `\` nélkül (`App\Models\Order::save` → `App\Models\Order`); névtér
+/// nélküli célnál `None`.
+fn class_of(target: &str) -> Option<&str> {
+    let class = target.split_once("::").map_or(target, |(class, _)| class);
+    let class = class.trim_start_matches('\\');
+    class.contains('\\').then_some(class)
+}
+
+/// Azok a rövid osztálynevek, amelyeket a kimenet céljai között több különböző névteres osztály visel
+/// (`App\Billing\Invoice` és `App\Legacy\Invoice`): ezek célja teljes néven marad.
+fn clashing_names(rows: &[QueryResult]) -> std::collections::HashSet<&str> {
+    let mut seen: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    let mut clashing = std::collections::HashSet::new();
+    let targets = rows
+        .iter()
+        .flat_map(|row| row.graph.calls.iter())
+        .map(|call| call.resolved.as_deref().unwrap_or(&call.target));
+    for class in targets.filter_map(class_of) {
+        let short = class.rsplit('\\').next().unwrap_or(class);
+        if *seen.entry(short).or_insert(class) != class {
+            clashing.insert(short);
+        }
+    }
+    clashing
+}
+
+/// A cél kiírt alakja a találat-sorban: a fájl által importált / saját névterű PHP-osztály rövid néven
+/// (`short_php_target`), ha a rövid név az egész kimenetben egyetlen osztályt jelent; különben a teljes név.
+fn shown_target<'t>(
+    row: &QueryResult,
+    target: &'t str,
+    clashing: &std::collections::HashSet<&str>,
+) -> &'t str {
+    let short = class_of(target).and_then(|class| class.rsplit('\\').next());
+    match short_php_target(&row.graph, target) {
+        Some(shortened) if short.is_some_and(|name| !clashing.contains(name)) => shortened,
+        _ => target,
+    }
+}
+
 /// Egy fájl találat-hívásai hívó metódusonként, az első előfordulás sorrendjében.
 fn caller_groups(row: &QueryResult) -> Vec<CallerCalls<'_>> {
     let mut groups: Vec<CallerCalls<'_>> = Vec::new();
@@ -85,9 +127,11 @@ fn caller_groups(row: &QueryResult) -> Vec<CallerCalls<'_>> {
     groups
 }
 
-/// `--compact` mélység nélkül: találatonként egy sor, az úttal — `út: Osztály::metódus()  L23  ← cél │ kód` (a
+/// A kompakt alak mélység nélkül: találatonként egy sor, az úttal — `út: Osztály::metódus()  L23  ← cél │ kód` (a
 /// `--depth N --compact` fájl-sorainak alakja, de a hívás sorával és kódjával; a `via X` és a `(ref)` jelölés
-/// megmarad). Ha a cél az egész kimenetben ugyanaz, a `← cél` egyszer áll az elején; a metóduson kívüli
+/// megmarad). Az elején a célok definíció-sorai (`defs`: `def fájl:sor név(…)`, a sorkorlátba nem számítanak). A
+/// soronkénti cél az importált / saját névterű PHP-osztálynál rövid néven áll (`shown_target`).
+/// Ha a cél az egész kimenetben ugyanaz, a `← cél` egyszer áll az elején; a metóduson kívüli
 /// (`__top__`) hívásnál nincs név (`út: L12 │ kód`); egy hívó azonos (cél, `via`, kód) hívásai összevonva
 /// (`L10, L12`). `max` sor után levágva (`--full`: `None`). `runs` (`--by-layer`): a rétegcsoportok fejléce.
 fn compact_lines(
@@ -97,12 +141,17 @@ fn compact_lines(
     max: Option<usize>,
     runs: &[LayerRun],
     marks: &NoteMarks,
+    defs: &[String],
 ) -> String {
     let mut out = String::new();
     let single = single_target(rows);
     if let Some(target) = single {
         let _ = writeln!(out, "← {target}");
     }
+    for def in defs {
+        let _ = writeln!(out, "{def}");
+    }
+    let clashing = clashing_names(rows);
     let mut shown = 0usize;
     for (at, row) in rows.iter().enumerate() {
         if let Some(run) = runs.iter().find(|run| run.range.start == at) {
@@ -142,7 +191,7 @@ fn compact_lines(
                 let arrow = if single.is_some() {
                     String::new()
                 } else {
-                    format!("  ← {target}")
+                    format!("  ← {}", shown_target(row, target, &clashing))
                 };
                 let lead = if nth == 0 { head.as_str() } else { "  " };
                 let _ = writeln!(

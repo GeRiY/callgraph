@@ -607,7 +607,10 @@ fn by_layer_prints_a_header_per_layer_in_both_grep_views() {
     let args = ["show", "app", "--grep", "UserRepositoryInterface::find"];
     let mut normal = args.to_vec();
     normal.push("--by-layer");
-    let out = project.run(&normal);
+    // `--full`: az outline-alak, a csoport első `FILE` sora előtt a fejléc
+    let mut outline = normal.clone();
+    outline.push("--full");
+    let out = project.run(&outline);
     let service = out
         .find("[service]  1 call\nFILE  ")
         .unwrap_or_else(|| panic!("{out}"));
@@ -618,10 +621,9 @@ fn by_layer_prints_a_header_per_layer_in_both_grep_views() {
     let plain = project.run(&args);
     assert!(!plain.contains("[service]"), "{plain}");
 
-    let mut compact = normal.clone();
-    compact.push("CALLGRAPH_OUT_LIMIT=6");
-    let out = project.run(&compact);
-    assert!(out.contains("1 line per call instead"), "{out}");
+    // a mappa alap (találatonként egysoros) alakja: ugyanazok a fejlécek
+    let out = project.run(&normal);
+    assert!(!out.contains("FILE  "), "{out}");
     let service = out
         .find("\n[service]  1 call\n")
         .unwrap_or_else(|| panic!("{out}"));

@@ -5,7 +5,8 @@
 //! `Osztály.x`-nél: a deklaráció csak az osztály családjának fájljaiban, a kulcs ott és az osztályra hivatkozó fájlokban számít; a hívás biztos, ha
 //! `Osztály::x(`, a család fájljában `$this->x(` / `self::x(`, vagy a változó neve az osztályra utal (`$order->x(`), más
 //! fogadón `?`. Csupasz névnél a hívás csak akkor kerül be, ha a nevet valahol metódusként deklarálják (különben
-//! minden `->name(` zaj lenne).
+//! minden `->name(` zaj lenne). Ha az `Osztály::metódus` hívásait a hívó-index adja (`calls::from_index`), a
+//! szöveg-keresés nem ad `call` sort (`index_calls`).
 
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,8 @@ struct Ctx<'a> {
     /// `Osztály.x`: az osztály neve és a család.
     member: Option<(&'a str, &'a Access)>,
     quoted: bool,
+    /// A hívásokat a hívó-index adja: itt nem keletkezik `call` sor.
+    index_calls: bool,
     key: Regex,
     lit: Regex,
     method_def: Regex,
@@ -36,7 +39,7 @@ struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
-    fn new(query: &'a Query, family: Option<&'a Access>) -> Option<Self> {
+    fn new(query: &'a Query, family: Option<&'a Access>, index_calls: bool) -> Option<Self> {
         let name = query.name();
         let n = regex::escape(name);
         let re = |pattern: String| Regex::new(&pattern).ok();
@@ -47,6 +50,7 @@ impl<'a> Ctx<'a> {
                 _ => None,
             },
             quoted: matches!(query, Query::Quoted(_)),
+            index_calls,
             key: re(format!(
                 r#"['"](?:[\w*]+\.)*{n}(?:\.[\w*]+)*['"]\s*=>|['"]{n}['"]\s*[,\])]|\(\s*['"]{n}['"]"#
             ))?,
@@ -138,9 +142,13 @@ fn scan_file(ctx: &Ctx, file: &str, source: &str) -> (Vec<Item>, bool) {
         }
         // a család osztályában deklarált-e (csupasz névnél minden osztály számít)
         let own_class = match ctx.member {
-            Some((_, access)) => current
-                .as_deref()
-                .is_some_and(|c| access.family.contains(c)),
+            // a család fájljában: a más névterű, azonos nevű osztály (teljes névvel kért osztálynál) nem családtag
+            Some((_, access)) => {
+                family_file
+                    && current
+                        .as_deref()
+                        .is_some_and(|c| access.family.contains(c))
+            }
             None => true,
         };
         if (ctx.member.is_none() || key_file) && ctx.key.is_match(raw) {
@@ -165,6 +173,15 @@ fn scan_file(ctx: &Ctx, file: &str, source: &str) -> (Vec<Item>, bool) {
             }
             continue;
         }
+        if ctx.index_calls {
+            // a hívások az indexből jönnek; itt csak az osztály-konstans (`Osztály::X`) marad
+            for found in ctx.scoped.captures_iter(raw) {
+                if found.get(2).is_none() && scoped_is_ours(ctx, family_file, short(&found[1])) {
+                    push(Kind::Const, false);
+                }
+            }
+            continue;
+        }
         for found in ctx.call.find_iter(raw) {
             let unsure = match ctx.member {
                 None => false,
@@ -179,15 +196,8 @@ fn scan_file(ctx: &Ctx, file: &str, source: &str) -> (Vec<Item>, bool) {
             push(Kind::Call, unsure);
         }
         for found in ctx.scoped.captures_iter(raw) {
-            let qualifier = short(&found[1]);
-            if let Some((class, access)) = ctx.member {
-                let own = matches!(
-                    qualifier.to_ascii_lowercase().as_str(),
-                    "self" | "static" | "parent"
-                ) && family_file;
-                if !(own || qualifier == class || access.family.contains(qualifier)) {
-                    continue;
-                }
+            if !scoped_is_ours(ctx, family_file, short(&found[1])) {
+                continue;
             }
             push(
                 if found.get(2).is_some() {
@@ -202,14 +212,29 @@ fn scan_file(ctx: &Ctx, file: &str, source: &str) -> (Vec<Item>, bool) {
     (items, has_method)
 }
 
+/// A `Minősítő::név` minősítője a kért osztályé-e: az osztály, a család tagja, vagy a család fájljában `self` /
+/// `static` / `parent`. Csupasz névnél minden minősítő számít.
+fn scoped_is_ours(ctx: &Ctx, family_file: bool, qualifier: &str) -> bool {
+    let Some((class, access)) = ctx.member else {
+        return true;
+    };
+    let own = matches!(
+        qualifier.to_ascii_lowercase().as_str(),
+        "self" | "static" | "parent"
+    ) && family_file;
+    own || qualifier == class || access.family.contains(qualifier)
+}
+
 /// A `files` (a `root`-hoz képest) érintései; a hívások csak akkor maradnak, ha a név metódusként deklarált.
+/// `index_calls`: a hívásokat a hívó-index adja, a szöveg-keresés nem ad `call` sort.
 pub(super) fn scan(
     root: &Path,
     files: &[PathBuf],
     query: &Query,
     family: Option<&Access>,
+    index_calls: bool,
 ) -> Vec<Item> {
-    let Some(ctx) = Ctx::new(query, family) else {
+    let Some(ctx) = Ctx::new(query, family, index_calls) else {
         return Vec::new();
     };
     let scanned: Vec<(Vec<Item>, bool)> = files

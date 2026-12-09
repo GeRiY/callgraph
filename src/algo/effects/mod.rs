@@ -1,8 +1,11 @@
 //! `trace <cél> --effects`: milyen mellékhatásokat válthat ki egy metódus. A hívásgráfon (`CallGraph`) előre-irányú
 //! szélességi bejárás a kezdő metódus(ok)ból, legfeljebb `depth` hívásnyira; a `Leaf` célokat (és a keretrendszer
 //! bekötés-éleit: event → figyelő, job, értesítés) a `rules` tábla fajtákba sorolja (db write / read, event, queue,
-//! mail, http, cache, files, log, JS: emit / navigate / storage). A bizonytalanság terjed: a név szerinti találgatás
-//! (`Guess`) élen vagy `?::név` célon át elért hatás `?`-es. Teszt-metódusba nem lép be.
+//! mail, http, cache, files, exec, log, JS: emit / navigate / storage). A bizonytalanság terjed: a név szerinti
+//! találgatás (`Guess`) élen vagy `?::név` célon át elért hatás `?`-es. Teszt-metódusba nem lép be.
+//!
+//! Amit a bejárás nem lát, azt a kimenet kimondja: a dinamikus hívás (`app($class)->{$method}()`) helye a láblécbe
+//! kerül, és ha a bejárt fájlok nyelvére nincs szabály-tábla, a „nincs mellékhatás” helyett ez áll.
 
 mod rules;
 
@@ -11,8 +14,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use super::graph::{CallGraph, Certainty, FIRST_WIRE, FLAG_TEST, NodeId, category_name};
 use crate::i18n::Lang;
 use crate::index::UNKNOWN_RECEIVER;
+use crate::model::DYNAMIC_CALL;
 pub(crate) use rules::Effect;
-use rules::{classify, db_chain_write, display, family_of, is_db_table};
+use rules::{
+    RULED, classify, db_chain_write, display, family_of, is_db_table, label_of, unfollowed_method,
+    unruled_extension,
+};
 
 /// Az alapértelmezett és a legnagyobb hívásmélység.
 pub(crate) const DEFAULT_DEPTH: usize = 4;
@@ -21,6 +28,8 @@ pub(crate) const MAX_DEPTH: usize = 8;
 const NODE_CAP: usize = 2000;
 /// Egy hatás-sorban legfeljebb ennyi cél, a többi `… +N`.
 const MAX_TARGETS: usize = 4;
+/// A láblécben legfeljebb ennyi dinamikus hívási hely, a többi `… +N`.
+const MAX_DYNAMIC_SITES: usize = 3;
 /// A bekötés-kategóriák száma (event, observer, job, notification, route).
 const WIRE_KINDS: u8 = 5;
 /// A kezdő metódusok felső határa (egy URI sok route-ra is illeszkedhet).
@@ -61,6 +70,10 @@ pub(crate) struct Report {
     pub beyond: usize,
     /// A bejárás a csomópont-határon megállt.
     pub capped: bool,
+    /// A bejárt metódusok dinamikus hívásainak helyei (fájl sorszáma, sor): a cél futásidőben dől el, nem követett.
+    pub dynamic: Vec<(u32, u32)>,
+    /// A bejárt fájlok kiterjesztései (`.swift`), amelyek nyelvére nincs szabály-tábla; rendezve, egyszer.
+    pub unruled: Vec<String>,
 }
 
 /// Egy kimeneti cél: a címke, az első hívási hely és a bizonytalanság.
@@ -185,6 +198,11 @@ pub(crate) fn analyze(graph: &CallGraph, starts: &[NodeId], depth: usize) -> Rep
     }
     walk.report.visited = expanded.len();
     walk.report.name_only = walk.name_only.len();
+    let unruled: std::collections::BTreeSet<String> = expanded
+        .iter()
+        .filter_map(|&node| unruled_extension(graph.node_file(node)))
+        .collect();
+    walk.report.unruled = unruled.into_iter().collect();
     walk.report
 }
 
@@ -246,6 +264,13 @@ impl<'g> Walk<'g> {
                 continue;
             }
             if target.is_leaf() {
+                // dinamikus hívás: a cél futásidőben dől el; a helye a láblécbe kerül (soronként egyszer)
+                if category_name(edge.category) == DYNAMIC_CALL {
+                    if !self.report.dynamic.contains(&edge.call_site) {
+                        self.report.dynamic.push(edge.call_site);
+                    }
+                    continue;
+                }
                 // `DB::table(..)->insert(..)` ugyanazon a soron: egy (biztos) db write, nem olvasás + találgatott írás
                 let chain_write = |site: (u32, u32)| {
                     edges
@@ -268,14 +293,15 @@ impl<'g> Walk<'g> {
                     continue;
                 }
                 let family = family_of(graph.file(edge.call_site.0));
-                match classify(&target.name, category_name(edge.category), family) {
+                let category = category_name(edge.category);
+                match classify(&target.name, category, family) {
                     Some(verdict) => {
                         let source = if verdict.class_only {
                             Source::Class
                         } else {
                             Source::Call
                         };
-                        let label = display(&target.name);
+                        let label = label_of(&target.name, family);
                         self.hit(
                             verdict.effect,
                             source,
@@ -284,7 +310,9 @@ impl<'g> Walk<'g> {
                             unsure || verdict.guess,
                         );
                     }
-                    None if target.name.starts_with(UNKNOWN_RECEIVER) => {
+                    None if target.name.starts_with(UNKNOWN_RECEIVER)
+                        || unfollowed_method(&target.name, category, family) =>
+                    {
                         self.name_only.insert((edge.call_site, edge.to));
                     }
                     None => {}
@@ -402,6 +430,44 @@ fn site_text(
     }
 }
 
+/// A dinamikus hívások lábléc-sora a helyekkel (`? 1 dynamic call not followed (app/Workflow/Dispatcher.php:13)`);
+/// ha nincs ilyen hívás, `None`.
+fn dynamic_line(
+    graph: &CallGraph,
+    report: &Report,
+    rel: &dyn Fn(&str) -> String,
+    lang: Lang,
+) -> Option<String> {
+    let n = report.dynamic.len();
+    if n == 0 {
+        return None;
+    }
+    let mut previous: Option<u32> = None;
+    let mut sites = report
+        .dynamic
+        .iter()
+        .take(MAX_DYNAMIC_SITES)
+        .map(|&site| site_text(graph, rel, site, &mut previous))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if n > MAX_DYNAMIC_SITES {
+        sites.push_str(&format!(" … +{}", n - MAX_DYNAMIC_SITES));
+    }
+    Some(if n == 1 {
+        crate::tfl!(
+            lang,
+            "? {n} dynamic call not followed ({sites})",
+            "? {n} dinamikus hívás nincs követve ({sites})"
+        )
+    } else {
+        crate::tfl!(
+            lang,
+            "? {n} dynamic calls not followed ({sites})",
+            "? {n} dinamikus hívás nincs követve ({sites})"
+        )
+    })
+}
+
 /// A jelentés szövege: fejléc, soronként egy hatás-fajta, lábléc (csak ha valami nem lett követve). A `rel` a
 /// fájl útját a projekthez viszonyítja.
 pub(crate) fn render(
@@ -413,11 +479,19 @@ pub(crate) fn render(
 ) -> String {
     let depth = report.depth;
     let methods = report.visited;
-    let mut lines = vec![crate::tfl!(
-        lang,
-        "effects of {start}  (depth {depth}; {methods} methods)",
-        "hatások: {start}  (mélység {depth}; {methods} metódus)"
-    )];
+    let mut lines = vec![if methods == 1 {
+        crate::tfl!(
+            lang,
+            "effects of {start}  (depth {depth}; {methods} method)",
+            "hatások: {start}  (mélység {depth}; {methods} metódus)"
+        )
+    } else {
+        crate::tfl!(
+            lang,
+            "effects of {start}  (depth {depth}; {methods} methods)",
+            "hatások: {start}  (mélység {depth}; {methods} metódus)"
+        )
+    }];
     for effect in Effect::ALL {
         let entries = report.entries(effect);
         if entries.is_empty() {
@@ -440,11 +514,17 @@ pub(crate) fn render(
         lines.push(line);
     }
     if report.is_empty() {
-        lines.push(crate::tfl!(
-            lang,
-            "no side effects found",
-            "nincs mellékhatás"
-        ));
+        lines.push(if report.unruled.is_empty() {
+            crate::tfl!(lang, "no side effects found", "nincs mellékhatás")
+        } else {
+            // a bejárt fájlok nyelvére nincs szabály: a „nincs mellékhatás” hamis állítás volna
+            let extensions = report.unruled.join(" / ");
+            crate::tfl!(
+                lang,
+                "no effect rules for {extensions} here ({RULED} only)",
+                "itt nincs hatás-szabály ({extensions}); csak: {RULED}"
+            )
+        });
     }
     let mut parts: Vec<String> = Vec::new();
     if report.name_only > 0 {
@@ -485,6 +565,9 @@ pub(crate) fn render(
             "? not followed: {list} (--depth / callers to check)",
             "? nem követve: {list} (--depth / callers az ellenőrzéshez)"
         ));
+    }
+    if let Some(line) = dynamic_line(graph, report, rel, lang) {
+        lines.push(line);
     }
     format!("{}\n", lines.join("\n"))
 }

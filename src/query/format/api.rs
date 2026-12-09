@@ -164,23 +164,35 @@ fn write_container(
             "  publikus felület ({n}):\n"
         ));
         methods.sort_by_key(|m| m.line);
+        // metódusonként egy blokk (a sor és a doc): a számozott testvér-sorozatok (`series`) egy sorba vonhatók
+        let mut blocks: Vec<(&crate::model::Method, String)> = Vec::with_capacity(methods.len());
         for method in methods {
-            write!(out, "    {}({})", method.name, method.params.join(", ")).unwrap();
+            let mut block = String::new();
+            write!(block, "    {}({})", method.name, method.params.join(", ")).unwrap();
             if let Some(return_type) = &method.return_type {
-                write!(out, ": {return_type}").unwrap();
+                write!(block, ": {return_type}").unwrap();
             }
-            write!(out, "  L{}", method.line).unwrap();
+            write!(block, "  L{}", method.line).unwrap();
             if method.is_static {
-                out.push_str(" [static]");
+                block.push_str(" [static]");
             }
             let notes =
                 crate::notes::method_count(&row.notes, method.container.as_deref(), &method.name);
-            out.push_str(&crate::notes::mark(notes));
-            out.push_str(&super::signature::doc_types_suffix(method));
-            out.push('\n');
+            block.push_str(&crate::notes::mark(notes));
+            block.push_str(&super::signature::doc_types_suffix(method));
+            block.push('\n');
             if let Some(doc) = &method.doc {
-                writeln!(out, "      {doc}").unwrap();
+                writeln!(block, "      {doc}").unwrap();
             }
+            blocks.push((method, block));
+        }
+        // `--full` és a kijelölt metódusok: minden tag külön
+        if row.std_calls || row.methods.is_some() {
+            for (_, block) in &blocks {
+                out.push_str(block);
+            }
+        } else {
+            super::series::write_methods(out, &blocks, false, lang);
         }
     }
 }
@@ -322,5 +334,52 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("go(") && out.contains("public API"), "{out}");
+    }
+
+    /// Egy osztály `count` darab `make<NN>` metódussal; a `special` sorszámúé más szignatúrájú.
+    fn numbered(count: usize, special: usize) -> String {
+        let mut text = String::from(
+            "<?php\nclass Report\n{\n    public function head(): string { return ''; }\n",
+        );
+        for n in 1..=count {
+            let params = if n == special {
+                "int $n, bool $deep"
+            } else {
+                "int $n"
+            };
+            text.push_str(&format!(
+                "    public function make{n:02}({params}): array {{ return []; }}\n"
+            ));
+        }
+        text.push_str("}\n");
+        text
+    }
+
+    #[test]
+    fn numbered_siblings_with_one_signature_are_one_line() {
+        let out = api("app/Report.php", &numbered(8, 3));
+        assert!(out.contains("  public API (9):\n"), "{out}");
+        assert!(out.contains("    head(): string  L4\n"), "{out}");
+        // hét egyforma egy sorban, az eltérő (03) a saját helyén, teljes szignatúrával
+        assert!(
+            out.contains(
+                "    make01…08(int $n): array  L5-12  (7 alike; 03 differ; --full expands)\n"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains("    make03(int $n, bool $deep): array  L7\n"),
+            "{out}"
+        );
+        assert!(!out.contains("make02("), "{out}");
+    }
+
+    #[test]
+    fn a_short_run_or_differing_signatures_stay_separate() {
+        // négy egyforma kevés az összevonáshoz
+        let out = api("app/Report.php", &numbered(4, 0));
+        assert!(out.contains("    make01(int $n): array  L5\n"), "{out}");
+        assert!(out.contains("    make04(int $n): array  L8\n"), "{out}");
+        assert!(!out.contains("alike"), "{out}");
     }
 }

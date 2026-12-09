@@ -69,9 +69,104 @@ pub(crate) fn target_matches(regex: &Regex, target: &str) -> bool {
     }
 }
 
+/// Ismert keretrendszer- / könyvtár-névterek első szegmense: az ilyen osztály statikus hívásából induló lánc
+/// (`DB::table(…)->where(…)->update()`) a keretrendszer objektumán hív, nem a projekt egy metódusán.
+const VENDOR_ROOTS: &[&str] = &[
+    "Illuminate",
+    "Laravel",
+    "Symfony",
+    "Doctrine",
+    "Carbon",
+    "Livewire",
+    "Filament",
+    "Inertia",
+    "Spatie",
+    "League",
+    "GuzzleHttp",
+    "Psr",
+    "Monolog",
+    "Yii",
+    "Cake",
+    "Laminas",
+    "Slim",
+    "Twig",
+    "Ramsey",
+    "Maatwebsite",
+];
+
+/// A Laravel globális homlokzat-aliasai (névtér nélkül írva: `\DB::table(…)`).
+const FACADE_ALIASES: &[&str] = &[
+    "DB",
+    "Cache",
+    "Auth",
+    "Storage",
+    "Http",
+    "Mail",
+    "Log",
+    "Queue",
+    "Event",
+    "Route",
+    "Schema",
+    "Redis",
+    "Session",
+    "Cookie",
+    "Config",
+    "Bus",
+    "Gate",
+    "Notification",
+    "Validator",
+    "Artisan",
+    "Broadcast",
+    "Crypt",
+    "Hash",
+    "Lang",
+    "RateLimiter",
+    "URL",
+];
+
+/// Keretrendszer-osztály statikus hívásából / homlokzatából induló, feloldatlan lánc-e a fogadó (PHP: az él `on`
+/// mezője a késleltetett lánc-típus, `Illuminate\Support\Facades\DB::table>where`). Az ilyen lánc végén hívott metódus
+/// (`->update()`) nem név szerinti jelöltje egy projekt-metódusnak (`OrderController::update`).
+pub(crate) fn framework_chain(receiver: Option<&str>) -> bool {
+    let mark = crate::model::Call::chain_on("");
+    let Some(chain) = receiver.and_then(|on| on.strip_prefix(mark.as_str())) else {
+        return false;
+    };
+    let Some((class, _)) = chain.split_once("::") else {
+        return false;
+    };
+    let class = class.trim_start_matches('\\');
+    match class.split_once('\\') {
+        Some((root, _)) => VENDOR_ROOTS
+            .iter()
+            .any(|vendor| vendor.eq_ignore_ascii_case(root)),
+        None => FACADE_ALIASES.contains(&class),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chain_rooted_at_a_framework_static_is_not_a_name_only_candidate() {
+        let on = |chain: &str| crate::model::Call::chain_on(chain);
+        assert!(framework_chain(Some(&on(
+            "Illuminate\\Support\\Facades\\DB::table>where"
+        ))));
+        assert!(framework_chain(Some(&on("DB::table"))));
+        assert!(framework_chain(Some(&on(
+            "\\Symfony\\Component\\Finder\\Finder::create>in"
+        ))));
+        // a projekt saját osztályából induló lánc és a változó-fogadó marad jelölt
+        assert!(!framework_chain(Some(&on(
+            "App\\Support\\Builder::make>where"
+        ))));
+        assert!(!framework_chain(Some(&on("Builder::make"))));
+        assert!(!framework_chain(Some("$order")));
+        assert!(!framework_chain(Some("<expr>")));
+        assert!(!framework_chain(None));
+    }
 
     #[test]
     fn destructured_use_does_not_match_the_composable() {

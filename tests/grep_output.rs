@@ -95,17 +95,65 @@ fn grep_prints_root_once_and_relative_paths() {
         "{out}"
     );
     assert_eq!(out.matches(root.as_str()).count(), 1, "{out}");
+    // mappára kérve találatonként egy sor: út, hívó, sor, a cél rövid néven (a fájl importálja / saját névtere)
     assert!(
         out.contains(&format!(
-            "FILE  {}  NS:App\\Http",
+            "{}: Controller::index()  L14  ← Resolver::getPlayables │ ",
             sep("src/Controller.php")
         )),
         "{out}"
     );
     assert!(
-        out.contains(&format!("FILE  {}", sep("src/PlaylistResolver.php"))),
+        out.contains(&format!(
+            "{}: PlaylistResolver::getPlayables()  L12  ← Repo::find │ ",
+            sep("src/PlaylistResolver.php")
+        )),
         "{out}"
     );
+    assert!(!out.contains("FILE  "), "{out}");
+    // `--full`: a régi outline-alak
+    let full = project.run(&["show", "src", "--grep", "getPlayables|Repo::find", "--full"]);
+    assert!(
+        full.contains(&format!(
+            "FILE  {}  NS:App\\Http",
+            sep("src/Controller.php")
+        )),
+        "{full}"
+    );
+    assert!(
+        full.contains(&format!("FILE  {}", sep("src/PlaylistResolver.php"))),
+        "{full}"
+    );
+    assert!(!full.contains("\ndef "), "{full}");
+}
+
+#[test]
+fn directory_grep_lists_the_definition_of_each_resolved_target() {
+    let project = Project::new();
+    let out = project.run(&["show", "src", "--grep", "getPlayables|Repo::find"]);
+    // a hívott definíciók a találatok előtt: `def fájl:sor Osztály::metódus(paraméterek): típus`
+    for def in [
+        format!("def {}:6 Repo::find(int $id): array\n", sep("src/Repo.php")),
+        format!(
+            "def {}:6 Resolver::getPlayables(int $id): array\n",
+            sep("src/Resolver.php")
+        ),
+        format!(
+            "def {}:10 PlaylistResolver::getPlayables(int $id): array\n",
+            sep("src/PlaylistResolver.php")
+        ),
+    ] {
+        assert!(out.contains(&def), "{def}\n{out}");
+    }
+    let first_hit = out
+        .find(": Controller::")
+        .unwrap_or_else(|| panic!("{out}"));
+    let last_def = out.rfind("\ndef ").unwrap_or_else(|| panic!("{out}"));
+    assert!(last_def < first_hit, "{out}");
+    // egy fájlra kérve marad az outline, `def` sorok nélkül
+    let file = project.run(&["show", "src/Controller.php", "--grep", "getPlayables"]);
+    assert!(file.starts_with("FILE  "), "{file}");
+    assert!(!file.contains("def "), "{file}");
 }
 
 #[test]
@@ -126,19 +174,39 @@ fn grep_shows_the_trimmed_call_line_next_to_each_caller() {
     let project = Project::new();
     let out = project.run(&["show", "src", "--grep", "getPlayables"]);
     assert!(
-        out.contains("    L19 │ $items = $this->playlists->getPlayables( $id );\n"),
+        out.contains(
+            "  L19  ← PlaylistResolver::getPlayables │ $items = $this->playlists->getPlayables( $id );\n"
+        ),
         "{out}"
     );
     assert!(
-        out.contains("    L14 │ return $this->resolver->getPlayables($id);\n"),
+        out.contains(
+            "  L14  ← Resolver::getPlayables │ return $this->resolver->getPlayables($id);\n"
+        ),
         "{out}"
+    );
+    // `--full`: az outline-alak, a hívás sora a hívó metódus alatt
+    let full = project.run(&["show", "src", "--grep", "getPlayables", "--full"]);
+    assert!(
+        full.contains("    L19 │ $items = $this->playlists->getPlayables( $id );\n"),
+        "{full}"
+    );
+    assert!(
+        full.contains("    L14 │ return $this->resolver->getPlayables($id);\n"),
+        "{full}"
     );
 }
 
 #[test]
 fn concrete_method_search_finds_calls_through_the_interface() {
     let project = Project::new();
-    let out = project.run(&["show", "src", "--grep", "PlaylistResolver::getPlayables"]);
+    let out = project.run(&[
+        "show",
+        "src",
+        "--grep",
+        "PlaylistResolver::getPlayables",
+        "--full",
+    ]);
     assert!(
         out.contains("  index()  L12-15\n"),
         "the interface-typed caller is missing:\n{out}"

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::*;
-use crate::algo::fixtures::{borrowed, child, class, function, with_ctor};
+use crate::algo::fixtures::{borrowed, child, class, function, method, with_ctor};
 use crate::model::FileGraph;
 
 fn adjacency(count: usize, edges: &[(usize, usize)]) -> scc::Adjacency {
@@ -91,7 +91,7 @@ fn a_three_class_method_cycle_is_reported_with_its_call_sites() {
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("A::x → B::y → C::z → A::x"), "{line}");
     assert!(
-        line.contains("lib/A.php:4, lib/B.php:8, lib/C.php:12"),
+        line.contains("(lib/{A.php:4, B.php:8, C.php:12})"),
         "{line}"
     );
 }
@@ -226,7 +226,52 @@ fn a_class_cycle_without_a_method_cycle_is_reported_at_class_level() {
     ];
     let out = arch(&files);
     assert!(out.contains("class cycle A → B → A"), "{out}");
-    assert!(out.contains("lib/A.php:4, lib/B.php:9"), "{out}");
+    assert!(out.contains("(lib/{A.php:4, B.php:9})"), "{out}");
+}
+
+#[test]
+fn a_class_cycle_and_a_ctor_cycle_over_the_same_classes_are_one_line() {
+    // A::x → B::y, B::z → A::w (a metódusok nem záródnak), és a két osztály egymást injektálja
+    let mut files = vec![
+        class(
+            "/p/lib/A.php",
+            "A",
+            &[("x", 13, &[("App\\B::y", 14)]), ("w", 18, &[])],
+        ),
+        class(
+            "/p/lib/B.php",
+            "B",
+            &[("y", 13, &[]), ("z", 18, &[("App\\A::w", 19)])],
+        ),
+    ];
+    files[0]
+        .1
+        .methods
+        .push(method(Some("A"), "__construct", 5, &["B $b"]));
+    files[1]
+        .1
+        .methods
+        .push(method(Some("B"), "__construct", 5, &["A $a"]));
+    let out = arch(&files);
+    assert!(out.contains("cycles (1):"), "{out}");
+    // az osztály-kör hívási helyei nem ismétlődnek: egy sor, az injektálás helyeivel
+    assert!(!out.contains("class cycle"), "{out}");
+    assert!(
+        out.contains(
+            "ctor cycle A → B → A  (lib/{A.php:5, B.php:5}; calls both ways, no method loop)"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn places_without_a_common_folder_stay_a_plain_list() {
+    let files = vec![
+        class("/p/lib/A.php", "A", &[("x", 3, &[("App\\B::y", 4)])]),
+        class("/p/src/B.php", "B", &[("y", 3, &[("App\\A::x", 8)])]),
+    ];
+    let out = arch(&files);
+    assert!(out.contains("(lib/A.php:4, src/B.php:8)"), "{out}");
 }
 
 #[test]
@@ -242,7 +287,7 @@ fn constructor_injection_cycles_are_reported_with_the_parameter_line() {
         .find(|l| l.contains("ctor cycle"))
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("A → B → C → A"), "{line}");
-    assert!(line.contains("lib/A.php:5"), "{line}");
+    assert!(line.contains("(lib/{A.php:5, "), "{line}");
 }
 
 #[test]

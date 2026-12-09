@@ -7,8 +7,14 @@
 //! maga, ősei, leszármazottai, trait-jei, mint a `field`-nél), `'x'` (idézőjelben: csak string / tömb-kulcs).
 //! A mező írás/olvasás-forrása a `field` AST-szkennere (`crate::field::access`); a többi (hívás, kulcs, konstans, sablon)
 //! soronkénti szöveg-keresés a PHP-fájlokon. A nem biztos egyezés (a fogadó nem bizonyíthatóan az osztály) ` ?` jelet kap.
+//!
+//! `Osztály::metódus`-nál (a nevet a család metódusként deklarálja) a `call` sorok a projekt hívó-indexéből jönnek
+//! (`calls`: biztos / `≈` / `?`, mint a `callers`-nél), és ha a név nem deklarált mező, a `::` alaknál nincs `read` /
+//! `write` sor. Az osztály teljes névvel is kérhető (`App\Billing\Invoice::total`): ha a rövid nevet több névtér is
+//! viseli, a rövid névre az első sor felsorolja őket (az eredmény összevont), a teljes név egyet választ.
 
 mod access;
+mod calls;
 mod js;
 mod other;
 mod py;
@@ -156,6 +162,39 @@ pub(crate) fn usage() -> &'static str {
     )
 }
 
+/// A teljes névvel kért osztály névtere: `App\Billing\Invoice::total` → `App\Billing`; rövid névnél `None`.
+fn namespace_of(input: &str) -> Option<String> {
+    let input = input.trim();
+    let (class, _) = input.rsplit_once("::").or_else(|| input.rsplit_once('.'))?;
+    let (namespace, _) = class.trim().trim_start_matches('\\').rsplit_once('\\')?;
+    (!namespace.is_empty()).then(|| namespace.to_owned())
+}
+
+/// Ha a rövid osztálynevet több névtér is viseli: egy sor a teljes nevekkel és a deklarációk helyével (az eredmény
+/// ilyenkor az összes ilyen osztályé; a teljes név egyet választ). Egyértelmű névnél `None`.
+fn same_name_note(class: &str, found: &crate::field::access::Access) -> Option<String> {
+    let mut named: Vec<(&str, String)> = Vec::new();
+    for (fqn, (file, line)) in found.fqns.iter().zip(&found.classes) {
+        if !named.iter().any(|(seen, _)| *seen == fqn.as_str()) {
+            named.push((fqn.as_str(), format!("{fqn} ({file}:{line})")));
+        }
+    }
+    if named.len() < 2 {
+        return None;
+    }
+    let count = named.len();
+    let list = named
+        .into_iter()
+        .map(|(_, shown)| shown)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(crate::tfl!(
+        crate::i18n::lang(),
+        "{count} classes named {class}, merged below: {list} · the full name picks one\n",
+        "{count} {class} nevű osztály, alább összevonva: {list} · a teljes név választ közülük\n"
+    ))
+}
+
 /// A `root` projektben a `scope` (fájl vagy mappa) alatti érintések listája; mindig rövid szöveg.
 pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String {
     let Some(query) = Query::parse(input) else {
@@ -188,6 +227,10 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
 
     let mut items: Vec<Item> = Vec::new();
     let mut family = None;
+    // az `Osztály::metódus` hívásai a hívó-indexből jöttek (a szöveg-keresés ne adjon `call` sort)
+    let mut index_calls = false;
+    // több azonos rövid nevű osztály: a kimenet első sora
+    let mut note: Option<String> = None;
     let mut laravel: Vec<Item> = Vec::new();
     // JS / TS / Vue és Python: AST-ből, fájlonként (a PHP-tól függetlenül)
     let others = other::scan(&root, &query);
@@ -195,16 +238,31 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
     let mut php = true;
     match &query {
         Query::Member { class, name } => {
-            let found = access::member(&root, class, name);
-            if found.access.classes.is_empty() {
+            let namespace = namespace_of(input);
+            let access::Member {
+                access: found,
+                items: mut own,
+            } = access::member(&root, namespace.as_deref(), class, name);
+            if found.classes.is_empty() {
                 if !others.class_known {
-                    return access::not_found(&found.access, class, name);
+                    return access::not_found(&found, class, name);
                 }
                 php = false;
             }
             if php {
-                items.extend(found.items);
-                family = Some(found.access);
+                if calls::declares_method(&root, &found, name) {
+                    // `Osztály::metódus`, és a név nem deklarált mező: a `->név` tulajdonság-hozzáférések más tagéi
+                    if input.contains("::") && found.declared.is_none() {
+                        own.retain(|item| !matches!(item.kind, Kind::Write | Kind::Read));
+                    }
+                    if let Some(called) = calls::from_index(&root, &found, name) {
+                        items.extend(called);
+                        index_calls = true;
+                    }
+                }
+                items.extend(own);
+                note = same_name_note(class, &found);
+                family = Some(found);
                 // Laravel-modellnél a `field` érintési pontjai is: ami ugyanazon a fájl:soron áll, csak egyszer szerepel
                 if let Some(kinds) = crate::field::laravel_touchpoints(&root, class, name) {
                     for (label, hits) in kinds {
@@ -231,7 +289,13 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
     }
     if php {
         let files = files_under(&root, &["php"]);
-        items.extend(text::scan(&root, &files, &query, family.as_ref()));
+        items.extend(text::scan(
+            &root,
+            &files,
+            &query,
+            family.as_ref(),
+            index_calls,
+        ));
     }
     items.extend(others.items);
 
@@ -246,5 +310,18 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
         (a.kind, &a.file, a.line, a.unsure).cmp(&(b.kind, &b.file, b.line, b.unsure))
     });
     items.dedup_by(|b, a| a.kind == b.kind && a.file == b.file && a.line == b.line);
-    render::render(input.trim(), &items, full)
+    // PHP: a `key` sor (a sor szövege), ha ugyanaz a fájl:sor már `write` / `read` — ugyanazt a sort nem mutatja kétszer
+    let accessed: std::collections::HashSet<(String, u32)> = items
+        .iter()
+        .filter(|item| matches!(item.kind, Kind::Write | Kind::Read) && item.file.ends_with(".php"))
+        .map(|item| (item.file.clone(), item.line))
+        .collect();
+    items.retain(|item| {
+        item.kind != Kind::Key || !accessed.contains(&(item.file.clone(), item.line))
+    });
+    let text = render::render(input.trim(), &items, full);
+    match note {
+        Some(note) => note + &text,
+        None => text,
+    }
 }

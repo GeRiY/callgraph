@@ -10,8 +10,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
-use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::model::{
+    CallToolResult, ContentBlock, Implementation, JsonObject, ServerCapabilities, ServerConfig,
+};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
+use serde_json::Value;
 
 use super::params::{
     FieldParams, FindCallersParams, FrameworkViewParams, GenerateParams, GuideParams, ImpactParams,
@@ -46,6 +49,12 @@ impl CallgraphServer {
         // a `next` csak a javaslatokkal (`--next` / `CALLGRAPH_NEXT=1`) van értelme: nélkülük nincs a listán (indulási token)
         if !crate::next::enabled() {
             tool_router.remove_route("next");
+        }
+        // indulási diéta: a generált sémákból kikerül, ami a modellnek nem mond semmit (lásd `slim_schema`)
+        for route in tool_router.map.values_mut() {
+            let mut schema = route.attr.input_schema.as_ref().clone();
+            slim_schema(&mut schema);
+            route.attr.input_schema = Arc::new(schema);
         }
         Self {
             runner,
@@ -173,7 +182,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Where a string literal (error message, key) or a constant is used / defined (substring; strings: regex if it has | ( [ …). Example: {\"kind\": \"strings\", \"pattern\": \"Order not found\"}. Calls of a function: `find_callers`; where to start a task: `locate`."
+        description = "Where a string literal (error message, key) or a constant is used / defined (substring; strings: regex if it has | ( [ …); `uses`: every touch of `x` / `Class.x` / `'key'`. Example: {\"kind\": \"strings\", \"pattern\": \"Order not found\"}. Calls of a function: `find_callers`; where to start a task: `locate`."
     )]
     async fn search(&self, Parameters(p): Parameters<SearchParams>) -> CallToolResult {
         self.execute(CommandKind::Search, ShowQuery::search(p))
@@ -204,7 +213,7 @@ impl CallgraphServer {
             idempotent_hint = true,
             open_world_hint = false
         ),
-        description = "Task slice of a route, controller action or page in <= 30 lines: route → middleware → action → FormRequest rules → models → Inertia page, props. Start here for \"work on this route/page\". Example: {\"target\": \"route::shelves.store\"}; also `GET:/shelves`, `ShelfController::store`, `Pages/Shelves/Browse.vue`, `livewire:counter`."
+        description = "Task slice of a route, controller action or page in <= 30 lines: route → middleware → action → FormRequest rules → models → Inertia page, props. Start here for \"work on this route/page\". Example: {\"target\": \"route::shelves.store\"}; also `GET:/shelves`, `ShelfController::store`, `Pages/Shelves/Browse.vue`, `livewire:counter`. `effects` (side effects), `to` (call path), `budget` (what to read to change it) also take `file::method`."
     )]
     async fn trace(&self, Parameters(p): Parameters<TraceParams>) -> CallToolResult {
         self.execute(CommandKind::FrameworkView, ShowQuery::trace(p))
@@ -453,5 +462,201 @@ fn to_result(result: Result<String, String>) -> CallToolResult {
     match result {
         Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
         Err(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
+    }
+}
+
+/// A `tools/list` diétája: a generált bemeneti sémából kikerül, ami csak indulási token (minden kliensnél, minden
+/// munkamenetben), és a modellnek nem mond semmit: a `$schema`, a `default: null | false`, a `format` (`uint8`…),
+/// a `minimum: 0` és a `maximum: 255` (az `u8` határai; a valódi határ, pl. a `trace` 1..8-a, marad), és az
+/// opcionális mezők `null`-ága (`["string","null"]` → `"string"`). A deszerializáló nem változik: a kihagyott és a
+/// kifejezett `null` érték továbbra is elfogadott (`Option` + `#[serde(default)]`).
+fn slim_schema(schema: &mut JsonObject) {
+    schema.shift_remove("$schema");
+    slim_node(schema);
+}
+
+/// Egy séma-csomópont és a gyerekei (`properties`, `$defs`, `anyOf` / `oneOf`, `items`). A `properties` és a `$defs`
+/// kulcsai nevek, nem séma-kulcsszavak: az `outline` `format` nevű mezője ezért megmarad.
+fn slim_node(node: &mut JsonObject) {
+    node.shift_remove("format");
+    if matches!(node.get("default"), Some(Value::Null | Value::Bool(false))) {
+        node.shift_remove("default");
+    }
+    for (key, limit) in [("minimum", 0), ("maximum", 255)] {
+        if node.get(key).and_then(Value::as_u64) == Some(limit) {
+            node.shift_remove(key);
+        }
+    }
+    drop_null_alternative(node);
+    for key in ["properties", "$defs"] {
+        if let Some(Value::Object(children)) = node.get_mut(key) {
+            for child in children.values_mut() {
+                if let Value::Object(child) = child {
+                    slim_node(child);
+                }
+            }
+        }
+    }
+    for key in ["anyOf", "oneOf"] {
+        if let Some(Value::Array(alternatives)) = node.get_mut(key) {
+            for alternative in alternatives {
+                if let Value::Object(alternative) = alternative {
+                    slim_node(alternative);
+                }
+            }
+        }
+    }
+    if let Some(Value::Object(items)) = node.get_mut("items") {
+        slim_node(items);
+    }
+}
+
+/// Az opcionális mező `null`-ága: `"type": ["string","null"]` → `"string"`, `anyOf: [X, {"type":"null"}]` → `X`
+/// (az `X` kulcsai a csomópontba kerülnek, a leírás mellé).
+fn drop_null_alternative(node: &mut JsonObject) {
+    let kept = match node.get("type") {
+        Some(Value::Array(types)) if types.len() == 2 && types.iter().any(is_null_name) => {
+            types.iter().find(|name| !is_null_name(name)).cloned()
+        }
+        _ => None,
+    };
+    if let Some(kept) = kept {
+        node.insert("type".to_owned(), kept);
+    }
+    let hoisted = match node.get("anyOf") {
+        Some(Value::Array(alternatives))
+            if alternatives.len() == 2 && alternatives.iter().any(is_null_schema) =>
+        {
+            alternatives
+                .iter()
+                .find(|alternative| !is_null_schema(alternative))
+                .and_then(Value::as_object)
+                .cloned()
+        }
+        _ => None,
+    };
+    if let Some(other) = hoisted {
+        node.shift_remove("anyOf");
+        node.extend(other);
+    }
+}
+
+fn is_null_name(value: &Value) -> bool {
+    value.as_str() == Some("null")
+}
+
+/// Pontosan `{"type": "null"}`.
+fn is_null_schema(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|schema| schema.len() == 1 && schema.get("type").is_some_and(is_null_name))
+}
+
+#[cfg(test)]
+mod tests {
+    use rmcp::schemars::schema_for;
+
+    use super::*;
+
+    fn slimmed(schema: &impl serde::Serialize) -> (JsonObject, String) {
+        let Ok(Value::Object(mut object)) = serde_json::to_value(schema) else {
+            panic!("the schema is an object");
+        };
+        slim_schema(&mut object);
+        let text = serde_json::to_string(&object).unwrap();
+        (object, text)
+    }
+
+    /// A zaj eltűnik, a tartalom marad: leírások, kötelező mezők, a valódi határok.
+    #[test]
+    fn slim_schema_drops_the_noise_and_keeps_the_content() {
+        let (trace, text) = slimmed(&schema_for!(TraceParams));
+        for noise in ["$schema", "\"default\"", "\"format\"", "\"null\"", "255"] {
+            assert!(!text.contains(noise), "{noise}: {text}");
+        }
+        assert_eq!(trace["required"], serde_json::json!(["target"]));
+        let depth = &trace["properties"]["depth"];
+        assert_eq!(depth["type"], "integer");
+        assert_eq!(depth["minimum"], 1);
+        assert_eq!(depth["maximum"], 8);
+        assert!(depth["description"].is_string(), "{text}");
+        assert_eq!(trace["properties"]["effects"]["type"], "boolean");
+        // a `budget` (u32) alsó határa (0) nem hír
+        let budget = &trace["properties"]["budget"];
+        assert_eq!(budget["type"], "integer");
+        assert!(budget.get("minimum").is_none(), "{text}");
+    }
+
+    /// Az `outline` `format` nevű mezője nem séma-kulcsszó: megmarad, a `null`-ág nélkül, a felsorolásra mutatva.
+    #[test]
+    fn slim_schema_keeps_a_property_named_format() {
+        let (outline, text) = slimmed(&schema_for!(OutlineParams));
+        let format = &outline["properties"]["format"];
+        assert!(format["description"].is_string(), "{text}");
+        assert!(format.get("anyOf").is_none(), "{text}");
+        let inline = format.get("enum").is_some();
+        assert!(inline || format["$ref"].is_string(), "{text}");
+        assert!(text.contains("\"hotspots\""), "{text}");
+        assert!(!text.contains("\"null\""), "{text}");
+        assert_eq!(outline["properties"]["full"]["type"], "boolean");
+        assert_eq!(outline["properties"]["project"]["type"], "string");
+    }
+
+    /// Egyik eszköz sémájában sem marad `default: null | false`, `$schema` vagy `null`-ág; a string | tömb `anyOf`
+    /// és a nem üres alapérték megmarad.
+    #[test]
+    fn no_schema_keeps_a_null_default_or_a_null_type() {
+        for schema in [
+            schema_for!(LocateParams),
+            schema_for!(OutlineParams),
+            schema_for!(MethodBodyParams),
+            schema_for!(FindCallersParams),
+            schema_for!(SearchParams),
+            schema_for!(FrameworkViewParams),
+            schema_for!(TraceParams),
+            schema_for!(FieldParams),
+            schema_for!(ImpactParams),
+            schema_for!(NotesParams),
+            schema_for!(ProfileParams),
+            schema_for!(PackageUsageParams),
+            schema_for!(GuideParams),
+            schema_for!(NextParams),
+            schema_for!(GenerateParams),
+            schema_for!(RenameParams),
+            schema_for!(UndoParams),
+        ] {
+            let (_, text) = slimmed(&schema);
+            for noise in [
+                "$schema",
+                "\"default\":null",
+                "\"default\":false",
+                "\"null\"",
+                "uint",
+                "255",
+            ] {
+                assert!(!text.contains(noise), "{noise}: {text}");
+            }
+            assert!(text.contains("\"description\""), "{text}");
+        }
+        let (_, body) = slimmed(&schema_for!(MethodBodyParams));
+        assert!(
+            body.contains("anyOf") && body.contains("\"array\""),
+            "{body}"
+        );
+    }
+
+    /// Csak a pontosan kételemű, `null`-t tartalmazó alak egyszerűsödik; más `anyOf` / típuslista érintetlen.
+    #[test]
+    fn only_the_null_alternative_collapses() {
+        let Value::Object(mut node) = serde_json::json!({
+            "type": ["string", "integer"],
+            "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": ["string", "null"]}}],
+        }) else {
+            panic!("an object");
+        };
+        slim_node(&mut node);
+        assert_eq!(node["type"], serde_json::json!(["string", "integer"]));
+        assert_eq!(node["anyOf"][1]["items"]["type"], "string");
+        assert_eq!(node["anyOf"].as_array().map(Vec::len), Some(2));
     }
 }

@@ -183,8 +183,12 @@ fn grep_with_a_match_has_no_recovery_hint() {
     let project = Project::new();
     for pattern in ["User::find", r"(^|::|\.|->)find$"] {
         let out = project.same_with_and_without_graph(&["show", "app", "--grep", pattern], "en");
-        assert!(out.contains("FILE  "), "{out}");
+        // mappára kérve találatonként egy sor (nem outline), a gráfos és a gráf nélküli úton azonosan
+        assert!(!out.contains("FILE  "), "{out}");
         assert!(out.contains("UserController"), "{out}");
+        let full = project
+            .same_with_and_without_graph(&["show", "app", "--grep", pattern, "--full"], "en");
+        assert!(full.contains("FILE  "), "{full}");
         assert!(!out.contains(GENERIC_TIP_EN), "{out}");
         for hint in [
             "ℹ",

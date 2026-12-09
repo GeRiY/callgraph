@@ -1,6 +1,7 @@
 //! A query facade: projektútvonalakból elemzett vagy cache-elt gráfokat ad.
 
 mod grep_compact;
+mod grep_defs;
 mod grep_depth;
 mod grep_flat;
 mod grep_text;
@@ -164,6 +165,9 @@ pub struct QueryEngine {
     /// A `--grep` nulla találatánál: a lekérdezett hatókör nevei (definíciók, hívás-célok) a „erre gondoltál”
     /// javaslathoz; találatnál üres marad (`query_filtered` tölti, `grep_text` veszi ki).
     scope_catalog: std::sync::Mutex<Option<Catalog>>,
+    /// A `--grep` találatok céljainak definíció-sorai (`def fájl:sor név(…)`, `grep_defs`): a `query_filtered` tölti a
+    /// szűrés előtti hatókörből, a `grep_text` veszi ki a kompakt (találatonként egysoros) alakhoz.
+    grep_defs: std::sync::Mutex<Vec<String>>,
 }
 
 impl QueryEngine {
@@ -194,6 +198,7 @@ impl QueryEngine {
             parse_issues: std::sync::Mutex::new(Vec::new()),
             warnings: std::sync::Mutex::new(Vec::new()),
             scope_catalog: std::sync::Mutex::new(None),
+            grep_defs: std::sync::Mutex::new(Vec::new()),
         }
     }
     /// A sorok a projekt-gráf szűkített tényeiből jöjjenek (`facts.bin`: egyetlen fájl a teljes hatókörre) — a
@@ -481,6 +486,12 @@ impl QueryEngine {
             }
             kept_rows.push(kept);
         }
+        // a találatok céljainak definíciói a hatókörből (a kompakt `--grep` alak `def` sorai)
+        if pattern.is_some() && !kept_rows.is_empty() {
+            let scope: Vec<&FileGraph> = rows.iter().map(|row| &*row.0).collect();
+            *self.grep_defs.lock().unwrap_or_else(|e| e.into_inner()) =
+                grep_defs::lines(&scope, &kept_rows);
+        }
         // nulla találat: a hatókör nevei a „erre gondoltál” javaslathoz (a szűrés előtti gráfokból)
         if kept_rows.is_empty() && pattern.is_some() {
             let catalog = Catalog::from_graphs(rows.iter().map(|row| &*row.0));
@@ -496,6 +507,11 @@ impl QueryEngine {
             .unwrap_or_else(|e| e.into_inner())
             .take()
             .unwrap_or_default()
+    }
+
+    /// A `query_filtered` által eltett definíció-sorok (egyszer vehetők ki).
+    pub(super) fn take_grep_defs(&self) -> Vec<String> {
+        std::mem::take(&mut *self.grep_defs.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// A szöveges kimenet útvonalai a projekt-gyökérhez relatívan: ha az abszolút gyökér legalább kétszer

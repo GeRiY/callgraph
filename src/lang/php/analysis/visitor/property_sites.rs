@@ -2,8 +2,12 @@
 //! (`=`, `.=`, `??=`, `[]=`, `++`, `unset` …), a tartalmazó osztállyal és függvénnyel, a fogadó alakjával. Mellette a fájl
 //! osztályai (ős, használt trait-ek, deklarálja-e a mezőt, van-e `__get` / `__set`). A `field` parancs általános
 //! (nem Laravel-modell) módja olvassa (`crate::field`); a projekt-gráfba nem kerül.
+//!
+//! A változón / kifejezésen át elért helyek (`$order->mezo`, `$this->current->mezo`) a fogadó típusát is kapják, ha a
+//! hívás-bejáró típuskövetése ismeri (`calls::receiver_types`: típusos paraméter, promotált konstruktor-paraméter,
+//! típusos / `@var` property, `new X`) — kérésre, a fájl második bejárásával; az index formátuma nem változik.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use mago_span::HasSpan;
 use mago_syntax::cst::Sequence;
@@ -36,17 +40,27 @@ pub(crate) struct PropertySite {
     pub class: Option<String>,
     /// A tartalmazó metódus / függvény neve (closure-ben is a külsőé).
     pub function: Option<String>,
+    /// A fogadó (`$valtozo`, `$this->prop`, `f()`) feloldott osztálya, ha a hívás-bejáró típuskövetése ismeri: típusos
+    /// paraméter, promotált konstruktor-paraméter, típusos / `@var` property, `new X` (`calls::receiver_types`).
+    pub receiver_type: Option<String>,
+    /// A típus nem deklarációból, hanem a változó egy nem-`new` értékadásából (hívás eredményéből) következtetett:
+    /// arra elég, hogy az osztályé legyen a hely, arra nem, hogy más osztályéként kimaradjon.
+    pub inferred: bool,
 }
 
 /// A fájl egy osztály-szerű deklarációja.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ClassDecl {
     pub name: String,
+    /// A fájl névtere (`App\Models`), ha van.
+    pub namespace: Option<String>,
     /// `class`, `trait`, `interface`, `enum`
     pub kind: &'static str,
     pub line: u32,
     /// Az ős rövid neve (`extends`).
     pub parent: Option<String>,
+    /// A megvalósított (interfésznél: kiterjesztett) interfészek rövid nevei.
+    pub implements: Vec<String>,
     /// A `use`-olt trait-ek rövid nevei.
     pub traits: Vec<String>,
     /// A mező deklarációjának sora (property vagy promotált konstruktor-paraméter), ha itt deklarált.
@@ -70,13 +84,26 @@ pub(crate) fn property_sites(path: &str, source: &[u8], field: &str) -> Property
         let mut state = State {
             parsed,
             field: field.trim_start_matches('$'),
+            namespace: namespace_of(source),
             classes: Vec::new(),
             stack: Vec::new(),
             functions: Vec::new(),
             writes: HashMap::new(),
             sites: Vec::new(),
+            offsets: Vec::new(),
+            reassigned: HashSet::new(),
         };
         walk_program(&Collector, parsed.program, &mut state);
+        // a fogadó-típusok csak akkor kellenek (második bejárás), ha van változón / kifejezésen át elért hely
+        let typed = |receiver: &Receiver| matches!(receiver, Receiver::Var(_) | Receiver::Expr);
+        if state.sites.iter().any(|site| typed(&site.receiver)) {
+            let types = super::calls::receiver_types(parsed);
+            for (site, offset) in state.sites.iter_mut().zip(&state.offsets) {
+                if typed(&site.receiver) {
+                    site.receiver_type = types.get(offset).cloned();
+                }
+            }
+        }
         PropertySites {
             classes: state.classes,
             sites: state.sites,
@@ -84,9 +111,24 @@ pub(crate) fn property_sites(path: &str, source: &[u8], field: &str) -> Property
     })
 }
 
+/// A fájl névtere a forrásból (`namespace App\Models;` vagy `namespace App\Models {`): az első ilyen sor.
+fn namespace_of(source: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(source);
+    text.lines().find_map(|line| {
+        let line = line.trim();
+        let line = line.strip_prefix("<?php").map_or(line, str::trim_start);
+        let name = line.strip_prefix("namespace ")?;
+        let name = name
+            .trim_end_matches(|c: char| c == ';' || c == '{' || c.is_whitespace())
+            .trim_start_matches('\\');
+        (!name.is_empty()).then(|| name.to_owned())
+    })
+}
+
 struct State<'p, 'a> {
     parsed: &'p ParsedFile<'a>,
     field: &'p str,
+    namespace: Option<String>,
     classes: Vec<ClassDecl>,
     /// A nyitott osztály-szerű deklarációk (anonim osztálynál `None`).
     stack: Vec<Option<String>>,
@@ -95,6 +137,10 @@ struct State<'p, 'a> {
     /// Az írás-célként megjelölt hozzáférések kezdő offsete → a művelet.
     writes: HashMap<u32, String>,
     sites: Vec<PropertySite>,
+    /// A helyek kezdő offsete (a `sites`-szal párhuzamosan): a fogadó-típusok kulcsa.
+    offsets: Vec<u32>,
+    /// Az aktuális függvényben nem-`new` értékkel felülírt változók (`$` nélkül): a típusuk csak következtetett.
+    reassigned: HashSet<String>,
 }
 
 fn lossy(bytes: &[u8]) -> String {
@@ -112,15 +158,17 @@ impl State<'_, '_> {
         kind: &'static str,
         name: &[u8],
         span: mago_span::Span,
-        parent: Option<String>,
+        (parent, implements): (Option<String>, Vec<String>),
         members: &Sequence<'_, ClassLikeMember<'_>>,
     ) {
         let name = lossy(name);
         let mut decl = ClassDecl {
             name: name.clone(),
+            namespace: self.namespace.clone(),
             kind,
             line: self.parsed.line_of(span.start.offset),
             parent,
+            implements,
             traits: Vec::new(),
             declares: None,
             declared_as: None,
@@ -225,13 +273,39 @@ impl State<'_, '_> {
     }
 
     fn record(&mut self, offset: u32, receiver: Receiver) {
+        let inferred = matches!(&receiver, Receiver::Var(name) if self.reassigned.contains(name));
+        self.offsets.push(offset);
         self.sites.push(PropertySite {
             line: self.parsed.line_of(offset),
             write: self.writes.get(&offset).cloned(),
             receiver,
             class: self.stack.last().cloned().flatten(),
             function: self.functions.last().cloned(),
+            receiver_type: None,
+            inferred,
         });
+    }
+
+    /// A függvény belépése: a változók következtetett típusai nem öröklődnek át.
+    fn open_function(&mut self, name: &[u8]) {
+        self.functions.push(lossy(name));
+        self.reassigned.clear();
+    }
+
+    /// `$x = <érték>`: `new X`-nél a típus biztos, minden más értéknél csak következtetett.
+    fn note_assignment(&mut self, n: &Assignment<'_>) {
+        if !n.operator.is_assign() {
+            return;
+        }
+        let Expression::Variable(Variable::Direct(v)) = n.lhs.unparenthesized() else {
+            return;
+        };
+        let name = lossy(v.name.strip_prefix(b"$").unwrap_or(v.name));
+        if matches!(n.rhs.unparenthesized(), Expression::Instantiation(_)) {
+            self.reassigned.remove(&name);
+        } else {
+            self.reassigned.insert(name);
+        }
     }
 
     fn receiver(&self, object: &Expression<'_>) -> Receiver {
@@ -259,25 +333,79 @@ impl<'ast, 'arena, 'p, 'a> Walker<'ast, 'arena, State<'p, 'a>> for Collector {
                 .next()
                 .map(|t| short(&s.parsed.text(t.span())))
         });
-        s.open_class("class", n.name.value, n.span(), parent, &n.members);
+        let implements = n
+            .implements
+            .as_ref()
+            .map(|i| {
+                i.types
+                    .iter()
+                    .map(|t| short(&s.parsed.text(t.span())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        s.open_class(
+            "class",
+            n.name.value,
+            n.span(),
+            (parent, implements),
+            &n.members,
+        );
     }
     fn walk_out_class(&self, _: &'ast Class<'arena>, s: &mut State<'p, 'a>) {
         s.close_class();
     }
     fn walk_in_trait(&self, n: &'ast Trait<'arena>, s: &mut State<'p, 'a>) {
-        s.open_class("trait", n.name.value, n.span(), None, &n.members);
+        s.open_class(
+            "trait",
+            n.name.value,
+            n.span(),
+            (None, Vec::new()),
+            &n.members,
+        );
     }
     fn walk_out_trait(&self, _: &'ast Trait<'arena>, s: &mut State<'p, 'a>) {
         s.close_class();
     }
     fn walk_in_interface(&self, n: &'ast Interface<'arena>, s: &mut State<'p, 'a>) {
-        s.open_class("interface", n.name.value, n.span(), None, &n.members);
+        let extends = n
+            .extends
+            .as_ref()
+            .map(|e| {
+                e.types
+                    .iter()
+                    .map(|t| short(&s.parsed.text(t.span())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        s.open_class(
+            "interface",
+            n.name.value,
+            n.span(),
+            (None, extends),
+            &n.members,
+        );
     }
     fn walk_out_interface(&self, _: &'ast Interface<'arena>, s: &mut State<'p, 'a>) {
         s.close_class();
     }
     fn walk_in_enum(&self, n: &'ast Enum<'arena>, s: &mut State<'p, 'a>) {
-        s.open_class("enum", n.name.value, n.span(), None, &n.members);
+        let implements = n
+            .implements
+            .as_ref()
+            .map(|i| {
+                i.types
+                    .iter()
+                    .map(|t| short(&s.parsed.text(t.span())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        s.open_class(
+            "enum",
+            n.name.value,
+            n.span(),
+            (None, implements),
+            &n.members,
+        );
     }
     fn walk_out_enum(&self, _: &'ast Enum<'arena>, s: &mut State<'p, 'a>) {
         s.close_class();
@@ -290,13 +418,13 @@ impl<'ast, 'arena, 'p, 'a> Walker<'ast, 'arena, State<'p, 'a>> for Collector {
     }
 
     fn walk_in_method(&self, n: &'ast Method<'arena>, s: &mut State<'p, 'a>) {
-        s.functions.push(lossy(n.name.value));
+        s.open_function(n.name.value);
     }
     fn walk_out_method(&self, _: &'ast Method<'arena>, s: &mut State<'p, 'a>) {
         s.functions.pop();
     }
     fn walk_in_function(&self, n: &'ast Function<'arena>, s: &mut State<'p, 'a>) {
-        s.functions.push(lossy(n.name.value));
+        s.open_function(n.name.value);
     }
     fn walk_out_function(&self, _: &'ast Function<'arena>, s: &mut State<'p, 'a>) {
         s.functions.pop();
@@ -305,6 +433,7 @@ impl<'ast, 'arena, 'p, 'a> Walker<'ast, 'arena, State<'p, 'a>> for Collector {
     fn walk_in_assignment(&self, n: &'ast Assignment<'arena>, s: &mut State<'p, 'a>) {
         let op = s.parsed.text(n.operator.span());
         s.mark(n.lhs, op.trim());
+        s.note_assignment(n);
     }
     fn walk_in_unary_prefix(&self, n: &'ast UnaryPrefix<'arena>, s: &mut State<'p, 'a>) {
         if n.operator.is_increment_or_decrement() {
@@ -439,6 +568,36 @@ function helper($o) { return $o->status; }
         assert_eq!(found.sites[0].receiver, Receiver::This);
         assert_eq!(found.sites[5].receiver, Receiver::Var("order".into()));
         assert_eq!(found.sites[8].receiver, Receiver::Expr);
+    }
+
+    #[test]
+    fn receivers_carry_the_tracked_type_and_classes_their_namespace() {
+        let src = "<?php\nnamespace App;\nuse App\\Models\\Order;\nclass Report implements Countable\n{\n    /** @var Order */\n    private $current;\n    public function run(Ticket $ticket, $loose)\n    {\n        $made = new Order();\n        $found = Order::find(1);\n        return [$ticket->status, $loose->status, $this->current->status, $made->status, $found->status];\n    }\n}\n";
+        let found = property_sites("r.php", src.as_bytes(), "status");
+        let types: Vec<(Option<&str>, bool)> = found
+            .sites
+            .iter()
+            .map(|s| (s.receiver_type.as_deref(), s.inferred))
+            .collect();
+        assert_eq!(
+            types,
+            vec![
+                // típusos paraméter
+                (Some("App\\Ticket"), false),
+                // típus nélkül
+                (None, false),
+                // `@var` property
+                (Some("App\\Models\\Order"), false),
+                // `new X`
+                (Some("App\\Models\\Order"), false),
+                // hívás eredménye: csak következtetett
+                (Some("App\\Models\\Order"), true),
+            ]
+        );
+        assert_eq!(found.classes[0].namespace.as_deref(), Some("App"));
+        assert_eq!(found.classes[0].implements, vec!["Countable".to_owned()]);
+        // `$this` fogadónál nincs típus-keresés
+        assert_eq!(sites().sites[0].receiver_type, None);
     }
 
     #[test]

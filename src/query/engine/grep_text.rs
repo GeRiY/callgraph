@@ -52,6 +52,10 @@ impl QueryEngine {
     ) -> Result<String> {
         let lang = crate::i18n::lang();
         let queried = scope_roots(self.root(), queried);
+        // mappára kért, mélység nélküli `--grep`: alapból a kompakt (találatonként egysoros) alak, a `def` sorokkal;
+        // a régi outline-alak a `--full`. Egy fájlra kérve marad az outline.
+        let compact = self.compact || (!full && queried.iter().any(|path| path.is_dir()));
+        let defs = self.take_grep_defs();
         let in_scope = |row: &CallerRow| {
             let file = Path::new(&row.file);
             let relative = file.strip_prefix(self.root()).unwrap_or(file);
@@ -77,14 +81,7 @@ impl QueryEngine {
             } else {
                 let layers = self.layers.as_ref().filter(|scope| scope.by_layer());
                 grep_flat(
-                    rows,
-                    &source,
-                    lang,
-                    full,
-                    limit,
-                    layers,
-                    &marks,
-                    self.compact,
+                    rows, &source, lang, full, limit, layers, &marks, compact, &defs,
                 )
             };
             // `Típus::metódus` mintánál a név szerinti (feloldatlan fogadójú) hívók is szóba jönnek

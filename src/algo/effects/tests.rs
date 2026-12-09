@@ -527,3 +527,289 @@ fn singular_counts_in_the_footer() {
         "{text}"
     );
 }
+
+// --- őszinte hiány: dinamikus hívás, szabály nélküli nyelv; Python / Rust / Go szabályok a bejárásban ---
+
+#[test]
+fn dynamic_calls_are_listed_in_the_footer_once_per_line() {
+    let files = [file(
+        "/p/app/Dispatcher.php",
+        "Dispatcher",
+        "run",
+        &[
+            // `app($class)->{$method}($order)`: ugyanazon a soron két dinamikus jelölés és az `app()` hívás
+            (
+                "dynamic",
+                "dynamic_call",
+                "app($class)->{$method}",
+                None,
+                None,
+                13,
+            ),
+            ("dynamic", "dynamic_call", "app($class)", None, None, 13),
+            ("func_call", "global_helper", "app", None, None, 13),
+            (
+                "dynamic",
+                "dynamic_call",
+                "app($other)->{$name}",
+                None,
+                None,
+                18,
+            ),
+        ],
+    )];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\Dispatcher::run"), 4);
+    assert_eq!(report.dynamic.len(), 2, "{report:?}");
+    assert_eq!(report.dynamic[0].1, 13);
+    assert_eq!(report.dynamic[1].1, 18);
+    // a dinamikus hívás nem név szerinti (`?::`) hívás, és nem hatás
+    assert_eq!(report.name_only, 0);
+    assert!(report.is_empty());
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let text = render(&graph, &report, "Dispatcher::run", &rel, Lang::En);
+    assert_eq!(
+        text,
+        "effects of Dispatcher::run  (depth 4; 1 method)\nno side effects found\n\
+         ? 2 dynamic calls not followed (app/Dispatcher.php:13, :18)\n"
+    );
+    let hu = render(&graph, &report, "Dispatcher::run", &rel, Lang::Hu);
+    assert!(
+        hu.ends_with("? 2 dinamikus hívás nincs követve (app/Dispatcher.php:13, :18)\n"),
+        "{hu}"
+    );
+}
+
+#[test]
+fn one_dynamic_call_is_singular_and_many_are_capped() {
+    let graph = project();
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let one = Report {
+        depth: 4,
+        visited: 2,
+        dynamic: vec![(0, 13)],
+        ..Report::default()
+    };
+    let text = render(&graph, &one, "x", &rel, Lang::En);
+    assert!(
+        text.ends_with("? 1 dynamic call not followed (app/Ctl.php:13)\n"),
+        "{text}"
+    );
+    let many = Report {
+        depth: 4,
+        visited: 2,
+        dynamic: vec![(0, 3), (0, 4), (0, 5), (0, 6), (0, 7)],
+        ..Report::default()
+    };
+    let text = render(&graph, &many, "x", &rel, Lang::En);
+    assert!(
+        text.ends_with("? 5 dynamic calls not followed (app/Ctl.php:3, :4, :5 … +2)\n"),
+        "{text}"
+    );
+    // a név szerinti lábléc után áll, külön sorban
+    let both = Report {
+        depth: 4,
+        visited: 2,
+        name_only: 1,
+        dynamic: vec![(0, 13)],
+        ..Report::default()
+    };
+    let text = render(&graph, &both, "x", &rel, Lang::En);
+    assert!(
+        text.ends_with(
+            "? not followed: 1 name-only call (--depth / callers to check)\n\
+             ? 1 dynamic call not followed (app/Ctl.php:13)\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_language_without_rules_is_named_instead_of_claiming_no_effects() {
+    let files = [file(
+        "/p/App/View.swift",
+        "View",
+        "load",
+        &[(
+            "method_call",
+            "external_call",
+            "URLSession.shared.dataTask",
+            None,
+            Some("URLSession.shared"),
+            6,
+        )],
+    )];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\View::load"), 4);
+    assert_eq!(report.unruled, [".swift"]);
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let text = render(&graph, &report, "View::load", &rel, Lang::En);
+    assert_eq!(
+        text,
+        "effects of View::load  (depth 4; 1 method)\n\
+         no effect rules for .swift here (PHP / JS / Python / Rust / Go only)\n"
+    );
+    let hu = render(&graph, &report, "View::load", &rel, Lang::Hu);
+    assert!(
+        hu.ends_with("itt nincs hatás-szabály (.swift); csak: PHP / JS / Python / Rust / Go\n"),
+        "{hu}"
+    );
+    // a szabállyal bíró nyelveknél marad a „nincs mellékhatás”
+    let php = project();
+    let quiet = analyze(&php, &start(&php, "App\\Ctl::store"), 4);
+    assert!(quiet.unruled.is_empty(), "{quiet:?}");
+}
+
+#[test]
+fn rust_file_and_process_calls_are_effects_with_short_labels() {
+    let files = [file(
+        "/p/src/store.rs",
+        "store",
+        "save",
+        &[
+            (
+                "func_call",
+                "native_rust",
+                "fs::write",
+                Some("std::fs::write"),
+                None,
+                6,
+            ),
+            (
+                "static_call",
+                "native_rust",
+                "Command::new",
+                Some("std::process::Command::new"),
+                None,
+                7,
+            ),
+            // a lánc vége ismeretlen fogadóval: nem hatás, nem követett hívás
+            (
+                "method_call",
+                "external_call",
+                "status",
+                Some("?::status"),
+                Some("Command::new(\"logger\")"),
+                7,
+            ),
+            ("macro", "macro_use", "format!", None, None, 8),
+        ],
+    )];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\store::save"), 4);
+    assert_eq!(labels(&report, Effect::Files), ["fs::write"]);
+    assert_eq!(labels(&report, Effect::Exec), ["Command::new"]);
+    assert!(!report.entries(Effect::Exec)[0].guess);
+    assert_eq!(report.name_only, 1);
+    assert!(report.unruled.is_empty());
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let text = render(&graph, &report, "store::save", &rel, Lang::En);
+    assert!(
+        text.contains("files      fs::write  src/store.rs:6\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("exec       Command::new  src/store.rs:7\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn python_calls_are_effects_and_unresolved_object_methods_are_not_followed() {
+    let files = [file(
+        "/p/tools/sync.py",
+        "Sync",
+        "run",
+        &[
+            ("func_call", "native_python", "open", None, None, 6),
+            (
+                "method_call",
+                "external_call",
+                "requests.post",
+                None,
+                Some("requests"),
+                7,
+            ),
+            // változónév szerinti fogadó: bizonytalan
+            (
+                "method_call",
+                "external_call",
+                "session.commit",
+                None,
+                Some("session"),
+                8,
+            ),
+            // fel nem oldott objektum-metódus: a bejárás nem lát mögé
+            (
+                "method_call",
+                "external_call",
+                "builder.finish",
+                None,
+                Some("builder"),
+                9,
+            ),
+            // beépített / szabványkönyvtári hívás: se hatás, se „nem követett”
+            ("func_call", "native_python", "print", None, None, 10),
+        ],
+    )];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\Sync::run"), 4);
+    assert_eq!(labels(&report, Effect::Files), ["open()"]);
+    assert_eq!(labels(&report, Effect::Http), ["requests.post"]);
+    let writes = report.entries(Effect::DbWrite);
+    assert_eq!(writes.len(), 1, "{report:?}");
+    assert!(writes[0].guess);
+    assert_eq!(writes[0].label, "session.commit");
+    assert_eq!(report.name_only, 1);
+}
+
+#[test]
+fn go_package_calls_are_effects() {
+    let files = [file(
+        "/p/cmd/main.go",
+        "main",
+        "run",
+        &[
+            (
+                "method_call",
+                "native_go",
+                "os.WriteFile",
+                None,
+                Some("os"),
+                6,
+            ),
+            (
+                "method_call",
+                "native_go",
+                "exec.Command",
+                None,
+                Some("exec"),
+                7,
+            ),
+            (
+                "method_call",
+                "external_call",
+                "s.db.Exec",
+                None,
+                Some("s"),
+                8,
+            ),
+            (
+                "method_call",
+                "native_go",
+                "fmt.Println",
+                None,
+                Some("fmt"),
+                9,
+            ),
+        ],
+    )];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\main::run"), 4);
+    assert_eq!(labels(&report, Effect::Files), ["os.WriteFile"]);
+    assert_eq!(labels(&report, Effect::Exec), ["exec.Command"]);
+    let writes = report.entries(Effect::DbWrite);
+    assert_eq!(writes.len(), 1, "{report:?}");
+    assert!(writes[0].guess);
+    assert_eq!(report.name_only, 0);
+}

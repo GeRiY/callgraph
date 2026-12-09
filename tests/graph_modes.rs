@@ -890,7 +890,10 @@ fn directory_hotspots_rank_the_hub_service_method_above_the_leaves() {
 #[test]
 fn single_file_hotspots_keep_the_file_local_output() {
     let out = hub_project().show(&["app/Services/HubService.php", "--format", "hotspots"]);
-    assert!(out.contains("\tin:") && out.contains("\tcc:"), "{out}");
+    // a fájl-nézet: rövid nevek, szóközzel tagolt mezők, a fejsor kimondja, hogy az `in` csak a fájl hívóit látja
+    assert!(out.starts_with("hotspots in "), "{out}");
+    assert!(out.contains(" in:") && out.contains(" cc:"), "{out}");
+    assert!(!out.contains('\t'), "{out}");
     assert!(!out.contains("PageRank"), "{out}");
 }
 
@@ -929,7 +932,7 @@ fn a_three_class_method_cycle_is_found_with_call_sites() {
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("A::x → B::y → C::z → A::x"), "{out}");
     assert!(
-        line.contains("app/Cyc/A.php:9, app/Cyc/B.php:9, app/Cyc/C.php:9"),
+        line.contains("(app/Cyc/{A.php:9, B.php:9, C.php:9})"),
         "{out}"
     );
     assert!(out.lines().count() <= 25, "{out}");
@@ -966,7 +969,7 @@ fn a_constructor_injection_cycle_is_found() {
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("A → B → C → A"), "{out}");
     assert!(
-        line.contains("app/Ctor/A.php:7, app/Ctor/B.php:7, app/Ctor/C.php:7"),
+        line.contains("(app/Ctor/{A.php:7, B.php:7, C.php:7})"),
         "{out}"
     );
 }
@@ -1168,4 +1171,240 @@ fn the_mcp_outline_schema_offers_the_arch_format_and_runs_it() {
     );
     let text = result["content"][0]["text"].as_str().unwrap_or_default();
     assert!(text.contains("A::x → B::y → C::z → A::x"), "{result}");
+}
+
+// --- őszinte hiány a `trace` módokban: kétértelmű osztálynév, dinamikus hívás, Python / Rust hatások ---
+
+const BILLING_INVOICE: &str = "<?php
+
+namespace App\\Billing;
+
+class Invoice
+{
+    public function total(): float
+    {
+        return 1.0;
+    }
+}
+";
+
+const LEGACY_INVOICE: &str = "<?php
+
+namespace App\\Legacy;
+
+class Invoice
+{
+    public function total(): float
+    {
+        return 2.0;
+    }
+}
+";
+
+const INVOICE_SERVICE: &str = "<?php
+
+namespace App\\Billing;
+
+class InvoiceService
+{
+    public function render(Invoice $invoice): string
+    {
+        return 'total ' . $invoice->total();
+    }
+}
+";
+
+/// Két `Invoice` osztály (más névtérben) azonos `total` metódussal, és az egyik hívója.
+fn two_invoices() -> Project {
+    Project::plain(&[
+        ("app/Billing/Invoice.php", BILLING_INVOICE),
+        ("app/Legacy/Invoice.php", LEGACY_INVOICE),
+        ("app/Billing/InvoiceService.php", INVOICE_SERVICE),
+    ])
+}
+
+#[test]
+fn a_short_class_name_shared_by_two_classes_is_one_line_in_budget_mode() {
+    let project = two_invoices();
+    let out = project.trace(&["Invoice::total", "--budget", "300"]);
+    // nem az egyik osztályt adja szó nélkül: egy sor a két fájllal
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert!(out.starts_with("2 classes named Invoice: "), "{out}");
+    assert!(out.contains("app/Billing/Invoice.php"), "{out}");
+    assert!(out.contains("app/Legacy/Invoice.php"), "{out}");
+    assert!(out.trim_end().ends_with("— use file::method"), "{out}");
+    // a teljes név (más kis-/nagybetűvel is) és a `fájl::metódus` alak egyértelmű
+    for target in [
+        "App\\Billing\\Invoice::total",
+        "app\\billing\\Invoice::total",
+        "app/Billing/Invoice.php::total",
+    ] {
+        let exact = project.trace(&[target, "--budget", "300"]);
+        assert!(
+            exact.starts_with("context Invoice::total  app/Billing/Invoice.php:"),
+            "{target}: {exact}"
+        );
+        assert!(!exact.contains("app/Legacy/"), "{target}: {exact}");
+    }
+}
+
+#[test]
+fn effects_and_to_name_the_ambiguity_in_the_header() {
+    let project = two_invoices();
+    let effects = project.trace(&["Invoice::total", "--effects"]);
+    assert!(
+        effects.starts_with(
+            "effects of Invoice::total (2 classes named Invoice)  (depth 4; 2 methods)\n"
+        ),
+        "{effects}"
+    );
+    // a teljes névvel csak az az egy osztály indul
+    let exact = project.trace(&["App\\Legacy\\Invoice::total", "--effects"]);
+    assert!(
+        exact.starts_with("effects of Invoice::total  (depth 4; 1 method)\n"),
+        "{exact}"
+    );
+    // `--to`: a kétértelmű végpont megjegyzése az első sor végén, az út sorai változatlanok
+    let path = project.trace(&["InvoiceService::render", "--to", "Invoice::total"]);
+    let mut lines = path.lines();
+    let head = lines.next().unwrap_or_default();
+    assert!(
+        head.starts_with("path InvoiceService::render → Invoice::total"),
+        "{path}"
+    );
+    assert!(head.ends_with("(2 classes named Invoice)"), "{path}");
+    assert!(
+        lines.next().is_some_and(|line| line.starts_with("1. ")),
+        "{path}"
+    );
+    let single = project.trace(&[
+        "InvoiceService::render",
+        "--to",
+        "App\\Billing\\Invoice::total",
+    ]);
+    assert!(!single.contains("classes named"), "{single}");
+}
+
+const DISPATCHER: &str = "<?php
+
+namespace App\\Workflow;
+
+class Dispatcher
+{
+    public function run(string $action, $order)
+    {
+        $spec = config('workflow.actions.' . $action);
+        [$class, $method] = explode('@', $spec) + [1 => 'handle'];
+        return app($class)->{$method}($order);
+    }
+}
+";
+
+#[test]
+fn a_dynamic_call_is_reported_in_the_effects_footer() {
+    let project = Project::plain(&[("app/Workflow/Dispatcher.php", DISPATCHER)]);
+    let out = project.trace(&["Dispatcher::run", "--effects"]);
+    assert!(
+        out.starts_with("effects of Dispatcher::run  (depth 4; 1 method)\n"),
+        "{out}"
+    );
+    assert!(
+        out.lines()
+            .any(|line| line == "? 1 dynamic call not followed (app/Workflow/Dispatcher.php:11)"),
+        "{out}"
+    );
+}
+
+const SYNC_MAIN_RS: &str = "mod store;
+
+use std::process::Command;
+
+fn main() {
+    let rows = store::load(\"orders.csv\");
+    store::save(\"paid.csv\", &rows);
+    notify(rows.len());
+}
+
+fn notify(count: usize) {
+    let _ = Command::new(\"logger\").arg(format!(\"synced {count}\")).status();
+}
+";
+
+const SYNC_STORE_RS: &str = "use std::fs;
+
+pub fn load(path: &str) -> Vec<String> {
+    fs::read_to_string(path)
+        .map(|text| text.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+pub fn save(path: &str, rows: &[String]) {
+    write_atomic(path, &rows.join(\"\\n\"));
+}
+
+fn write_atomic(path: &str, text: &str) {
+    let tmp = format!(\"{path}.tmp\");
+    fs::write(&tmp, text).expect(\"write\");
+    fs::rename(&tmp, path).expect(\"rename\");
+}
+
+pub fn describe() -> &'static str {
+    \"DELETE FROM orders is never run here\"
+}
+";
+
+#[test]
+fn rust_effects_list_file_and_process_calls_down_the_call_chain() {
+    let project = Project::plain(&[
+        ("tools/sync/src/main.rs", SYNC_MAIN_RS),
+        ("tools/sync/src/store.rs", SYNC_STORE_RS),
+    ]);
+    let out = project.trace(&["tools/sync/src/main.rs::main", "--effects"]);
+    let files = line(&out, "files");
+    assert!(
+        files.contains("fs::read_to_string  tools/sync/src/store.rs:4"),
+        "{out}"
+    );
+    assert!(files.contains("fs::write  :15"), "{out}");
+    assert!(files.contains("fs::rename  :16"), "{out}");
+    let exec = line(&out, "exec");
+    assert!(
+        exec.contains("Command::new  tools/sync/src/main.rs:12"),
+        "{out}"
+    );
+    // a feloldott `std::process::Command` biztos; a soha le nem futó SQL-szöveg nem hatás
+    assert!(!exec.contains('?'), "{out}");
+    assert!(!out.contains("db "), "{out}");
+    assert!(!out.contains("no side effects"), "{out}");
+    assert!(!out.contains("no effect rules"), "{out}");
+}
+
+const SYNC_PY: &str = "import subprocess
+import requests
+
+
+def sync(path):
+    with open(path, \"w\") as fh:
+        fh.write(\"x\")
+    subprocess.run([\"logger\", \"done\"])
+    requests.post(\"https://example.test/hook\")
+";
+
+#[test]
+fn python_effects_list_file_process_and_http_calls() {
+    let project = Project::plain(&[("tools/sync.py", SYNC_PY)]);
+    let out = project.trace(&["tools/sync.py::sync", "--effects"]);
+    assert!(
+        line(&out, "files").contains("open()  tools/sync.py:6"),
+        "{out}"
+    );
+    assert!(
+        line(&out, "exec").contains("subprocess.run  tools/sync.py:8"),
+        "{out}"
+    );
+    assert!(
+        line(&out, "http").contains("requests.post  tools/sync.py:9"),
+        "{out}"
+    );
+    assert!(!out.contains("no effect rules"), "{out}");
 }

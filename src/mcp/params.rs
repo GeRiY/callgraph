@@ -58,7 +58,7 @@ pub(crate) enum FrameworkView {
 pub(crate) struct OutlineParams {
     /// File or directory (project-relative).
     pub path: String,
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
     /// outline (default), api (public surface), flow (branches), summary, hotspots, arch (layers, cycles), unused (dead methods), stats.
@@ -110,7 +110,7 @@ pub(crate) struct MethodBodyParams {
     /// File lines `a-b`, `a` or `a-`: those lines; with `method`: its body within the range.
     #[serde(default)]
     pub lines: Option<String>,
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
     /// Include the docblock.
@@ -136,7 +136,7 @@ pub(crate) struct FindCallersParams {
     /// Instead of `pattern`: callers of this method (`name`, `Type::method`, `name@L<line>`) defined in `path`. Only `depth`, `full` apply.
     #[serde(default)]
     pub method: Option<String>,
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
     /// 1 = direct callers; 2–5 = callers of callers.
@@ -162,14 +162,14 @@ pub(crate) struct FindCallersParams {
 // `search`: string-literál vagy konstans keresése.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct SearchParams {
-    /// strings: string literals; constants: constant uses and definitions; uses: all touches of `x`, `Class.x`, `'key'` (PHP).
+    /// strings: string literals; constants: constant uses and definitions; uses: every touch of `x`, `Class.x`, `'key'` (def / write / read / call / key).
     pub kind: SearchKind,
     /// Substring; strings: regex if it has `| ^ $ ( ) [ ] \ * + ? {`.
     pub pattern: String,
     /// Scope; default: whole root.
     #[serde(default)]
     pub path: Option<String>,
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
     /// Only files of this layer.
@@ -187,7 +187,7 @@ pub(crate) struct FrameworkViewParams {
     pub view: FrameworkView,
     /// Directory or file, e.g. `routes`, `app`.
     pub path: String,
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
     /// Lift the 400-line cap.
@@ -200,7 +200,7 @@ pub(crate) struct FrameworkViewParams {
 pub(crate) struct TraceParams {
     /// `route::password.reset`, `GET:/events/{event}`, `EventController::show` or `Pages/Events/Show.vue`.
     pub target: String,
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
     /// Side effects reachable from the target.
@@ -223,7 +223,7 @@ pub(crate) struct TraceParams {
 pub(crate) struct FieldParams {
     /// `<Class>.<field>`, e.g. `Client.phone` or `Order.status`.
     pub target: String,
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -240,7 +240,7 @@ pub(crate) struct ImpactParams {
     /// Caller levels 1–3.
     #[serde(default)]
     pub depth: Option<u8>,
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -262,7 +262,7 @@ pub(crate) struct NotesParams {
     /// Only notes under this path.
     #[serde(default)]
     pub path: Option<String>,
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -272,7 +272,7 @@ pub(crate) struct NotesParams {
 pub(crate) struct LocateParams {
     /// The task's names and terms in code form (function / class / file names, columns, routes); a string works too. An element with spaces = a phrase matched against string literals; `route::events.show` = a route; `--orange-500` = a CSS property.
     pub terms: OneOrMany,
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
     /// Every match, not just the top 5.
@@ -316,7 +316,7 @@ pub(crate) struct GenerateParams {
     /// With `replace`: refuse unless the replaced text still has this sha256 prefix.
     #[serde(default)]
     pub expect: Option<String>,
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -371,7 +371,7 @@ pub(crate) struct RenameParams {
     /// Class: keep the Eloquent table name (`protected $table`).
     #[serde(default)]
     pub keep_table: bool,
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -404,7 +404,7 @@ pub(crate) struct UndoParams {
     /// File to restore from its newest backup; default: the whole last change (all files of the last generate / rename).
     #[serde(default)]
     pub file: Option<String>,
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -474,7 +474,7 @@ impl Choice {
 // `project_profile`: a projekt architektúrája, rétegei és mintái.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct ProfileParams {
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
     /// Per-folder details and layer call pairs.
@@ -496,7 +496,7 @@ pub(crate) struct PackageUsageParams {
     /// Every call line per file.
     #[serde(default)]
     pub calls: bool,
-    /// Project alias (default: cwd; see `projects`).
+    /// Project alias.
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -664,6 +664,52 @@ mod tests {
                 assert!(!schema.contains(hungarian), "{hungarian}: {schema}");
             }
         }
+    }
+
+    /// A séma már nem hirdeti a `null`-t (`tools/list` diéta), de a kliens kifejezett `null`-ja az opcionális
+    /// mezőkre továbbra is ugyanaz, mint a kihagyott mező.
+    #[test]
+    fn explicit_null_for_an_optional_param_is_still_accepted() {
+        let outline: OutlineParams = serde_json::from_value(serde_json::json!({
+            "path": "src", "project": null, "format": null, "method": null, "layer": null
+        }))
+        .unwrap();
+        assert_eq!(
+            outline,
+            OutlineParams {
+                path: "src".into(),
+                ..OutlineParams::default()
+            }
+        );
+        let trace: TraceParams = serde_json::from_value(serde_json::json!({
+            "target": "route::a", "project": null, "effects": null, "depth": null, "to": null, "budget": null
+        }))
+        .unwrap();
+        assert_eq!(
+            trace,
+            TraceParams {
+                target: "route::a".into(),
+                ..TraceParams::default()
+            }
+        );
+        let callers: FindCallersParams = serde_json::from_value(serde_json::json!({
+            "pattern": "x", "path": null, "method": null, "project": null, "depth": null, "layer": null
+        }))
+        .unwrap();
+        assert!(callers.path.is_none() && callers.depth.is_none() && callers.layer.is_none());
+        let search: SearchParams = serde_json::from_value(serde_json::json!({
+            "kind": "uses", "pattern": "Order.status", "path": null, "project": null, "layer": null
+        }))
+        .unwrap();
+        assert!(search.path.is_none() && search.project.is_none());
+        let impact: ImpactParams = serde_json::from_value(
+            serde_json::json!({"diff": null, "depth": null, "project": null}),
+        )
+        .unwrap();
+        assert_eq!(impact, ImpactParams::default());
+        let guide: GuideParams =
+            serde_json::from_value(serde_json::json!({"topic": null})).unwrap();
+        assert!(guide.topic.is_none());
     }
 
     #[test]
