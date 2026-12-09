@@ -17,6 +17,7 @@ mod outline;
 mod outline_config;
 mod outline_members;
 mod outline_procedural;
+mod outline_template;
 mod parse_errors;
 mod reexports;
 mod selection;

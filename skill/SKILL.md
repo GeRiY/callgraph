@@ -18,13 +18,13 @@ bash $CG <file>::<method> --body  # 3. one method, line-numbered (several: ::a,b
 bash $CG <dir> --grep '(^|::|\.|->)name$'  # 4. who calls it + the call line; --depth 2 = callers of callers
 ```
 
-Question → call (each after `bash $CG`):
+Question → call (each after `bash $CG`; `<dir>` may be `.`):
 
-- a string literal / a constant: `<dir> --strings 'Order not found'` / `<dir> --const STATUS_ACTIVE`
+- a string literal (plain substring, not a regex) / a constant: `<dir> --strings 'Order not found'` / `<dir> --const STATUS_ACTIVE`
 - field rename, who writes a field: `field Order.status`, `<dir> --uses Order.status`, `callers Order.status`
 - where an interface / config key is used: `<dir> --uses PaymentGateway` / `<dir> --uses workflow.actions`
 - N+1, loops, branches: `<file> --format flow`
-- cycles, layers: `<dir> --format arch`; central / hot code: `--format hotspots`; dead code: `--format unused`
+- cycles, layers: `<dir> --format arch`; central / hot code: `<dir> --format hotspots`; dead code: `<dir> --format unused` (check one verdict: `callers <file>::<method>`)
 - events → listeners: `<dir> --format events` (also `routes`, `validation`, `jobs`)
 - a route / action / page end to end: `trace route::events.show`
 - side effects: `trace <file>::<method> --effects`; call path: `trace A --to B`; what to read to change X: `trace X --budget`

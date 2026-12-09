@@ -182,6 +182,19 @@ fn real_callees(graph: &CallGraph, node: NodeId) -> impl Iterator<Item = &Edge> 
     })
 }
 
+/// A kimenő bekötés-élek (event → figyelő, job …): a biztos (`Via`) mellett a találgatott (`Guess`: csak a
+/// `handle(Event $e)` típus-jelzés köti, regisztráció nélkül) is — az utóbbi sora `?`-t kap.
+fn wire_callees(graph: &CallGraph, node: NodeId) -> impl Iterator<Item = &Edge> {
+    graph.callees(node).iter().filter(move |edge| {
+        let target = graph.node(edge.to);
+        edge.to != node
+            && is_wire(edge)
+            && matches!(edge.certainty, Certainty::Via | Certainty::Guess)
+            && !target.is_leaf()
+            && !target.has(FLAG_SYNTHETIC)
+    })
+}
+
 /// Az összes jelölt sor a célhoz.
 pub(super) fn collect(env: &Env<'_>, target: NodeId) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
@@ -257,9 +270,6 @@ pub(super) fn collect(env: &Env<'_>, target: NodeId) -> Vec<Item> {
     for edge in real_callees(graph, target) {
         let certain = edge.certainty == Certainty::Certain;
         if is_wire(edge) {
-            if edge.certainty == Certainty::Via {
-                push(&mut items, wiring_item(env, target, edge, 1, false));
-            }
             continue;
         }
         if first_callees.contains(&edge.to) {
@@ -276,6 +286,21 @@ pub(super) fn collect(env: &Env<'_>, target: NodeId) -> Vec<Item> {
             },
         );
     }
+    // bekötések (1. mélység), és alattuk még egy lépés: a figyelő által indított job / event célja
+    let mut wired: HashSet<NodeId> = HashSet::new();
+    for edge in wire_callees(graph, target) {
+        push(&mut items, wiring_item(env, target, edge, 1, false));
+        if !wired.insert(edge.to) {
+            continue;
+        }
+        let unsure = edge.certainty == Certainty::Guess;
+        for next in wire_callees(graph, edge.to)
+            .filter(|next| next.to != target)
+            .take(PER_PARENT)
+        {
+            push(&mut items, wiring_hop(env, next, unsure));
+        }
+    }
     // hívottak és bekötések (2. mélység)
     let mut second = 0;
     for &parent in &first_callees {
@@ -286,9 +311,6 @@ pub(super) fn collect(env: &Env<'_>, target: NodeId) -> Vec<Item> {
                 continue;
             }
             if is_wire(edge) {
-                if edge.certainty == Certainty::Via {
-                    found.push(wiring_item(env, parent, edge, 2, true));
-                }
                 continue;
             }
             if taken.insert(edge.to) {
@@ -300,6 +322,11 @@ pub(super) fn collect(env: &Env<'_>, target: NodeId) -> Vec<Item> {
                 });
             }
         }
+        found.extend(
+            wire_callees(graph, parent)
+                .filter(|edge| edge.to != target)
+                .map(|edge| wiring_item(env, parent, edge, 2, true)),
+        );
         found.sort_by(|a, b| b.score.total_cmp(&a.score));
         for item in found.into_iter().take(PER_PARENT) {
             if second >= MAX_SECOND {
@@ -346,13 +373,41 @@ fn wiring_item(env: &Env<'_>, from: NodeId, edge: &Edge, depth: u8, nested: bool
     {
         text.push_str(&format!(" (reg {})", env.place(registered)));
     }
+    // regisztráció nélküli, csak típus-jelzésből felismert figyelő: bizonytalan (mint az `--effects` sorában)
+    let certain = edge.certainty != Certainty::Guess;
+    if !certain {
+        text.push_str(" ?");
+    }
     if nested {
         text.insert_str(0, "  ");
     }
     Item {
         section: Section::Wiring,
         depth,
-        score: env.score(edge.to, true, depth),
+        score: env.score(edge.to, certain, depth),
+        text,
+    }
+}
+
+/// A bekötött figyelő alatti következő lépés (a figyelő jobot / eventet indít): `  út:sor  → Job::handle  út:sor`;
+/// kód és aláírás nélkül (a sor a figyelő fájljával mutat a szülőjére). Bizonytalan szülő alatt ez is `?`.
+fn wiring_hop(env: &Env<'_>, edge: &Edge, unsure: bool) -> Item {
+    let to = env.graph.node(edge.to);
+    let certain = !unsure && edge.certainty != Certainty::Guess;
+    let mut text = format!(
+        "  {}  → {}  {}:{}",
+        env.place(edge.call_site),
+        env.label(edge.to),
+        (env.rel)(env.graph.node_file(edge.to)),
+        to.line
+    );
+    if !certain {
+        text.push_str(" ?");
+    }
+    Item {
+        section: Section::Wiring,
+        depth: 2,
+        score: env.score(edge.to, certain, 2),
         text,
     }
 }

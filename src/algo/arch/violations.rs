@@ -269,7 +269,11 @@ pub(crate) fn section(ctx: &Ctx<'_>) -> Vec<String> {
     }
     let more = found.items.len().saturating_sub(shown);
     if more > 0 {
-        lines.push(crate::tfl!(lang, "  +{more} more", "  +{more} további"));
+        lines.push(crate::tfl!(
+            lang,
+            "  +{more} more (--full)",
+            "  +{more} további (--full)"
+        ));
     }
     let notes = found.notes;
     if notes > 0 {

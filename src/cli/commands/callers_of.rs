@@ -482,6 +482,112 @@ struct Writer<'g> {
     sites: Vec<(u32, bool)>,
 }
 
+/// Egy biztos hívó nélküli író konfigból vezérelt belépője: a `config/<név>.php` bejegyzése (`'archive' =>
+/// X::class` / `'Osztály@metódus'`), és a kulcsot olvasó, dinamikusan hívó metódus (`app($class)->{$method}()`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DynamicEntry {
+    /// A konfig-fájl kulcsa a gráfban (a gyökérhez fűzött út) és a bejegyzés sora.
+    config: String,
+    line: u32,
+    /// A bejegyzés kulcsának utolsó szegmense (`archive`).
+    key: String,
+    /// A dinamikusan hívó metódus: fájl-kulcs, konténer, név és a dinamikus hívás sora.
+    file: String,
+    container: Option<String>,
+    caller: String,
+    call_line: u32,
+}
+
+/// Egy biztos hívó nélküli író: a kiírt neve és a konfigból vezérelt belépői (lehet üres).
+struct Orphan {
+    label: String,
+    entries: Vec<DynamicEntry>,
+}
+
+/// A string-literál (`workflow.actions.`) alatt van-e a teljes konfig-kulcs (`workflow.actions.archive`).
+fn key_under(key: &str, literal: &str) -> bool {
+    let literal = literal.trim().trim_end_matches('.');
+    !literal.is_empty()
+        && key
+            .strip_prefix(literal)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// A `method` (a `file_graph` osztályának metódusa) konfigból vezérelt belépői: a konfig-bejegyzések, amelyek értéke
+/// az osztály (`X::class` → `handle` / `__invoke`) vagy `'Osztály@metódus'`, párosítva a kulcsukat olvasó
+/// (`config('workflow.actions.' . $x)`), dinamikus hívást tartalmazó metódusokkal — ugyanaz a szabály, amellyel a
+/// hívási gráf (`algo::graph`, `dynamic_targets`) a találgatott élt húzza. A `config_key` a konfig relatív útjából
+/// (`config/workflow.php`) gráf-kulcsot csinál.
+fn dynamic_entries(
+    files: &[(&str, &FileGraph)],
+    configs: &[crate::uses::config::ConfigFile],
+    config_key: &dyn Fn(&str) -> String,
+    file_graph: &FileGraph,
+    method: &Method,
+) -> Vec<DynamicEntry> {
+    let Some(container) = method.container.as_deref() else {
+        return Vec::new();
+    };
+    let class = match file_graph.namespace.as_deref().filter(|ns| !ns.is_empty()) {
+        Some(namespace) => format!("{namespace}\\{container}"),
+        None => container.to_owned(),
+    };
+    let name = plain_name(&method.name);
+    let mut out: Vec<DynamicEntry> = Vec::new();
+    for config in configs {
+        for entry in &config.entries {
+            let Some((target, action)) = entry.target() else {
+                continue;
+            };
+            let named = match action {
+                Some(action) => action.eq_ignore_ascii_case(name),
+                None => name == "handle" || name == "__invoke",
+            };
+            if !named || !target.trim_start_matches('\\').eq_ignore_ascii_case(&class) {
+                continue;
+            }
+            let key = entry.key(&config.name);
+            for &(path, other) in files {
+                if !path.to_ascii_lowercase().ends_with(".php") {
+                    continue;
+                }
+                for call in other.calls.iter().filter(|call| call.is_dynamic()) {
+                    let Some(caller) = call.caller.as_deref() else {
+                        continue;
+                    };
+                    let listed = out.iter().any(|seen| {
+                        seen.line == entry.line
+                            && seen.file == path
+                            && seen.container == call.container
+                            && seen.caller == caller
+                    });
+                    let reads = other.calls.iter().any(|read| {
+                        read.container == call.container
+                            && read.caller == call.caller
+                            && crate::algo::graph::is_config_read(read)
+                    }) && other.strings.iter().any(|string| {
+                        string.container == call.container
+                            && string.caller == call.caller
+                            && key_under(&key, &string.value)
+                    });
+                    if reads && !listed {
+                        out.push(DynamicEntry {
+                            config: config_key(&config.file),
+                            line: entry.line,
+                            key: entry.path.last().cloned().unwrap_or_default(),
+                            file: path.to_owned(),
+                            container: call.container.clone(),
+                            caller: caller.to_owned(),
+                            call_line: call.line,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// A `line` sort befoglaló (legbelső) metódus.
 fn enclosing(graph: &FileGraph, line: u32) -> Option<&Method> {
     graph
@@ -599,7 +705,10 @@ impl CallersOfCommand {
         }
         let mut found = DefinitionCallers::default();
         // az írók, akiknek nincs biztos hívójuk (konfigból / dinamikusan hívott belépési pont lehet)
-        let mut orphans: Vec<String> = Vec::new();
+        let mut orphans: Vec<Orphan> = Vec::new();
+        // a konfig-fájlok és a fájl-gráfok listája csak akkor kell, ha van hívó nélküli író
+        let mut configs: Option<Vec<crate::uses::config::ConfigFile>> = None;
+        let mut files: Option<Vec<(&str, &FileGraph)>> = None;
         for writer in &writers {
             let (Some(file_graph), Some(method)) = (writer.graph, writer.method) else {
                 continue;
@@ -614,14 +723,56 @@ impl CallersOfCommand {
                 self.depth,
             )?;
             if !one.certain.iter().any(|row| row.level == 1) {
-                orphans.push(qualified(
-                    method.container.as_deref(),
-                    plain_name(&method.name),
-                ));
+                let entries = dynamic_entries(
+                    files.get_or_insert_with(|| graph.slim_graphs().collect()),
+                    configs.get_or_insert_with(|| crate::uses::config::load_all(root)),
+                    &key_of,
+                    file_graph,
+                    method,
+                );
+                orphans.push(Orphan {
+                    label: qualified(method.container.as_deref(), plain_name(&method.name)),
+                    entries,
+                });
             }
             found.certain.extend(one.certain);
             found.probable.extend(one.probable);
             found.uncertain.extend(one.uncertain);
+        }
+        // a konfigból vezérelt belépő (a dinamikusan hívó metódus) hívói a 2. szinttől: találgatott láncon
+        // függnek, ezért `?`-t kapnak; a név szerinti listáik nem kellenek (azok az írók hívóié)
+        if self.depth >= 2 {
+            let mut followed: Vec<(&str, Option<&str>, &str)> = Vec::new();
+            for entry in orphans.iter().flat_map(|orphan| &orphan.entries) {
+                let id = (
+                    entry.file.as_str(),
+                    entry.container.as_deref(),
+                    entry.caller.as_str(),
+                );
+                if followed.contains(&id) {
+                    continue;
+                }
+                followed.push(id);
+                let Some(file_graph) = graph.slim_graph(&entry.file) else {
+                    continue;
+                };
+                let Some(method) = file_graph.methods.iter().find(|method| {
+                    method.container == entry.container && method.name == entry.caller
+                }) else {
+                    continue;
+                };
+                let one = graph.caller_index().definition_callers(
+                    &entry.file,
+                    file_graph,
+                    method,
+                    self.depth - 1,
+                )?;
+                found.certain.extend(one.certain.into_iter().map(|mut row| {
+                    row.level += 1;
+                    row.guessed = true;
+                    row
+                }));
+            }
         }
         merge(&mut found);
         let mut source = SourceLines::default();
@@ -692,7 +843,7 @@ impl CallersOfCommand {
 fn render_field(
     view: &View<'_>,
     writers: &[Writer<'_>],
-    orphans: &[String],
+    orphans: &[Orphan],
     reads: usize,
 ) -> String {
     let lang = view.lang;
@@ -792,7 +943,9 @@ fn render_field(
             "== level {level} — {what}\n",
             "== {level}. szint — {what}\n"
         ));
-        if rows.is_empty() {
+        // a konfigból vezérelt belépő az 1. szint sora akkor is, ha biztos hívó nincs
+        let dynamic = level == 1 && orphans.iter().any(|orphan| !orphan.entries.is_empty());
+        if rows.is_empty() && !dynamic {
             out.push_str(if level == 1 {
                 pick(lang, "  (no certain caller)\n", "  (nincs biztos hívó)\n")
             } else {
@@ -801,17 +954,48 @@ fn render_field(
             break;
         }
         linked(view, rows, &clashing, &mut out);
-        if level == 1 && !orphans.is_empty() {
-            let list = orphans.join(", ");
-            out.push_str(&tfl!(
-                lang,
-                "  no certain caller: {list}\n",
-                "  nincs biztos hívója: {list}\n"
-            ));
+        if level == 1 {
+            orphan_lines(view, orphans, &mut out);
         }
     }
     name_only_sections(view, &mut out);
     out
+}
+
+/// A biztos hívó nélküli írók sorai az 1. szint végén: a konfigból vezérelt belépővel
+/// (`  Író::m  ← ? config/workflow.php:6 archive → Dispatcher::run app/Workflow/Dispatcher.php:13 (dynamic)`), a
+/// többi egy közös `no certain caller: …` sorban.
+fn orphan_lines(view: &View<'_>, orphans: &[Orphan], out: &mut String) {
+    let lang = view.lang;
+    let dynamic = pick(lang, "dynamic", "dinamikus");
+    let mut bare: Vec<&str> = Vec::new();
+    for orphan in orphans {
+        if orphan.entries.is_empty() {
+            bare.push(&orphan.label);
+        }
+        for entry in &orphan.entries {
+            writeln!(
+                out,
+                "  {}  ← ? {}:{} {} → {} {}:{} ({dynamic})",
+                orphan.label,
+                relative(view.root, &entry.config),
+                entry.line,
+                entry.key,
+                qualified(entry.container.as_deref(), plain_name(&entry.caller)),
+                relative(view.root, &entry.file),
+                entry.call_line
+            )
+            .unwrap();
+        }
+    }
+    if !bare.is_empty() {
+        let list = bare.join(", ");
+        out.push_str(&tfl!(
+            lang,
+            "  no certain caller: {list}\n",
+            "  nincs biztos hívója: {list}\n"
+        ));
+    }
 }
 
 /// A gráf `wanted` szerinti metódusai a definíciók sorrendjében; azonos (konténer, név) egyszer.
@@ -1148,7 +1332,9 @@ fn linked(
         ))
     });
     for row in rows {
-        let tail = format!("  ← {}", shown_target(view, row, clashing));
+        // bizonytalan lépésen (sablon-URI-s HTTP-link, konfigból vezérelt dinamikus hívás) függő sor: `?`
+        let unsure = if row.guessed { " ?" } else { "" };
+        let tail = format!("  ← {}{unsure}", shown_target(view, row, clashing));
         if row.caller == TOP_LEVEL {
             out.push_str(&top_level_line(view, row, &tail));
             continue;
@@ -1224,6 +1410,89 @@ mod tests {
             .iter()
             .position(|m| m.name == "rank" && m.container.as_deref() == Some(container))
             .unwrap()
+    }
+
+    /// A konfigból vezérelt belépő: a `config/workflow.php` bejegyzése és a kulcsot olvasó, dinamikusan hívó metódus.
+    #[test]
+    fn a_config_entry_pairs_the_writer_with_the_dynamic_dispatcher() {
+        use crate::model::{Call, DYNAMIC_CALL, FileGraphBuilder, StringLit};
+        let method = |class: &str, name: &str| Method {
+            container: Some(class.to_owned()),
+            name: name.to_owned(),
+            line: 9,
+            end_line: Some(14),
+            visibility: None,
+            is_static: false,
+            is_abstract: false,
+            kind: None,
+            params: Vec::new(),
+            return_type: None,
+            doc_types: None,
+            doc: None,
+            body: None,
+        };
+        let within = |call: Call, line: u32| {
+            call.at(line)
+                .within(Some("Dispatcher".to_owned()), Some("run".to_owned()))
+        };
+        let mut dispatcher = FileGraphBuilder::new("/p/app/Workflow/Dispatcher.php");
+        dispatcher.namespace_if_unset(Some("App\\Workflow".to_owned()));
+        dispatcher.method(method("Dispatcher", "run"));
+        dispatcher.call(within(
+            Call::new("func_call", "config", "external_call"),
+            11,
+        ));
+        dispatcher.call(within(
+            Call::new("method_call", "{$method}", DYNAMIC_CALL),
+            13,
+        ));
+        dispatcher.string(StringLit {
+            container: Some("Dispatcher".to_owned()),
+            caller: Some("run".to_owned()),
+            line: 11,
+            end_line: None,
+            value: "workflow.actions.".to_owned(),
+            inline: false,
+        });
+        let dispatcher = dispatcher.build();
+        let mut action = FileGraphBuilder::new("/p/app/Workflow/ArchiveAction.php");
+        action.namespace_if_unset(Some("App\\Workflow".to_owned()));
+        action.method(method("ArchiveAction", "handle"));
+        action.method(method("ArchiveAction", "other"));
+        let action = action.build();
+        let config = crate::uses::config::ConfigFile::parse(
+            "workflow",
+            "config/workflow.php",
+            "<?php\n\nreturn [\n    'actions' => [\n        'cancel' => 'App\\Services\\OrderService@cancel',\n        'archive' => \\App\\Workflow\\ArchiveAction::class,\n    ],\n];\n",
+        );
+        let files = [
+            ("/p/app/Workflow/Dispatcher.php", &dispatcher),
+            ("/p/app/Workflow/ArchiveAction.php", &action),
+        ];
+        let key = |file: &str| format!("/p/{file}");
+        let found = dynamic_entries(
+            &files,
+            std::slice::from_ref(&config),
+            &key,
+            &action,
+            &action.methods[0],
+        );
+        assert_eq!(
+            found,
+            [DynamicEntry {
+                config: "/p/config/workflow.php".to_owned(),
+                line: 6,
+                key: "archive".to_owned(),
+                file: "/p/app/Workflow/Dispatcher.php".to_owned(),
+                container: Some("Dispatcher".to_owned()),
+                caller: "run".to_owned(),
+                call_line: 13,
+            }]
+        );
+        // a konfig a `handle`-t (vagy `__invoke`-ot) hívja: más metódusnak nincs ilyen belépője
+        assert!(dynamic_entries(&files, &[config], &key, &action, &action.methods[1]).is_empty());
+        assert!(key_under("workflow.actions.archive", "workflow.actions."));
+        assert!(!key_under("workflow.actions.archive", "workflow.act"));
     }
 
     #[test]

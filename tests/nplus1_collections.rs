@@ -239,8 +239,12 @@ fn flow_lists_the_builder_queries_and_the_relation_query() {
         relation.contains("foreach Customer::all() → query? L60 $customer->orders()->count()"),
         "{relation}"
     );
-    // az előre betöltött ciklus (68–70) továbbra sem kap sort
-    assert_eq!(loop_line(&out, 68), None, "{out}");
+    // az előre betöltött ciklus (68–70) nem riaszt: a sora az előtöltést mondja
+    assert_eq!(
+        loop_line(&out, 68),
+        Some("loop L68-70 foreach Order::with('customer')->get() → eager with('customer'), no N+1"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -256,8 +260,8 @@ fn flow_marks_the_row_closure_of_an_unknown_method_as_an_unsure_loop() {
     // a sor-paraméter nélküli closure (77. sor) nem ciklus
     assert_eq!(loop_line(&out, 77), None, "{out}");
     assert!(!out.contains("L77"), "{out}");
-    // összesen: a két építő-ciklus és a bizonytalan
-    assert_eq!(out.matches("loop L").count(), 3, "{out}");
+    // összesen: a két építő-ciklus, a bizonytalan és az előtöltött
+    assert_eq!(out.matches("loop L").count(), 4, "{out}");
 }
 
 #[test]

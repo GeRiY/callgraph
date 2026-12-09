@@ -78,7 +78,7 @@ fn element(el: &Element, facts: &mut TemplateFacts) {
     walk(&el.children, facts);
 }
 
-fn is_component_tag(tag: &str) -> bool {
+pub(super) fn is_component_tag(tag: &str) -> bool {
     if BUILTIN.contains(&tag.to_ascii_lowercase().as_str()) {
         return false;
     }

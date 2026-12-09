@@ -99,6 +99,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         s.tracker.clear_locals();
         s.callables.clear();
         s.query_vars.clear();
+        s.relation_vars.clear();
         self.register_callable_params(s, &n.parameter_list);
         s.tracker
             .set("__caller", s.caller.clone().unwrap_or_default());
@@ -115,6 +116,8 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         };
         // az értékből kikövetkeztetett típus erősebb a `@var`-nál
         let name = super::lossy(v.name);
+        // az újra értékadott változó már nem a reláció eleme
+        s.relation_vars.remove(&name);
         let ty = self
             .typed_expr(s, n.rhs)
             .or_else(|| self.var_doc_type(s, n.span().start.offset, &name));
@@ -124,6 +127,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
     }
     fn walk_in_foreach(&self, n: &Foreach<'arena>, s: &mut State) {
         self.foreach_var_types(s, n);
+        self.foreach_relation_var(s, n);
         self.enter_foreach(s, n);
     }
     fn walk_out_foreach(&self, n: &Foreach<'arena>, s: &mut State) {
@@ -160,6 +164,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         s.caller = Some(super::lossy(n.name.value));
         s.tracker.clear_locals();
         s.query_vars.clear();
+        s.relation_vars.clear();
         self.register_callable_params(s, &n.parameter_list);
         self.type_params(s, &n.parameter_list, Some(n.span().start.offset));
     }
@@ -168,6 +173,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
             s.caller = frame.caller;
             s.tracker = frame.tracker;
             s.callables = frame.callables;
+            s.relation_vars.clear();
         }
     }
     fn walk_in_closure(&self, n: &Closure<'arena>, s: &mut State) {

@@ -324,6 +324,28 @@ fn a_method_cycle_whose_classes_inject_each_other_is_one_ctor_and_method_line() 
 }
 
 #[test]
+fn method_cycles_come_first_and_ctor_only_cycles_last() {
+    // egy négy osztályos ctor-gyűrű (metódus-kör nélkül) és egy két osztályos metódus-kör: a metódus-kör áll elöl
+    let files = vec![
+        with_ctor("/p/lib/P.php", "P", &["Q $q"], &[]),
+        with_ctor("/p/lib/Q.php", "Q", &["R $r"], &[]),
+        with_ctor("/p/lib/R.php", "R", &["S $s"], &[]),
+        with_ctor("/p/lib/S.php", "S", &["P $p"], &[]),
+        class("/p/lib/A.php", "A", &[("x", 3, &[("App\\B::y", 4)])]),
+        class("/p/lib/B.php", "B", &[("y", 3, &[("App\\A::x", 8)])]),
+    ];
+    let out = arch(&files);
+    assert!(out.contains("cycles (2):"), "{out}");
+    let first = out
+        .find("  method cycle A::x")
+        .unwrap_or_else(|| panic!("{out}"));
+    let last = out
+        .find("  ctor cycle P")
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(first < last, "{out}");
+}
+
+#[test]
 fn a_larger_ctor_group_names_its_members() {
     // A → B → C → D → A gyűrű és C ↔ E: öt tagú csoport, nincs minden tagon átmenő kör
     let files = vec![

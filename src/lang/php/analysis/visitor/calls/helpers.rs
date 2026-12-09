@@ -235,7 +235,70 @@ impl Collector<'_, '_> {
                 let base = self.chain_ref(s, c.object)?;
                 Some(format!("{base}>{name}"))
             }
+            // `$item->product->isInStock()`: a fogadó egy típusos modell reláció-property-je
+            Expression::Access(Access::Property(_)) => self.relation_chain(s, e, '.'),
             _ => None,
+        }
+    }
+
+    /// A reláció-property (`$order->customer`, `$item->product`, `$this->order->customer`) késleltetett lánc-típusa:
+    /// `Ns\Order::.customer` — a `.név` láncszem a modell egy-az-egyhez relációjának célmodellje, a `*név` (`mark`)
+    /// a többes reláció eleme (`foreach ($order->orderItems as $item)`). A kezdet egy típusos kifejezés, `$this`
+    /// (a saját osztály), vagy egy reláción át típusos változó (`State::relation_vars`). Hogy a property valóban
+    /// reláció-e, az index dönti el (a modell másik fájlban lehet): ha nem az, a lánc feloldatlan marad.
+    pub(super) fn relation_chain(
+        &self,
+        s: &State,
+        e: &Expression<'_>,
+        mark: char,
+    ) -> Option<String> {
+        let Expression::Access(Access::Property(p)) = strip(e) else {
+            return None;
+        };
+        let ClassLikeMemberSelector::Identifier(i) = &p.property else {
+            return None;
+        };
+        let name = lossy(i.value);
+        if let Some(ty) = self.receiver_type(s, p.object) {
+            return Some(format!("{}::{mark}{name}", ty.trim_start_matches('\\')));
+        }
+        match strip(p.object) {
+            Expression::Variable(Variable::Direct(v)) if v.name == b"$this" => {
+                s.container.as_ref()?;
+                Some(format!(
+                    "{}::{mark}{name}",
+                    s.resolver.resolve_class("self")
+                ))
+            }
+            Expression::Variable(Variable::Direct(v)) => {
+                let base = s.relation_vars.get(&lossy(v.name))?;
+                Some(format!("{base}>{mark}{name}"))
+            }
+            Expression::Access(Access::Property(_)) => {
+                let base = self.relation_chain(s, p.object, '.')?;
+                Some(format!("{base}>{mark}{name}"))
+            }
+            _ => None,
+        }
+    }
+
+    /// `foreach ($order->orderItems as $item)`: ha az `$item` típusa másból nem derül ki, a reláció eleme
+    /// (`Ns\Order::*orderItems`) — késleltetett lánc-típusként a `State::relation_vars`-ban.
+    pub(super) fn foreach_relation_var(&self, s: &mut State, n: &Foreach<'_>) {
+        let value = match &n.target {
+            ForeachTarget::Value(t) => t.value,
+            ForeachTarget::KeyValue(t) => t.value,
+        };
+        let Expression::Variable(Variable::Direct(v)) = strip(value) else {
+            return;
+        };
+        let name = lossy(v.name);
+        s.relation_vars.remove(&name);
+        if s.tracker.type_of(&name).is_some() {
+            return;
+        }
+        if let Some(chain) = self.relation_chain(s, n.expression, '*') {
+            s.relation_vars.insert(name, chain);
         }
     }
 
@@ -409,6 +472,8 @@ impl Collector<'_, '_> {
             let name = lossy(p.variable.name);
             saved.push((name.clone(), s.tracker.type_of(&name)));
             s.tracker.remove(&name);
+            // a paraméter a reláción át típusos külső változót is elfedi (az nem áll vissza: a biztos oldal)
+            s.relation_vars.remove(&name);
         }
         s.shadowed.push(saved);
         self.type_params(s, list, None);

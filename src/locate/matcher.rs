@@ -23,6 +23,9 @@ pub(crate) enum Kind {
     Definition,
     /// A fájl neve a kifejezés (kiterjesztéssel vagy anélkül), vagy az út vége (`pages/checkout.vue`).
     FileName,
+    /// A fájl vagy a tároló neve a kifejezés + egy szerep-utótag (`refund` ~ `RefundService`, `RefundController`,
+    /// `refund_repository.py`): a fogalom saját modulja — a puszta név-részletnél (`RefundApprovedMail`) erősebb jel.
+    RoleName,
     /// Az út egy mappájának neve a kifejezés (`opensearch` ~ `apis/recommend/opensearch/article_analyze.py`): a
     /// fájlnévnél gyengébb jel, a fájl témáját adja.
     PathPart,
@@ -105,6 +108,110 @@ pub(crate) struct Hit {
     pub term: usize,
     pub kind: Kind,
     pub symbol: Symbol,
+}
+
+/// A szerep-utótagok (`RoleName`): a név utolsó szava, ha előtte pontosan a kifejezés szavai állnak.
+const ROLE_SUFFIXES: &[&str] = &[
+    "service",
+    "controller",
+    "repository",
+    "repo",
+    "manager",
+    "handler",
+    "provider",
+    "gateway",
+    "client",
+    "api",
+    "store",
+    "model",
+    "processor",
+    "resolver",
+    "facade",
+    "engine",
+    "module",
+    "router",
+    "helper",
+    "helpers",
+    "util",
+    "utils",
+    "dao",
+    "action",
+    "page",
+    "view",
+];
+
+/// A hívás hiánya ezeknél a metódusneveknél nem jelent holt kódot: a keretrendszer, a nyelv vagy egy trait hívja.
+const HOOK_NAMES: &[&str] = &[
+    "handle",
+    "boot",
+    "booted",
+    "register",
+    "render",
+    "mount",
+    "main",
+    "run",
+    "setup",
+    "teardown",
+    "up",
+    "down",
+    "rules",
+    "authorize",
+    "toarray",
+    "definition",
+    "build",
+    "fmt",
+    "from",
+    "into",
+    "try_from",
+    "default",
+    "drop",
+    "clone",
+    "eq",
+    "hash",
+    "next",
+    "deref",
+    "new",
+];
+
+/// Az ilyen végű osztály metódusait jellemzően a keretrendszer hívja (útvonal, esemény, sor, parancs).
+const ENTRY_CLASS_SUFFIXES: &[&str] = &[
+    "controller",
+    "listener",
+    "subscriber",
+    "job",
+    "command",
+    "middleware",
+    "observer",
+    "policy",
+    "provider",
+    "request",
+    "resource",
+    "mail",
+    "notification",
+    "rule",
+    "seeder",
+    "factory",
+    "handler",
+    "event",
+    "exception",
+    "migration",
+    "component",
+    "cast",
+    "scope",
+    "test",
+    "tests",
+];
+
+/// A név (a szavai: `ident_words`) a kifejezés + egy szerep-utótag-e: `refund` ~ `RefundService`, `work order` ~
+/// `WorkOrdersController` (egyes / többes szám tűréssel); a hosszabb név (`RefundEventServiceProvider`) nem az.
+fn role_name(term: &Term, ident_words: &[String]) -> bool {
+    let Some((last, head)) = ident_words.split_last() else {
+        return false;
+    };
+    !term.words.is_empty()
+        && head.len() == term.words.len()
+        && ROLE_SUFFIXES.contains(&last.as_str())
+        && head.iter().zip(&term.words).all(|(x, w)| same_word(x, w))
 }
 
 /// A kifejezések illesztése egy fájl tényeire.
@@ -266,7 +373,7 @@ impl<'a> Matcher<'a> {
         let mut hits = Vec::new();
         self.file_name(rel, code, &mut hits);
         if code {
-            self.definitions(graph, &mut hits);
+            self.definitions(rel, graph, &mut hits);
             self.properties(rel, graph, &mut hits);
             self.strings(rel, graph, &mut hits);
             self.calls(graph, &mut hits);
@@ -371,7 +478,18 @@ impl<'a> Matcher<'a> {
             } else if joined.as_ref().is_some_and(|run| run.contains(&i)) {
                 Self::push(hits, i, Kind::Whole, Symbol::File);
             } else if code && term.matches_words(&stem_words) {
-                Self::push(hits, i, Kind::NamePart, Symbol::File);
+                if role_name(term, &stem_words) {
+                    Self::push(hits, i, Kind::RoleName, Symbol::File);
+                    // a fogalom saját mappájában álló szerep-fájl (`Refunds/RefundService.php`): a mappa külön
+                    // egyezés, a rangsor a kettőt összeadja
+                    if !t.contains('/')
+                        && let Some(dir) = dir_match(rel, term)
+                    {
+                        Self::push(hits, i, Kind::PathPart, Symbol::Dir { name: dir });
+                    }
+                } else {
+                    Self::push(hits, i, Kind::NamePart, Symbol::File);
+                }
             } else if code
                 && !t.contains('/')
                 && let Some(dir) = dir_match(rel, term)
@@ -381,7 +499,40 @@ impl<'a> Matcher<'a> {
         }
     }
 
-    fn definitions(&self, graph: &FileGraph, hits: &mut Vec<Hit>) {
+    /// A hívó-index „nincs hívó” jelzése megáll-e a metódusra (`callers: 0`, a rangsorban hátrébb): csak valódi
+    /// osztály / struct hívható metódusára, ha a hívás hiánya tényleg holt kódra utal — nem tesztfájl, a tároló nem
+    /// örököl és nem valósít meg semmit (a szülő / interfész felől hívhatják), a neve nem keretrendszer-belépési
+    /// pont (`…Controller`, `…Job`), a metódus nem mágikus és nem ismert horog (`handle`, `boot`, `fmt`).
+    fn provably_uncalled(rel: &str, graph: &FileGraph, m: &crate::model::Method) -> bool {
+        let Some(owner) = m.container.as_deref() else {
+            return false;
+        };
+        let Some(container) = graph.containers.iter().find(|c| c.name == owner) else {
+            return false;
+        };
+        let inherits = [
+            container.extends.as_ref(),
+            container.implements.as_ref(),
+            container.traits.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|names| !names.is_empty());
+        if !matches!(container.kind.as_str(), "class" | "struct") || inherits {
+            return false;
+        }
+        let name = split_member(&m.name).1.to_lowercase();
+        if name.starts_with("__") || name.starts_with("test") || HOOK_NAMES.contains(&name.as_str())
+        {
+            return false;
+        }
+        let entry_class = words(short_name(owner))
+            .last()
+            .is_some_and(|last| ENTRY_CLASS_SUFFIXES.contains(&last.as_str()));
+        !entry_class && !super::rank::is_test_path(rel)
+    }
+
+    fn definitions(&self, rel: &str, graph: &FileGraph, hits: &mut Vec<Hit>) {
         // a fájlról elnevezett modul-tároló (`module stride_tricks.py`) ugyanazt mondaná, mint a fájlnév-egyezés:
         // kimarad, hogy ne vigyen el egy indoklás-sort
         let base = graph.file.rsplit(['/', '\\']).next().unwrap_or("");
@@ -401,16 +552,20 @@ impl<'a> Matcher<'a> {
             self.name_hits(&c.name, None, Kind::Whole, symbol, hits);
         }
         for m in &graph.methods {
-            let symbol =
-                || Symbol::Method {
+            let symbol = || {
+                let callable = !crate::query::format::parens(m).is_empty();
+                let mut callers = self
+                    .callers
+                    .of(m.container.as_deref(), &m.name, &graph.file);
+                callers.uncalled =
+                    callers.uncalled && callable && Self::provably_uncalled(rel, graph, m);
+                Symbol::Method {
                     container: m.container.clone(),
                     name: m.name.clone(),
                     line: m.line,
                     end: m.end_line.unwrap_or(m.line),
-                    callable: !crate::query::format::parens(m).is_empty(),
-                    callers: self
-                        .callers
-                        .of(m.container.as_deref(), &m.name, &graph.file),
+                    callable,
+                    callers,
                     // only a real class / struct / trait container qualifies the row (a Python module-level
                     // function's container is the module itself): an empty separator means "print it bare"
                     sep: if graph.containers.iter().any(|c| {
@@ -420,7 +575,8 @@ impl<'a> Matcher<'a> {
                     } else {
                         ""
                     },
-                };
+                }
+            };
             self.name_hits(
                 &m.name,
                 m.container.as_deref(),
@@ -535,7 +691,10 @@ impl<'a> Matcher<'a> {
             } else if run.as_ref().is_some_and(|run| run.contains(&i)) {
                 Self::push(hits, i, joined, symbol());
             } else if term.matches_words(name_words.get_or_insert_with(|| words(name))) {
-                Self::push(hits, i, Kind::NamePart, symbol());
+                // a tároló neve a kifejezés + szerep-utótag (`class RefundService`)
+                let role = joined == Kind::Whole && role_name(term, &words(short_name(name)));
+                let kind = if role { Kind::RoleName } else { Kind::NamePart };
+                Self::push(hits, i, kind, symbol());
             }
         }
     }
@@ -662,7 +821,7 @@ impl<'a> Matcher<'a> {
 fn identifier_hit(hit: &Hit) -> bool {
     let kind = matches!(
         hit.kind,
-        Kind::Whole | Kind::Definition | Kind::FileName | Kind::NamePart
+        Kind::Whole | Kind::Definition | Kind::FileName | Kind::RoleName | Kind::NamePart
     );
     let symbol = match hit.symbol {
         Symbol::File

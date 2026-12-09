@@ -190,6 +190,27 @@ fn catalog_collects_definitions_and_suggests_in_order() {
 }
 
 #[test]
+fn suggestions_prefer_callables_over_types_and_drop_framework_builtins() {
+    // `refund`: a típus (`Refund`) és a keretrendszer beépítettje (`vue::ref`) helyett a hívható nevek — a hasonló
+    // nevű, majd amelyiknek a neve, végül amelyiknek a típusa tartalmazza a szót
+    let php = "<?php\nclass Refund {}\n\nclass Order\n{\n    public function refunds() {}\n    public function requestRefund() {}\n}\n\nclass RefundService\n{\n    public function __construct() {}\n    public function request() {}\n}\n";
+    let vue = "<script setup>\nimport { ref } from 'vue';\nconst open = ref(false);\n</script>\n<template><div /></template>\n";
+    let catalog = Catalog::from_graphs([&graph("app/Refunds.php", php), &graph("js/Box.vue", vue)]);
+    assert_eq!(
+        catalog.suggest("refund"),
+        strings(&[
+            "Order::refunds",
+            "Order::requestRefund",
+            "RefundService::request"
+        ])
+    );
+    // a típus akkor is megjelenik, ha nincs elég hívható
+    let types = Catalog::from_graphs([&graph("app/Refund.php", "<?php\nclass Refund {}\n")]);
+    assert_eq!(types.suggest("refnd"), strings(&["Refund"]));
+    assert!(catalog.suggest("re").is_empty());
+}
+
+#[test]
 fn catalog_limits_suggestions_to_three() {
     let mut text = String::from("<?php\nclass Repo\n{\n");
     for name in ["find1", "find2", "find3", "find4", "find5"] {

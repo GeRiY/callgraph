@@ -3,6 +3,10 @@
 //! sorát írja (`<expr>ret:App\X::make>id>ga`); itt, ahol minden fájl metódusa ismert, a láncot végigkövetjük:
 //! `X::make` → a visszatérési osztálya, azon `id` → … → a hívás célja `Osztály::push`. A `CallerIndex` (hívók) és a
 //! `CallGraph` (trace) ugyanezt a feloldót használja, így a kettő egyezik.
+//!
+//! A reláció-property láncszemei (`Ns\Order::*orderItems>.product`): a `*név` a `név` többes reláció eleme
+//! (`foreach ($order->orderItems as $item)`), a `.név` az egy-az-egyhez reláció property-je (`$item->product`) — a
+//! célmodell a modell `orm_relation` hívásából (`hasMany(OrderItem::class)`) jön.
 
 use std::collections::HashMap;
 
@@ -28,17 +32,75 @@ enum Ret {
 #[derive(Debug, Default)]
 pub(crate) struct ReturnTable {
     returns: HashMap<(String, String), Ret>,
+    /// Az Eloquent-relációk: (normalizált modell, kisbetűs reláció-metódus) → (a célmodell teljes neve, többes-e).
+    /// A reláció-property láncszemeihez (`Ns\Order::*orderItems>.product`).
+    relations: HashMap<(String, String), (String, bool)>,
+}
+
+/// A többes relációk (`hasMany` …): a property egy kollekció, az eleme a célmodell. A többi ismert fajta egy modellt
+/// ad; a `morphTo` célja nem egy osztály.
+const MANY_RELATIONS: [&str; 6] = [
+    "hasmany",
+    "belongstomany",
+    "hasmanythrough",
+    "morphmany",
+    "morphtomany",
+    "morphedbymany",
+];
+const ONE_RELATIONS: [&str; 4] = ["hasone", "belongsto", "hasonethrough", "morphone"];
+
+/// Reláció-láncszem-e (`*név`: többes reláció eleme, `.név`: egy-az-egyhez reláció property-je).
+pub(super) fn relation_link(link: &str) -> bool {
+    link.starts_with(['*', '.'])
+}
+
+/// Reláció-property-ből induló lánc-e (`Ns\Order::.customer>…`): a gyökér osztálya ekkor nem a fogadó típusa.
+pub(super) fn relation_rooted(chain: &str) -> bool {
+    chain
+        .split('>')
+        .next()
+        .and_then(|root| root.rsplit_once("::"))
+        .is_some_and(|(_, link)| relation_link(link))
 }
 
 impl ReturnTable {
     /// A fájlok (út, gráf) PHP-metódusaiból; nem PHP fájl kimarad.
     pub(crate) fn build(records: &[(&str, &FileGraph)]) -> Self {
         let mut returns = HashMap::new();
+        let mut relations = HashMap::new();
         for (path, graph) in records {
             if !path.ends_with(".php") {
                 continue;
             }
             let namespace = graph.namespace.as_deref().unwrap_or("");
+            // a reláció-metódus (`return $this->hasMany(OrderItem::class)`): az `orm_relation` hívás és a vele
+            // azonos metódusban, azonos soron álló `X::class` hivatkozás (a célmodell)
+            for call in graph.calls.iter().filter(|c| c.category == "orm_relation") {
+                let (Some(container), Some(caller)) = (&call.container, &call.caller) else {
+                    continue;
+                };
+                let kind = call.target.to_ascii_lowercase();
+                let many = MANY_RELATIONS.contains(&kind.as_str());
+                if !many && !ONE_RELATIONS.contains(&kind.as_str()) {
+                    continue;
+                }
+                let related = graph.calls.iter().find_map(|other| {
+                    (other.kind == "class_ref"
+                        && other.line == call.line
+                        && other.container == call.container
+                        && other.caller == call.caller)
+                        .then(|| other.resolved.clone())
+                        .flatten()
+                });
+                if let Some(related) = related {
+                    relations
+                        .entry((
+                            normalize(&qualify(namespace, plain_name(container))),
+                            plain_name(caller).to_ascii_lowercase(),
+                        ))
+                        .or_insert((related.trim_start_matches('\\').to_owned(), many));
+                }
+            }
             for method in &graph.methods {
                 let Some(container) = method.container.as_deref() else {
                     continue;
@@ -59,15 +121,45 @@ impl ReturnTable {
                 }
             }
         }
-        Self { returns }
+        Self { returns, relations }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.returns.is_empty()
+        self.returns.is_empty() && self.relations.is_empty()
     }
 
-    /// A `class` osztály `method` metódusának visszatérési osztálya (örökölt metódusé is).
+    /// A `class` modell `name` relációjának célmodellje (örökölt relációé is), ha a reláció többes volta egyezik
+    /// (`many`): a többes reláció property-je kollekció, nem modell.
+    fn relation(
+        &self,
+        hierarchy: &TypeHierarchy,
+        class: &str,
+        name: &str,
+        many: bool,
+    ) -> Option<String> {
+        let ty = normalize(class);
+        let name = name.to_ascii_lowercase();
+        let (related, is_many) = self
+            .relations
+            .get(&(ty.clone(), name.clone()))
+            .or_else(|| {
+                hierarchy
+                    .ancestors(&ty)
+                    .into_iter()
+                    .find_map(|(ancestor, _)| self.relations.get(&(ancestor, name.clone())))
+            })?;
+        (*is_many == many).then(|| related.clone())
+    }
+
+    /// A `class` osztály `method` metódusának visszatérési osztálya (örökölt metódusé is); a `*név` / `.név`
+    /// láncszem a `név` reláció célmodellje (`relation_link`).
     fn step(&self, hierarchy: &TypeHierarchy, class: &str, method: &str) -> Option<String> {
+        if let Some(name) = method.strip_prefix('*') {
+            return self.relation(hierarchy, class, name, true);
+        }
+        if let Some(name) = method.strip_prefix('.') {
+            return self.relation(hierarchy, class, name, false);
+        }
         let ty = normalize(class);
         let name = method.to_ascii_lowercase();
         let found = self.returns.get(&(ty.clone(), name.clone())).or_else(|| {
@@ -215,6 +307,60 @@ mod tests {
             ReturnTable::build(&records),
             TypeHierarchy::from_graphs(files.iter().map(|(_, g)| g)),
         )
+    }
+
+    /// Egy modell a relációival: (metódus, fajta, célmodell teljes neve).
+    fn model(name: &str, relations: &[(&str, &str, &str)]) -> (String, FileGraph) {
+        let path = format!("/p/app/Models/{name}.php");
+        let mut builder = FileGraphBuilder::new(&path);
+        builder.namespace_if_unset(Some("App\\Models".to_owned()));
+        builder.container(container(name, None));
+        for (at, (relation, kind, related)) in relations.iter().enumerate() {
+            let line = 10 + at as u32;
+            let within = |call: Call| {
+                call.at(line)
+                    .within(Some(name.to_owned()), Some((*relation).to_owned()))
+            };
+            builder.method(method(name, relation, None, None));
+            builder.call(within(Call::new("method_call", *kind, "orm_relation")));
+            builder.call(within(
+                Call::new("class_ref", "X", "model_use").resolved(Some((*related).to_owned())),
+            ));
+        }
+        (path, builder.build())
+    }
+
+    #[test]
+    fn a_relation_property_chain_resolves_through_the_related_models() {
+        let order = model(
+            "Order",
+            &[
+                ("orderItems", "hasMany", "App\\Models\\OrderItem"),
+                ("customer", "belongsTo", "App\\Models\\Customer"),
+            ],
+        );
+        let item = model(
+            "OrderItem",
+            &[("product", "belongsTo", "App\\Models\\Product")],
+        );
+        let (returns, hierarchy) = table(&[order, item]);
+        let target =
+            |chain: &str| returns.chain_target(&hierarchy, &chain_call(chain, "isInStock"));
+        // `foreach ($order->orderItems as $item) $item->product->isInStock()`
+        assert_eq!(
+            target("App\\Models\\Order::*orderItems>.product").as_deref(),
+            Some("App\\Models\\Product::isInStock")
+        );
+        assert_eq!(
+            target("App\\Models\\Order::.customer").as_deref(),
+            Some("App\\Models\\Customer::isInStock")
+        );
+        // a többes reláció property-je kollekció (nem modell), az egyes reláció nem bejárható; nem reláció: semmi
+        assert_eq!(target("App\\Models\\Order::.orderItems"), None);
+        assert_eq!(target("App\\Models\\Order::*customer"), None);
+        assert_eq!(target("App\\Models\\Order::.note"), None);
+        assert!(relation_rooted("App\\Models\\Order::.customer>x"));
+        assert!(!relation_rooted("App\\Models\\Order::query>x"));
     }
 
     #[test]

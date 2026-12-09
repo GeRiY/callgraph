@@ -255,7 +255,24 @@ fn merge_same_name(reasons: Vec<Reason>) -> Vec<Reason> {
 /// utána minden pontos definíció, végül — ha a keret feltölthető — a többi: a nevek és a hívások a teljes keretig,
 /// a string-sorok csak három sorig (egy string ismétlése keveset mond). A kiszorult hívás-sorok száma a megmaradt,
 /// ugyanazt a célt hívó sorra kerül (`+N callers`).
+#[cfg(test)]
 pub(crate) fn pick(reasons: Vec<Reason>, budget: Budget) -> Vec<Reason> {
+    pick_specific(reasons, budget, &[])
+}
+
+/// Mint a `pick`, de a túl általános kifejezések (`general`: indexek) gyenge sorai nélkül: ha a fájlnak van
+/// pontosabb kifejezésre illő sora, a csak általános kifejezést lefedő név-részlet / string / hívás / mappa sor
+/// kimarad (ne ezek vigyék el a keretet); az általános kifejezés pontos definíciója és fájlneve megmarad. A csak
+/// általános kifejezésre illő fájl sorai változatlanok.
+pub(crate) fn pick_specific(
+    mut reasons: Vec<Reason>,
+    budget: Budget,
+    general: &[usize],
+) -> Vec<Reason> {
+    let only_general = |reason: &Reason| reason.terms.iter().all(|term| general.contains(term));
+    if !general.is_empty() && reasons.iter().any(|reason| !only_general(reason)) {
+        reasons.retain(|reason| reason.kind <= Kind::FileName || !only_general(reason));
+    }
     let reasons = if budget.top {
         reasons
     } else {
@@ -336,7 +353,8 @@ pub(crate) fn pick(reasons: Vec<Reason>, budget: Budget) -> Vec<Reason> {
 }
 
 /// A definíció hívói a sor végére: `callers: 12 (fbeta_score, precision_score, … +7 tests)` — legfeljebb `names`
-/// név (a fájl saját hívói elöl, tesztek nélkül), a tesztből jövő hívók csak megszámolva.
+/// név (a fájl saját hívói elöl, tesztek nélkül), a tesztből jövő hívók csak megszámolva. Hívó nélkül `callers: 0`,
+/// ha az index tudja, hogy nincs (`uncalled`); a csak névegyezésből sejtett hívók: `· +1 name-only ?`.
 fn callers_text(callers: &super::callers::Callers, names: usize) -> String {
     let mut text = String::new();
     if callers.count > 0 {
@@ -367,13 +385,15 @@ fn callers_text(callers: &super::callers::Callers, names: usize) -> String {
             callers.count,
             inner
         ));
-    } else if callers.guessed > 0 {
+    } else if callers.guessed > 0 || callers.uncalled {
+        // a hívó-index tudja, hogy nincs hívó (`uncalled`), vagy csak név szerint sejtett hívó van
         text.push_str(crate::t!("  callers: 0", "  hívók: 0"));
     }
     if callers.guessed > 0 {
+        // a csak névegyezésből sejtett hívók: a fogadó típusa ismeretlen, és más típus is definiálja a nevet
         text.push_str(&crate::tf!(
-            " · +{}? by name",
-            " · +{}? csak névegyezés",
+            " · +{} name-only ?",
+            " · +{} csak név ?",
             callers.guessed
         ));
     }
@@ -449,7 +469,8 @@ pub(crate) fn describe(reason: &Reason, terms: &[Term], names: usize) -> String 
         .filter_map(|&t| terms.get(t))
         .map(|term| format!("\"{}\"", term.raw))
         .collect();
-    let fuzzy = reason.kind == Kind::NamePart && !matches!(reason.symbol, Symbol::Package { .. });
+    let fuzzy = matches!(reason.kind, Kind::NamePart | Kind::RoleName)
+        && !matches!(reason.symbol, Symbol::Package { .. });
     let arrow = if fuzzy { "~" } else { "←" };
     let mut text = format!("{what}  {arrow} {} ({})", quoted.join(", "), label(reason));
     if !reason.also.is_empty() {
@@ -500,6 +521,7 @@ fn label(reason: &Reason) -> String {
             crate::tf!("exact {what}", "pontos {what}")
         }
         Kind::FileName => crate::t!("file name", "fájlnév").to_owned(),
+        Kind::RoleName => crate::t!("name + role", "név + szerep").to_owned(),
         Kind::PathPart => crate::t!("path", "útvonal").to_owned(),
         Kind::NamePart => crate::t!("name part", "név-részlet").to_owned(),
         Kind::StringLit => crate::t!("string", "string").to_owned(),

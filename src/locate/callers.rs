@@ -59,13 +59,16 @@ pub(crate) const SAMPLE_MAX: usize = 5;
 /// Egy definíció hívói: a biztos hívó metódusok száma (`count`, a tesztekkel együtt), a nem tesztből hívók közül
 /// az első néhány neve (`sample`: elöl a definíció saját fájljának hívói — a modul nevű tároló nélkül —, utána a
 /// többi fájléi), a tesztfájlból hívók száma (`tests`), valamint a csak névegyezés alapján sejtett hívók száma
-/// (`guessed`: ismeretlen fogadó, és más típus is definiálja ugyanezt a nevet).
+/// (`guessed`: ismeretlen fogadó, és más típus is definiálja ugyanezt a nevet). Az `uncalled` azt jelzi, hogy az
+/// index tudja: nincs hívó — a nyelvcsaládban ezen a néven egyetlen hívás sincs (az `of` állítja; az illesztő
+/// törli, ahol a hívás hiánya nem jelent holt kódot: belépési pont, felüldefiniálás, szabad függvény).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Callers {
     pub count: usize,
     pub sample: Vec<String>,
     pub tests: usize,
     pub guessed: usize,
+    pub uncalled: bool,
 }
 
 impl CallerCounts {
@@ -201,8 +204,13 @@ impl CallerCounts {
         let owner = inner_owner
             .map(|o| short_name(o).to_owned())
             .or_else(|| container.map(|c| short_name(&c.to_lowercase()).to_owned()));
+        // ezen a néven sehol nincs hívás: biztosan hívatlan
+        let silent = || Callers {
+            uncalled: true,
+            ..Callers::default()
+        };
         let Some(sites) = self.by_name.get(bare) else {
-            return Callers::default();
+            return silent();
         };
         let others = self
             .defined_in
@@ -215,7 +223,10 @@ impl CallerCounts {
         // a biztos hívók: (név, a definíció fájljából jön-e, tesztfájlból jön-e)
         let mut sure: Vec<(&str, bool, bool)> = Vec::new();
         let mut guessed: Vec<&str> = Vec::new();
+        // a nyelvcsalád hívásai ezen a néven (a más típusra szólók is): ha egy sincs, a definíció hívatlan
+        let mut named = 0usize;
         for site in sites.iter().filter(|site| *site.family == *own_family) {
+            named += 1;
             let caller: &str = &site.caller;
             let is_sure = match (&site.owner, &owner) {
                 (_, None) => true,
@@ -231,6 +242,9 @@ impl CallerCounts {
             } else if !guessed.contains(&caller) {
                 guessed.push(caller);
             }
+        }
+        if named == 0 {
+            return silent();
         }
         guessed.retain(|caller| !sure.iter().any(|(known, _, _)| known == caller));
         let tests = sure.iter().filter(|(_, _, test)| *test).count();
@@ -260,6 +274,7 @@ impl CallerCounts {
             sample,
             tests,
             guessed: guessed.len(),
+            uncalled: false,
         }
     }
 }

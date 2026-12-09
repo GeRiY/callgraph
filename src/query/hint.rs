@@ -180,6 +180,8 @@ pub(crate) struct Catalog {
     called: BTreeSet<String>,
     /// A javaslatokhoz: a definíciók és a hívás-célok rövid alakja (`Típus::metódus`).
     symbols: BTreeSet<String>,
+    /// A `symbols` közül a hívható definíciók (metódus, függvény): a javaslatokban ezek állnak elöl.
+    callables: BTreeSet<String>,
 }
 
 /// Egy név jelenléte a gráfban (a `--depth` üzenetéhez).
@@ -206,25 +208,28 @@ impl Catalog {
     pub(crate) fn add(&mut self, graph: &FileGraph) {
         let namespace = graph.namespace.as_deref().filter(|ns| !ns.is_empty());
         for container in &graph.containers {
-            self.define(namespace, None, &container.name);
+            self.define(namespace, None, &container.name, false);
         }
         for method in &graph.methods {
             let owner = method.container.as_deref().filter(|c| !c.is_empty());
-            self.define(namespace, owner, &method.name);
+            self.define(namespace, owner, &method.name, true);
         }
         for call in graph.calls.iter().filter(|call| !call.is_dynamic()) {
             let target = call.resolved.as_deref().unwrap_or(&call.target);
             if plausible(target) {
                 self.called.insert(target.to_owned());
                 let symbol = short(target);
-                if !symbol.is_empty() {
+                // a keretrendszer / nyelv beépítettje (`vue::ref`, `strlen`) nem javaslat: nem a projekt neve
+                let builtin =
+                    call.category.starts_with("vue_") || call.category.starts_with("native_");
+                if !symbol.is_empty() && !builtin {
                     self.symbols.insert(symbol);
                 }
             }
         }
     }
 
-    fn define(&mut self, namespace: Option<&str>, owner: Option<&str>, name: &str) {
+    fn define(&mut self, namespace: Option<&str>, owner: Option<&str>, name: &str, callable: bool) {
         if name.is_empty() {
             return;
         }
@@ -241,6 +246,9 @@ impl Catalog {
         let symbol = short(&plain);
         self.defined.insert(plain);
         if !symbol.is_empty() {
+            if callable {
+                self.callables.insert(symbol.clone());
+            }
             self.symbols.insert(symbol);
         }
     }
@@ -257,26 +265,63 @@ impl Catalog {
     }
 
     /// A `plain` azonosítóhoz hasonló nevek (`Típus::metódus` alakban): minősített azonosítónál a teljes
-    /// `Típus::metódus`-hoz, névnél a metódus-/típusnévhez hasonlít.
+    /// `Típus::metódus`-hoz, névnél a metódus-/típusnévhez hasonlít. Elöl a hívható definíciók (metódus, függvény):
+    /// a hasonló nevűek, majd — puszta névnél — amelyeknek a neve, végül amelyeknek a típusa tartalmazza a szót
+    /// (`refund` → `requestRefund`, `RefundService::request`); a típusok és a hívás-célok csak utánuk.
     pub(crate) fn suggest(&self, plain: &str) -> Vec<String> {
         let wanted = short(plain);
         let qualified = wanted.contains("::");
-        closest(
-            &wanted,
-            self.symbols
-                // minősített azonosítónál csak minősített jelölt (a puszta típusnév előtag-egyezése zaj)
+        let similar = |callable: bool| {
+            closest(
+                &wanted,
+                self.symbols
+                    .iter()
+                    .filter(|symbol| self.callables.contains(*symbol) == callable)
+                    // minősített azonosítónál csak minősített jelölt (a puszta típusnév előtag-egyezése zaj)
+                    .filter(|symbol| !qualified || symbol.contains("::"))
+                    .map(|symbol| {
+                        let key = if qualified {
+                            symbol.as_str()
+                        } else {
+                            symbol.rsplit("::").next().unwrap_or(symbol.as_str())
+                        };
+                        (key, symbol.as_str())
+                    }),
+                MAX_SUGGESTIONS,
+            )
+        };
+        let mut out = similar(true);
+        let term = wanted.to_lowercase();
+        if !qualified && term.chars().count() >= 3 {
+            // (a típus tartalmazza-e csak, a név hossza, a név): a névben egyező, rövidebb név elöl
+            let mut holding: Vec<(bool, usize, &str)> = self
+                .callables
                 .iter()
-                .filter(|symbol| !qualified || symbol.contains("::"))
-                .map(|symbol| {
-                    let key = if qualified {
-                        symbol.as_str()
-                    } else {
-                        symbol.rsplit("::").next().unwrap_or(symbol.as_str())
-                    };
-                    (key, symbol.as_str())
-                }),
-            MAX_SUGGESTIONS,
-        )
+                .filter_map(|symbol| {
+                    let (owner, name) = symbol.rsplit_once("::").unwrap_or(("", symbol.as_str()));
+                    let in_name = name.to_lowercase().contains(&term);
+                    // a típus-egyezésnél a mágikus metódus (`__construct`) nem mond semmit
+                    let in_owner = !name.starts_with("__") && owner.to_lowercase().contains(&term);
+                    (in_name || in_owner).then_some((
+                        !in_name,
+                        symbol.chars().count(),
+                        symbol.as_str(),
+                    ))
+                })
+                .collect();
+            holding.sort_unstable();
+            out.extend(holding.into_iter().map(|(_, _, symbol)| symbol.to_owned()));
+        }
+        out.extend(similar(false));
+        let mut seen: Vec<String> = Vec::new();
+        for name in out {
+            // a pontosan a keresett név nem javaslat önmaga
+            if name != wanted && !seen.contains(&name) {
+                seen.push(name);
+            }
+        }
+        seen.truncate(MAX_SUGGESTIONS);
+        seen
     }
 }
 

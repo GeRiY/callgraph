@@ -3,7 +3,7 @@
 use super::callers::{CallerCounts, Callers};
 use super::matcher::{Hit, Kind, Matcher, Symbol};
 use super::rank::{FileMatch, rank, score};
-use super::reasons::{Budget, group, pick};
+use super::reasons::{Budget, group, pick, pick_specific};
 use super::terms::{Term, TermKind, drop_stopwords, same_word, split_member, words};
 use crate::model::{Call, Container, FileGraph, Method, Property, StringLit};
 
@@ -219,6 +219,7 @@ fn matcher_finds_every_kind_of_match() {
             sample: vec!["RefundController::store".into()],
             tests: 0,
             guessed: 0,
+            uncalled: false,
         })
     );
 
@@ -1080,7 +1081,7 @@ fn the_locate_line_shows_name_only_callers_marked() {
         .iter()
         .map(|reason| super::reasons::describe(reason, &terms, 2))
         .collect();
-    let expected = crate::t!("callers: 0 · +1? by name", "hívók: 0 · +1? csak névegyezés");
+    let expected = crate::t!("callers: 0 · +1 name-only ?", "hívók: 0 · +1 csak név ?");
     assert!(
         lines.iter().any(|line| line.contains(expected)),
         "{lines:?}"
@@ -1644,6 +1645,7 @@ fn the_caller_sample_puts_the_own_file_first_and_counts_tests() {
             sample: vec!["cohen_kappa_score".into(), "plot.py::main".into()],
             tests: 1,
             guessed: 0,
+            uncalled: false,
         }
     );
     let terms = Term::parse_all(&["confusion_matrix"]);
@@ -1828,4 +1830,273 @@ fn a_directory_name_is_a_weaker_file_name_match() {
     assert!(by_dir.score < by_name.score);
     let ranked = rank(vec![by_dir, by_name], super::rank::is_test_path);
     assert_eq!(ranked[0].path, "b/opensearch.py");
+}
+
+/// A fogalom saját modulja: a fájl / osztály neve a kifejezés + szerep-utótag (`RoleName`), a fogalom mappájában
+/// a mappa külön egyezés; a hosszabb név és a nem szerep-utótag marad név-részlet.
+#[test]
+fn a_term_plus_role_suffix_name_is_a_role_match() {
+    let terms = Term::parse_all(&["refund"]);
+    let callers = CallerCounts::build(std::iter::empty::<&FileGraph>());
+    let matcher = Matcher::new(&terms, &callers);
+    let rel = "app/Refunds/RefundService.php";
+    let mut service = graph(rel);
+    service.containers.push(container("RefundService", 5, 20));
+    let hits = matcher.file_hits(rel, &service, true);
+    assert_eq!(
+        kinds_of(&hits, 0),
+        [Kind::RoleName, Kind::PathPart, Kind::RoleName],
+        "{hits:?}"
+    );
+    let reasons = group(&hits);
+    let text = super::reasons::describe(&reasons[0], &terms, 2);
+    let expected = format!(
+        "{}  ~ \"refund\" ({})",
+        crate::t!("file name", "fájlnév"),
+        crate::t!("name + role", "név + szerep")
+    );
+    assert_eq!(text, expected);
+    // többes számmal és snake_case-ben is; a fogalom mappáján kívül nincs mappa-egyezés
+    for rel in [
+        "app/Http/Controllers/RefundsController.php",
+        "src/refund_repository.py",
+    ] {
+        let hits = matcher.file_hits(rel, &graph(rel), true);
+        assert_eq!(kinds_of(&hits, 0), [Kind::RoleName], "{rel}: {hits:?}");
+    }
+    for rel in [
+        "app/Providers/RefundEventServiceProvider.php",
+        "app/Mail/RefundApprovedMail.php",
+        "app/Jobs/RefundJob.php",
+    ] {
+        let hits = matcher.file_hits(rel, &graph(rel), true);
+        assert_eq!(kinds_of(&hits, 0), [Kind::NamePart], "{rel}: {hits:?}");
+    }
+}
+
+fn file_hit(term: usize, kind: Kind) -> Hit {
+    Hit {
+        term,
+        kind,
+        symbol: Symbol::File,
+    }
+}
+
+/// A szerep-nevű fájl a fogalom mappájában (`Refunds/RefundService.php`) a többi szerep-név, a mappa-egyezés és a
+/// név-részlet előtt; a széles körben illő kifejezésnél a szerep-név nem emel a pontos szintre.
+#[test]
+fn a_role_file_in_the_term_directory_ranks_above_name_parts() {
+    let dir = Hit {
+        term: 0,
+        kind: Kind::PathPart,
+        symbol: Symbol::Dir {
+            name: "Refunds".into(),
+        },
+    };
+    let service = || {
+        FileMatch::new(
+            "app/Refunds/RefundService.php".into(),
+            vec![file_hit(0, Kind::RoleName), dir.clone()],
+        )
+        .unwrap()
+    };
+    let files = vec![
+        FileMatch::new(
+            "app/Refunds/Mail/RefundApprovedMail.php".into(),
+            vec![file_hit(0, Kind::NamePart)],
+        )
+        .unwrap(),
+        FileMatch::new(
+            "resources/js/Pages/Refunds/Create.vue".into(),
+            vec![dir.clone()],
+        )
+        .unwrap(),
+        FileMatch::new(
+            "app/Http/Controllers/RefundController.php".into(),
+            vec![file_hit(0, Kind::RoleName)],
+        )
+        .unwrap(),
+        service(),
+    ];
+    let ranked = rank(files, super::rank::is_test_path);
+    let order: Vec<&str> = ranked.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        order,
+        [
+            "app/Refunds/RefundService.php",
+            "app/Http/Controllers/RefundController.php",
+            "resources/js/Pages/Refunds/Create.vue",
+            "app/Refunds/Mail/RefundApprovedMail.php",
+        ]
+    );
+    // minden fájl illik a kifejezésre (széles): a pontos definíció (tesztfájlban, kisebb pontszámmal is) elöl
+    // marad, a szerep-fájl a többi élén
+    let mut files = vec![
+        service(),
+        FileMatch::new(
+            "tests/Unit/RefundTest.php".into(),
+            vec![symbol_hit(0, Kind::Definition, "Refund")],
+        )
+        .unwrap(),
+    ];
+    for n in 0..12 {
+        files.push(
+            FileMatch::new(
+                format!("app/Other/Refund{n}Thing.php"),
+                vec![file_hit(0, Kind::NamePart)],
+            )
+            .unwrap(),
+        );
+    }
+    let ranked = rank(files, super::rank::is_test_path);
+    assert_eq!(ranked[0].path, "tests/Unit/RefundTest.php", "{ranked:?}");
+    assert_eq!(
+        ranked[1].path, "app/Refunds/RefundService.php",
+        "{ranked:?}"
+    );
+}
+
+/// A hívó-index tudja, hogy senki sem hívja: sima osztály metódusa `callers: 0` jelzést kap; a belépési pont
+/// (horog-név, `…Job` osztály, interfészt megvalósító osztály, tesztfájl) nem.
+#[test]
+fn a_method_nobody_calls_is_marked_uncalled_unless_it_is_an_entry_point() {
+    let mut pay = graph("app/Services/PaymentService.php");
+    pay.containers.push(container("PaymentService", 3, 40));
+    pay.methods
+        .push(method(Some("PaymentService"), "refund", 28, 31));
+    pay.methods
+        .push(method(Some("PaymentService"), "handle", 33, 35));
+    let mut job = graph("app/Jobs/RefundJob.php");
+    job.containers.push(container("RefundJob", 3, 20));
+    job.methods.push(method(Some("RefundJob"), "refund", 5, 9));
+    let mut gateway = graph("app/Payments/CardGateway.php");
+    let mut card = container("CardGateway", 3, 20);
+    card.implements = Some(vec!["PaymentGateway".into()]);
+    gateway.containers.push(card);
+    gateway
+        .methods
+        .push(method(Some("CardGateway"), "refund", 5, 9));
+    let terms = Term::parse_all(&["refund", "handle"]);
+    let counts = CallerCounts::build([&pay, &job, &gateway]);
+    let found = counts.of(Some("PaymentService"), "refund", &pay.file);
+    assert!(found.uncalled && found.count == 0, "{found:?}");
+    let matcher = Matcher::new(&terms, &counts);
+    let uncalled = |rel: &str, graph: &FileGraph| -> Vec<bool> {
+        matcher
+            .file_hits(rel, graph, true)
+            .iter()
+            .filter_map(|hit| match &hit.symbol {
+                Symbol::Method { callers, .. } => Some(callers.uncalled),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        uncalled("app/Services/PaymentService.php", &pay),
+        [true, false]
+    );
+    assert_eq!(uncalled("app/Jobs/RefundJob.php", &job), [false]);
+    assert_eq!(uncalled("app/Payments/CardGateway.php", &gateway), [false]);
+    assert_eq!(
+        uncalled("tests/Feature/PaymentService.php", &pay),
+        [false, false]
+    );
+    let hits = matcher.file_hits("app/Services/PaymentService.php", &pay, true);
+    let lines: Vec<String> = group(&hits)
+        .iter()
+        .map(|reason| super::reasons::describe(reason, &terms, 2))
+        .collect();
+    let zero = crate::t!(
+        "PaymentService::refund()  L28-31  callers: 0  ← \"refund\"",
+        "PaymentService::refund()  L28-31  hívók: 0  ← \"refund\""
+    );
+    assert!(lines.iter().any(|line| line.starts_with(zero)), "{lines:?}");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("PaymentService::handle()  L33-35  ← \"handle\"")),
+        "{lines:?}"
+    );
+    // egy hívóval már nem hívatlan
+    let mut page = graph("app/Http/Controllers/PayController.php");
+    page.calls
+        .push(call("PayController", "store", 8, "PaymentService::refund"));
+    let called = CallerCounts::build([&pay, &page]);
+    let found = called.of(Some("PaymentService"), "refund", &pay.file);
+    assert_eq!((found.count, found.uncalled), (1, false), "{found:?}");
+}
+
+/// Egy hívatlan pontos metódus-definíció egyezése.
+fn uncalled_hit(term: usize, container: &str, name: &str) -> Hit {
+    let mut hit = method_hit(term, container, name, 10);
+    if let Symbol::Method { callers, .. } = &mut hit.symbol {
+        callers.uncalled = true;
+    }
+    hit
+}
+
+/// A hívatlan pontos metódus (valószínűleg holt kód) a kifejezés élő erős egyezései mögé kerül, de a név-részlet
+/// elé; ha a kifejezésnek nincs más erős egyezése, elöl marad.
+#[test]
+fn an_uncalled_exact_method_ranks_below_live_matches_of_the_term() {
+    let dead = || {
+        FileMatch::new(
+            "app/Services/PaymentService.php".into(),
+            vec![uncalled_hit(0, "PaymentService", "refund")],
+        )
+        .unwrap()
+    };
+    let part = || {
+        FileMatch::new(
+            "app/Mail/RefundApprovedMail.php".into(),
+            vec![file_hit(0, Kind::NamePart)],
+        )
+        .unwrap()
+    };
+    let role = FileMatch::new(
+        "app/Refunds/RefundService.php".into(),
+        vec![file_hit(0, Kind::RoleName)],
+    )
+    .unwrap();
+    let ranked = rank(vec![part(), dead(), role], super::rank::is_test_path);
+    let order: Vec<&str> = ranked.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        order,
+        [
+            "app/Refunds/RefundService.php",
+            "app/Services/PaymentService.php",
+            "app/Mail/RefundApprovedMail.php",
+        ]
+    );
+    let ranked = rank(vec![part(), dead()], super::rank::is_test_path);
+    assert_eq!(
+        ranked[0].path, "app/Services/PaymentService.php",
+        "{ranked:?}"
+    );
+}
+
+/// A túl általános kifejezés gyenge sorai (név-részlet, string, hívás) nem viszik el a keretet, ha a fájlnak van
+/// pontosabb kifejezésre illő sora; az általános kifejezés pontos definíciója megmarad.
+#[test]
+fn weak_rows_of_an_over_general_term_leave_the_budget_to_specific_rows() {
+    // 0: pontos kifejezés, 1: túl általános
+    let hits = [
+        method_hit(0, "OrderService", "cancel", 48),
+        file_hit(1, Kind::NamePart),
+        hit(1, Kind::StringLit),
+        call_hit(1, "place", "Order", 27),
+        symbol_hit(1, Kind::Definition, "Order"),
+    ];
+    let top = Budget::of(true, "★★★");
+    let picked = pick_specific(group(&hits), top, &[1]);
+    assert_eq!(picked.len(), 2, "{picked:?}");
+    assert!(
+        picked.iter().all(|reason| reason.kind == Kind::Definition),
+        "{picked:?}"
+    );
+    // általános kifejezés megadása nélkül a gyenge sorok is megjelennek
+    assert!(pick(group(&hits), top).len() > 2);
+    // a csak általános kifejezésre illő fájl sorai változatlanok
+    let only = [file_hit(1, Kind::NamePart), hit(1, Kind::StringLit)];
+    assert_eq!(pick_specific(group(&only), top, &[1]).len(), 2);
 }

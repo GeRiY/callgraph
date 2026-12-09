@@ -1,6 +1,9 @@
 //! `flow` formázó: minden if/match/switch ága a sortartományával, és az ágban lévő hívások kategóriánként.
 //!
-//! A végén a ciklusok, amelyekben lekérdezés fut (N+1; a lekérdezés nélküli ciklus nem kap sort):
+//! A végén a ciklusok, amelyekben lekérdezés fut (N+1). A lekérdezés nélküli ciklus egy rövid sort kap, ha projekt-
+//! metódust hív (`loop L22-24 foreach Customer::all() → no query (label())`; a fájlon kívüli hívott nincs átnézve:
+//! `→ no query here (unchecked: TaxService::rate())`), vagy ha a forrása előre tölt (`→ eager with('orders'), no
+//! N+1`); a hívás nélküli ciklus néma:
 //! `loop L13-15 foreach Customer::all() → query L14 Order::where()`. A lekérdezés a ciklus törzsében álló
 //! adatbázis-hívás (a hatás-szabályok szerint), a ciklusból hívott, fájlon belüli segédmetódusé (`query? L30
 //! Order::where() via L14 $this->spent()`), vagy a ciklusváltozó relációjának elérése (`query? L23
@@ -79,12 +82,87 @@ fn local_method<'g>(graph: &'g FileGraph, call: &Call) -> Option<&'g Method> {
     }
 }
 
-/// A segédmetódus (és fájlon belüli hívottjai, `depth` mélységig) adatbázis-hívásai: (sor, szöveg).
+/// A lekérdezés nélküli ciklus-sorban legfeljebb ennyi hívott név.
+const MAX_QUIET_CALLS: usize = 3;
+
+/// A ciklus forrásának előtöltése szó szerint (`with('orders')`, `load('items')`), ha van: a `with(` / `load(`
+/// hívás a zárójel párjáig, ha string-literált kap. A forrás szövege legfeljebb 60 karakter, a levágott (pár nélküli) hívás nem számít.
+fn eager_part(source: &str) -> Option<&str> {
+    let at = ["::with(", "->with(", "->load("]
+        .iter()
+        .filter_map(|name| source.find(name).map(|at| at + 2))
+        .min()?;
+    let rest = &source[at..];
+    let mut depth = 0usize;
+    for (i, ch) in rest.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    // relációnevet (string-literált) kapó hívás; a `->with($x)` bármi lehet
+                    let call = &rest[..=i];
+                    return call.contains(['\'', '"']).then_some(call);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A lekérdezés nélküli ciklus sorának vége (`None`: a ciklus néma). `checked`: a fájlon belüli, átnézett
+/// segédek; `unchecked`: a fájlon kívüli projekt-hívások (ott lehet lekérdezés — a sor ezt nem állítja).
+fn quiet_tail(source: Option<&str>, checked: &[String], unchecked: &[String]) -> Option<String> {
+    let list = |names: &[String]| {
+        let mut shown = names
+            .iter()
+            .take(MAX_QUIET_CALLS)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        if names.len() > MAX_QUIET_CALLS {
+            shown.push_str(&format!(", +{}", names.len() - MAX_QUIET_CALLS));
+        }
+        shown
+    };
+    let eager = source.and_then(eager_part);
+    let mut tail = match (eager, unchecked.is_empty(), checked.is_empty()) {
+        (Some(eager), true, _) => return Some(format!("eager {eager}, no N+1")),
+        (Some(eager), false, _) => format!("eager {eager}, no query here"),
+        (None, true, true) => return None,
+        (None, true, false) => return Some(format!("no query ({})", list(checked))),
+        (None, false, _) => "no query here".to_owned(),
+    };
+    tail.push_str(&format!(" (unchecked: {})", list(unchecked)));
+    Some(tail)
+}
+
+/// Feloldott metódus- / függvényhívás a fájlon kívülre (nem beépített, nem keretrendszer / csomag, nem
+/// hivatkozás): a törzse itt nem látszik, ott futhat lekérdezés. A kategória maga nem dönt: a konstruktorban
+/// injektált szolgáltatás hívása (`$this->orders->settle()`) feloldva is `external_call`.
+fn leaves_file(call: &Call) -> bool {
+    call.resolved.is_some()
+        && !call.is_reference()
+        && matches!(
+            call.kind.as_str(),
+            "method_call" | "nullsafe_method_call" | "static_call" | "func_call"
+        )
+        && !matches!(
+            call.category.as_str(),
+            "framework_use" | "package_use" | "global_helper"
+        )
+        && !super::outline::is_std_category(&call.category)
+}
+
+/// A segédmetódus (és fájlon belüli hívottjai, `depth` mélységig) adatbázis-hívásai: (sor, szöveg). Az `outside`
+/// az út közben talált, fájlon kívülre menő projekt-hívásokat gyűjti (`leaves_file`).
 fn helper_queries(
     graph: &FileGraph,
     method: &Method,
     depth: usize,
     seen: &mut Vec<(Option<String>, String)>,
+    outside: &mut Vec<String>,
 ) -> Vec<(u32, String)> {
     let key = (method.container.clone(), method.name.clone());
     if depth == 0 || seen.contains(&key) {
@@ -98,7 +176,12 @@ fn helper_queries(
         if db_effect_of(call, &graph.file).is_some() {
             out.push((call.line, call_text(call, &graph.file)));
         } else if let Some(next) = local_method(graph, call) {
-            out.extend(helper_queries(graph, next, depth - 1, seen));
+            out.extend(helper_queries(graph, next, depth - 1, seen, outside));
+        } else if leaves_file(call) {
+            let text = call_text(call, &graph.file);
+            if !outside.contains(&text) {
+                outside.push(text);
+            }
         }
     }
     out
@@ -110,6 +193,14 @@ fn helper_queries(
 fn loop_lines(graph: &FileGraph, picked: &dyn Fn(&Option<String>) -> bool) -> Vec<String> {
     let loops = &graph.loops;
     let mut found: Vec<Vec<Query>> = loops.iter().map(|_| Vec::new()).collect();
+    // a lekérdezés nélküli sorhoz: az átnézett (fájlon belüli) és az át nem nézett (fájlon kívüli) projekt-hívások
+    let mut checked: Vec<Vec<String>> = loops.iter().map(|_| Vec::new()).collect();
+    let mut unchecked: Vec<Vec<String>> = loops.iter().map(|_| Vec::new()).collect();
+    let note = |list: &mut Vec<String>, text: String| {
+        if !list.contains(&text) {
+            list.push(text);
+        }
+    };
     let owner = |call: &Call| {
         loops
             .iter()
@@ -132,7 +223,15 @@ fn loop_lines(graph: &FileGraph, picked: &dyn Fn(&Option<String>) -> bool) -> Ve
             });
         } else if let Some(method) = local_method(graph, call) {
             let via = (call.line, call_text(call, &graph.file));
-            for (line, text) in helper_queries(graph, method, HELPER_DEPTH, &mut Vec::new()) {
+            let name = call.target.rsplit("::").next().unwrap_or(&call.target);
+            note(&mut checked[at], format!("{name}()"));
+            let mut outside = Vec::new();
+            let queries =
+                helper_queries(graph, method, HELPER_DEPTH, &mut Vec::new(), &mut outside);
+            for text in outside {
+                note(&mut unchecked[at], text);
+            }
+            for (line, text) in queries {
                 found[at].push(Query {
                     line,
                     text,
@@ -140,6 +239,9 @@ fn loop_lines(graph: &FileGraph, picked: &dyn Fn(&Option<String>) -> bool) -> Ve
                     via: Some(via.clone()),
                 });
             }
+        } else if leaves_file(call) {
+            // feloldott projekt-hívás a fájlon kívülre: a törzse itt nem látszik
+            note(&mut unchecked[at], call_text(call, &graph.file));
         }
     }
     for (at, fact) in loops.iter().enumerate() {
@@ -153,8 +255,8 @@ fn loop_lines(graph: &FileGraph, picked: &dyn Fn(&Option<String>) -> bool) -> Ve
         }
     }
     let mut out = Vec::new();
-    for (fact, mut queries) in loops.iter().zip(found) {
-        if queries.is_empty() || !picked(&fact.caller) {
+    for (at, (fact, mut queries)) in loops.iter().zip(found).enumerate() {
+        if !picked(&fact.caller) {
             continue;
         }
         // soronként (és belépő hívásonként) egy lekérdezés: a biztos az első
@@ -182,6 +284,15 @@ fn loop_lines(graph: &FileGraph, picked: &dyn Fn(&Option<String>) -> bool) -> Ve
             Some(source) => format!("{kind} {source}"),
             None => kind,
         };
+        if queries.is_empty() {
+            // a lekérdezés nélküli, bizonytalan ciklus (talán nem is ciklus) néma marad
+            if !fact.unsure
+                && let Some(tail) = quiet_tail(fact.source.as_deref(), &checked[at], &unchecked[at])
+            {
+                out.push(format!("loop {range} {head} → {tail}"));
+            }
+            continue;
+        }
         let shown: Vec<String> = queries
             .iter()
             .take(MAX_QUERIES)

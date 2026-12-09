@@ -21,6 +21,12 @@
 //! `clean`, `filter`) csak ott számít, ahol a fájl egy pontosabb kifejezésre is illik: ha a kérdésben van pontosabb
 //! kifejezés (nem általános, vagy legfeljebb `ANCHOR_MAX_FILES` fájl definiálja / viseli a nevében pontosan), a csak
 //! általános kifejezésre illő fájl a lista végére kerül (`demoted`), akkor is, ha pontos definíciója van rá.
+//!
+//! A fogalom saját modulja (`RoleName`: a fájl / osztály neve a kifejezés + szerep-utótag, `RefundService`) a
+//! név-részletnél jóval többet ér, a pontos szintre emel (a széles körben illő kifejezésnél nem), és ha a fájl a fogalom
+//! mappájában is áll (`Refunds/RefundService.php`), a mappa súlya hozzáadódik. A hívatlan pontos metódus (a
+//! hívó-index szerint senki sem hívja, és nem belépési pont: valószínűleg holt kód) kevesebbet ér és nem emel a
+//! pontos szintre — de csak ha a kifejezésnek van más, élő erős egyezése; az egyetlen pontos találat elöl marad.
 
 use std::collections::{HashMap, HashSet};
 
@@ -49,6 +55,9 @@ const ANCHOR_MAX_FILES: usize = 3;
 /// A csak túl általános kifejezésre illő fájl pontszámának szorzója (ezrelékben): a sorrendjük megmarad, de minden
 /// pontosabb kifejezésre is illő fájl mögé kerülnek.
 const DEMOTED_FACTOR_PERMILLE: u64 = 50;
+/// A hívatlan pontos metódus-definíció súlya (a hívott definíció 1000-e helyett): a szerep-név alatt, a
+/// név-részlet fölött marad.
+const UNCALLED_DEFINITION_WEIGHT: u64 = 500;
 
 /// Egy fájl a rangsorban: az út (a kimenet alakjában), az egyezések, a pontszám, és hogy a fájl egy azonosítója
 /// legfeljebb hány (független) kifejezést egyesít.
@@ -101,6 +110,7 @@ fn weight(kind: Kind) -> u64 {
         Kind::Whole => 1500,
         Kind::Definition => 1000,
         Kind::FileName => 800,
+        Kind::RoleName => 700,
         Kind::PathPart => 400,
         Kind::NamePart => 300,
         Kind::StringLit => 300,
@@ -133,6 +143,51 @@ fn best_kinds(hits: &[Hit]) -> HashMap<usize, Kind> {
         best.entry(hit.term)
             .and_modify(|kind| *kind = (*kind).min(hit.kind))
             .or_insert(hit.kind);
+    }
+    best
+}
+
+/// Hívatlan pontos metódus-definíció-e az egyezés (`Callers::uncalled`).
+fn uncalled_method(hit: &Hit) -> bool {
+    hit.kind == Kind::Definition
+        && matches!(&hit.symbol, Symbol::Method { callers, .. } if callers.uncalled)
+}
+
+/// Kifejezésenként a fájlban elért súly: a legerősebb egyezésé (`dead`: a hívatlan definíció a kisebb súllyal), de
+/// a szerep-név és a fogalom mappája együtt (`Refunds/RefundService.php`) összeadódik.
+fn term_weights(
+    hits: &[Hit],
+    declaration: bool,
+    dead: &dyn Fn(&Hit) -> bool,
+) -> HashMap<usize, u64> {
+    let mut best: HashMap<usize, u64> = HashMap::new();
+    let mut role: HashSet<usize> = HashSet::new();
+    let mut dir: HashSet<usize> = HashSet::new();
+    for hit in hits {
+        let full = file_weight(hit.kind, declaration);
+        let value = if dead(hit) {
+            UNCALLED_DEFINITION_WEIGHT.min(full)
+        } else {
+            full
+        };
+        best.entry(hit.term)
+            .and_modify(|known| *known = (*known).max(value))
+            .or_insert(value);
+        match hit.kind {
+            Kind::RoleName => {
+                role.insert(hit.term);
+            }
+            Kind::PathPart => {
+                dir.insert(hit.term);
+            }
+            _ => {}
+        }
+    }
+    let home = weight(Kind::RoleName) + weight(Kind::PathPart);
+    for term in role.intersection(&dir) {
+        if let Some(known) = best.get_mut(term) {
+            *known = (*known).max(home);
+        }
     }
     best
 }
@@ -269,16 +324,25 @@ pub(crate) fn rank(mut files: Vec<FileMatch>, is_test: impl Fn(&str) -> bool) ->
                 file.multi < 2 && file.hits.iter().all(|hit| general.contains(&hit.term));
         }
     }
+    // kifejezésenként: van-e élő erős egyezés (pontos név, fájlnév, szerep-név, ami nem hívatlan metódus) — csak
+    // ekkor számít kevesebbet a hívatlan pontos metódus
+    let live: HashSet<usize> = files
+        .iter()
+        .flat_map(|file| &file.hits)
+        .filter(|hit| hit.kind <= Kind::RoleName && !uncalled_method(hit))
+        .map(|hit| hit.term)
+        .collect();
+    let dead = |hit: &Hit| uncalled_method(hit) && live.contains(&hit.term);
     let idf_permille = |term: usize| -> u64 {
         let matched = df.get(&term).copied().unwrap_or(1).max(1) as f64;
         ((1.0 + (total / matched).ln()) * 1000.0).round() as u64
     };
     for file in &mut files {
-        let best = best_kinds(&file.hits);
         let declaration = is_declaration_path(&file.path);
+        let best = term_weights(&file.hits, declaration, &dead);
         let weighted: u64 = best
             .iter()
-            .map(|(term, kind)| file_weight(*kind, declaration) * idf_permille(*term) / 1000)
+            .map(|(term, weight)| weight * idf_permille(*term) / 1000)
             .sum();
         // a deklarációs fájlban a többkifejezéses név is a kisebb definíció-súllyal számít
         let multi = multi_bonus(file.multi) * file_weight(Kind::Definition, declaration)
@@ -295,13 +359,30 @@ pub(crate) fn rank(mut files: Vec<FileMatch>, is_test: impl Fn(&str) -> bool) ->
         }
         file.score = score;
     }
+    // a pontos szintre emelő egyezés: a szerep-név csak a nem széles körben illő kifejezésre (ahol szinte minden
+    // fájl illik rá, ott a `PaymentService` nem pontosabb a többinél), a property csak ritkán definiáltként, a
+    // metódus csak ha nem (valószínűleg) holt kód
+    let files_total = files.len();
+    let narrow = |term: usize| !wide(df.get(&term).copied().unwrap_or(0), files_total);
+    let lifts = |hit: &Hit| match hit.kind {
+        Kind::RoleName => narrow(hit.term),
+        Kind::Definition if exact_property(hit) => rare_property(hit.term),
+        Kind::Definition => !dead(hit),
+        _ => true,
+    };
     files.sort_by(|a, b| {
-        exact(b, &rare_property)
-            .cmp(&exact(a, &rare_property))
+        exact(b, &lifts)
+            .cmp(&exact(a, &lifts))
             .then_with(|| b.score.cmp(&a.score))
             .then_with(|| a.path.cmp(&b.path))
     });
     files
+}
+
+/// Széles körben illik-e a kifejezés: több mint `TOO_GENERAL` fájlban, vagy — legalább `GENERAL_MIN_FILES` egyező
+/// fájlnál — az egyező fájlok több mint felében (`matched`: a kifejezésre illő fájlok, `total`: az összes).
+fn wide(matched: usize, total: usize) -> bool {
+    matched > TOO_GENERAL || (total >= GENERAL_MIN_FILES && matched * 2 > total)
 }
 
 /// A túl általános kifejezések, amelyek csak pontosabb kifejezés mellett számítanak: több mint `TOO_GENERAL`
@@ -326,9 +407,8 @@ fn general_terms(files: &[FileMatch], df: &HashMap<usize, usize>) -> HashSet<usi
     let general: HashSet<usize> = df
         .iter()
         .filter(|&(term, &matched)| {
-            let wide = matched > TOO_GENERAL || (total >= GENERAL_MIN_FILES && matched * 2 > total);
             let defined = strong.get(term).copied().unwrap_or(0);
-            wide && !(1..=ANCHOR_MAX_FILES).contains(&defined)
+            wide(matched, total) && !(1..=ANCHOR_MAX_FILES).contains(&defined)
         })
         .map(|(term, _)| *term)
         .collect();
@@ -342,10 +422,11 @@ fn general_terms(files: &[FileMatch], df: &HashMap<usize, usize>) -> HashSet<usi
 }
 
 /// A pontos szinten van-e a fájl: egy definíció neve (osztály, komponens, függvény, konstans, útvonal-definíció,
-/// ritka property) vagy a fájl neve / törzse maga egy kifejezés, vagy egy azonosítója legalább két kifejezést
-/// egyesít. A típusdeklarációs fájl definíciója és többkifejezéses neve ehhez nem elég (a fájlneve igen), ahogy a
-/// sok fájlban definiált property sem (`rare_property`: a kifejezés property-definíciója ritka-e).
-fn exact(file: &FileMatch, rare_property: &dyn Fn(usize) -> bool) -> bool {
+/// ritka property) vagy a fájl neve / törzse maga egy kifejezés (vagy a kifejezés + szerep-utótag), vagy egy
+/// azonosítója legalább két kifejezést egyesít. A típusdeklarációs fájl definíciója és többkifejezéses neve ehhez
+/// nem elég (a fájlneve igen); a `lifts` dönti el, hogy egy erős egyezés tényleg emel-e (a sok fájlban definiált
+/// property, az általános kifejezés szerep-neve és a hívatlan metódus nem).
+fn exact(file: &FileMatch, lifts: &dyn Fn(&Hit) -> bool) -> bool {
     if is_translation_path(&file.path) || file.demoted {
         return false;
     }
@@ -353,9 +434,7 @@ fn exact(file: &FileMatch, rare_property: &dyn Fn(usize) -> bool) -> bool {
     (file.multi >= 2 && !declaration)
         || file.hits.iter().any(|hit| match hit.kind {
             Kind::FileName => true,
-            Kind::Whole => !declaration,
-            Kind::Definition if exact_property(hit) => !declaration && rare_property(hit.term),
-            Kind::Definition => !declaration,
+            Kind::Whole | Kind::Definition | Kind::RoleName => !declaration && lifts(hit),
             _ => false,
         })
 }

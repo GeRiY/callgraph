@@ -504,7 +504,19 @@ pub(crate) fn section(ctx: &Ctx<'_>) -> Vec<String> {
         .map(|entry| entry.members.clone())
         .collect();
     entries.retain(|entry| entry.kind != Kind::Class || !class_level.contains(&entry.members));
-    entries.sort_by(|a, b| b.classes.cmp(&a.classes).then(b.size.cmp(&a.size)));
+    // elöl a metódus-körök (a `ctor + method` is: ott valódi hívás-lánc záródik), utánuk az osztály-körök, a végén
+    // a csak-ctor körök (nincs metódus-kör); azon belül a több osztályt érintő, nagyobb komponens elöl
+    let rank = |kind: Kind| match kind {
+        Kind::Method => 0u8,
+        Kind::Class => 1,
+        Kind::Ctor => 2,
+    };
+    entries.sort_by(|a, b| {
+        rank(a.kind)
+            .cmp(&rank(b.kind))
+            .then(b.classes.cmp(&a.classes))
+            .then(b.size.cmp(&a.size))
+    });
     let total = entries.len();
     let shown = if ctx.full { total } else { MAX_CYCLES };
     let merged = crate::tfl!(
@@ -523,7 +535,11 @@ pub(crate) fn section(ctx: &Ctx<'_>) -> Vec<String> {
     }));
     if total > shown {
         let more = total - shown;
-        lines.push(crate::tfl!(lang, "  +{more} more", "  +{more} további"));
+        lines.push(crate::tfl!(
+            lang,
+            "  +{more} more (--full)",
+            "  +{more} további (--full)"
+        ));
     }
     lines
 }

@@ -23,7 +23,7 @@ fn pattern() -> &'static Regex {
 }
 
 /// A string-literálok és a sablon-literálok statikus részeinek bájt-tartományai (a `${…}` kód kívül marad).
-fn literal_ranges(exp: &str) -> Vec<(usize, usize)> {
+pub(super) fn literal_ranges(exp: &str) -> Vec<(usize, usize)> {
     let chars: Vec<(usize, char)> = exp.char_indices().collect();
     let pos = |i: usize| chars.get(i).map_or(exp.len(), |c| c.0);
     let mut out = Vec::new();

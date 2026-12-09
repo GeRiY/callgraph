@@ -132,6 +132,10 @@ pub(crate) fn framework_chain(receiver: Option<&str>) -> bool {
     let Some(chain) = receiver.and_then(|on| on.strip_prefix(mark.as_str())) else {
         return false;
     };
+    // a reláció-property-ből induló lánc (`Ns\X::.user>…`) fogadója a reláció célja, nem a gyökér osztálya
+    if super::returns::relation_rooted(chain) {
+        return false;
+    }
     let Some((class, _)) = chain.split_once("::") else {
         return false;
     };

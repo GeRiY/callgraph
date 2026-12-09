@@ -375,3 +375,72 @@ fn a_trait_callee_is_labelled_as_a_trait_and_a_plain_class_is_not() {
         "{out}"
     );
 }
+
+/// Egy osztály a megadott névtérben: egy metódus (név, sor, paraméterek) és a belőle induló `X::dispatch` hívások.
+fn wired(
+    path: &str,
+    namespace: &str,
+    class: &str,
+    def: (&str, u32, &[&str]),
+    dispatches: &[(&str, u32)],
+) -> (String, FileGraph) {
+    let mut builder = FileGraphBuilder::new(path);
+    builder.namespace_if_unset(Some(namespace.to_owned()));
+    builder.container(container(class));
+    let (name, line, params) = def;
+    builder.method(method(Some(class), name, line, params));
+    for (target, at) in dispatches {
+        let short = target.rsplit('\\').next().unwrap_or(target);
+        builder.call(
+            Call::new("static_call", short, "static_call")
+                .at(*at)
+                .within(Some(class.to_owned()), Some(name.to_owned()))
+                .resolved(Some((*target).to_owned())),
+        );
+    }
+    (path.to_owned(), builder.build())
+}
+
+/// A csak a `handle(Event $e)` típus-jelzésből felismert (nem regisztrált, nem `app/Listeners` alatti) figyelő is
+/// megjelenik a `== wiring` szakaszban, `?`-lel; alatta a figyelő által indított job `handle` sora.
+#[test]
+fn an_unregistered_listener_and_its_job_are_listed_as_unsure_wiring() {
+    let service = wired(
+        SERVICE,
+        "App",
+        "OrderService",
+        ("place", 5, &[]),
+        &[("App\\Events\\Paid::dispatch", 6)],
+    );
+    let mut listener = wired(
+        "/p/app/Refunds/Listeners/LogPaid.php",
+        "App\\Refunds\\Listeners",
+        "LogPaid",
+        ("handle", 5, &["Paid $event"]),
+        &[("App\\Jobs\\PayJob::dispatch", 6)],
+    );
+    listener
+        .1
+        .imports
+        .insert("Paid".to_owned(), "App\\Events\\Paid".to_owned());
+    let job = wired(
+        "/p/app/Jobs/PayJob.php",
+        "App\\Jobs",
+        "PayJob",
+        ("handle", 9, &[]),
+        &[],
+    );
+    let out = context(&[service, listener, job], &HashMap::new(), 600);
+    assert!(out.contains("== wiring\n"), "{out}");
+    let listener_line = out
+        .lines()
+        .find(|line| line.contains("-> LogPaid::handle"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(listener_line.ends_with(" ?"), "{out}");
+    assert!(
+        out.contains(
+            "  app/Refunds/Listeners/LogPaid.php:6  → PayJob::handle  app/Jobs/PayJob.php:9 ?\n"
+        ),
+        "{out}"
+    );
+}

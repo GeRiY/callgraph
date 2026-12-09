@@ -62,6 +62,34 @@ fn closure_parameters_shadow_and_restore_outer_types() {
     assert_eq!(cover(shadow), vec![unresolved(), COVER.to_string()]);
 }
 
+/// A reláció-property fogadó késleltetett lánc-típusa: a típusos modell property-je (`.név`), a reláció elemén
+/// (`foreach`, `*név`) át is; a típus nélküli változóé nincs.
+#[test]
+fn relation_property_receivers_get_a_deferred_chain() {
+    let on = |body: &str, name: &str| -> Vec<String> {
+        calls(body)
+            .into_iter()
+            .filter(|c| c.target == name)
+            .map(|c| c.on.unwrap_or_default())
+            .collect()
+    };
+    let looped = "class C { function f(Ord $order) {\n  foreach ($order->orderItems as $item) {\n    $item->product->isInStock(1);\n  }\n} }\n";
+    assert_eq!(
+        on(looped, "isInStock"),
+        ["<expr>ret:App\\Models\\Order::*orderItems>.product"]
+    );
+    let direct = "class C { function f(Ord $order) {\n  $order->customer->ping();\n} }\n";
+    assert_eq!(
+        on(direct, "ping"),
+        ["<expr>ret:App\\Models\\Order::.customer"]
+    );
+    // típus nélküli forrás: nincs lánc; a closure paramétere elfedi a reláción át típusos változót
+    let untyped = "class C { function f($order) {\n  foreach ($order->orderItems as $item) {\n    $item->product->isInStock(1);\n  }\n} }\n";
+    assert_eq!(on(untyped, "isInStock"), ["<expr>"]);
+    let shadowed = "class C { function f(Ord $order, $all) {\n  foreach ($order->orderItems as $item) {\n    $all->each(function ($item) { $item->product->isInStock(1); });\n  }\n} }\n";
+    assert_eq!(on(shadowed, "isInStock"), ["<expr>"]);
+}
+
 #[test]
 fn top_level_function_parameters_are_typed() {
     let native = "function show(Book $b) { $b->coverUrl(); }\n";

@@ -244,3 +244,47 @@ fn diamond_with_recursion_keeps_the_parent_walk_order() {
     let (again, _) = index.parents_of_with_skips(&doubled, 4, false);
     assert_eq!(again.len(), 3);
 }
+
+/// JS / TS / Vue: a másik fájlból importált függvény hívása a fájlútra kulcsol (`út::függvény`), a hívott
+/// függvény saját kulcsa `modul::függvény` — a mély bejárás a fájl-kulcson át is megtalálja a hívót.
+#[test]
+fn js_import_caller_continues_the_walk() {
+    let api = graph(
+        "/p/resources/js/api/orders.ts",
+        "",
+        vec![call(
+            "post",
+            "axios::post",
+            10,
+            Some("orders"),
+            "cancelOrder",
+        )],
+    );
+    let page = graph(
+        "/p/resources/js/Pages/Orders/Show.vue",
+        "",
+        vec![call(
+            "cancelOrder",
+            "resources/js/api/orders.ts::cancelOrder",
+            17,
+            Some("Show"),
+            "onCancel",
+        )],
+    );
+    let index = CallerIndex::build([
+        ("/p/resources/js/api/orders.ts", &api),
+        ("/p/resources/js/Pages/Orders/Show.vue", &page),
+    ]);
+    let first = index.callers("axios::post", 1).unwrap();
+    assert_eq!(first.len(), 1);
+    let (rows, _) = index.parents_of_with_skips(&first, 2, false);
+    let callers: Vec<&str> = rows.iter().map(|row| row.caller.as_str()).collect();
+    assert_eq!(callers, ["onCancel"]);
+    assert!(rows.iter().all(|row| !row.guessed));
+    // a szintenkénti bejárás (`callers --depth`) ugyanígy
+    let deep = index.callers("axios::post", 2).unwrap();
+    assert!(
+        deep.iter()
+            .any(|row| row.level == 2 && row.caller == "onCancel")
+    );
+}

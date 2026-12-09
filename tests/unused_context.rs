@@ -721,7 +721,7 @@ fn the_context_of_a_service_method_has_body_callers_callee_definition_and_the_te
 }
 
 #[test]
-fn the_context_of_a_refund_request_has_the_repository_the_event_and_the_registered_listener_only() {
+fn the_context_of_a_refund_request_has_the_repository_the_event_and_both_listeners() {
     let out = refunds().context("RefundService::request", "600");
     assert!(
         out.contains("RefundRepository::create(int $orderId, int $amount): Refund  app/Repositories/RefundRepository.php:"),
@@ -733,7 +733,19 @@ fn the_context_of_a_refund_request_has_the_repository_the_event_and_the_register
         "{out}"
     );
     assert!(out.contains("NotifyFinance::handle"), "{out}");
-    assert!(!out.contains("LogRefund"), "{out}");
+    // a csak a `handle(RefundRequested $e)` típus-jelzésből felismert (nem regisztrált, nem `app/Listeners` alatti)
+    // figyelő is ott van, `?`-lel — mint az `--effects` és a `--format events` kimenetében
+    let wide = refunds().context("RefundService::request", "1500");
+    let unsure = wide
+        .lines()
+        .find(|line| line.contains("-> LogRefund::handle"))
+        .unwrap_or_else(|| panic!("{wide}"));
+    assert!(unsure.ends_with(" ?"), "{wide}");
+    let registered = wide
+        .lines()
+        .find(|line| line.contains("-> NotifyFinance::handle"))
+        .unwrap_or_else(|| panic!("{wide}"));
+    assert!(!registered.ends_with(" ?"), "{wide}");
     assert!(out.contains("RefundController::store"), "{out}");
     assert!(out.contains("RefundServiceTest::test_request"), "{out}");
 }

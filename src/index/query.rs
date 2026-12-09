@@ -87,6 +87,8 @@ struct Hit {
     via: Option<Arc<str>>,
     /// Csak név szerint illeszkedő (`?`) 1. szintű találat.
     guessed: bool,
+    /// Bizonytalan lépésen (`Edge::unsure`: sablon-URI-s HTTP-link) át elért él: a lánc innen felfelé is `?`.
+    tainted: bool,
 }
 
 impl Hit {
@@ -95,7 +97,14 @@ impl Hit {
             at,
             via: None,
             guessed: false,
+            tainted: false,
         }
+    }
+
+    /// A `parent` élen (és annak `unsure` jelölésén) át elért szülő: a bizonytalanság öröklődik.
+    fn under(mut self, tainted: bool) -> Self {
+        self.tainted = tainted;
+        self
     }
 }
 
@@ -421,6 +430,25 @@ impl CallerIndex {
                 }
             }
         }
+        // JS / TS / Vue: a másik fájlból importált függvény hívása a fájlútra kulcsol
+        // (`resources/js/api/orders.ts::cancelOrder`), a hívó kulcsa viszont `modul::függvény` — a fájl minden
+        // utótagjával megpróbáljuk, mint fent a komponensnél
+        if js_family(&edge.row.file) {
+            let file = edge.row.file.replace('\\', "/");
+            let mut rest = file.trim_start_matches("./").trim_start_matches('/');
+            loop {
+                let key = format!("{rest}::{}", edge.row.caller);
+                if key != edge.caller_key
+                    && let Some(list) = self.reverse.get(&key)
+                {
+                    out.extend(list.iter().map(|&at| Hit::plain(at)));
+                }
+                match rest.split_once('/') {
+                    Some((_, tail)) => rest = tail,
+                    None => break,
+                }
+            }
+        }
         let Some(caller_type) = edge.caller_type.as_deref() else {
             return out;
         };
@@ -441,6 +469,7 @@ impl CallerIndex {
                         at: *at,
                         via: Some(via),
                         guessed: false,
+                        tainted: false,
                     });
                 }
             }
@@ -455,7 +484,7 @@ impl CallerIndex {
         if let Some(via) = &hit.via {
             row.via = Some(via.to_string());
         }
-        row.guessed = hit.guessed || self.edges[hit.at as usize].unsure;
+        row.guessed = hit.guessed || hit.tainted || self.edges[hit.at as usize].unsure;
         row
     }
 
@@ -751,6 +780,7 @@ impl CallerIndex {
                 at: index_of(at),
                 via: None,
                 guessed: is_uncertain(&edge.row.target),
+                tainted: false,
             })
             .collect();
         let mut related: Vec<Hit> = Vec::new();
@@ -766,6 +796,7 @@ impl CallerIndex {
                     at: index_of(at),
                     via: Some(Arc::from(label)),
                     guessed: false,
+                    tainted: false,
                 })
             }));
         }
@@ -847,18 +878,33 @@ impl CallerIndex {
                 if level == depth {
                     continue;
                 }
+                // a bizonytalan lépésen (vagy már bizonytalan láncon) függő szülők is `?`-t kapnak
+                let tainted = hit.tainted || edge.unsure;
                 let first = expanded.insert(edge.group);
                 if first {
-                    next.extend(self.direct_parents(edge).iter().map(|&at| Hit::plain(at)));
+                    next.extend(
+                        self.direct_parents(edge)
+                            .iter()
+                            .map(|&at| Hit::plain(at).under(tainted)),
+                    );
                 }
                 next.extend(self.callback_parents(edge).iter().map(|(at, via)| Hit {
                     at: *at,
                     via: Some(via.clone()),
                     guessed: false,
+                    tainted,
                 }));
                 if first {
-                    next.extend(self.related_parents(edge));
+                    next.extend(
+                        self.related_parents(edge)
+                            .into_iter()
+                            .map(|parent| parent.under(tainted)),
+                    );
                 }
+            }
+            // ugyanaz a hívó biztos és bizonytalan úton is jöhet: a biztos legyen az első (az marad meg)
+            if next.iter().any(|hit| hit.tainted) {
+                next.sort_by_key(|hit| hit.tainted);
             }
             front = next;
         }
@@ -893,18 +939,26 @@ impl CallerIndex {
             let mut guessed_from: HashSet<u32> = HashSet::new();
             for hit in &front {
                 let edge = &self.edges[hit.at as usize];
-                next.extend(self.direct_parents(edge).iter().map(|&at| Hit::plain(at)));
+                // a bizonytalan lépésen (vagy már bizonytalan láncon) függő szülők is `?`-t kapnak
+                let tainted = hit.tainted || edge.unsure;
+                next.extend(
+                    self.direct_parents(edge)
+                        .iter()
+                        .map(|&at| Hit::plain(at).under(tainted)),
+                );
                 next.extend(self.callback_parents(edge).iter().map(|(at, via)| Hit {
                     at: *at,
                     via: Some(via.clone()),
                     guessed: false,
+                    tainted,
                 }));
                 next.extend(
                     related
                         .entry(edge.group)
                         .or_insert_with(|| self.related_parents(edge))
                         .iter()
-                        .cloned(),
+                        .cloned()
+                        .map(|parent| parent.under(tainted)),
                 );
                 // `--guess` nélkül csak a különböző hívók száma kell: egy hívó jelöltjei egyszer elegek
                 if guess || guessed_from.insert(edge.group) {
@@ -964,6 +1018,13 @@ impl CallerIndex {
                 );
                 (&a.file, a.line).cmp(&(&b.file, b.line))
             });
+            // ugyanaz a hívó biztos és bizonytalan úton is jöhet: a biztos példány legyen az első (az marad meg)
+            if next.iter().any(|hit| hit.tainted) {
+                next.sort_by_key(|hit| {
+                    let row = &self.edges[hit.at as usize].row;
+                    (row.file.clone(), row.line, hit.tainted)
+                });
+            }
             // A hívó egyszer lép tovább a következő szintre, de minden különböző célja sor marad (egy fájl
             // `__top__` hívójának több útvonal-hivatkozása — `Route::get(.., [A::class, 'x'])` — mind látszik).
             let mut extra: Vec<Hit> = Vec::new();
@@ -989,12 +1050,20 @@ impl CallerIndex {
             for hit in front.iter().chain(&extra) {
                 let mut row = self.row_of(hit, level);
                 let edge = &self.edges[hit.at as usize];
-                row.guessed = edge.guessable || edge.unsure;
+                row.guessed = edge.guessable || edge.unsure || hit.tainted;
                 result.push(row);
             }
         }
         (result, skipped)
     }
+}
+
+/// JS-család (a másik fájlból importált függvény kulcsa a fájlút: `út::függvény`).
+fn js_family(file: &str) -> bool {
+    let lower = file.to_ascii_lowercase();
+    [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
 }
 
 /// A sor azonosítója a hívón belül: a cél; a legfelső szintű (`__top__`) hívónál a hívás sora is (két útvonal, egy akció).

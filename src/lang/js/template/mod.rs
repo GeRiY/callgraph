@@ -7,6 +7,7 @@ mod expr;
 mod facts;
 mod node;
 mod parser;
+mod reads;
 mod script;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ use crate::model::{Constant, FileGraph};
 use emit::Emitter;
 pub use facts::{ComponentUse, TemplateFacts};
 use node::{Node, Prop};
+pub use reads::{TemplateRead, TemplateReads};
 use script::ExprAnalyzer;
 
 /// The component-contract facts of a `.vue` template (component tags with what they pass, `<slot>` outlets,
@@ -34,6 +36,29 @@ pub fn template_facts(text: &str, sfc: &Sfc) -> Option<TemplateFacts> {
     let lines = LineIndex::new(text);
     let nodes = parser::parse(text, block.start, block.end, &lines);
     Some(facts::collect(&nodes))
+}
+
+/// A `.vue` template által olvasott adatok és a komponens-tageknek átadott kötések (`reads`), a fájl forrásából;
+/// `None`, ha nincs sima HTML template. A `functions` a komponens függvényeinek nevei (a puszta nevük nem adat).
+pub fn template_reads(text: &str, sfc: &Sfc, functions: &[&str]) -> Option<TemplateReads> {
+    let block = sfc.template()?;
+    let html = block.lang.as_deref().is_none_or(|l| l == "html");
+    if !html || text[block.start..block.end].trim().is_empty() {
+        return None;
+    }
+    let lines = LineIndex::new(text);
+    let nodes = parser::parse(text, block.start, block.end, &lines);
+    Some(reads::collect(&nodes, functions))
+}
+
+/// A `<script setup>` legfelső szintű helyi nevei, amelyek egy propot (`props`) fednek el: a template ilyenkor a
+/// helyi változót olvassa, nem a propot.
+pub fn shadowed_props(text: &str, sfc: &Sfc, props: &[&str]) -> Vec<String> {
+    sfc.blocks
+        .iter()
+        .filter(|block| block.kind == super::sfc::SfcBlockKind::ScriptSetup)
+        .flat_map(|block| reads::shadowing(&text[block.start..block.end], props))
+        .collect()
 }
 
 /// A `.vue` template elemzése; az eredményt a kész fájlgráfhoz fűzi (a script-passzok után hívandó).

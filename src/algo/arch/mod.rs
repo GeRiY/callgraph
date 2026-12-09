@@ -48,7 +48,7 @@ pub(crate) struct Ctx<'a> {
     pub layers: Vec<Option<FileLayer>>,
     pub scope: &'a Scope,
     pub lang: Lang,
-    /// `--full`: minden szabálysértés és kör, `+N további` sor nélkül.
+    /// `--full`: minden réteg, szabálysértés és kör, `+N további` sor nélkül.
     pub full: bool,
 }
 
@@ -225,8 +225,10 @@ fn layers_section(ctx: &Ctx<'_>) -> Vec<String> {
     let mixed = Mixed::of(methods.keys().copied());
     let mut layers: Vec<Layer> = methods.keys().copied().collect();
     layers.sort_by_key(|layer| (layer.role.display_order(), *layer));
-    let more = layers.len().saturating_sub(MAX_LAYERS);
-    layers.truncate(MAX_LAYERS);
+    // `--full`: minden réteg
+    let shown = if ctx.full { layers.len() } else { MAX_LAYERS };
+    let more = layers.len().saturating_sub(shown);
+    layers.truncate(shown);
     let rows: Vec<(String, String, usize)> = layers
         .iter()
         .map(|layer| {
@@ -264,7 +266,11 @@ fn layers_section(ctx: &Ctx<'_>) -> Vec<String> {
         ));
     }
     if more > 0 {
-        lines.push(crate::tfl!(lang, "  +{more} more", "  +{more} további"));
+        lines.push(crate::tfl!(
+            lang,
+            "  +{more} more (--full)",
+            "  +{more} további (--full)"
+        ));
     }
     let mut pairs: Vec<((Layer, Layer), usize)> = flows.into_iter().collect();
     pairs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));

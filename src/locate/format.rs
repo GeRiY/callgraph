@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use super::matcher::Kind;
 use super::rank::{FileMatch, is_translation_path, stars};
-use super::reasons::{Budget, describe, group, pick};
+use super::reasons::{Budget, describe, group, pick_specific};
 use super::terms::{Term, TermKind};
 
 /// Alapból ennyi fájl jelenik meg.
@@ -68,6 +68,7 @@ impl Report<'_> {
         }
         let shown = if self.all { k } else { k.min(DEFAULT_FILES) };
         let top = self.ranked.first().map_or(0, |file| file.score);
+        let general = self.general_terms();
         for (rank, file) in self.ranked.iter().take(shown).enumerate() {
             let notes = self.notes.get(&file.path).copied().unwrap_or(0);
             let level = stars(file.score, top);
@@ -84,7 +85,7 @@ impl Report<'_> {
                 }
             ));
             let budget = Budget::of(rank == 0, level);
-            for reason in pick(group(&file.hits), budget) {
+            for reason in pick_specific(group(&file.hits), budget, &general) {
                 out.push_str(&format!(
                     "   {}\n",
                     describe(&reason, self.terms, budget.caller_names())
@@ -129,8 +130,8 @@ impl Report<'_> {
         ui_only * 2 > n
     }
 
-    /// A záró sorok: találat nélküli és túl általános kifejezések, további fájlok.
-    fn footer(&self, out: &mut String, shown: usize) {
+    /// Kifejezésenként az egyező fájlok száma.
+    fn files_per_term(&self) -> Vec<usize> {
         let mut files_per_term = vec![0usize; self.terms.len()];
         for file in self.ranked {
             for term in file.terms() {
@@ -139,6 +140,27 @@ impl Report<'_> {
                 }
             }
         }
+        files_per_term
+    }
+
+    /// A túl általános (a záró sorban is jelzett) kifejezések indexei — üres, ha a találatot adó kifejezések
+    /// mind általánosak (nincs pontosabb, amihez képest a soraik zajt jelentenének).
+    fn general_terms(&self) -> Vec<usize> {
+        let counts = self.files_per_term();
+        if !counts.iter().any(|count| (1..=TOO_GENERAL).contains(count)) {
+            return Vec::new();
+        }
+        counts
+            .iter()
+            .enumerate()
+            .filter(|&(_, &count)| count > TOO_GENERAL)
+            .map(|(term, _)| term)
+            .collect()
+    }
+
+    /// A záró sorok: találat nélküli és túl általános kifejezések, további fájlok.
+    fn footer(&self, out: &mut String, shown: usize) {
+        let files_per_term = self.files_per_term();
         let names = |keep: &dyn Fn(usize) -> bool| -> Vec<String> {
             self.terms
                 .iter()

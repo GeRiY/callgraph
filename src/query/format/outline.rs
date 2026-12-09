@@ -99,7 +99,7 @@ fn outline(
         super::outline_procedural::procedural(row, &mut s, lang, source, show_std);
         return s;
     }
-    let mut hidden = 0usize;
+    let mut hidden: Vec<String> = Vec::new();
     // a Vue `defineProps<X>()` interfésze nem külön konténer (a komponens props-listája ugyanezt mondja)
     let visible = g
         .containers
@@ -211,7 +211,7 @@ fn outline(
                 }
             }
             let (listed, skipped) = categories(row, m, lang, show_std);
-            hidden += skipped;
+            hidden.extend(skipped);
             for (category, list) in listed {
                 let list = if compact { cap_list(&list) } else { list };
                 // Eloquent-reláció: a cél az `orm_relation` sor végén (`belongsToMany → Role`)
@@ -231,6 +231,10 @@ fn outline(
                     None => writeln!(b, "    {category} {list}"),
                 }
                 .unwrap();
+            }
+            // Vue template: amit olvas és a komponens-tageknek átad (a `--grep` nézetben nem)
+            if source.is_none() && m.kind.as_deref() == Some("template") {
+                b.push_str(&super::outline_template::lines(g, lang));
             }
             if let Some(lines) = source {
                 call_lines(&mut b, row, &method_calls(g, m), lines, lang, "    ");
@@ -261,7 +265,7 @@ fn outline(
         }
     }
     super::outline_procedural::functions(row, &mut s);
-    std_hidden_line(&mut s, hidden, lang);
+    std_hidden_line(&mut s, &hidden, lang);
     s
 }
 
@@ -271,10 +275,34 @@ pub(super) fn is_std_category(category: &str) -> bool {
     category.starts_with("native_")
 }
 
-/// A fájl outline-jának záró sora, ha maradtak el szabványkönyvtári / beépített hívások: `(+N std calls, --full)`
-/// (`n`: az elmaradt lista-elemek száma — metódusonként az egyedi célok); nulla esetén nincs sor.
-pub(super) fn std_hidden_line(s: &mut String, n: usize, lang: Lang) {
-    if n > 0 {
+/// Ennyi különböző névig a záró sor a neveket mondja (`(+2 std: strtoupper, sum)`), fölötte csak a darabszámot.
+const STD_NAMED: usize = 3;
+
+/// A fájl outline-jának záró sora, ha maradtak el szabványkönyvtári / beépített hívások (`hidden`: az elmaradt
+/// lista-elemek — metódusonként az egyedi célok; üresnél nincs sor). Legfeljebb három különböző névnél a rövid
+/// nevek állnak ott (`(+2 std: strtoupper, sum)`: a `--full` hívás megspórolható), különben a darabszám
+/// (`(+N std calls, --full)`).
+pub(super) fn std_hidden_line(s: &mut String, hidden: &[String], lang: Lang) {
+    let n = hidden.len();
+    if n == 0 {
+        return;
+    }
+    // a rövid név: a fogadó / névtér nélkül (`items.map` → `map`, `std::mem::take` → `take`)
+    let mut names: Vec<&str> = hidden
+        .iter()
+        .map(|name| {
+            let name = name.split('(').next().unwrap_or(name.as_str());
+            name.rsplit(['.', ':', '\\', '>'])
+                .next()
+                .filter(|short| !short.is_empty())
+                .unwrap_or(name)
+        })
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    if names.len() <= STD_NAMED {
+        s.push_str(&format!("(+{n} std: {})\n", names.join(", ")));
+    } else {
         s.push_str(&ltf!(
             lang,
             "(+{n} std calls, --full)\n",
@@ -486,13 +514,13 @@ pub(crate) fn call_lines(
 type CategoryKey = (String, Option<String>);
 
 /// `show_std` nélkül a szabványkönyvtári / beépített hívások (`is_std_category`) kimaradnak; a második elem az így
-/// elmaradt egyedi célok száma (a `(+N std calls, --full)` sorhoz).
+/// elmaradt egyedi célok (a záró `(+N std …)` sorhoz).
 pub(super) fn categories(
     row: &QueryResult,
     m: &Method,
     lang: Lang,
     show_std: bool,
-) -> (Vec<(String, String)>, usize) {
+) -> (Vec<(String, String)>, Vec<String>) {
     let g = &row.graph;
     let mut grouped: std::collections::BTreeMap<CategoryKey, Vec<String>> =
         std::collections::BTreeMap::new();
@@ -570,7 +598,7 @@ pub(super) fn categories(
             (category, list)
         })
         .collect();
-    (listed, hidden.len())
+    (listed, hidden.into_iter().map(str::to_owned).collect())
 }
 
 /// Az import-modulból jövő célok (`modul::Név`, ahol a modul JS / TS import-specifikáció: `@/…`, `@scope/pkg`,

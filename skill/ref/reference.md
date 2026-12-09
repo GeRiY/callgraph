@@ -129,7 +129,7 @@ Give `locate` the names and domain terms of the task in ONE call: function, clas
 routes, translation keys, and for a non-English domain word its English code name too (e.g. visszatérítés → `refund`;
 a plain sentence works too, filler words are ignored). It answers from the project map without reading files: the top 5
 files (`--all`: every match), each with its reasons (exact definition, file name, name part, string, call, `callers: N`,
-`+M?` = name-only guesses).
+`+M name-only ?` = name-only guesses; `callers: 0` = nothing calls it).
 A method row names its class: `RefundService::processRefund()  L6-9` (PHP, Rust) or `Cart.checkout()  L15-18` (Python, JS / TS, Go, Swift, Kotlin); free functions stay bare.
 
 A quoted phrase with spaces (`"Szervező további eseményei"`) is ONE term, matched as a whole against string literals (UI

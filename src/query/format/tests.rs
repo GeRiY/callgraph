@@ -137,8 +137,9 @@ fn procedural_outline_follows_the_language() {
         !en.contains("calls in order") && !en.contains("strlen"),
         "{en}"
     );
-    assert!(en.ends_with("(+1 std calls, --full)\n"), "{en}");
-    assert!(hu.ends_with("(+1 std hívás, --full)\n"), "{hu}");
+    // kevés (≤ 3) név: a záró sor meg is nevezi
+    assert!(en.ends_with("(+1 std: strlen)\n"), "{en}");
+    assert!(hu.ends_with("(+1 std: strlen)\n"), "{hu}");
     // `--full` (a sor `std_calls` jelzője): a teljes procedurális nézet
     let mut full = row("src/run.php", SCRIPT);
     full.std_calls = true;

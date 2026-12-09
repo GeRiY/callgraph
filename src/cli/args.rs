@@ -781,8 +781,23 @@ impl CliArgs {
             });
         }
         if paths.is_empty() {
-            // réteg-kapcsolóhoz (`--layer`, `--layers`, `--by-layer`) út nélkül a projekt gyökere (mint a `profile`-nál)
-            if !layers.any() {
+            // réteg-kapcsolóhoz (`--layer`, `--layers`, `--by-layer`) út nélkül a projekt gyökere (mint a `profile`-nál);
+            // a mappa-nézetekhez (`--format hotspots|arch|unused|routes…`) szintén; a fájl-nézetek (outline, json,
+            // gráf-rajz, törzs) és a `flow` (az egész projektre túl nagy) útja nem találgatható
+            let directory_view = !matches!(
+                format.as_str(),
+                "outline"
+                    | "flow"
+                    | "api"
+                    | "json"
+                    | "jsonl"
+                    | "mermaid"
+                    | "dot"
+                    | "body"
+                    | "method-index"
+                    | "grep-outline"
+            );
+            if !layers.any() && !directory_view {
                 return Err(missing_path());
             }
             paths.push(project.clone().unwrap_or_else(|| PathBuf::from(".")));
@@ -1424,6 +1439,29 @@ mod tests {
             mode(&["show", "--raw", "--doc", "a.php::m"]),
             (true, BodyMode::Raw)
         );
+    }
+
+    #[test]
+    fn a_directory_view_without_a_path_runs_on_the_project_root() {
+        let paths = |a: &[&str]| match parse(a).unwrap() {
+            CliArgs::Show { paths, .. } => paths,
+            other => panic!("{other:?}"),
+        };
+        let dot = vec![PathBuf::from(".")];
+        for format in ["hotspots", "arch", "unused", "routes", "events"] {
+            assert_eq!(paths(&["show", "--format", format]), dot, "{format}");
+        }
+        assert_eq!(paths(&["show", "--format=arch", "--full"]), dot);
+        assert_eq!(
+            paths(&["show", "--project", "/p", "--format", "hotspots"]),
+            vec![PathBuf::from("/p")]
+        );
+        // a fájl-nézetek (és a formátum nélküli `show`) útja továbbra is kötelező
+        assert!(parse(&["show"]).is_err());
+        assert!(parse(&["show", "--full"]).is_err());
+        for format in ["outline", "flow", "json", "mermaid", "api"] {
+            assert!(parse(&["show", "--format", format]).is_err(), "{format}");
+        }
     }
 
     #[test]

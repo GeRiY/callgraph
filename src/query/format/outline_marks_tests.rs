@@ -181,9 +181,9 @@ fn std_calls_are_hidden_by_default_and_restored_on_request() {
     let text = plain(&rows);
     assert!(text.contains("    internal_helper store.load\n"), "{text}");
     assert!(!text.contains("native_swift"), "{text}");
-    assert!(text.ends_with("(+2 std calls, --full)\n"), "{text}");
+    assert!(text.ends_with("(+2 std: filter, map)\n"), "{text}");
     let hu = Outline.format(&rows, Lang::Hu);
-    assert!(hu.ends_with("(+2 std hívás, --full)\n"), "{hu}");
+    assert!(hu.ends_with("(+2 std: filter, map)\n"), "{hu}");
     assert_eq!(text.lines().count(), hu.lines().count(), "{text}\n{hu}");
     // a `--grep` nézetben (a találat maga is lehet beépített hívás) semmi sem marad el
     let found = grep(&rows);
@@ -202,6 +202,20 @@ fn std_calls_are_hidden_by_default_and_restored_on_request() {
     assert!(full.contains("    internal_helper store.load\n"), "{full}");
     assert!(!full.contains("std calls"), "{full}");
     assert_eq!(full.lines().count(), text.lines().count(), "{full}\n{text}");
+}
+
+#[test]
+fn more_than_three_hidden_std_names_keep_the_count() {
+    let rows = [view(vec![
+        call("method_call", "items.map", "native_swift", 6, None),
+        call("method_call", "items.filter", "native_swift", 7, None),
+        call("method_call", "items.sorted", "native_swift", 8, None),
+        call("method_call", "items.reduce", "native_swift", 9, None),
+    ])];
+    let text = plain(&rows);
+    assert!(text.ends_with("(+4 std calls, --full)\n"), "{text}");
+    let hu = Outline.format(&rows, Lang::Hu);
+    assert!(hu.ends_with("(+4 std hívás, --full)\n"), "{hu}");
 }
 
 #[test]

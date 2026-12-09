@@ -245,7 +245,7 @@ fn config_key(text: &str) -> Option<(&str, Vec<String>)> {
 }
 
 /// Konfig-olvasás-e a hívás: `config('a.b')`, `Config::get('a.b')`, `config()->get(..)`.
-fn is_config_read(call: &Call) -> bool {
+pub(crate) fn is_config_read(call: &Call) -> bool {
     match call.kind.as_str() {
         "func_call" => call.target.eq_ignore_ascii_case("config"),
         "static_call" => call

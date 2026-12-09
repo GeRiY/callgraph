@@ -44,6 +44,9 @@ pub(super) struct State {
     /// A helyi változók alakja (lekérdezés-építő / kollekció / memóriabeli érték), `osztály\0metódus\0$változó`
     /// kulccsal (`Collector::shape_of`): a kollekción hívott `first` / `get` / `count` nem lekérdezés.
     pub(super) shapes: HashMap<String, Shape>,
+    /// A reláción át típusos helyi változók (`foreach ($order->orderItems as $item)`): `$változó` → késleltetett
+    /// lánc-típus (`App\Models\Order::*orderItems`), amelyet az index old fel a modell relációiból. Metódusonként.
+    pub(super) relation_vars: HashMap<String, String>,
 }
 
 /// Egy lekérdezés-lánc (`Order::with('customer')->latest()->get()`) ismert adatai.
@@ -110,6 +113,7 @@ impl Default for State {
             loops: Vec::new(),
             query_vars: HashMap::new(),
             shapes: HashMap::new(),
+            relation_vars: HashMap::new(),
         }
     }
 }

@@ -161,7 +161,9 @@ impl PhpWiring {
                 let name = call.target.to_ascii_lowercase();
                 // a lánc gyökere a késleltetett lánc-típusból (`<expr>ret:App\Shelf::query>…`): több soros láncnál is
                 // (a `->stocked()` sora eltér a `Shelf::query()` soráétól)
+                // a reláció-property-ből induló lánc gyökere nem a fogadó típusa: abból nincs scope
                 if let Some(chain) = call.chain_ref()
+                    && !super::returns::relation_rooted(chain)
                     && let Some((class, _)) = chain
                         .split('>')
                         .next()

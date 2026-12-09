@@ -113,7 +113,7 @@ fn outline_hides_std_calls_unless_the_engine_is_asked_or_the_rows_are_filtered()
     let outline = render("outline", &rows);
     assert!(!outline.contains("native_php"), "{outline}");
     assert!(outline.contains("log"), "{outline}");
-    assert!(outline.ends_with("(+2 std calls, --full)\n"), "{outline}");
+    assert!(outline.ends_with("(+2 std: count, strlen)\n"), "{outline}");
     // a gépi formátum változatlan: a json-ban minden hívás benne van
     let json = render("json", &rows);
     assert!(

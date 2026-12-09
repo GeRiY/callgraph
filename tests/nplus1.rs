@@ -1,4 +1,4 @@
-//! N+1 a kimeneteken át: `show <fájl> --format flow` ciklus-sorai (csak a lekérdezést futtató ciklus), a
+//! N+1 a kimeneteken át: `show <fájl> --format flow` ciklus-sorai (a lekérdezést futtató ciklus; a projekt-metódust hívó vagy előtöltött ciklus egy rövid sor), a
 //! `trace --effects` `×loop` jele (közvetlenül, segédmetóduson át, reláción át), és ami nem riaszt: az előre
 //! betöltött reláció és a tiszta segéd. Kitalált Laravel-szerű mintaprojekt (a tesztben írva).
 
@@ -175,7 +175,7 @@ impl Drop for Project {
 }
 
 #[test]
-fn flow_lists_the_loops_that_run_a_query_and_skips_the_eager_one() {
+fn flow_lists_the_loops_that_run_a_query_and_marks_the_eager_one() {
     let project = Project::new();
     let out = project.run(&[
         "show",
@@ -193,13 +193,19 @@ fn flow_lists_the_loops_that_run_a_query_and_skips_the_eager_one() {
         out.contains("loop L22-24 foreach Order::latest()->get() → query? L23 $order->customer"),
         "{out}"
     );
-    // az előre betöltött ciklus (31–33) nem kap sort
-    assert_eq!(out.matches("loop L").count(), 2, "{out}");
-    assert!(!out.contains("L31") && !out.contains("L32"), "{out}");
+    // az előre betöltött ciklus (31–33) nem riaszt: egy rövid sor mondja, hogy előtöltött
+    assert!(
+        out.contains(
+            "loop L31-33 foreach Customer::with('orders')->get() → eager with('orders'), no N+1\n"
+        ),
+        "{out}"
+    );
+    assert_eq!(out.matches("loop L").count(), 3, "{out}");
+    assert!(!out.contains("L32"), "{out}");
 }
 
 #[test]
-fn flow_follows_a_helper_in_the_same_file_and_skips_the_pure_one() {
+fn flow_follows_a_helper_in_the_same_file_and_names_the_pure_one() {
     let project = Project::new();
     let out = project.run(&["show", "app/Reporting/RegionReport.php", "--format", "flow"]);
     assert!(
@@ -208,9 +214,13 @@ fn flow_follows_a_helper_in_the_same_file_and_skips_the_pure_one() {
         ),
         "{out}"
     );
-    // a tiszta segédet hívó ciklus (22–24) nem kap sort
-    assert_eq!(out.matches("loop L").count(), 1, "{out}");
-    assert!(!out.contains("L22") && !out.contains("L23"), "{out}");
+    // a tiszta segédet hívó ciklus (22–24) egy rövid sor: nincs lekérdezés, a hívott segéd nevével
+    assert!(
+        out.contains("loop L22-24 foreach Customer::all() → no query (label())\n"),
+        "{out}"
+    );
+    assert_eq!(out.matches("loop L").count(), 2, "{out}");
+    assert!(!out.contains("L23"), "{out}");
 }
 
 #[test]

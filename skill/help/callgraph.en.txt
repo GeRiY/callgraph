@@ -76,7 +76,7 @@ Where to start with a task (one call with the names and domain terms of the task
                                                 ranked files from the project map (no source reading), each with up to
                                                 3 reasons: exact definition, file name, name part (camelCase / snake_case /
                                                 kebab-case, singular / plural), string literal, call; "callers: N"
-                                                ("+M?": callers matched by name only);
+                                                ("+M name-only ?": callers matched by name only; "callers: 0": nothing calls it);
                                                 top 5 files, --all: every matching file; "no match: …" lists the terms
                                                 not found, "too general" the ones matching more than 30 files;
                                                 exact definitions / file names rank first

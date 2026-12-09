@@ -147,5 +147,6 @@ pub(super) fn procedural(
         let rest = marks.strip_prefix(&format!("L{line}")).unwrap_or("");
         writeln!(s, "    L{line}  {}{rest}", list.join(", ")).unwrap();
     }
-    super::outline::std_hidden_line(s, hidden.len(), lang);
+    let hidden: Vec<String> = hidden.into_iter().collect();
+    super::outline::std_hidden_line(s, &hidden, lang);
 }
