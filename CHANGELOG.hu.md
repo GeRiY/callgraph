@@ -322,6 +322,36 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   target matches ...". A projekt gyökeréhez viszonyított út alkönyvtárból futtatva is működik. Az
   MCP `find_callers` eszköz elgépelt fájlúttal ugyanazt a "Not found ... Did you mean" hibát adja.
 
+- **A `trace` teljes osztálynévvel azt az osztályt találja meg:** a `trace App\Http\Controllers\OrderController`-t
+  már nem veszi át egy azonos nevű, máshol lévő, route-akcióként használt osztály. Ha egy rövid név egy route-os és
+  egy nem route-os osztályé is, az eszköz mostantól félreérthetőnek jelzi, így választhatsz.
+
+- **A `trace --effects` minden hívási helyet mutat, és megnevezi a ki nem követett vendor-hívásokat:** egy
+  hatásnál legfeljebb 4 hívási hely látszik, utána `+N (--full)`; a `trace --effects --full` (MCP-ben a `trace`
+  `full` paramétere) mindet felsorolja. A vendor osztályba menő hívást, amelyet semmilyen szabály nem sorol be
+  (például az `app(X::class)`-szal feloldott kliens), a lábléc megnevezi mint nem követettet, a `--to <hatás
+  fajtája>` pedig megemlíti, ha semmi nem érhető el. A vendor `*Client` / `*Api` osztály `get`, `post`, `put`,
+  `patch`, `delete`, `request` vagy `send` nevű metódusa `http ?`-ként jelenik meg.
+
+- **A modell-kapcsolatok számlálása mindenhol adatbázis-olvasás:** az `$order->items()->count()` (és az `exists`,
+  `sum`, `get`, `first`, `pluck`, ...) a `trace --effects`-ben ciklusokon kívül is `db read`, nem csak bennük.
+
+- **Kevesebb téves N+1-jelölés:** a memóriában végzett műveletet már nem nézi lekérdezésnek: a már lefutott
+  lekérdezés eredményét (`$rows = X::where()->get()`, majd `$rows->get($k)`), a gyorsítótárból jött értéket, a
+  `collect(...)`-ot és a `sortBy` / `filter` / `map` láncokat. A `$rows->get()` mostantól a Collection metódusára
+  oldódik fel, így a `callers Order::get` már nem listázza. Egy ismeretlen metódus soronkénti callbackjében
+  (`->column(fn ($row) => ...)`) lévő lekérdezést `×loop?` jelöli.
+
+- **A könyvtárra futtatott `--grep` több definíciót mutat:** a `def` sorok között már szerepelnek a trait-ekben lévő
+  definíciók és a találatok által hívott privát metódusok (`$this->m()`, valamint olyan osztályon hívott metódus,
+  amely a trait-től vagy a szülőtől örökli azt).
+
+- **Az MCP `find_callers` elfogadja a `Class.field` mintát:** az `Order.status` ugyanazt adja, mint a CLI: a mezőt
+  író helyeket és a hívókat.
+
+- **A `show --uses <Interface>` mutatja a container tageket:** a `tag([...], 'name')` és a `tagged(...)` sorok
+  `bind`-ként, a tag nevével jelennek meg, akkor is, ha a tag `X::class` formában van megadva.
+
 ## [1.5.2] — 2026-12-01
 
 ### Javítás

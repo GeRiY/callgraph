@@ -304,6 +304,33 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   stderr. A path relative to the project root also works when you run it from a subdirectory. The MCP `find_callers`
   tool with a mistyped file path now returns the same "Not found ... Did you mean" error.
 
+- **`trace` with a full class name picks that class:** `trace App\Http\Controllers\OrderController` is no longer
+  taken over by a same-named class elsewhere that is a route action. A short name shared by a routed and a non-routed
+  class is now reported as ambiguous, so you can pick one.
+
+- **`trace --effects` shows every call site and the vendor calls it did not follow:** each effect lists up to 4 call
+  sites, then `+N (--full)`; `trace --effects --full` (MCP `trace` with `full`) lists all of them. A call into a
+  vendor class that no rule classifies (for example a client resolved with `app(X::class)`) is named in the footer as
+  not followed, and `--to <effect kind>` mentions it when nothing is reachable. A method named `get`, `post`, `put`,
+  `patch`, `delete`, `request` or `send` on a vendor `*Client` / `*Api` class is shown as `http ?`.
+
+- **Model relation counts are database reads everywhere:** `$order->items()->count()` (also `exists`, `sum`, `get`,
+  `first`, `pluck`, ...) is a `db read` in `trace --effects` also outside loops, not only inside them.
+
+- **Fewer false N+1 marks:** work on data in memory is no longer taken for a query: the result of a query that
+  already ran (`$rows = X::where()->get()` and then `$rows->get($k)`), cached values, `collect(...)` and chains with
+  `sortBy` / `filter` / `map`. `$rows->get()` now resolves to the Collection method, so `callers Order::get` no longer
+  lists it. A query inside a per-row callback of an unknown method (`->column(fn ($row) => ...)`) is marked `×loop?`.
+
+- **Directory `--grep` shows more definitions:** the `def` lines now include definitions inside traits and private
+  methods called by the hits (`$this->m()`, and calls on a class that inherits the method from a trait or parent).
+
+- **MCP `find_callers` accepts `Class.field`:** a pattern such as `Order.status` gives the same answer as the CLI:
+  the places that write the field and its callers.
+
+- **`show --uses <Interface>` shows container tags:** `tag([...], 'name')` and `tagged(...)` lines are listed as
+  `bind` with the tag name, also when the tag is written as `X::class`.
+
 ## [1.5.2] — 2026-12-01
 
 ### Fixed
