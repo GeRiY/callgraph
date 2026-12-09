@@ -1709,7 +1709,7 @@ Route::post('refunds', [RefundController::class, 'store']);
 Route::post('refunds/{refund}/cancel', [RefundController::class, 'cancel']);
 ";
 
-const REFUND_CONTROLLER: &str = "<?php
+const P5_REFUND_CONTROLLER: &str = "<?php
 
 namespace App\\Http\\Controllers;
 
@@ -1767,7 +1767,7 @@ fn refunds() -> Project {
         ("routes/api.php", REFUND_API_ROUTES),
         (
             "app/Http/Controllers/RefundController.php",
-            REFUND_CONTROLLER,
+            P5_REFUND_CONTROLLER,
         ),
         ("resources/js/api/refunds.ts", REFUND_CLIENT),
         ("resources/js/Pages/Refunds/Create.vue", REFUND_PAGE),
