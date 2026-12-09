@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::analysis::Analyzer;
 use crate::cli::Command;
 use crate::error::{CallgraphError, Result};
+use crate::field::access::{Access, scan_in};
 use crate::graph::ProjectGraph;
 use crate::i18n::Lang;
 use crate::index::{CallerRow, DefinitionCallers, normalize_type, plain_name};
@@ -223,23 +224,13 @@ impl CallersOfCommand {
     /// A kimenet szövege (a projekt-gráf frissítése után).
     fn text(&self) -> Result<String> {
         let project = self.root();
-        let root = project.root();
-        let store = ProjectStore::new(&project);
-        store.ensure()?;
-        let analyzer = Analyzer::shared();
-        let shared = crate::graph::shared(root);
-        let mut guard = shared.as_ref().map(crate::graph::lock);
-        let mut owned = None;
-        let graph: &mut ProjectGraph = match guard.as_deref_mut() {
-            Some(graph) => graph,
-            None => owned.insert(ProjectGraph::open(store.dir().to_path_buf())),
-        };
-        // meleg MCP-ben a változatlan projekten bejárás és bélyeg-ellenőrzés nélkül
-        crate::graph::project_files(graph, root, analyzer)?;
-        graph.ensure_callers(analyzer)?;
-        // a sikertelen mentés (csak olvasható tároló) nem akasztja meg a választ
-        let _ = graph.save();
-        let graph: &ProjectGraph = graph;
+        with_graph(&project, |graph| {
+            self.definition_text(project.root(), graph)
+        })
+    }
+
+    /// A `<fájl>::<metódus>` cél kimenete a naprakész gráfon.
+    fn definition_text(&self, root: &Path, graph: &ProjectGraph) -> Result<String> {
         let key = self.key(root);
         let Some(file_graph) = graph.slim_graph(&key) else {
             return Err(CallgraphError::Usage(tf!(
@@ -260,6 +251,13 @@ impl CallersOfCommand {
         } else {
             constants.iter().collect()
         };
+        // se metódus, se konstans: a fájl osztályának mezője (`Order.php::status`) — az írói és azok hívói
+        if definitions.is_empty()
+            && let Some(target) = FieldTarget::in_file(file_graph, &self.method)
+            && let Some(text) = self.field_report(root, graph, &target)?
+        {
+            return Ok(text);
+        }
         if definitions.is_empty() {
             return Err(CallgraphError::Usage(tf!(
                 "No such method: {}::{} (see --format outline for the file's full list)",
@@ -269,12 +267,7 @@ impl CallersOfCommand {
             )));
         }
         let lang = crate::i18n::lang();
-        // a kiírt utak alapja (a gráf kulcsai a gyökérhez fűzött utak maradnak)
-        let shown_from = if self.project.is_some() {
-            root.to_path_buf()
-        } else {
-            display_base(root)
-        };
+        let shown_from = self.shown_from(root);
         // puszta név több konténerben: a jelöltek listája (nem egy önkényesen választott definíció)
         if let Some(listing) = self.candidates(&shown_from, &key, file_graph, &definitions, lang) {
             return Ok(listing);
@@ -318,6 +311,15 @@ impl CallersOfCommand {
         }
         let limit = crate::query::OutputLimit::from_env(self.full);
         Ok(capped(text, limit.limit, limit.full, lang))
+    }
+
+    /// A kiírt utak alapja (a gráf kulcsai a gyökérhez fűzött utak maradnak).
+    fn shown_from(&self, root: &Path) -> PathBuf {
+        if self.project.is_some() {
+            root.to_path_buf()
+        } else {
+            display_base(root)
+        }
     }
 
     /// Ha a szelektor puszta név (konténer és sor nélkül) és a fájlban több konténer definiál ilyet: a jelöltek
@@ -375,6 +377,442 @@ impl CallersOfCommand {
     }
 }
 
+/// A projekt-gráf megnyitása és naprakészre hozása a hívó-indexszel együtt, majd a `run` rajta.
+fn with_graph<R>(project: &Project, run: impl FnOnce(&ProjectGraph) -> Result<R>) -> Result<R> {
+    let root = project.root();
+    let store = ProjectStore::new(project);
+    store.ensure()?;
+    let analyzer = Analyzer::shared();
+    let shared = crate::graph::shared(root);
+    let mut guard = shared.as_ref().map(crate::graph::lock);
+    let mut owned = None;
+    let graph: &mut ProjectGraph = match guard.as_deref_mut() {
+        Some(graph) => graph,
+        None => owned.insert(ProjectGraph::open(store.dir().to_path_buf())),
+    };
+    // meleg MCP-ben a változatlan projekten bejárás és bélyeg-ellenőrzés nélkül
+    crate::graph::project_files(graph, root, analyzer)?;
+    graph.ensure_callers(analyzer)?;
+    // a sikertelen mentés (csak olvasható tároló) nem akasztja meg a választ
+    let _ = graph.save();
+    run(graph)
+}
+
+/// Az `Osztály.mező` cél: „ki változtathatja meg” — a mező írásai (0. szint) és az író metódusok hívói.
+#[derive(Debug, PartialEq, Eq)]
+struct FieldTarget {
+    /// A teljes névvel kért osztály névtere (`App\Models\Order.status`).
+    namespace: Option<String>,
+    class: String,
+    field: String,
+}
+
+fn is_identifier(text: &str) -> bool {
+    !text.is_empty()
+        && !text.starts_with(|c: char| c.is_ascii_digit())
+        && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+impl FieldTarget {
+    /// `Order.status` vagy `App\Models\Order.status`; más alak `None`.
+    fn parse(text: &str) -> Option<Self> {
+        let (class, field) = text.trim().rsplit_once('.')?;
+        let class = class.trim_start_matches('\\');
+        let (namespace, class) = match class.rsplit_once('\\') {
+            Some((namespace, class)) => (Some(namespace.to_owned()), class),
+            None => (None, class),
+        };
+        (is_identifier(class) && is_identifier(field)).then(|| Self {
+            namespace,
+            class: class.to_owned(),
+            field: field.to_owned(),
+        })
+    }
+
+    /// A `<fájl>::<szelektor>` cél mint mező: `status`, `$status`, `Order.status`, `Order::status` — a fájl megnevezett
+    /// (konténer nélkül: egyetlen) PHP-osztályán.
+    fn in_file(graph: &FileGraph, selector: &str) -> Option<Self> {
+        if !graph.file.to_ascii_lowercase().ends_with(".php") {
+            return None;
+        }
+        let wanted = Wanted::parse(selector);
+        let field = wanted.name.trim_start_matches('$');
+        if wanted.line.is_some() || !is_identifier(field) {
+            return None;
+        }
+        let mut classes = graph
+            .containers
+            .iter()
+            .filter(|container| container.kind != "interface");
+        let class = match wanted.container {
+            Some(named) => {
+                let short = named.rsplit(['\\', ':']).next().unwrap_or(named);
+                classes.find(|container| container.name.eq_ignore_ascii_case(short))?
+            }
+            None => {
+                let only = classes.next()?;
+                if classes.next().is_some() {
+                    return None;
+                }
+                only
+            }
+        };
+        Some(Self {
+            namespace: graph.namespace.clone().filter(|ns| !ns.is_empty()),
+            class: class.name.clone(),
+            field: field.to_owned(),
+        })
+    }
+
+    /// A mező hozzáférései, ha a cél egy PHP-osztály ismert mezője (deklarált, írt vagy olvasott); különben `None`.
+    fn access(&self, root: &Path) -> Option<Access> {
+        let access = scan_in(root, self.namespace.as_deref(), &self.class, &self.field);
+        let known = !access.classes.is_empty()
+            && (access.declared.is_some() || access.write_count + access.read_count > 0);
+        known.then_some(access)
+    }
+}
+
+/// Egy író hely: a fájl kulcsa a gráfban, a befoglaló metódus (fájl-szintű kódnál nincs) és az írás-sorok
+/// (`(sor, bizonytalan)`).
+struct Writer<'g> {
+    key: String,
+    graph: Option<&'g FileGraph>,
+    method: Option<&'g Method>,
+    sites: Vec<(u32, bool)>,
+}
+
+/// A `line` sort befoglaló (legbelső) metódus.
+fn enclosing(graph: &FileGraph, line: u32) -> Option<&Method> {
+    graph
+        .methods
+        .iter()
+        .filter(|method| method.line <= line && line <= method.end_line.unwrap_or(method.line))
+        .max_by_key(|method| method.line)
+}
+
+fn same_method(a: Option<&Method>, b: Option<&Method>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => std::ptr::eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Több író hívóinak összevonása: egy hívási hely egyszer, a legkisebb szintjén; a név szerinti listákból kimarad,
+/// ami egy másik író biztos hívója.
+fn merge(found: &mut DefinitionCallers) {
+    use std::collections::HashSet;
+    found.certain.sort_by_key(|row| row.level);
+    let mut listed = HashSet::new();
+    found.certain.retain(|row| {
+        listed.insert((
+            row.file.clone(),
+            row.line,
+            row.container.clone(),
+            row.caller.clone(),
+            row.target.clone(),
+        ))
+    });
+    found
+        .certain
+        .sort_by(|a, b| (a.level, &a.file, a.line).cmp(&(b.level, &b.file, b.line)));
+    let mut taken: HashSet<(String, u32)> = found
+        .certain
+        .iter()
+        .filter(|row| row.level == 1)
+        .map(|row| (row.file.clone(), row.line))
+        .collect();
+    for rows in [&mut found.probable, &mut found.uncertain] {
+        rows.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+        rows.retain(|row| taken.insert((row.file.clone(), row.line)));
+    }
+}
+
+impl CallersOfCommand {
+    /// Az `Osztály.mező` cél (üres `file`) kimenete; `None`, ha a cél nem egy PHP-osztály ismert mezője.
+    fn field_text(&self) -> Result<Option<String>> {
+        let Some(target) = FieldTarget::parse(&self.method) else {
+            return Ok(None);
+        };
+        let start = self.project.clone().unwrap_or_else(|| PathBuf::from("."));
+        let start = std::path::absolute(&start).unwrap_or(start);
+        let project = ProjectLocator::default().locate(&start);
+        // a mező-keresés a gráf előtt: a nem mező célnál (minta) az index itt nem nyílik meg
+        let Some(access) = target.access(project.root()) else {
+            return Ok(None);
+        };
+        with_graph(&project, |graph| {
+            self.field_render(project.root(), graph, &target, &access)
+        })
+        .map(Some)
+    }
+
+    /// A mező kimenete a már nyitott gráfon; `None`, ha a cél nem ismert mező.
+    fn field_report(
+        &self,
+        root: &Path,
+        graph: &ProjectGraph,
+        target: &FieldTarget,
+    ) -> Result<Option<String>> {
+        match target.access(root) {
+            Some(access) => self.field_render(root, graph, target, &access).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// 0. szint: a mező írás-helyei metódusonként; 1…N. szint: az író metódusok hívói (a route-ok belépési pontként).
+    /// A bizonytalan (`?`) írás metódusának hívóit nem követi.
+    fn field_render(
+        &self,
+        root: &Path,
+        graph: &ProjectGraph,
+        target: &FieldTarget,
+        access: &Access,
+    ) -> Result<String> {
+        // a mező-keresés útjai a gyökérhez relatívak, `/` jellel: a gráf kulcsa a gyökérhez fűzött, natív út
+        let key_of = |file: &str| -> String {
+            let mut path = root.to_path_buf();
+            path.extend(file.split('/'));
+            path.to_string_lossy().into_owned()
+        };
+        let mut writers: Vec<Writer<'_>> = Vec::new();
+        for hit in &access.writes {
+            let key = key_of(&hit.file);
+            let file_graph = graph.slim_graph(&key);
+            for site in &hit.sites {
+                let method = file_graph.and_then(|found| enclosing(found, site.line));
+                let known = writers
+                    .iter()
+                    .position(|writer| writer.key == key && same_method(writer.method, method));
+                match known {
+                    Some(at) => writers[at].sites.push((site.line, site.unsure)),
+                    None => writers.push(Writer {
+                        key: key.clone(),
+                        graph: file_graph,
+                        method,
+                        sites: vec![(site.line, site.unsure)],
+                    }),
+                }
+            }
+        }
+        let mut found = DefinitionCallers::default();
+        // az írók, akiknek nincs biztos hívójuk (konfigból / dinamikusan hívott belépési pont lehet)
+        let mut orphans: Vec<String> = Vec::new();
+        for writer in &writers {
+            let (Some(file_graph), Some(method)) = (writer.graph, writer.method) else {
+                continue;
+            };
+            if writer.sites.iter().all(|(_, unsure)| *unsure) {
+                continue;
+            }
+            let one = graph.caller_index().definition_callers(
+                &writer.key,
+                file_graph,
+                method,
+                self.depth,
+            )?;
+            if !one.certain.iter().any(|row| row.level == 1) {
+                orphans.push(qualified(
+                    method.container.as_deref(),
+                    plain_name(&method.name),
+                ));
+            }
+            found.certain.extend(one.certain);
+            found.probable.extend(one.probable);
+            found.uncertain.extend(one.uncertain);
+        }
+        merge(&mut found);
+        let mut source = SourceLines::default();
+        for row in found
+            .certain
+            .iter()
+            .chain(&found.probable)
+            .chain(&found.uncertain)
+        {
+            if let Some(snippets) = graph.snippets(&row.file) {
+                source.remember(&row.file, snippets);
+            }
+        }
+        // a fejsor helye: a mező deklarációja, különben az osztályé
+        let (file, line) = match (&access.declared, access.classes.first()) {
+            (Some((file, line, _)), _) => (key_of(file), *line),
+            (None, Some((file, line))) => (key_of(file), *line),
+            (None, None) => (String::new(), 0),
+        };
+        // a mező metódusnak álcázva: a nézet (`View`) horgonya
+        let field = Method {
+            container: Some(target.class.clone()),
+            name: target.field.clone(),
+            line,
+            end_line: Some(line),
+            visibility: None,
+            is_static: false,
+            is_abstract: false,
+            kind: Some("field".to_owned()),
+            params: Vec::new(),
+            return_type: None,
+            doc_types: None,
+            doc: None,
+            body: None,
+        };
+        let range = |file: &str, container: Option<&str>, name: &str| {
+            graph.method_range(file, container, name)
+        };
+        let shorten = |file: &str, target: &str| -> Option<usize> {
+            let short = crate::query::format::short_php_target(graph.slim_graph(file)?, target)?;
+            Some(target.len() - short.len())
+        };
+        let shown_from = self.shown_from(root);
+        let lang = crate::i18n::lang();
+        let text = render_field(
+            &View {
+                root: &shown_from,
+                file: &file,
+                method: &field,
+                depth: self.depth,
+                found: &found,
+                range: &range,
+                shorten: &shorten,
+                source: &source,
+                lang,
+            },
+            &writers,
+            &orphans,
+            access.read_count,
+        );
+        let limit = crate::query::OutputLimit::from_env(self.full);
+        Ok(capped(text, limit.limit, limit.full, lang))
+    }
+}
+
+/// Az `Osztály.mező` kimenete: a mező sora, a 0. szint (írások metódusonként), utána az írók hívói szintenként
+/// (hívónként egy sor, `← író` jelöléssel), végül a név szerinti (`≈` / `?`) hívók.
+fn render_field(
+    view: &View<'_>,
+    writers: &[Writer<'_>],
+    orphans: &[String],
+    reads: usize,
+) -> String {
+    let lang = view.lang;
+    let label = format!(
+        "{}.{}",
+        view.method.container.as_deref().unwrap_or_default(),
+        view.method.name
+    );
+    let mut out = String::new();
+    writeln!(
+        out,
+        "{label}  {}:{}",
+        relative(view.root, view.file),
+        view.method.line
+    )
+    .unwrap();
+    let total: usize = writers.iter().map(|writer| writer.sites.len()).sum();
+    if total == 0 {
+        out.push_str(&tfl!(
+            lang,
+            "  (no write found; {reads} reads: callgraph field {label})\n",
+            "  (nincs írás; {reads} olvasás: callgraph field {label})\n"
+        ));
+        return out;
+    }
+    let unsure = writers
+        .iter()
+        .any(|writer| writer.sites.iter().any(|(_, unsure)| *unsure));
+    let note = if unsure {
+        pick(
+            lang,
+            "; ? = receiver type unknown, callers not followed",
+            "; ? = a fogadó típusa ismeretlen, a hívói nincsenek követve",
+        )
+    } else {
+        ""
+    };
+    out.push_str(&tfl!(
+        lang,
+        "== level 0 — writes ({total}{note})\n",
+        "== 0. szint — írások ({total}{note})\n"
+    ));
+    let mark = |unsure: bool| if unsure { " ?" } else { "" };
+    for writer in writers {
+        let file = relative(view.root, &writer.key);
+        let code = |line: u32| {
+            let code = view.source.get(&writer.key, line);
+            snippet::marks(lang, None, code.as_deref())
+        };
+        let Some(method) = writer.method else {
+            for (line, unsure) in &writer.sites {
+                let place = pick(lang, "top-level", "fájl-szint");
+                writeln!(
+                    out,
+                    "  {file}:{line} ({place}){}{}",
+                    mark(*unsure),
+                    code(*line)
+                )
+                .unwrap();
+            }
+            continue;
+        };
+        writeln!(
+            out,
+            "  {file}  {}()  L{}-{}",
+            qualified(method.container.as_deref(), plain_name(&method.name)),
+            method.line,
+            method.end_line.unwrap_or(method.line)
+        )
+        .unwrap();
+        for (line, unsure) in writer.sites.iter().take(snippet::MAX_PER_METHOD) {
+            writeln!(out, "    L{line}{}{}", mark(*unsure), code(*line)).unwrap();
+        }
+        if writer.sites.len() > snippet::MAX_PER_METHOD {
+            let rest: Vec<u32> = writer.sites[snippet::MAX_PER_METHOD..]
+                .iter()
+                .map(|(line, _)| *line)
+                .collect();
+            writeln!(out, "    {}", snippet::more(lang, &rest)).unwrap();
+        }
+    }
+    let clashing = clashing_names(&view.found.certain);
+    for level in 1..=view.depth {
+        let rows: Vec<&CallerRow> = view
+            .found
+            .certain
+            .iter()
+            .filter(|row| row.level == level)
+            .collect();
+        let what = if level == 1 {
+            pick(lang, "callers of the writers", "az írók hívói")
+        } else {
+            pick(lang, "calls the previous level", "az előző szintet hívja")
+        };
+        out.push_str(&tfl!(
+            lang,
+            "== level {level} — {what}\n",
+            "== {level}. szint — {what}\n"
+        ));
+        if rows.is_empty() {
+            out.push_str(if level == 1 {
+                pick(lang, "  (no certain caller)\n", "  (nincs biztos hívó)\n")
+            } else {
+                pick(lang, "  (no more callers)\n", "  (nincs további hívó)\n")
+            });
+            break;
+        }
+        linked(view, rows, &clashing, &mut out);
+        if level == 1 && !orphans.is_empty() {
+            let list = orphans.join(", ");
+            out.push_str(&tfl!(
+                lang,
+                "  no certain caller: {list}\n",
+                "  nincs biztos hívója: {list}\n"
+            ));
+        }
+    }
+    name_only_sections(view, &mut out);
+    out
+}
+
 /// A gráf `wanted` szerinti metódusai a definíciók sorrendjében; azonos (konténer, név) egyszer.
 fn matching<'g>(graph: &'g FileGraph, wanted: impl Fn(&Method) -> bool) -> Vec<&'g Method> {
     let mut found: Vec<&'g Method> = Vec::new();
@@ -424,6 +862,20 @@ fn facts(graph: &FileGraph, method: &Method) -> String {
 
 impl Command for CallersOfCommand {
     fn run(&self, out: &mut dyn Write, _err: &mut dyn Write) -> Result<i32> {
+        // üres fájl: `Osztály.mező` cél — ha nem egy PHP-osztály mezője, a szöveg minta marad (mint eddig)
+        if self.file.as_os_str().is_empty() {
+            return match self.field_text()? {
+                Some(text) => {
+                    out.write_all(text.as_bytes())?;
+                    Ok(0)
+                }
+                None => {
+                    let pattern = self.method.clone();
+                    super::CallersCommand::new(pattern, self.depth, self.project.clone())
+                        .run(out, _err)
+                }
+            };
+        }
         let text = self.text()?;
         out.write_all(text.as_bytes())?;
         Ok(0)
@@ -638,7 +1090,7 @@ fn render(view: &View<'_>) -> String {
     .unwrap();
     let clashing = clashing_names(&view.found.certain);
     for level in 1..=view.depth {
-        let mut rows: Vec<&CallerRow> = view
+        let rows: Vec<&CallerRow> = view
             .found
             .certain
             .iter()
@@ -668,34 +1120,45 @@ fn render(view: &View<'_>) -> String {
             grouped(view, &rows, &mut out);
             continue;
         }
-        // a 2. szinttől hívónként és célonként egy sor: az első (legkisebb sorú) hívás, `← cél` jelöléssel
-        rows.sort_by(|a, b| {
-            (&a.file, &a.container, &a.caller, a.line).cmp(&(
-                &b.file,
-                &b.container,
-                &b.caller,
-                b.line,
-            ))
-        });
-        let mut listed = std::collections::HashSet::new();
-        rows.retain(|row| {
-            listed.insert((
-                row.file.as_str(),
-                row.container.as_deref(),
-                row.caller.as_str(),
-                row.target.as_str(),
-            ))
-        });
-        for row in rows {
-            let tail = format!("  ← {}", shown_target(view, row, &clashing));
-            if row.caller == TOP_LEVEL {
-                out.push_str(&top_level_line(view, row, &tail));
-                continue;
-            }
-            out.push_str(&caller_line(view, row, &tail));
-            out.push_str(&site_line(view, row));
-        }
+        linked(view, rows, &clashing, &mut out);
     }
+    name_only_sections(view, &mut out);
+    out
+}
+
+/// Hívónként és célonként egy sor: az első (legkisebb sorú) hívás, `← cél` jelöléssel (a 2. szinttől, és a mező
+/// íróinak hívóinál minden szinten).
+fn linked(
+    view: &View<'_>,
+    mut rows: Vec<&CallerRow>,
+    clashing: &std::collections::HashSet<&str>,
+    out: &mut String,
+) {
+    rows.sort_by(|a, b| {
+        (&a.file, &a.container, &a.caller, a.line).cmp(&(&b.file, &b.container, &b.caller, b.line))
+    });
+    let mut listed = std::collections::HashSet::new();
+    rows.retain(|row| {
+        listed.insert((
+            row.file.as_str(),
+            row.container.as_deref(),
+            row.caller.as_str(),
+            row.target.as_str(),
+        ))
+    });
+    for row in rows {
+        let tail = format!("  ← {}", shown_target(view, row, clashing));
+        if row.caller == TOP_LEVEL {
+            out.push_str(&top_level_line(view, row, &tail));
+            continue;
+        }
+        out.push_str(&caller_line(view, row, &tail));
+        out.push_str(&site_line(view, row));
+    }
+}
+
+/// A név szerint illeszkedő hívók két szakasza: a valószínűek (`≈`), utána a bizonytalanok (`?`).
+fn name_only_sections(view: &View<'_>, out: &mut String) {
     if !view.found.probable.is_empty() {
         out.push_str(pick(
             view.lang,
@@ -703,7 +1166,7 @@ fn render(view: &View<'_>) -> String {
             "== valószínű (≈) — név szerinti egyezés: egy deklaráló osztály vagy róla elnevezett változó\n",
         ));
         let rows: Vec<&CallerRow> = view.found.probable.iter().collect();
-        grouped(view, &rows, &mut out);
+        grouped(view, &rows, out);
     }
     if !view.found.uncertain.is_empty() {
         out.push_str(pick(
@@ -712,9 +1175,8 @@ fn render(view: &View<'_>) -> String {
             "== bizonytalan (?) — csak név szerinti egyezés, a fogadó típusa ismeretlen (lehet hamis)\n",
         ));
         let rows: Vec<&CallerRow> = view.found.uncertain.iter().collect();
-        grouped(view, &rows, &mut out);
+        grouped(view, &rows, out);
     }
-    out
 }
 
 #[cfg(test)]

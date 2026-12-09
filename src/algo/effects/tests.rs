@@ -934,3 +934,282 @@ fn the_direct_effects_of_one_method_fit_one_line_and_holders_group_by_method() {
     assert_eq!(def_label(&graph, found[0].0), "Deep::go");
     assert_eq!(kind_text(Effect::Cache, &found[0].1), "cache Cache::put :6");
 }
+
+// --- N+1: ciklusbeli adatbázis-hatás (`×loop`), segéden át (`×loop?`), reláció-metódus; követett dinamikus hívás ---
+
+/// A megadott sorok hívásai ciklus törzsébe téve (`Call::in_loop`).
+fn looped(mut file: (String, FileGraph), lines: &[u32]) -> (String, FileGraph) {
+    for call in &mut file.1.calls {
+        if lines.contains(&call.line) {
+            call.in_loop = true;
+        }
+    }
+    file
+}
+
+/// A ciklus forrása: `Customer::all()` a 6. sorban.
+const ALL: Spec<'static> = (
+    "static_call",
+    "model_use",
+    "Customer::all",
+    Some("App\\Models\\Customer::all"),
+    None,
+    6,
+);
+
+/// `Order::where(..)` a megadott sorban.
+fn order_where(line: u32) -> Spec<'static> {
+    (
+        "static_call",
+        "model_use",
+        "Order::where",
+        Some("App\\Models\\Order::where"),
+        None,
+        line,
+    )
+}
+
+/// `Log::info(..)` a megadott sorban.
+fn log_info(line: u32) -> Spec<'static> {
+    (
+        "static_call",
+        "external_call",
+        "Log::info",
+        Some("Illuminate\\Support\\Facades\\Log::info"),
+        None,
+        line,
+    )
+}
+
+#[test]
+fn a_db_call_in_a_loop_is_marked_and_other_kinds_are_not() {
+    let run: &[Spec<'_>] = &[ALL, order_where(7), log_info(7)];
+    let files = [looped(
+        class_with("/p/app/Report.php", "Report", &[("run", run)]),
+        &[7],
+    )];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\Report::run"), 4);
+    let reads = report.entries(Effect::DbRead);
+    assert_eq!(
+        labels(&report, Effect::DbRead),
+        ["Customer::all", "Order::where"]
+    );
+    // a ciklus forrása (a fejléc hívása) nem ciklusbeli, a törzs hívása igen
+    assert_eq!(reads[0].looped, None);
+    assert_eq!(reads[1].looped, Some(LoopMark::Direct));
+    // csak adatbázis-hatás kap jelet
+    let logs = report.entries(Effect::Log);
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].looped, None);
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let text = render(&graph, &report, "Report::run", &rel, Lang::En);
+    assert!(text.contains("Order::where  :7 ×loop"), "{text}");
+    assert_eq!(text.matches("×loop").count(), 1, "{text}");
+}
+
+#[test]
+fn a_query_in_a_helper_called_from_a_loop_is_flagged_with_the_hop() {
+    let totals: &[Spec<'_>] = &[
+        ALL,
+        (
+            "method_call",
+            "internal_helper",
+            "spent",
+            None,
+            Some("this"),
+            7,
+        ),
+    ];
+    let spent: &[Spec<'_>] = &[order_where(12)];
+    let files = [looped(
+        class_with(
+            "/p/app/Region.php",
+            "Region",
+            &[("totals", totals), ("spent", spent)],
+        ),
+        &[7],
+    )];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\Region::totals"), 4);
+    let reads = report.entries(Effect::DbRead);
+    assert_eq!(
+        labels(&report, Effect::DbRead),
+        ["Customer::all", "Order::where"]
+    );
+    assert_eq!(reads[0].looped, None);
+    // a segéd lekérdezése a ciklusbeli hívás helyével jelölt
+    let Some(LoopMark::Via(site)) = reads[1].looped else {
+        panic!("{reads:?}");
+    };
+    assert_eq!(site.1, 7);
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let text = render(&graph, &report, "Region::totals", &rel, Lang::En);
+    assert!(
+        text.contains("Order::where  :12 ×loop? ← Region.php:7"),
+        "{text}"
+    );
+    // a segéd önmagában (nem ciklusból indítva) nem jelölt
+    let alone = analyze(&graph, &start(&graph, "App\\Region::spent"), 4);
+    let reads = alone.entries(Effect::DbRead);
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].looped, None);
+}
+
+#[test]
+fn a_pure_helper_called_from_a_loop_adds_nothing() {
+    let labels_of: &[Spec<'_>] = &[
+        ALL,
+        (
+            "method_call",
+            "internal_helper",
+            "label",
+            None,
+            Some("this"),
+            7,
+        ),
+    ];
+    let label: &[Spec<'_>] = &[("func_call", "native_php", "strtoupper", None, None, 12)];
+    let files = [looped(
+        class_with(
+            "/p/app/Region.php",
+            "Region",
+            &[("labels", labels_of), ("label", label)],
+        ),
+        &[7],
+    )];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\Region::labels"), 4);
+    assert_eq!(labels(&report, Effect::DbRead), ["Customer::all"]);
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let text = render(&graph, &report, "Region::labels", &rel, Lang::En);
+    assert!(!text.contains("×loop"), "{text}");
+}
+
+#[test]
+fn a_relation_method_called_in_a_loop_is_a_db_read_and_outside_a_loop_it_is_not_listed() {
+    let relation: &[Spec<'_>] = &[(
+        "method_call",
+        "orm_relation",
+        "hasMany",
+        None,
+        Some("this"),
+        6,
+    )];
+    let customer = class_with("/p/app/Customer.php", "Customer", &[("orders", relation)]);
+    let orders = |line: u32| -> Spec<'static> {
+        (
+            "method_call",
+            "model_use",
+            "orders",
+            Some("App\\Customer::orders"),
+            Some("$customer"),
+            line,
+        )
+    };
+    let lifetime: &[Spec<'_>] = &[orders(7)];
+    let once: &[Spec<'_>] = &[orders(11)];
+    let report_file = looped(
+        class_with(
+            "/p/app/Report.php",
+            "Report",
+            &[("lifetime", lifetime), ("once", once)],
+        ),
+        &[7],
+    );
+    let files = [customer, report_file];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\Report::lifetime"), 4);
+    let reads = report.entries(Effect::DbRead);
+    assert_eq!(labels(&report, Effect::DbRead), ["Customer::orders"]);
+    assert_eq!(reads[0].looped, Some(LoopMark::Direct));
+    assert_eq!(reads[0].site.1, 7);
+    assert!(!reads[0].guess);
+    // cikluson kívül a reláció-hívás nem kerül a listába (a kimenet a régi)
+    let outside = analyze(&graph, &start(&graph, "App\\Report::once"), 4);
+    assert!(outside.is_empty(), "{outside:?}");
+}
+
+#[test]
+fn a_followed_dynamic_call_is_reported_as_followed_and_its_effects_are_uncertain() {
+    // `$this->{'on' . ucfirst($e)}()`: a gráf a saját `on…` metódusra találgatott élt húz
+    let notify: &[Spec<'_>] = &[(
+        "dynamic",
+        "dynamic_call",
+        "$this->{'on' . ucfirst($event)}",
+        None,
+        None,
+        7,
+    )];
+    let handler: &[Spec<'_>] = &[log_info(12)];
+    let other: &[Spec<'_>] = &[("dynamic", "dynamic_call", "$fn", None, None, 16)];
+    let files = [class_with(
+        "/p/app/Dispatcher.php",
+        "Dispatcher",
+        &[
+            ("notify", notify),
+            ("onCancelled", handler),
+            ("plain", other),
+        ],
+    )];
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\Dispatcher::notify"), 4);
+    let logs = report.entries(Effect::Log);
+    assert_eq!(logs.len(), 1, "{report:?}");
+    assert!(logs[0].guess);
+    assert_eq!(report.dynamic.len(), 1);
+    assert_eq!(report.dynamic_followed, report.dynamic);
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let text = render(&graph, &report, "Dispatcher::notify", &rel, Lang::En);
+    assert!(
+        text.ends_with("? 1 dynamic call followed by config / name (app/Dispatcher.php:7)\n"),
+        "{text}"
+    );
+    let hu = render(&graph, &report, "Dispatcher::notify", &rel, Lang::Hu);
+    assert!(
+        hu.ends_with("? 1 dinamikus hívás konfig / név alapján követve (app/Dispatcher.php:7)\n"),
+        "{hu}"
+    );
+    // a nem követhető dinamikus hívás lábléce a régi
+    let plain = analyze(&graph, &start(&graph, "App\\Dispatcher::plain"), 4);
+    assert!(plain.dynamic_followed.is_empty());
+    let text = render(&graph, &plain, "Dispatcher::plain", &rel, Lang::En);
+    assert!(
+        text.ends_with("? 1 dynamic call not followed (app/Dispatcher.php:16)\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_flow_helper_classifies_db_calls_without_the_graph() {
+    let call = |spec: Spec<'_>| {
+        let (kind, category, target, resolved, on, line) = spec;
+        Call::new(kind, target, category)
+            .at(line)
+            .resolved(resolved.map(str::to_owned))
+            .on(on.map(str::to_owned))
+    };
+    let query = call(order_where(7));
+    assert_eq!(db_effect_of(&query, "app/Report.php"), Some(false));
+    assert_eq!(call_label(&query, "app/Report.php"), "Order::where");
+    // ismeretlen fogadón író ige: bizonytalan; olvasó / tiszta hívás: nem lekérdezés
+    let save = call((
+        "method_call",
+        "external_call",
+        "save",
+        None,
+        Some("$item"),
+        8,
+    ));
+    assert_eq!(db_effect_of(&save, "app/Report.php"), Some(true));
+    let count = call((
+        "method_call",
+        "external_call",
+        "count",
+        None,
+        Some("<expr>"),
+        9,
+    ));
+    assert_eq!(db_effect_of(&count, "app/Report.php"), None);
+    assert_eq!(db_effect_of(&call(log_info(10)), "app/Report.php"), None);
+}

@@ -37,6 +37,7 @@ impl KotlinVisitor<'_, '_> {
         b: &mut FileGraphBuilder,
     ) {
         b.call(Call {
+            in_loop: false,
             container: container.map(str::to_string),
             caller: Some(caller.to_string()),
             line: at,
@@ -148,6 +149,7 @@ impl KotlinVisitor<'_, '_> {
         let Some((route, screen)) = match_route(&self.symbols.routes, &target) else {
             // másik fájlban deklarált útvonal: az index párosítja (`on` = `route:<argumentum>`)
             b.call(Call {
+                in_loop: false,
                 container: scope.container.clone(),
                 caller: Some(scope.caller.clone()),
                 line: line(call),
@@ -164,6 +166,7 @@ impl KotlinVisitor<'_, '_> {
             return;
         };
         b.call(Call {
+            in_loop: false,
             container: scope.container.clone(),
             caller: Some(scope.caller.clone()),
             line: line(call),

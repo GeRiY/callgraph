@@ -106,6 +106,9 @@ struct Anchor<'a> {
     /// Fájlhoz kötött (modul / komponens) konténernél a definíció kulcsa (`tests::helper`): a név más fájlban is
     /// állhat, ott a saját definícióját jelenti.
     module_key: Option<String>,
+    /// PHP: azok a leszármazottak, amelyekben a metódust egy közelebbi törzs adja (a saját trait-jük vagy egy
+    /// köztes, felüldefiniáló szülő — osztály > trait > szülő): a rajtuk át érkező hívás nem ezt a törzset futtatja.
+    shadowed: Vec<String>,
 }
 
 impl<'a> Anchor<'a> {
@@ -134,6 +137,23 @@ impl<'a> Anchor<'a> {
                 module_key = Some(symbol_key(namespace, Some(container), name));
             }
         }
+        let mut shadowed = Vec::new();
+        if file.to_ascii_lowercase().ends_with(".php")
+            && !method.is_abstract
+            && let Some(owner) = kin.first()
+        {
+            let hierarchy = index.hierarchy();
+            let above = hierarchy.ancestors(owner);
+            for key in &kin[1..] {
+                let below = !above.iter().any(|(up, _)| up == key);
+                let other = hierarchy
+                    .provider(key, name)
+                    .is_some_and(|by| !same_type(&by, owner));
+                if below && other {
+                    shadowed.push(key.clone());
+                }
+            }
+        }
         Self {
             index,
             file,
@@ -142,7 +162,16 @@ impl<'a> Anchor<'a> {
             container: short,
             kin,
             module_key,
+            shadowed,
         }
+    }
+
+    /// A cél egy olyan leszármazotton át hívja-e a metódust, amelyben közelebbi törzs fut (`shadowed`).
+    fn shadowed(&self, target: &str) -> bool {
+        !self.shadowed.is_empty()
+            && split_target(target).is_some_and(|(ty, method)| {
+                method == self.name && self.shadowed.iter().any(|key| same_type(&ty, key))
+            })
     }
 
     /// A cél egy azonos rövid nevű, de más névtérbeli (és nem rokon) típus azonos nevű metódusa-e
@@ -223,6 +252,9 @@ impl<'a> Anchor<'a> {
         if self.foreign(&edge.row.target) || self.foreign(&edge.lookup) {
             return Verdict::Skip;
         }
+        if self.shadowed(&edge.row.target) || self.shadowed(&edge.lookup) {
+            return Verdict::Skip;
+        }
         // a modul-kulcsos cél (`lib/util.ts::név`) pontos: csak a `Konténer::név` alakú egyezés kétes
         if let Some(key) = &self.module_key
             && caller_file != self.file
@@ -242,7 +274,73 @@ impl<'a> Anchor<'a> {
     }
 }
 
+/// A hívási helyek kulcsa az összevonáshoz: (fájl, sor, konténer, hívó, cél).
+type SiteKey = (String, u32, Option<String>, String, String);
+
 impl CallerIndex {
+    /// PHP trait / szülő-osztály metódusa: az öröklő (felül nem definiáló) osztályok interfészén / törzset nem adó
+    /// ősén át érkező hívások is hívók (`$this->manager->driver()->describe()` egy `PaymentGateway` fogadón a
+    /// trait `describe` törzsét futtathatja) — `via <Interfész>` jelöléssel, és a hívóik a további szinteken.
+    /// Visszaad: (biztos sorok szintenként, a szűrő által el nem döntött 1. szintű sorok). Más nyelvnél,
+    /// konstruktornál, absztrakt metódusnál és konténer nélkül üres.
+    fn contract_callers(
+        &self,
+        anchor: &Anchor<'_>,
+        method: &Method,
+        depth: usize,
+    ) -> Result<(Vec<CallerRow>, Vec<CallerRow>)> {
+        let name = plain_name(&method.name);
+        let Some(owner) = anchor.kin.first() else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        if !anchor.file.to_ascii_lowercase().ends_with(".php")
+            || method.is_abstract
+            || name == "__construct"
+        {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let contracts = self.hierarchy().contracts_of_users(owner, name);
+        if contracts.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let mut labels: Vec<String> = contracts
+            .iter()
+            .map(|(_, label)| regex::escape(label))
+            .collect();
+        labels.sort();
+        labels.dedup();
+        let pattern = format!(r"(^|\W)({})::{}$", labels.join("|"), regex::escape(name));
+        // a rövid név más névtér azonos nevű típusára is illene: a cél típusa pontosan egy jelölt (vagy rokon)
+        let contract_of = |target: &str| -> Option<usize> {
+            let (ty, called) = split_target(target)?;
+            if called != anchor.name {
+                return None;
+            }
+            contracts.iter().position(|(key, _)| same_type(&ty, key))
+        };
+        let kin_target = |target: &str| {
+            split_target(target).is_some_and(|(ty, called)| {
+                called == anchor.name && anchor.kin.iter().any(|key| same_type(&ty, key))
+            })
+        };
+        let judge: &dyn Fn(&Edge) -> Verdict = &|edge| {
+            let fits = |target: &str| contract_of(target).is_some() || kin_target(target);
+            if fits(&edge.row.target) || fits(&edge.lookup) {
+                anchor.judge(edge)
+            } else {
+                Verdict::Skip
+            }
+        };
+        let (mut rows, demoted) =
+            self.callers_judged(&pattern, depth, false, Uncertain::Drop, Some(judge))?;
+        for row in rows.iter_mut().filter(|row| row.level == 1) {
+            if row.via.is_none() {
+                row.via = contract_of(&row.target).map(|at| contracts[at].1.clone());
+            }
+        }
+        Ok((rows, demoted))
+    }
+
     /// A `file` fájl `method` definíciójának hívói `depth` szintig. A biztos hívók a meglévő szint-bejárásból
     /// jönnek (a név szerinti egyezések nélkül), a definícióhoz szűrve (`Anchor::judge`); a bizonytalanok a
     /// definíció nyelvcsaládjának név szerinti egyezései és a szűrő által el nem döntött élek, a biztosak és a
@@ -261,8 +359,26 @@ impl CallerIndex {
             row.file == file && row.caller == method.name && row.container == method.container
         };
         let judge: &dyn Fn(&Edge) -> Verdict = &|edge| anchor.judge(edge);
-        let (mut certain, demoted) =
+        let (mut certain, mut demoted) =
             self.callers_judged(&pattern, depth, false, Uncertain::Drop, Some(judge))?;
+        let (more, more_demoted) = self.contract_callers(&anchor, method, depth)?;
+        if !more.is_empty() {
+            certain.extend(more);
+            // egy hívási hely egyszer, a legkisebb szintjén (az első lista sorai elöl maradnak)
+            certain.sort_by_key(|row| row.level);
+            let mut listed: HashSet<SiteKey> = HashSet::new();
+            certain.retain(|row| {
+                listed.insert((
+                    row.file.clone(),
+                    row.line,
+                    row.container.clone(),
+                    row.caller.clone(),
+                    row.target.clone(),
+                ))
+            });
+            certain.sort_by(|a, b| (a.level, &a.file, a.line).cmp(&(b.level, &b.file, b.line)));
+        }
+        demoted.extend(more_demoted);
         certain.retain(|row| !(row.level == 1 && own(row)));
         // PHP: a privát metódust csak a saját osztály hívhatja — kívülről a név szerinti egyezés nem jelölt
         let private = file.to_ascii_lowercase().ends_with(".php")

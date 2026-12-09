@@ -219,3 +219,105 @@ fn a_corrupt_or_old_graph_file_is_rebuilt_silently() {
         );
     }
 }
+
+/// A gráf-módok (a hívásgráfból válaszolnak): `arch`, mappa-`hotspots`, `unused`, `trace --effects` / `--budget`.
+const GRAPH_QUERIES: [&[&str]; 7] = [
+    &["show", ".", "--format", "arch"],
+    &["show", "src/Admin.php", "--format", "arch"],
+    &["show", ".", "--format", "hotspots"],
+    &["show", "src", "--format", "hotspots"],
+    &["show", "src", "--format", "unused"],
+    &["trace", "src/Lookup.php::run", "--effects"],
+    &["trace", "src/Admin.php::show", "--budget", "400"],
+];
+
+#[test]
+fn graph_modes_answer_the_same_from_the_stored_call_graph() {
+    let project = Project::new();
+    let side = project.store().join("calls.bin");
+    for args in GRAPH_QUERIES {
+        // hidegen: a hívásgráf épül, és az oldalfájlba (`calls.bin`) kerül
+        let _ = fs::remove_dir_all(project.store());
+        let cold = project.run(args, true);
+        assert!(side.exists(), "{args:?}");
+        // melegen: az oldalfájlból, újraépítés nélkül — ugyanaz a válasz
+        assert_eq!(project.run(args, true), cold, "warm: {args:?}");
+        // sérült / csonka / idegen oldalfájl: csendben újraépül, a válasz ugyanaz, a fájl újra ép
+        let good = fs::read(&side).unwrap();
+        assert!(good.starts_with(b"CGS1"), "{args:?}");
+        let broken: [&[u8]; 3] = [b"garbage", b"CGS1\x01\x00\x00\x00", &good[..good.len() / 2]];
+        for bytes in broken {
+            fs::write(&side, bytes).unwrap();
+            assert_eq!(project.run(args, true), cold, "broken: {args:?}");
+            let rebuilt = fs::read(&side).unwrap();
+            assert!(rebuilt.starts_with(b"CGS1"), "{args:?}");
+            assert!(rebuilt.len() > bytes.len(), "{args:?}");
+        }
+        // és a gráf nélküli (fájlonkénti) úttal is azonos
+        assert_eq!(project.run(args, false), cold, "walked: {args:?}");
+    }
+    // nem üres egyezés: a mappa-hotspots a hívásgráf rangsora
+    let hot = project.run(GRAPH_QUERIES[3], true);
+    assert!(hot.starts_with("hotspots by PageRank, top 3 of 3"), "{hot}");
+    assert!(hot.contains("Repo::find  src/Repo.php:8-11  pr:"), "{hot}");
+}
+
+#[test]
+fn an_edit_reaches_the_graph_modes_past_the_stored_call_graph() {
+    let project = Project::new();
+    let args = GRAPH_QUERIES[3];
+    let before = project.run(args, true);
+    assert!(!before.contains("Report::build"), "{before}");
+    fs::write(
+        project.0.join("src/Report.php"),
+        "<?php\nnamespace App;\n\nclass Report\n{\n    private Admin $admin;\n\n    public function build(): array\n    {\n        return $this->admin->show(1);\n    }\n}\n",
+    )
+    .unwrap();
+    let after = project.run(args, true);
+    assert!(after.contains("Report::build"), "{after}");
+    assert_eq!(after, project.run(args, false));
+    fs::remove_file(project.0.join("src/Report.php")).unwrap();
+    assert_eq!(project.run(args, true), before);
+}
+
+#[test]
+fn a_graph_view_keeps_the_scope_errors_and_the_syntax_error_trailer() {
+    let project = Project::new();
+    fs::write(
+        project.0.join("src/Broken.php"),
+        "<?php\nnamespace App;\n\nclass Broken\n{\n    public function run(: array\n    {\n        return [;\n    }\n}\n",
+    )
+    .unwrap();
+    let trailer = "⚠ 1 file had syntax errors (results may be incomplete): src/Broken.php L6\n";
+    let queries: [&[&str]; 4] = [
+        &["show", ".", "--format", "arch"],
+        &["show", "src/Broken.php", "--format", "arch"],
+        &["show", "src/Broken.php", "--format", "unused"],
+        &["show", "src", "--format", "hotspots"],
+    ];
+    for args in queries {
+        let graphed = project.run(args, true);
+        // Windowson a bejárt fájl útja `\`-es a záró sorban
+        assert!(
+            graphed.replace('\\', "/").ends_with(trailer),
+            "{args:?}: {graphed}"
+        );
+        assert_eq!(graphed.matches('⚠').count(), 1, "{args:?}: {graphed}");
+        assert_eq!(graphed, project.run(args, false), "{args:?}");
+    }
+    // a hatókörön kívüli hibás fájl nem kerül a záró sorba
+    let web = project.run(&["show", "web", "--format", "arch"], true);
+    assert!(!web.contains('⚠'), "{web}");
+    // nem létező út: a szokásos hiba, 2-es kóddal, kimenet nélkül
+    let out = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+        .args(["show", "nope", "--format", "arch", "--project"])
+        .arg(&project.0)
+        .env("CALLGRAPH_LANG", "en")
+        .env_remove("CALLGRAPH_NO_GRAPH")
+        .output()
+        .expect("callgraph runs");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert!(message.starts_with("Not found: "), "{message}");
+}

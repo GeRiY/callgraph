@@ -56,6 +56,7 @@ pub(super) fn graph(
         map.insert((*alias).to_owned(), (*full).to_owned());
     }
     FileGraph {
+        loops: Vec::new(),
         file: file.into(),
         module: module.map(str::to_owned),
         framework: None,
@@ -85,6 +86,7 @@ pub(super) fn call(
     line: u32,
 ) -> Call {
     Call {
+        in_loop: false,
         container: None,
         caller: Some("__top__".into()),
         line,

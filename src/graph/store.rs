@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 
 use super::codec::{self, ManifestEntry};
+use super::persist;
 use super::record::{FileFacts, FileStamp};
 use super::warm::{Warm, WatchState};
 use crate::analysis::Analyzer;
@@ -25,6 +26,8 @@ const MANIFEST_FILE: &str = "index.bin";
 const PACK_FILE: &str = "graph.pack";
 /// A szűkített fájlonkénti tények.
 const FACTS_FILE: &str = "facts.bin";
+/// Az előre-irányú hívásgráf oldalfájlja (`persist`): a tényekből épül, a generációjuk szerint érvényes.
+const CALLS_FILE: &str = "calls.bin";
 /// A korábbi tárolók (JSONL gráf, JSON-cache, shardos változat): az új tároló első építésekor törlődnek.
 const LEGACY_FILES: [&str; 4] = [
     "index.jsonl",
@@ -56,6 +59,9 @@ struct FactEntry {
     frame: Option<Vec<u8>>,
 }
 
+/// Az oldalfájl háttérben futó előre-olvasása: (a tárolt generáció, a gráf), ha a fájl ép.
+type Prefetch = std::thread::JoinHandle<Option<(u64, crate::algo::CallGraph)>>;
+
 /// Egy elemzendő fájl: az út és a frissítés előtti bélyeg.
 type Work<'a> = (&'a Path, FileStamp);
 
@@ -85,6 +91,8 @@ pub(crate) struct Stats {
     pub files_opened: usize,
     pub records_read: usize,
     pub analyzed: usize,
+    /// Hányszor épült a hívásgráf a tényekből (az oldalfájlból betöltött nem számít).
+    pub graph_builds: usize,
 }
 
 /// A projekt-gráf (a folyamatban gyökerenként egy példány: `graph::shared`).
@@ -101,10 +109,20 @@ pub(crate) struct ProjectGraph {
     /// innen veszi át őket, újra-szűkítés és újrakódolás nélkül.
     fresh: HashMap<String, FactEntry>,
     callers: CallerIndex,
-    callers_fresh: bool,
-    /// Az előre számított előre-irányú hívásgráf (`crate::algo`): lustán épül, a hívó-indexszel együtt évül el.
-    /// Nem kerül lemezre; a jelenlegi parancsok nem építik.
+    /// A tények változás-számlálója: minden elemzett, törölt vagy átrendezett fájl növeli. A belőlük számolt
+    /// szerkezetek (hívó-index, hívásgráf) azt jegyzik fel, melyik értékénél épültek.
+    changes: u64,
+    /// A `changes` értéke a hívó-index építésekor (`None`: még nem épült).
+    callers_at: Option<u64>,
+    /// Az előre-irányú hívásgráf (`crate::algo`): lustán jön, az oldalfájlból (`calls.bin`) vagy a tényekből építve;
+    /// a hívó-indextől függetlenül (a gráf-módoknak az nem kell).
     algo: Option<crate::algo::CallGraph>,
+    /// A `changes` értéke a hívásgráf betöltésekor / építésekor.
+    algo_at: Option<u64>,
+    /// Az oldalfájl előre-olvasása (`prefetch_call_graph`), amíg a `call_graph` át nem veszi.
+    prefetch: Option<Prefetch>,
+    /// A hívásgráfból számolt, kérésről kérésre megmaradó eredmények (PageRank, `arch`): a gráffal együtt cserélődik.
+    derived: crate::algo::project::Derived,
     manifest_dirty: bool,
     facts_dirty: bool,
     stats: Stats,
@@ -125,8 +143,12 @@ impl ProjectGraph {
             facts: None,
             fresh: HashMap::new(),
             callers: CallerIndex::build(std::iter::empty()),
-            callers_fresh: false,
+            changes: 0,
+            callers_at: None,
             algo: None,
+            algo_at: None,
+            prefetch: None,
+            derived: crate::algo::project::Derived::default(),
             manifest_dirty: false,
             facts_dirty: false,
             stats: Stats::default(),
@@ -194,6 +216,7 @@ impl ProjectGraph {
     fn reset_storage(&self) {
         let _ = fs::remove_file(self.dir.join(PACK_FILE));
         let _ = fs::remove_file(self.dir.join(FACTS_FILE));
+        let _ = fs::remove_file(self.dir.join(CALLS_FILE));
         let _ = fs::remove_dir_all(self.dir.join(LEGACY_DIR));
         for name in LEGACY_FILES {
             let _ = fs::remove_file(self.dir.join(name));
@@ -239,7 +262,7 @@ impl ProjectGraph {
             self.prune(&order);
             if order != self.order {
                 self.order = order;
-                self.callers_fresh = false;
+                self.changes += 1;
             }
         }
         Ok(())
@@ -299,7 +322,7 @@ impl ProjectGraph {
         self.order.retain(|path| !drop.contains(path.as_str()));
         if removed > 0 || order != self.order.len() {
             self.manifest_dirty = true;
-            self.callers_fresh = false;
+            self.changes += 1;
         }
         removed
     }
@@ -324,7 +347,7 @@ impl ProjectGraph {
         self.tracked.retain(|path, _| keep.contains(path.as_str()));
         if self.tracked.len() != before {
             self.manifest_dirty = true;
-            self.callers_fresh = false;
+            self.changes += 1;
         }
         self.loaded.retain(|path, _| keep.contains(path.as_str()));
         self.fresh.retain(|path, _| keep.contains(path.as_str()));
@@ -333,7 +356,7 @@ impl ProjectGraph {
             facts.retain(|path, _| keep.contains(path.as_str()));
             if facts.len() != before {
                 self.facts_dirty = true;
-                self.callers_fresh = false;
+                self.changes += 1;
             }
         }
     }
@@ -416,7 +439,7 @@ impl ProjectGraph {
                 }
             }
             self.manifest_dirty = true;
-            self.callers_fresh = false;
+            self.changes += 1;
             match full {
                 Some(facts) => {
                     self.loaded.insert(key, facts);
@@ -631,13 +654,8 @@ impl ProjectGraph {
             .map(|method| (method.line, method.end_line.unwrap_or(method.line)))
     }
 
-    /// A hívó-index naprakészre hozása (a teljes `refresh` után) a `facts.bin`-ből. Ha semmi sem változott az utolsó
-    /// építés óta, a régi marad — a folyamatban élő gráf (pl. az MCP-szerveré) így kérésenként csak a változást fizeti.
-    pub(crate) fn ensure_callers(&mut self, analyzer: &Analyzer) -> Result<()> {
-        if self.callers_fresh {
-            return Ok(());
-        }
-        let _timing = crate::timing::span("ensure_callers");
+    /// A bejárás sorrendjének (`order`) szűkített tényei naprakészen; a már nem követett fájloké kikerül.
+    fn sync_facts(&mut self, analyzer: &Analyzer) -> Result<()> {
         let files: Vec<PathBuf> = self.order.iter().map(PathBuf::from).collect();
         self.load_facts(&files, analyzer)?;
         if let Some(entries) = self.facts.as_mut() {
@@ -648,6 +666,17 @@ impl ProjectGraph {
                 self.facts_dirty = true;
             }
         }
+        Ok(())
+    }
+
+    /// A hívó-index naprakészre hozása (a teljes `refresh` után) a `facts.bin`-ből. Ha semmi sem változott az utolsó
+    /// építés óta, a régi marad — a folyamatban élő gráf (pl. az MCP-szerveré) így kérésenként csak a változást fizeti.
+    pub(crate) fn ensure_callers(&mut self, analyzer: &Analyzer) -> Result<()> {
+        if self.callers_at == Some(self.changes) {
+            return Ok(());
+        }
+        let _timing = crate::timing::span("ensure_callers");
+        self.sync_facts(analyzer)?;
         let built = {
             let entries = self.facts.as_ref();
             CallerIndex::build(self.order.iter().filter_map(|path| {
@@ -656,24 +685,97 @@ impl ProjectGraph {
             }))
         };
         self.callers = built;
-        self.callers_fresh = true;
-        // a hívásgráf ugyanabból a tényből épül: a hívó-index újraépülésekor elavul
-        self.algo = None;
+        // a tények betöltése közben újraelemzett (sérült rekordú) fájl is növelhette a számlálót
+        self.callers_at = Some(self.changes);
         Ok(())
     }
 
-    /// A teljes projekt előre-irányú hívásgráfja: az első híváskor épül (a `facts.bin` tényeiből), és a hívó-indexszel
-    /// azonos frissességű. A mutex-et nem veszi föl: csak a `&mut self` gráfot használja.
+    /// A hívásgráf bemenetének ujjlenyomata (az oldalfájl generációja): a fájlok útja a bejárás sorrendjében és a
+    /// szűkített tényeik bélyege. Azonos érték ⇒ ugyanaz a build ugyanazt a gráfot építené.
+    fn generation(&self) -> u64 {
+        let mut hash = persist::Fingerprint::new();
+        let entries = self.facts.as_ref();
+        for path in &self.order {
+            hash.text(path);
+            match entries.and_then(|entries| entries.get(path)) {
+                Some(entry) => {
+                    hash.number(1);
+                    hash.number(entry.stamp.mtime);
+                    hash.number(entry.stamp.size);
+                    hash.number(entry.stamp.ctime);
+                }
+                None => hash.number(0),
+            }
+        }
+        hash.finish()
+    }
+
+    /// A teljes projekt előre-irányú hívásgráfja (a teljes `refresh` után). Az első híváskor az oldalfájlból
+    /// (`calls.bin`) jön, ha annak generációja a mostani tényeké; különben a `facts.bin` tényeiből épül, és kiíródik
+    /// (a kiírás hibája — írásvédett tároló, túl nagy gráf — nem hiba: legközelebb újra épül). A hívó-indexet nem
+    /// építi. A folyamatban változatlan tényeknél a már meglévő gráf marad. A mutex-et nem veszi föl: csak a
+    /// `&mut self` gráfot használja.
     pub(crate) fn call_graph(&mut self, analyzer: &Analyzer) -> Result<&crate::algo::CallGraph> {
-        self.ensure_callers(analyzer)?;
-        let order = &self.order;
-        let entries = &self.facts;
-        Ok(self.algo.get_or_insert_with(|| {
-            crate::algo::CallGraph::build(order.iter().filter_map(|path| {
-                let entry = entries.as_ref()?.get(path)?;
-                Some((path.as_str(), &entry.facts.graph))
-            }))
-        }))
+        if self.algo.is_none() || self.algo_at != Some(self.changes) {
+            self.sync_facts(analyzer)?;
+            let _timing = crate::timing::span("call_graph");
+            let generation = self.generation();
+            let side = self.dir.join(CALLS_FILE);
+            // az előre-olvasott oldalfájl (ha indult ilyen), különben most olvassuk
+            let stored = match self.prefetch.take() {
+                Some(reader) => reader
+                    .join()
+                    .ok()
+                    .flatten()
+                    .filter(|(found, _)| *found == generation)
+                    .map(|(_, graph)| graph),
+                None => persist::read::<crate::algo::CallGraph>(&side, generation),
+            };
+            let graph = match stored {
+                Some(stored) => stored,
+                None => {
+                    let built = {
+                        let entries = self.facts.as_ref();
+                        crate::algo::CallGraph::build(self.order.iter().filter_map(|path| {
+                            let entry = entries?.get(path)?;
+                            Some((path.as_str(), &entry.facts.graph))
+                        }))
+                    };
+                    self.stats.graph_builds += 1;
+                    crate::timing::count("call_graph_built", built.len());
+                    persist::write(&side, generation, &built);
+                    built
+                }
+            };
+            self.algo = Some(graph);
+            self.algo_at = Some(self.changes);
+            // a régi gráfból számolt eredmények a gráffal együtt évülnek el
+            self.derived = crate::algo::project::Derived::default();
+        }
+        // itt már mindig van gráf: a lezárás nem fut
+        Ok(self
+            .algo
+            .get_or_insert_with(|| crate::algo::CallGraph::build(std::iter::empty())))
+    }
+
+    /// Az oldalfájl (`calls.bin`) olvasásának és kibontásának indítása egy háttérszálon, hogy a tények betöltésével
+    /// párhuzamosan fusson; a `call_graph` veszi át, és csak egyező generációnál használja. Ha a gráf már megvan
+    /// (hosszan futó folyamat) vagy az olvasás már fut, semmit sem tesz; ha a szál nem indítható, a `call_graph`
+    /// maga olvas.
+    pub(crate) fn prefetch_call_graph(&mut self) {
+        if self.algo.is_some() || self.prefetch.is_some() {
+            return;
+        }
+        let side = self.dir.join(CALLS_FILE);
+        self.prefetch = std::thread::Builder::new()
+            .name("callgraph-calls".to_owned())
+            .spawn(move || persist::read_any::<crate::algo::CallGraph>(&side))
+            .ok();
+    }
+
+    /// A hívásgráfból számolt, a gráf élettartamára megjegyzett eredmények (a `call_graph` után).
+    pub(crate) fn derived(&self) -> &crate::algo::project::Derived {
+        &self.derived
     }
 
     /// Az utoljára épített hívásgráf (a `call_graph` hívás után; `&self`-ből olvasható, a fájl-gráfok mellett).

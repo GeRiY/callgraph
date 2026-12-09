@@ -54,6 +54,7 @@ fn vue_root(dir: &str) -> PageRoot {
 
 fn call(kind: &str, target: &str, resolved: Option<&str>, line: u32, args: &[&str]) -> Call {
     Call {
+        in_loop: false,
         container: Some("BoardController".into()),
         caller: Some("show".into()),
         line,
@@ -81,6 +82,7 @@ fn render(line: u32, args: &[&str]) -> Call {
 
 fn graph(file: &str, calls: Vec<Call>) -> FileGraph {
     FileGraph {
+        loops: Vec::new(),
         file: file.into(),
         module: None,
         framework: None,

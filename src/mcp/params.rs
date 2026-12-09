@@ -133,7 +133,7 @@ pub(crate) struct FindCallersParams {
     /// Scope (file / directory); default: whole root. With `method`: the defining file.
     #[serde(default)]
     pub path: Option<String>,
-    /// Instead of `pattern`: callers of this method (`name`, `Type::method`, `name@L<line>`) defined in `path`. Only `depth`, `full` apply.
+    /// Instead of `pattern`: callers of this method (`name`, `Type::method`, `name@L<line>`) defined in `path`; a PHP property: its writers + callers. Only `depth`, `full` apply.
     #[serde(default)]
     pub method: Option<String>,
     /// Project alias.

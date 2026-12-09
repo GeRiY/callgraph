@@ -63,6 +63,7 @@ impl KotlinVisitor<'_, '_> {
             }
             let end = end_line(a);
             b.call(Call {
+                in_loop: false,
                 container: container.map(str::to_string),
                 caller: Some(caller.to_string()),
                 line: line(a),

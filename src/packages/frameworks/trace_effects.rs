@@ -42,6 +42,8 @@ pub(super) fn with_targets(
     let packages = crate::packages::open(root);
     let mut laravel = Laravel::detect(root, &packages);
     let base = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    // a tárolt hívásgráf olvasása a háttérben indul, amíg a tények betöltődnek
+    crate::algo::project::prefetch(root);
     // a route-tábla (a route-nevekhez, URI-khoz); a hívás a gráfot is frissíti, ha nincs Laravel, akkor is
     let _ = ProjectSource::new(root, analyzer).with_files(|files| {
         if let Some(laravel) = laravel.as_mut() {

@@ -38,6 +38,7 @@ fn abs(p: &str) -> PathBuf {
 
 fn graph(name: &str) -> crate::model::FileGraph {
     crate::model::FileGraph {
+        loops: Vec::new(),
         file: name.to_owned(),
         framework: None,
         namespace: Some("App".into()),

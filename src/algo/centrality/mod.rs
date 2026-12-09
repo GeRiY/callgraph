@@ -136,8 +136,22 @@ pub(crate) fn rank(graph: &CallGraph) -> Vec<Ranked> {
 /// kimenetre esik vissza).
 pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang) -> Option<String> {
     let graph = project.graph;
-    let shown: Vec<Ranked> = rank(graph)
-        .into_iter()
+    // a rangsor csak a gráftól függ: a tárolt gráfnál egyszer számolódik (`Derived`), a hatókör-szűrés hívásonként
+    let timed = || {
+        let _timing = crate::timing::span("pagerank");
+        rank(graph)
+    };
+    let computed;
+    let ranks: &[Ranked] = match project.cache() {
+        Some(cache) => cache.ranks(timed),
+        None => {
+            computed = timed();
+            &computed
+        }
+    };
+    let shown: Vec<Ranked> = ranks
+        .iter()
+        .copied()
         .filter(|ranked| {
             let info = graph.node(ranked.node);
             !info.has(FLAG_SYNTHETIC)

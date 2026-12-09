@@ -224,6 +224,9 @@ fn same_name_note(class: &str, found: &crate::field::access::Access) -> Option<S
 
 /// A `root` projektben a `scope` (fájl vagy mappa) alatti érintések listája; mindig rövid szöveg.
 pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String {
+    let _timing = crate::timing::span("uses");
+    // a futás fájllistái egyszer (a mező-szkenner, a szöveg-keresés és az osztály-mód ugyanazt a fát járná be)
+    let _listing = crate::field::ListingScope::enter();
     // a hatókör a gyökéren kívül: a hatókör maga a gyökér
     let (root, scope_rel): (PathBuf, String) = match scope.strip_prefix(root) {
         Ok(_) => (root.to_path_buf(), rel_path(root, scope)),

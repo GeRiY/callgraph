@@ -72,6 +72,7 @@ fn packages() -> Packages {
 
 fn graph(file: &str) -> FileGraph {
     FileGraph {
+        loops: Vec::new(),
         file: file.into(),
         module: None,
         framework: None,
@@ -96,6 +97,7 @@ fn graph(file: &str) -> FileGraph {
 /// PHP-hívás: `kind`, a forrásbeli cél, a feloldott cél.
 fn php_call(line: u32, kind: &str, target: &str, resolved: &str) -> Call {
     Call {
+        in_loop: false,
         container: Some("C".into()),
         caller: Some("run".into()),
         line,

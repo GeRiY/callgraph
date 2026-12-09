@@ -6,6 +6,8 @@ use std::fmt::Write as _;
 
 use super::Formatter;
 
+mod inherited;
+
 pub struct Api;
 
 impl Formatter for Api {
@@ -145,6 +147,8 @@ fn write_container(
         }
     }
     write_vue_contract(out, row, container);
+    // PHP: az ősökből (trait > szülő) örökölt publikus metódusok és a felülírt törzsek
+    let inherited = inherited::of(&row.graph, container);
     let mut methods: Vec<_> = row
         .graph
         .methods
@@ -180,6 +184,12 @@ fn write_container(
                 crate::notes::method_count(&row.notes, method.container.as_deref(), &method.name);
             block.push_str(&crate::notes::mark(notes));
             block.push_str(&super::signature::doc_types_suffix(method));
+            if let Some(target) = inherited
+                .as_ref()
+                .and_then(|found| found.overridden(&method.name))
+            {
+                block.push_str(&ltf!(lang, "  overrides {target}", "  felülírja: {target}"));
+            }
             block.push('\n');
             if let Some(doc) = &method.doc {
                 writeln!(block, "      {doc}").unwrap();
@@ -194,6 +204,10 @@ fn write_container(
         } else {
             super::series::write_methods(out, &blocks, false, lang);
         }
+    }
+    // kijelölt metódusoknál a szakasz elmarad (a kérés a saját metódusokra szól)
+    if let Some(found) = inherited.filter(|_| row.methods.is_none()) {
+        out.push_str(&found.render(row.std_calls, lang));
     }
 }
 
@@ -372,6 +386,122 @@ mod tests {
             "{out}"
         );
         assert!(!out.contains("make02("), "{out}");
+    }
+
+    /// Trait-ek, absztrakt szülő és két leszármazott egy fájlban (a sorszámok a kimenetben állnak).
+    const CHAIN: &str = "<?php
+namespace App;
+trait Audited
+{
+    public function describe(): string { return 'a'; }
+    public function tag(): string { return 'a'; }
+}
+trait Extra
+{
+    public function tag(): string { return 'x'; }
+}
+abstract class Base
+{
+    use Audited;
+    public function charge(float $amount): bool { return true; }
+    public function tag(): string { return 'b'; }
+    abstract public function send(float $amount): bool;
+    private function secret(): void {}
+    protected function inner(): void {}
+}
+class Card extends Base
+{
+    public function charge(float $amount): bool { return parent::charge($amount); }
+    public function send(float $amount): bool { return true; }
+}
+class Paypal extends Base
+{
+    use Extra;
+    public function send(float $amount): bool { return true; }
+}
+";
+
+    /// A `class <name>` konténer szakasza a kimenetből.
+    fn section<'a>(out: &'a str, name: &str) -> &'a str {
+        let start = out.find(&format!("class {name} ")).expect(out);
+        let rest = &out[start..];
+        let end = rest[1..]
+            .find("\nclass ")
+            .or_else(|| rest[1..].find("\ntrait "))
+            .map_or(rest.len(), |at| at + 2);
+        &rest[..end]
+    }
+
+    #[test]
+    fn inherited_methods_name_the_body_that_runs_and_overrides_are_marked() {
+        let out = api("app/Chain.php", CHAIN);
+        let card = section(&out, "Card");
+        // a saját metódus a szülő törzsét írja felül; az absztrakt deklaráció megvalósítása nem felülírás
+        assert!(
+            card.contains("    charge(float $amount): bool  L23  overrides Base::charge\n"),
+            "{out}"
+        );
+        assert!(
+            card.contains("    send(float $amount): bool  L24\n"),
+            "{out}"
+        );
+        // a szülő saját metódusa megelőzi a szülő trait-jéét (osztály > trait); privát / védett tag nem sor
+        assert!(
+            card.contains(
+                "  inherited:\n    tag(): string  ← Base :16\n    describe(): string  ← Audited :5 (trait via Base)\n"
+            ),
+            "{out}"
+        );
+        assert!(!card.contains("secret") && !card.contains("inner"), "{out}");
+        assert!(!card.contains("Audited :6"), "{out}");
+    }
+
+    #[test]
+    fn a_trait_of_the_class_beats_the_parent() {
+        let out = api("app/Chain.php", CHAIN);
+        let paypal = section(&out, "Paypal");
+        // osztály > trait > szülő: a `tag` a saját trait-é, nem a szülőé; a `charge` a szülőé, a `describe` a szülő trait-jéé
+        assert!(
+            paypal.contains(
+                "  inherited:\n    tag(): string  ← Extra :10 (trait)\n    charge(float $amount): bool  ← Base :15\n    describe(): string  ← Audited :5 (trait via Base)\n"
+            ),
+            "{out}"
+        );
+        assert!(!paypal.contains("← Base :16"), "{out}");
+        assert!(!paypal.contains("overrides"), "{out}");
+        // az absztrakt szülő a saját trait-jének metódusait örökli; a saját `tag` a trait-ét írja felül
+        let base = section(&out, "Base");
+        assert!(
+            base.contains("    tag(): string  L16  overrides Audited::tag\n"),
+            "{out}"
+        );
+        assert!(
+            base.contains("  inherited:\n    describe(): string  ← Audited :5 (trait)\n"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn the_inherited_list_is_capped_and_a_class_without_parents_has_none() {
+        let mut text = String::from("<?php\nclass Wide\n{\n");
+        for n in 0..15 {
+            text.push_str(&format!(
+                "    public function m{}(): int {{ return {n}; }}\n",
+                (b'a' + n) as char
+            ));
+        }
+        text.push_str("}\nclass Narrow extends Wide\n{\n}\n");
+        let out = api("app/Wide.php", &text);
+        let narrow = section(&out, "Narrow");
+        assert!(
+            narrow.contains("  (no public methods)\n  inherited:\n"),
+            "{out}"
+        );
+        assert!(narrow.contains("    ma(): int  ← Wide :4\n"), "{out}");
+        assert!(narrow.contains("    ml(): int  ← Wide :15\n"), "{out}");
+        assert!(!narrow.contains("mm()"), "{out}");
+        assert!(narrow.contains("    +3 more (--full)\n"), "{out}");
+        assert!(!section(&out, "Wide").contains("inherited"), "{out}");
     }
 
     #[test]

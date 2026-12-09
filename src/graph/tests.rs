@@ -793,3 +793,41 @@ fn without_a_running_watcher_every_call_checks_the_files() {
     super::project_files(&mut graph, &dir.0, &analyzer).unwrap();
     assert_eq!(analyzed(&graph), 2);
 }
+
+/// A ciklus-jelölés (`Call::in_loop`) és a ciklus-tények (`FileGraph::loops`) a tárolt rekordban és a szűkített
+/// tényekben is megmaradnak; a gráf JSON-jába csak a hívás jelölése kerül.
+#[test]
+fn loop_facts_survive_the_stored_record_and_the_slim_facts() {
+    let analyzer = Analyzer::with_defaults();
+    let dir = TempDir::new();
+    let file = dir.write(
+        "loop.php",
+        "<?php\nnamespace App;\nuse App\\Models\\Order;\nclass R\n{\n    public function run(): array\n    {\n        $rows = [];\n        foreach (Order::latest()->get() as $order) {\n            $rows[] = $order->customer->name;\n            touch_row($order);\n        }\n        return $rows;\n    }\n}\n",
+    );
+    let graph = analyzer.analyze_path(&file).unwrap().graph;
+    let looped = |graph: &crate::model::FileGraph| {
+        graph
+            .calls
+            .iter()
+            .filter(|call| call.in_loop)
+            .map(|call| call.target.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(looped(&graph), ["touch_row"]);
+    assert_eq!(graph.loops.len(), 1, "{:?}", graph.loops);
+    assert_eq!(graph.loops[0].lazy.len(), 1, "{:?}", graph.loops);
+    let facts = FileFacts {
+        snippets: Vec::new(),
+        graph,
+    };
+    let bytes = codec::encode_record(&key(&file), FileStamp::default(), &facts).unwrap();
+    let (_, _, back) = codec::decode_record(&bytes).unwrap();
+    assert_eq!(back, facts);
+    assert_eq!(looped(&back.graph), ["touch_row"]);
+    let slim = facts.slim();
+    assert_eq!(slim.graph.loops, facts.graph.loops);
+    assert_eq!(looped(&slim.graph), ["touch_row"]);
+    let json = serde_json::to_string(&facts.graph).unwrap();
+    assert!(!json.contains("\"loops\""), "{json}");
+    assert!(json.contains("\"inLoop\":true"), "{json}");
+}

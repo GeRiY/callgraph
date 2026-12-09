@@ -27,6 +27,7 @@ fn method(container: &str, name: &str, line: u32, kind: Option<&str>) -> Method 
 
 fn call(kind: &str, target: &str, category: &str, line: u32, handler: Option<bool>) -> Call {
     Call {
+        in_loop: false,
         container: Some("View".to_owned()),
         caller: Some("body".to_owned()),
         line,

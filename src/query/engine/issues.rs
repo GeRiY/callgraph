@@ -6,7 +6,9 @@ use std::path::Path;
 use std::sync::PoisonError;
 
 use super::QueryEngine;
+use crate::error::Result;
 use crate::model::FileGraph;
+use crate::query::SelectorSet;
 
 impl QueryEngine {
     /// Az eddigi lekérdezésekben beolvasott, szintaktikai hibás fájlok (gyökérhez relatív út, az első hiba sora), a
@@ -24,6 +26,22 @@ impl QueryEngine {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// A hatókör ellenőrzése a sorok nélkül (a projekt-szintű gráf-nézetekhez: `arch`, `unused`, mappa-`hotspots`):
+    /// ugyanazok a hibák (nem létező / kizárt / bináris fájl) és ugyanaz a hibás-fájl gyűjtés (`parse_issues`), mint
+    /// a `query`-nél, de a fájlok gráfja nem másolódik (a `use_slim_rows` szerint a szűkített tényekből olvas).
+    /// Vissza: ha pontosan egy fájl a hatókör, annak első szintaktikai hiba-sora (a záró sor ismétlés-szűréséhez).
+    pub fn check_scope(&self, selectors: &SelectorSet) -> Result<Option<String>> {
+        self.with_rows(selectors, |rows| {
+            Ok(match rows.as_slice() {
+                [(graph, _)] => crate::query::format::parse_error_lines(graph, crate::i18n::lang())
+                    .lines()
+                    .next()
+                    .map(str::to_owned),
+                _ => None,
+            })
+        })
     }
 
     /// Egy beolvasott fájl feljegyzése, ha szintaktikai hibás (egy fájl egyszer).

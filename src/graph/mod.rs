@@ -1,11 +1,14 @@
 //! Perzisztens projekt-gráf a projekt `.callgraph/` tárolójában: egy hozzáfűzős pack (`graph.pack`: fájlonként a
 //! nyelvi frontend `FileGraph`-ja veszteségmentesen + a hívás-sorok), egy kis manifest (`index.bin`: út → mtime,
 //! méret, a rekord helye) és a szűkített fájlonkénti tények (`facts.bin`: a teljes hatókörű lekérdezésekhez).
+//! A tényekből számolt előre-irányú hívásgráf külön oldalfájlban áll (`calls.bin`, `persist`: saját fejléc és
+//! generáció; eltérésnél csendben újraépül), így a gráf-módok (`arch`, `hotspots`, `unused`, `trace`) nem építik újra.
 //! Fájlonként (mtime + méret) frissül; belőle épül a projekt-szintű szimbólum-keresés, a hívó-index (mindkét irány)
 //! és a típus-hierarchia. Előre-frissítés (`callgraph refresh`, hook) és az MCP-fájlfigyelő: `refresh`, `watch`.
 //! Formátum és működés: `docs/PROJECT-GRAPH.md`.
 
 mod codec;
+mod persist;
 mod pool;
 mod record;
 mod refresh;
@@ -13,6 +16,8 @@ mod store;
 pub(crate) mod warm;
 pub(crate) mod watch;
 
+#[cfg(test)]
+mod calls_tests;
 #[cfg(test)]
 mod tests;
 

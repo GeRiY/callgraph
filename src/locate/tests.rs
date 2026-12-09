@@ -128,6 +128,7 @@ fn method(container: Option<&str>, name: &str, line: u32, end: u32) -> Method {
 
 fn call(container: &str, caller: &str, line: u32, target: &str) -> Call {
     Call {
+        in_loop: false,
         container: Some(container.into()),
         caller: Some(caller.into()),
         line,
@@ -145,6 +146,7 @@ fn call(container: &str, caller: &str, line: u32, target: &str) -> Call {
 
 fn graph(file: &str) -> FileGraph {
     FileGraph {
+        loops: Vec::new(),
         file: file.into(),
         module: None,
         framework: None,

@@ -124,19 +124,44 @@ pub(crate) fn report(
     lang: Lang,
     full: bool,
 ) -> String {
-    let ctx = Ctx {
-        project,
-        layers: file_layers(project, classifier),
-        scope,
-        lang,
-        full,
+    let compute = || {
+        let _timing = crate::timing::span("arch");
+        let ctx = Ctx {
+            project,
+            layers: file_layers(project, classifier),
+            scope,
+            lang,
+            full,
+        };
+        let mut lines = layers_section(&ctx);
+        lines.extend(violations::section(&ctx));
+        lines.extend(cycles::section(&ctx));
+        let mut text = lines.join("\n");
+        text.push('\n');
+        text
     };
-    let mut lines = layers_section(&ctx);
-    lines.extend(violations::section(&ctx));
-    lines.extend(cycles::section(&ctx));
-    let mut text = lines.join("\n");
-    text.push('\n');
-    text
+    // a jelentés a gráf, a tények és a kulcsban álló bemenetek tiszta függvénye: a tárolt gráfnál a gráf
+    // élettartamára megjegyezve (ugyanaz a szöveg, újraszámolás nélkül)
+    match project.cache() {
+        Some(cache) => cache.report(&memo_key(project, scope, classifier, lang, full), compute),
+        None => compute(),
+    }
+}
+
+/// A megjegyzett jelentés kulcsa: minden bemenet, ami a gráfon és a tényeken kívül a szöveget alakítja (a gyökér, a
+/// hatókör, a `.callgraph-layers` hozzárendelései, a nyelv és a `--full`).
+fn memo_key(
+    project: &Project<'_>,
+    scope: &Scope,
+    classifier: &Classifier,
+    lang: Lang,
+    full: bool,
+) -> String {
+    format!(
+        "arch\u{0}{:?}\u{0}{scope:?}\u{0}{:?}\u{0}{lang:?}\u{0}{full}",
+        project.root(),
+        classifier.overrides()
+    )
 }
 
 /// A belépő: a projekt megnyitása és a jelentés; `None`, ha a projekt nem olvasható.

@@ -98,6 +98,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         s.caller = Some(name);
         s.tracker.clear_locals();
         s.callables.clear();
+        s.query_vars.clear();
         self.register_callable_params(s, &n.parameter_list);
         s.tracker
             .set("__caller", s.caller.clone().unwrap_or_default());
@@ -105,6 +106,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
     }
     fn walk_in_assignment(&self, n: &Assignment<'arena>, s: &mut State) {
         self.register_local_closure(s, n);
+        self.note_query_var(s, n);
         if !n.operator.is_assign() {
             return;
         }
@@ -122,6 +124,28 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
     }
     fn walk_in_foreach(&self, n: &Foreach<'arena>, s: &mut State) {
         self.foreach_var_types(s, n);
+        self.enter_foreach(s, n);
+    }
+    fn walk_out_foreach(&self, n: &Foreach<'arena>, s: &mut State) {
+        self.close_loops(s, n.span());
+    }
+    fn walk_in_while(&self, n: &While<'arena>, s: &mut State) {
+        self.enter_plain_loop(s, n.span(), n.body.span(), "while");
+    }
+    fn walk_out_while(&self, n: &While<'arena>, s: &mut State) {
+        self.close_loops(s, n.span());
+    }
+    fn walk_in_do_while(&self, n: &DoWhile<'arena>, s: &mut State) {
+        self.enter_plain_loop(s, n.span(), n.statement.span(), "do");
+    }
+    fn walk_out_do_while(&self, n: &DoWhile<'arena>, s: &mut State) {
+        self.close_loops(s, n.span());
+    }
+    fn walk_in_for(&self, n: &For<'arena>, s: &mut State) {
+        self.enter_plain_loop(s, n.span(), n.body.span(), "for");
+    }
+    fn walk_out_for(&self, n: &For<'arena>, s: &mut State) {
+        self.close_loops(s, n.span());
     }
     fn walk_out_method(&self, _: &Method<'arena>, s: &mut State) {
         s.caller = None
@@ -135,6 +159,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         });
         s.caller = Some(super::lossy(n.name.value));
         s.tracker.clear_locals();
+        s.query_vars.clear();
         self.register_callable_params(s, &n.parameter_list);
         self.type_params(s, &n.parameter_list, Some(n.span().start.offset));
     }
@@ -174,8 +199,22 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
             // `$fn(...)`, `$handlers['k'](...)`: változó / kifejezés a hívott
             self.dynamic_callee(s, n);
         }
+        // `array_map(fn ($x) => …, $items)`: a callback törzse ciklus
+        self.enter_function_callback(s, n);
+    }
+    fn walk_out_function_call(&self, n: &FunctionCall<'arena>, s: &mut State) {
+        self.close_loops(s, n.span());
+    }
+    fn walk_out_method_call(&self, n: &MethodCall<'arena>, s: &mut State) {
+        self.close_loops(s, n.span());
     }
     fn walk_in_method_call(&self, n: &MethodCall<'arena>, s: &mut State) {
+        // ciklus-tények: a ciklusváltozón át elért reláció, az előtöltés, és a kollekció-callback kerete
+        if let ClassLikeMemberSelector::Identifier(m) = &n.method {
+            self.lazy_property(s, n.object, Some(super::lossy(m.value).as_str()));
+        }
+        self.lazy_method(s, n);
+        self.note_load(s, n);
         if let ClassLikeMemberSelector::Identifier(m) = &n.method {
             let x = self.push(s, n, "method_call", super::lossy(m.value));
             // több soros láncnál (`X::make()\n->to()\n->send()`) a hívás sora a `->név(` sora, nem a lánc eleje
@@ -211,6 +250,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
             let text = self.span_text(n.object, &n.method);
             self.push_dynamic(s, n, &text);
         }
+        self.enter_method_callback(s, n);
     }
     /// Első osztályú callable (`$this->m(...)`): a referencia sima `method_call`-ként rögzíti, argumentumok nélkül.
     fn walk_in_method_partial_application(
@@ -316,6 +356,10 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
     }
     fn walk_in_property_access(&self, n: &PropertyAccess<'arena>, s: &mut State) {
         self.note_property_receiver(s, n.span().start.offset, n.object);
+        // `$order->customer->name`: a ciklusváltozó relációját olvassák tovább
+        if let ClassLikeMemberSelector::Identifier(next) = &n.property {
+            self.lazy_property(s, n.object, Some(super::lossy(next.value).as_str()));
+        }
     }
     fn walk_in_null_safe_property_access(&self, n: &NullSafePropertyAccess<'arena>, s: &mut State) {
         self.note_property_receiver(s, n.span().start.offset, n.object);

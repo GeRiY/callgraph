@@ -2,11 +2,15 @@
 //! hívásgráfja és fájl-gráfjai egy helyen, a projekthez viszonyított (`/`-es) útvonalakkal és a lekérdezett
 //! mappa-szűrővel.
 //!
-//! A zárolási sorrend számít: előbb a teljes frissítés (a mappa-lekérdezés csak a saját fájljait frissítette), a
-//! gráf-zár csak utána jön (a zár nem újrabelépő).
+//! Egyetlen gráf-zár alatt: a teljes frissítés (a mappa-lekérdezés csak a saját fájljait frissítette), a hívásgráf
+//! (az oldalfájlból vagy építve) és a mentés. A gráfból számolt, drága részeredmények (`Derived`: PageRank, `arch`)
+//! a gráf élettartamára megmaradnak — a hosszan futó MCP-szerver ismételt hívása nem számolja újra őket.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
+use super::centrality::Ranked;
 use super::graph::CallGraph;
 use crate::analysis::Analyzer;
 use crate::locate::ProjectSource;
@@ -15,12 +19,52 @@ use crate::model::FileGraph;
 /// Egy fájl: (az út a gráfban, a szűkített fájl-gráfja).
 pub(crate) type Facts<'a> = (&'a str, &'a FileGraph);
 
+/// Ennél több megjegyzett jelentésnél a tár kiürül (hatókörönként / kapcsolónként egy bejegyzés).
+const MAX_REPORTS: usize = 32;
+
+/// Egy hívásgráfból számolt, a gráf élettartamára megjegyzett eredmények (`ProjectGraph::derived`): a gráf cseréjekor
+/// (bármely fájl változása) üresre cserélődik. Csak a gráf és a tények tiszta függvényei kerülhetnek ide — a kulcs
+/// minden más bemenetet (hatókör, nyelv, kapcsolók, a `.callgraph-layers` tartalma) tartalmaz.
+#[derive(Default)]
+pub(crate) struct Derived {
+    ranks: OnceLock<Vec<Ranked>>,
+    reports: Mutex<HashMap<String, String>>,
+}
+
+impl Derived {
+    /// A PageRank-sorrend: az első kérés számolja (`compute`), a többi a kész listát kapja.
+    pub(crate) fn ranks(&self, compute: impl FnOnce() -> Vec<Ranked>) -> &[Ranked] {
+        self.ranks.get_or_init(compute)
+    }
+
+    fn reports(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        self.reports.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Egy kész jelentés a kulcsa szerint; ha nincs, a `compute` adja (zár nélkül fut), és megjegyződik.
+    pub(crate) fn report(&self, key: &str, compute: impl FnOnce() -> String) -> String {
+        let known = self.reports().get(key).cloned();
+        if let Some(text) = known {
+            return text;
+        }
+        let text = compute();
+        let mut reports = self.reports();
+        if reports.len() >= MAX_REPORTS {
+            reports.clear();
+        }
+        reports.insert(key.to_owned(), text.clone());
+        text
+    }
+}
+
 /// A projekt, amelyről a jelentés készül.
 pub(crate) struct Project<'a> {
     pub graph: &'a CallGraph,
     pub facts: &'a [Facts<'a>],
     /// A `CallGraph::file` sorszámai szerint: a projekthez viszonyított, `/`-es út.
     pub rels: Vec<String>,
+    /// A gráf megjegyzett részeredményei (csak a tárolt gráfnál; tesztben és tároló nélkül nincs).
+    cache: Option<&'a Derived>,
     root: PathBuf,
     base: PathBuf,
 }
@@ -38,9 +82,26 @@ impl<'a> Project<'a> {
             graph,
             facts,
             rels,
+            cache: None,
             root: root.to_path_buf(),
             base,
         }
+    }
+
+    /// A gráf megjegyzett részeredményeivel (a `ProjectGraph` tárolt gráfjához).
+    pub(crate) fn with_cache(mut self, cache: &'a Derived) -> Self {
+        self.cache = Some(cache);
+        self
+    }
+
+    /// A megjegyzett részeredmények, ha a gráf tárolt.
+    pub(crate) fn cache(&self) -> Option<&'a Derived> {
+        self.cache
+    }
+
+    /// A projekt gyökere, ahogy a jelentés kérte.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
     }
 
     /// Egy (a gráfban használt alakú) fájlút projekthez viszonyított, `/`-es alakja.
@@ -134,23 +195,38 @@ pub(crate) fn relative(path: &Path, root: &Path, base: &Path) -> Option<String> 
     Some(slashed(stripped))
 }
 
+/// A tárolt hívásgráf (`calls.bin`) olvasásának indítása a háttérben, mielőtt a hívó a tényeket betölti: a kettő
+/// így párhuzamosan fut. Tároló nélkül (`CALLGRAPH_NO_GRAPH=1`, írásvédett projekt) semmit sem tesz. A gráf-zárat
+/// csak az indítás idejére veszi föl.
+pub(crate) fn prefetch(root: &Path) {
+    if std::env::var_os("CALLGRAPH_NO_GRAPH").is_none()
+        && let Some(shared) = crate::graph::shared(root)
+    {
+        crate::graph::lock(&shared).prefetch_call_graph();
+    }
+}
+
 /// A jelentést kérő függvény.
 pub(crate) type Ask<'a, R> = &'a dyn Fn(&Project<'_>) -> R;
 
 /// A projekt gráfja a jelentéshez; `None`, ha a projekt nem olvasható.
 pub(crate) fn open<R>(root: &Path, ask: Ask<'_, R>) -> Option<R> {
     let analyzer = Analyzer::shared();
-    if std::env::var_os("CALLGRAPH_NO_GRAPH").is_none() {
-        // teljes frissítés (a zárat a bejárás végén elengedi), utána a gráf-zár
-        let _ = ProjectSource::new(root, analyzer).with_files(|_| ());
-        if let Some(shared) = crate::graph::shared(root) {
-            let mut guard = crate::graph::lock(&shared);
-            if guard.call_graph(analyzer).is_ok() {
-                let stored = &*guard;
-                if let Some(graph) = stored.built_call_graph() {
-                    let facts: Vec<Facts<'_>> = stored.slim_graphs().collect();
-                    return Some(ask(&Project::new(graph, &facts, root)));
-                }
+    if std::env::var_os("CALLGRAPH_NO_GRAPH").is_none()
+        && let Some(shared) = crate::graph::shared(root)
+    {
+        // egy zár alatt: teljes frissítés (a hibája nem akasztja meg: a gráf a legutóbbi ismert állapotból jön), a
+        // hívásgráf, majd a mentés (a hibája — pl. írásvédetté vált tároló — sem akasztja meg a választ)
+        let mut guard = crate::graph::lock(&shared);
+        let _ = crate::graph::project_files(&mut guard, root, analyzer);
+        let built = guard.call_graph(analyzer).is_ok();
+        let _ = guard.save();
+        if built {
+            let stored = &*guard;
+            if let Some(graph) = stored.built_call_graph() {
+                let facts: Vec<Facts<'_>> = stored.slim_graphs().collect();
+                let project = Project::new(graph, &facts, root).with_cache(stored.derived());
+                return Some(ask(&project));
             }
         }
     }

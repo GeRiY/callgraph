@@ -14,6 +14,7 @@ Kód: `src/graph/` — `ProjectGraph` (`store.rs`), a bináris formátum (`codec
   index.bin          manifest: forrásfájlonként út, mtime (ns), méret, a teljes rekord helye a packben
   graph.pack         a teljes rekordok, csak hozzáfűzve: FileGraph (veszteségmentesen) + hívás-sorok
   facts.bin          a szűkített rekordok fájlonként: a teljes hatókörű lekérdezések mezői + hívás-sorok
+  calls.bin          az előre-irányú hívásgráf (a tényekből számolt oldalfájl; csak ha egy gráf-mód már kérte)
   notes.jsonl        a jegyzetek (külön funkció, a gráf nem nyúl hozzá)
   refresh.lock       a frissítők zárfájlja (`callgraph refresh`, MCP-figyelő; üres, a tároló törlése nem érinti)
   .gitignore         `*`
@@ -33,6 +34,14 @@ packet nyitja meg (`graph::tests::a_warm_query_opens_a_constant_number_of_files`
   eldobja), a `--strings`, a `--const`, és ebből épül memóriában a fordított hívó-index (`index::CallerIndex`), a
   típus-hierarchia (`index::TypeHierarchy`, a `via` illesztéshez) és a metódus-tartományok (`L<n>-<m>`) a `--depth`
   és a `callers` számára. Egyetlen olvasás, a keretek párhuzamos dekódolása.
+- **`calls.bin`:** az előre-irányú hívásgráf (`algo::CallGraph`, CSR) a `facts.bin` tényeiből — a gráf-módok
+  (`--format arch` / `unused`, mappa-`hotspots`, `trace --effects` / `--to` / `--budget`) így nem építik újra
+  folyamatonként. A `facts.bin` formátumától független oldalfájl (`graph::persist`): `CGS1` + saját verzió + a build
+  ujjlenyomata + a gráf **generációja** (a fájlok útja a bejárás sorrendjében és a tárolt bélyegük ujjlenyomata) + a
+  tartalom ellenőrző összege, utána a gráf (MessagePack + LZ4). Ha bármelyik eltér (szerkesztett / új / törölt
+  fájl, más build, csonka vagy sérült fájl), csendben újraépül és felülíródik; 32 MiB fölött nem íródik ki (a gráf
+  akkor folyamatonként épül). A gráf-módok a fordított hívó-indexet nem építik. A hosszan futó folyamatban a gráfból
+  számolt eredmények (PageRank-sorrend, a kész `arch` jelentés hatókörönként) a gráf cseréjéig megmaradnak.
 - A teljes rekord (a pack) csak az egyfájlos nézetekhez kell (outline, `--body`, `--lines`, `api`, `flow`, `json` …),
   és ahhoz, hogy egy változott fájl szűkített rekordja elkészüljön. Több kért rekordnál a pack egyetlen olvasással
   jön be, kevésnél rekordonként pozícionált olvasással.
@@ -69,7 +78,8 @@ adatvesztést. Teszt: `graph::tests::stored_graphs_round_trip_exactly` (minden g
   minden fájlra — így egy érintetlen fájl új hívója sem marad ki). Csak a változott / új fájlok elemződnek
   (párhuzamosan), az új rekordjuk a pack végére kerül, és a `facts.bin`-ben csak az ő bemenetük cserélődik.
 - A teljes projekt-listában nem szereplő (törölt, átnevezett) fájlok kikerülnek (a pack-rekordjuk holt terület).
-- Hiányzó, sérült vagy más build által írt manifest → a tároló (pack, `facts.bin`) törlődik és csendben újraépül.
+- Hiányzó, sérült vagy más build által írt manifest → a tároló (pack, `facts.bin`, `calls.bin`) törlődik és
+  csendben újraépül.
   Sérült pack-rekord → csak az a fájl elemződik újra. Sérült `facts.bin` (vagy keret) → a szűkített rekordok a
   packből állnak vissza.
 - **Átállás:** a korábbi tárolók (`index.jsonl` — a JSONL gráf, `cache.jsonl` — a v0.2 fájlonkénti JSON-cache,

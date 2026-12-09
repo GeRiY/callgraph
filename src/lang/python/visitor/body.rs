@@ -45,6 +45,7 @@ impl PythonVisitor<'_, '_> {
             let start = line(node);
             let end = end_line(node);
             b.call(Call {
+                in_loop: false,
                 container: scope.container.clone(),
                 caller: Some(scope.caller.clone()),
                 line: start,
@@ -89,6 +90,7 @@ impl PythonVisitor<'_, '_> {
         let start = line(callee.name_node);
         let end = end_line(node);
         b.call(Call {
+            in_loop: false,
             container: scope.container.clone(),
             caller: Some(scope.caller.clone()),
             line: start,

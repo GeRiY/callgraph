@@ -90,6 +90,10 @@ impl Command for ShowCommand {
         if let Some(error) = self.unknown_category() {
             return Self::report(_err, error);
         }
+        // a projekt-szintű gráf-nézetek nem a sorokból készülnek: a hatókör csak ellenőrzött, nem másolt
+        if let Some(code) = self.plain_graph_view(&selectors, out, _err)? {
+            return Ok(code);
+        }
         // minden lekérdezés a perzisztens projekt-gráfból olvas (crate::graph: a pack a fájlonkénti cache is)
         let engine = QueryEngine::new(self.project.as_deref(), self.label.clone())
             .use_project_graph(true)
@@ -359,6 +363,74 @@ impl ShowCommand {
         ))
     }
 
+    /// A projekt-szintű gráf-nézet (`--format arch` / `unused`, mappa-`hotspots`) gyors útja, ha más kapcsoló nem
+    /// szól bele (`--grep`, `--category`, `--depth`, réteg-kapcsolók, `--body` …, metódus-szelektor): a kimenet a
+    /// hívásgráfból jön, a lekérdezett fájlok sorai nem kellenek — a hatókör csak ellenőrzött (ugyanazok a hibák és
+    /// ugyanaz a záró `⚠` sor, mint a teljes lekérdezésnél), a fájlok teljes rekordja nem töltődik be és nem másolódik.
+    /// `None`: a szokásos út dolga (más kapcsoló, fájl-szintű `hotspots`, vagy a gráf-nézet nem adott választ).
+    fn plain_graph_view(
+        &self,
+        selectors: &SelectorSet,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> Result<Option<i32>> {
+        let plain = matches!(self.format.as_str(), "arch" | "unused" | "hotspots")
+            && self.grep.is_none()
+            && self.category.is_none()
+            && self.depth <= 1
+            && !self.layers.any()
+            && !self.body
+            && self.lines.is_none()
+            && self.strings.is_none()
+            && self.const_filter.is_none()
+            && !selectors.selected
+            && selectors.items.iter().all(|s| s.method.is_none());
+        if !plain {
+            return Ok(None);
+        }
+        let engine = QueryEngine::new(self.project.as_deref(), self.label.clone())
+            .use_project_graph(true)
+            .use_slim_rows(true);
+        // a `hotspots` csak mappán gráf-nézet: fájlon a fájl-szintű formázó dolga (annak a teljes rekord kell)
+        if self.format == "hotspots"
+            && !selectors
+                .items
+                .iter()
+                .any(|s| engine.root().join(&s.file).is_dir())
+        {
+            return Ok(None);
+        }
+        // a tárolt hívásgráf olvasása a háttérben indul, amíg a hatókör tényei betöltődnek (nem létező útnál nem:
+        // ott a hiba jön, tároló nélkül)
+        if selectors
+            .items
+            .iter()
+            .all(|s| engine.root().join(&s.file).exists())
+        {
+            crate::algo::project::prefetch(engine.root());
+        }
+        let first = match engine.check_scope(selectors) {
+            Ok(first) => first,
+            Err(error) => return Self::report(err, error).map(Some),
+        };
+        let view = {
+            let _timing = crate::timing::span("graph_view");
+            self.graph_view(engine.root(), selectors)
+        };
+        let Some(rendered) = view else {
+            return Ok(None);
+        };
+        let mut text = match rendered {
+            Ok(value) => value,
+            Err(error) => return Self::report(err, error).map(Some),
+        };
+        let trailer = trailer_with(&engine, first.as_deref(), &text, false);
+        text.push_str(&trailer);
+        text.push_str(&self.skipped_dirs_footer(engine.root(), selectors));
+        write!(out, "{}", engine.relativize(&text))?;
+        Ok(Some(strict_code(&engine)))
+    }
+
     /// A projekt-szintű nézetek (a hívásgráfból): `--format arch`, `--format unused`, és a mappa `--format hotspots`-ja (PageRank). `None`:
     /// a szokásos, fájl-szintű formázó dolga (egy fájl, `--body` / `--lines`…, vagy a gráf nem olvasható).
     fn graph_view(
@@ -486,6 +558,21 @@ fn parse_trailer(
     text: &str,
     grep: bool,
 ) -> String {
+    // egyetlen sornál: a fájl első hiba-sora (ha a kimenet már tartalmazza, a záró sor nem ismétli)
+    let first = match rows {
+        [row] if !engine.parse_issues().is_empty() => {
+            crate::query::format::parse_error_lines(&row.graph, crate::i18n::lang())
+                .lines()
+                .next()
+                .map(str::to_owned)
+        }
+        _ => None,
+    };
+    trailer_with(engine, first.as_deref(), text, grep)
+}
+
+/// A `parse_trailer` a sorok nélkül: `first` az egyetlen lekérdezett fájl első hiba-sora (több fájlnál `None`).
+fn trailer_with(engine: &QueryEngine, first: Option<&str>, text: &str, grep: bool) -> String {
     let warnings = engine.warnings();
     let mut trailer = String::new();
     if !warnings.is_empty() {
@@ -502,12 +589,11 @@ fn parse_trailer(
         return trailer;
     }
     let lang = crate::i18n::lang();
-    if let [row] = rows {
-        let shown = crate::query::format::parse_error_lines(&row.graph, lang);
-        let first = shown.lines().next().unwrap_or_default();
-        if !grep && issues.len() == 1 && !first.is_empty() && text.contains(first) {
-            return trailer;
-        }
+    if !grep
+        && issues.len() == 1
+        && first.is_some_and(|line| !line.is_empty() && text.contains(line))
+    {
+        return trailer;
     }
     if trailer.is_empty() && !text.is_empty() && !text.ends_with('\n') {
         trailer.push('\n');

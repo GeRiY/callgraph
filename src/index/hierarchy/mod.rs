@@ -22,11 +22,23 @@ struct TypeNode {
     parents: Vec<String>,
     /// A szülők rövid, eredeti alakú neve (a `via` jelöléshez), a `parents` sorrendjében.
     parent_labels: Vec<String>,
+    /// A szülő-kapcsolat fajtája a `parents` sorrendjében (a metódus-feloldás sorrendjéhez: trait a szülő előtt).
+    parent_kinds: Vec<ParentKind>,
+    /// A törzs nélküli (absztrakt / interfész-) metódusok, kisbetűvel — a `methods` részhalmaza.
+    abstracts: HashSet<String>,
     /// A típusban definiált metódusok, kisbetűvel.
     methods: HashSet<String>,
     /// Swift protokoll / Kotlin interfész / Rust trait: az implementációi akkor is rokonok, ha a metódust definiálják (a protokoll-metódus hívója
     /// egy konkrét implementáción át fut le).
     protocol: bool,
+}
+
+/// Egy szülő-kapcsolat fajtája.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParentKind {
+    Extends,
+    Implements,
+    Trait,
 }
 
 /// A hatókör típusai és a köztük lévő öröklési / megvalósítási kapcsolatok.
@@ -130,25 +142,37 @@ impl TypeHierarchy {
                         node.forms.push(form);
                     }
                 }
-                let parents = [&container.extends, &container.implements, &container.traits];
-                for parent in parents.into_iter().flatten().flatten() {
-                    let normalized = normalize(parent);
-                    if !normalized.is_empty()
-                        && normalized != key
-                        && !node.parents.contains(&normalized)
-                    {
-                        node.parents.push(normalized);
-                        node.parent_labels.push(short_label(parent));
+                let parents = [
+                    (&container.extends, ParentKind::Extends),
+                    (&container.implements, ParentKind::Implements),
+                    (&container.traits, ParentKind::Trait),
+                ];
+                for (list, kind) in parents {
+                    for parent in list.iter().flatten() {
+                        let normalized = normalize(parent);
+                        if !normalized.is_empty()
+                            && normalized != key
+                            && !node.parents.contains(&normalized)
+                        {
+                            node.parents.push(normalized);
+                            node.parent_labels.push(short_label(parent));
+                            node.parent_kinds.push(kind);
+                        }
                     }
                 }
-                node.methods.extend(
-                    graph
-                        .methods
-                        .iter()
-                        .filter(|m| m.container.as_deref() == Some(container.name.as_str()))
-                        // az egyedivé tett név (`save@L5`) a hívásokban a puszta név
-                        .map(|m| super::anchor::plain_name(&m.name).to_ascii_lowercase()),
-                );
+                let bodiless = container.kind == "interface";
+                for method in graph
+                    .methods
+                    .iter()
+                    .filter(|m| m.container.as_deref() == Some(container.name.as_str()))
+                {
+                    // az egyedivé tett név (`save@L5`) a hívásokban a puszta név
+                    let name = super::anchor::plain_name(&method.name).to_ascii_lowercase();
+                    if bodiless || method.is_abstract {
+                        node.abstracts.insert(name.clone());
+                    }
+                    node.methods.insert(name);
+                }
             }
         }
         for (at, node) in hierarchy.nodes.iter().enumerate() {
@@ -272,6 +296,81 @@ impl TypeHierarchy {
             .map(|node| node.key.clone())
             .collect();
         out.sort();
+        out
+    }
+
+    /// Melyik típus törzse fut le, ha a `key` típuson a `method` metódust hívják (PHP feloldási sorrend: a típus
+    /// saját metódusa > a trait-jeié (a `use` sorrendjében, a trait trait-jeivel) > a szülő-osztályé, ugyanígy
+    /// felfelé). Az interfész és az absztrakt deklaráció nem törzs. `None`: a hatókörben nincs ilyen törzs.
+    pub(crate) fn provider(&self, key: &str, method: &str) -> Option<String> {
+        let method = method.to_ascii_lowercase();
+        let mut seen = HashSet::new();
+        self.find(key)
+            .into_iter()
+            .find_map(|at| self.provider_at(at, &method, &mut seen))
+            .map(|at| self.nodes[at].key.clone())
+    }
+
+    fn provider_at(&self, at: usize, method: &str, seen: &mut HashSet<usize>) -> Option<usize> {
+        if !seen.insert(at) {
+            return None;
+        }
+        let node = &self.nodes[at];
+        if node.methods.contains(method) && !node.abstracts.contains(method) {
+            return Some(at);
+        }
+        for wanted in [ParentKind::Trait, ParentKind::Extends] {
+            for (parent, kind) in node.parents.iter().zip(&node.parent_kinds) {
+                if *kind != wanted {
+                    continue;
+                }
+                let found = self
+                    .find(parent)
+                    .into_iter()
+                    .find_map(|up| self.provider_at(up, method, seen));
+                if found.is_some() {
+                    return found;
+                }
+            }
+        }
+        None
+    }
+
+    /// A `key` típus (trait / szülő-osztály) `method` törzsét öröklő leszármazottak további ősei (normalizált név,
+    /// rövid címke): az interfészek és a törzset nem adó (vagy a hatókörön kívüli) ősök, amelyeken át hívva egy
+    /// öröklő osztályban ez a törzs fut (`$gateway->describe()` egy `PaymentGateway` típusú fogadón). A `key`
+    /// saját ősei és a `related` típusai nincsenek benne.
+    pub(crate) fn contracts_of_users(&self, key: &str, method: &str) -> Vec<(String, String)> {
+        let lower = method.to_ascii_lowercase();
+        let mut skip: Vec<String> = vec![key.to_owned()];
+        skip.extend(self.related(key, method).into_iter().map(|(name, _)| name));
+        let mut out: Vec<(String, String)> = Vec::new();
+        for user in self.descendants(key) {
+            let user = &self.nodes[user];
+            // csak az az osztály számít, amelyben valóban ez a törzs fut (osztály > trait > szülő)
+            let inherits = self
+                .provider(&user.key, &lower)
+                .is_some_and(|by| same_type(&by, key));
+            if !inherits {
+                continue;
+            }
+            for (ancestor, label) in self.ancestors(&user.key) {
+                if skip.iter().any(|known| same_type(known, &ancestor))
+                    || out.iter().any(|(known, _)| *known == ancestor)
+                {
+                    continue;
+                }
+                let nodes = self.find(&ancestor);
+                // a hatókörbeli ős csak akkor jelölt, ha a metódust (törzs nélkül) ismeri
+                let declares = nodes.is_empty()
+                    || nodes
+                        .iter()
+                        .any(|&at| self.methods_with_inherited(at).contains(&lower));
+                if declares && self.provider(&ancestor, &lower).is_none() {
+                    out.push((ancestor, label));
+                }
+            }
+        }
         out
     }
 

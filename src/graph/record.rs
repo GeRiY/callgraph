@@ -111,6 +111,8 @@ impl FileFacts {
             parse_errors: source.parse_errors.clone(),
             // a framework-tények kicsik, és az `inertia` nézet teljes hatókörű olvasója
             facts: source.facts.clone(),
+            // a ciklus-tények kicsik; a hívásgráf lusta-betöltés élei ebből épülnek
+            loops: source.loops.clone(),
         };
         Self {
             graph,

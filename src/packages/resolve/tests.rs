@@ -218,6 +218,7 @@ fn relative_alias_and_builtin_imports_are_not_packages() {
 
 fn call(kind: &str, target: &str, resolved: Option<&str>, category: &str) -> Call {
     Call {
+        in_loop: false,
         container: None,
         caller: None,
         line: 1,

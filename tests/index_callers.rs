@@ -341,3 +341,110 @@ fn a_facade_chain_is_not_a_name_only_caller() {
     assert!(!out.contains("RefundJob"), "{out}");
     assert!(out.contains("Sloppy"), "{out}");
 }
+
+/// `callers <fájl>::<metódus> --depth <n>` a projekt egy fájljára; az utak `/`-rel (Windowson is).
+fn callers_deep(project: &TempDir, file: &str, method: &str, depth: usize) -> String {
+    let target = format!("{}::{method}", project.0.join(file).display());
+    let args = CliArgs::parse([
+        "callers".into(),
+        target,
+        "--depth".into(),
+        depth.to_string(),
+        "--project".into(),
+        project.0.to_string_lossy().into_owned(),
+    ])
+    .unwrap();
+    let command = build_command(args).unwrap();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    assert_eq!(command.run(&mut out, &mut err).unwrap(), 0, "{err:?}");
+    String::from_utf8(out).unwrap().replace('\\', "/")
+}
+
+/// PHP trait metódusa: az öröklő osztály interfészén át érkező hívás (`$this->manager->driver()->describe()`, a
+/// `driver()` visszatérési típusa az interfész) is hívó, `via <Interfész>` jelöléssel, és a hívói a következő szinten.
+/// A feloldás sorrendje osztály > trait > szülő: a metódust felülíró osztályon, és a saját trait-jéből más törzset
+/// kapó leszármazotton át érkező hívás nem ennek a törzsnek a hívója.
+#[test]
+fn a_trait_method_is_called_through_the_interface_of_its_users() {
+    let project = TempDir::new();
+    let app = project.0.join("app");
+    fs::create_dir_all(&app).unwrap();
+    let files = [
+        (
+            "Gateway.php",
+            "<?php\nnamespace App;\ninterface Gateway\n{\n    public function describe(): string;\n}\n",
+        ),
+        (
+            "Audited.php",
+            "<?php\nnamespace App;\ntrait Audited\n{\n    public function describe(): string\n    {\n        return 'audited';\n    }\n}\n",
+        ),
+        (
+            "Louder.php",
+            "<?php\nnamespace App;\ntrait Louder\n{\n    public function describe(): string\n    {\n        return 'LOUD';\n    }\n}\n",
+        ),
+        (
+            "AbstractGateway.php",
+            "<?php\nnamespace App;\nabstract class AbstractGateway implements Gateway\n{\n    use Audited;\n}\n",
+        ),
+        (
+            "PaypalGateway.php",
+            "<?php\nnamespace App;\nclass PaypalGateway extends AbstractGateway\n{\n}\n",
+        ),
+        (
+            "CardGateway.php",
+            "<?php\nnamespace App;\nclass CardGateway extends AbstractGateway\n{\n    public function describe(): string\n    {\n        return 'card';\n    }\n}\n",
+        ),
+        (
+            "SpecialGateway.php",
+            "<?php\nnamespace App;\nclass SpecialGateway extends AbstractGateway\n{\n    use Louder;\n}\n",
+        ),
+        (
+            "Manager.php",
+            "<?php\nnamespace App;\nclass Manager\n{\n    public function driver(): Gateway\n    {\n        return new PaypalGateway();\n    }\n}\n",
+        ),
+        (
+            "Checkout.php",
+            "<?php\nnamespace App;\nclass Checkout\n{\n    public function __construct(private Manager $manager, private Gateway $default)\n    {\n    }\n\n    public function label(): string\n    {\n        return $this->manager->driver()->describe();\n    }\n\n    public function plain(): string\n    {\n        return $this->default->describe();\n    }\n\n    public function card(CardGateway $card): string\n    {\n        return $card->describe();\n    }\n\n    public function special(SpecialGateway $special): string\n    {\n        return $special->describe();\n    }\n\n    public function paypal(PaypalGateway $paypal): string\n    {\n        return $paypal->describe();\n    }\n}\n",
+        ),
+        (
+            "Screen.php",
+            "<?php\nnamespace App;\nclass Screen\n{\n    public function show(Checkout $checkout): string\n    {\n        return $checkout->label();\n    }\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fs::write(app.join(name), text).unwrap();
+    }
+    let out = callers_deep(&project, "app/Audited.php", "describe", 2);
+    // a szakaszok a nyelvtől független `== ` fejsorok mentén: fejsor, 1. szint, 2. szint
+    let mut sections = out.split("\n== ").skip(1);
+    let level1 = sections.next().expect(&out);
+    let level2 = sections.next().expect(&out);
+    // az interfész-típusú fogadók: a lánc végén és a promotált property-n át
+    assert!(
+        level1.contains(
+            "Checkout::label()  L9-12\n    L11 via Gateway │ return $this->manager->driver()->describe();"
+        ),
+        "{out}"
+    );
+    assert!(
+        level1.contains(
+            "Checkout::plain()  L14-17\n    L16 via Gateway │ return $this->default->describe();"
+        ),
+        "{out}"
+    );
+    // az öröklő (felül nem definiáló) leszármazott, mint eddig
+    assert!(level1.contains("L31 via PaypalGateway │"), "{out}");
+    // a felülíró osztály és a saját trait-jéből más törzset kapó leszármazott nem hívó (osztály > trait > szülő)
+    assert!(!out.contains("Checkout::card()"), "{out}");
+    assert!(!out.contains("Checkout::special()"), "{out}");
+    assert!(!out.contains("(?)"), "{out}");
+    // a következő szint az interfészen át talált hívó hívója
+    assert!(level2.contains("Screen::show()  L5-8  ← "), "{out}");
+    // a másik trait törzsét a saját használója futtatja; az interfészen át az is elérhető, a testvér osztályon át nem
+    let louder = callers_deep(&project, "app/Louder.php", "describe", 1);
+    assert!(louder.contains("L26 via SpecialGateway │"), "{louder}");
+    assert!(louder.contains("L16 via Gateway │"), "{louder}");
+    assert!(!louder.contains("Checkout::paypal()"), "{louder}");
+    assert!(!louder.contains("Checkout::card()"), "{louder}");
+}

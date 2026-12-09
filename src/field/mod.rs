@@ -19,6 +19,8 @@ pub(crate) mod access;
 mod front;
 mod php;
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -216,9 +218,69 @@ fn name_owner(name: &str, model: &str, models: &[String]) -> Owner {
     if loose { Owner::Loose } else { Owner::Other }
 }
 
+/// Egy futás fájllistái: (mappa, kiterjesztések) → a bejárás eredménye.
+type Listing = HashMap<(PathBuf, String), Vec<PathBuf>>;
+
+thread_local! {
+    /// Az éppen futó `field` / `--uses` lekérdezés fájllistái (`ListingScope`); azon kívül `None`.
+    static LISTED: RefCell<Option<Listing>> = const { RefCell::new(None) };
+}
+
+/// Egy `field` / `--uses` futás idejére a `files_under` eredménye megmarad: a futás ugyanazt a mappát többször is
+/// bejárná (mező-szkenner, szöveg-keresés, osztály-mód), így a fa egyszer olvasódik. A futás végén (az őr
+/// eldobásakor) a listák eldobódnak — két lekérdezés között semmi sem marad meg, a kimenet változatlan.
+pub(crate) struct ListingScope {
+    /// Ez az őr nyitotta-e a tárat (egymásba ágyazva csak a külső zárja).
+    owner: bool,
+}
+
+impl ListingScope {
+    pub(crate) fn enter() -> Self {
+        let owner = LISTED.with(|listed| {
+            let mut listed = listed.borrow_mut();
+            if listed.is_none() {
+                *listed = Some(Listing::new());
+                true
+            } else {
+                false
+            }
+        });
+        Self { owner }
+    }
+}
+
+impl Drop for ListingScope {
+    fn drop(&mut self) {
+        if self.owner {
+            LISTED.with(|listed| *listed.borrow_mut() = None);
+        }
+    }
+}
+
 /// A `dir` alatti fájlok a megadott kiterjesztésekkel (rekurzívan, út szerint rendezve); a rejtett és a függőség- /
-/// build-mappák nélkül. Nem létező mappára üres.
+/// build-mappák nélkül. Nem létező mappára üres. Egy `ListingScope` alatt ugyanarra a kérdésre a bejárás egyszer fut.
 pub(crate) fn files_under(dir: &Path, exts: &[&str]) -> Vec<PathBuf> {
+    let key = (dir.to_path_buf(), exts.join(","));
+    let known = LISTED.with(|listed| {
+        listed
+            .borrow()
+            .as_ref()
+            .and_then(|lists| lists.get(&key).cloned())
+    });
+    if let Some(files) = known {
+        return files;
+    }
+    let files = walk_files(dir, exts);
+    LISTED.with(|listed| {
+        if let Some(lists) = listed.borrow_mut().as_mut() {
+            lists.insert(key, files.clone());
+        }
+    });
+    files
+}
+
+/// A `files_under` bejárása (tár nélkül).
+fn walk_files(dir: &Path, exts: &[&str]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(current) = stack.pop() {
@@ -280,6 +342,8 @@ pub(crate) fn run(root: &Path, target: &str) -> String {
     let Some(target) = Target::parse(target) else {
         return format!("{}\n", usage());
     };
+    let _timing = crate::timing::span("field");
+    let _listing = ListingScope::enter();
     let laravel = crate::packages::open(root)
         .frameworks()
         .contains(&"laravel");

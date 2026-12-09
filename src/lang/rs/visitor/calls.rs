@@ -111,6 +111,7 @@ impl Collector<'_, '_> {
             return;
         };
         self.calls.push(Call {
+            in_loop: false,
             container: Some(location.container.clone()),
             caller: Some(location.caller.clone()),
             line,

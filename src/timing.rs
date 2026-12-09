@@ -1,5 +1,9 @@
 //! Időmérő kampók (`CALLGRAPH_TIMING=1`): a projekt-szintű lekérdezések szakaszainak (bejárás, frissítés, elemzés,
 //! tények betöltése, hívó-index, mentés, kirajzolás) ideje tömören az STDERR-re (az stdout sosem érintett).
+//! A gráf-módok szakaszai: `call_graph` (az előre-irányú hívásgráf betöltése az oldalfájlból vagy építése; építéskor
+//! a `call_graph_built <csomópontok>` sor is megjelenik), `pagerank` és `arch` (csak ha tényleg számolódik: a
+//! megjegyzett eredménynél nincs sor), `graph_view` (a gráf-nézet egésze); a `--uses` / `field` szakaszai: `uses`,
+//! `field`, `php_sites` (a PHP-fájlok mező-szkennere).
 //! Kikapcsolva (alapból) nincs óraolvasás és nincs kimenet: a környezeti változót egyszer olvassuk.
 
 use std::sync::OnceLock;

@@ -368,6 +368,7 @@ impl SwiftVisitor<'_, '_> {
         };
         let category = self.categorizer.categorize(&info, &self.symbols);
         b.call(Call {
+            in_loop: false,
             container: scope.container.clone(),
             caller: Some(scope.caller.clone()),
             line: line(value),
@@ -440,6 +441,7 @@ impl SwiftVisitor<'_, '_> {
         let start = line(node);
         let end = end_line(node);
         b.call(Call {
+            in_loop: false,
             container: scope.container.clone(),
             caller: Some(scope.caller.clone()),
             line: start,

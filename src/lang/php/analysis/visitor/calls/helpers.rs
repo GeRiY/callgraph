@@ -20,7 +20,9 @@ pub(super) struct Collector<'p, 'a> {
 
 impl Collector<'_, '_> {
     pub(super) fn push(&self, s: &mut State, n: &impl HasSpan, k: &str, t: String) -> usize {
+        let in_loop = s.in_loop(n.span().start.offset);
         s.calls.push(Call {
+            in_loop,
             handler: None,
             from: None,
             container: s.container.clone(),

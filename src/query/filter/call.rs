@@ -165,6 +165,7 @@ mod tests {
 
     fn call(category: &str, kind: &str, target: &str) -> Call {
         Call {
+            in_loop: false,
             container: Some("A".into()),
             caller: Some("f".into()),
             line: 3,
@@ -182,6 +183,7 @@ mod tests {
 
     fn graph(calls: Vec<Call>) -> FileGraph {
         FileGraph {
+            loops: Vec::new(),
             file: "a.php".into(),
             module: None,
             framework: None,

@@ -18,9 +18,12 @@ use crate::index::{
 };
 use crate::locate::rank::is_test_path;
 use crate::model::{Call, FileGraph, KNOWN_CATEGORIES, category_language};
+use crate::uses::config::ConfigFile;
 
 /// Egy csomópont száma (definíció vagy `Leaf`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub(crate) struct NodeId(pub u32);
 
 impl NodeId {
@@ -29,7 +32,7 @@ impl NodeId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum NodeKind {
     /// A projektben definiált metódus / függvény.
     Def,
@@ -38,7 +41,9 @@ pub(crate) enum NodeKind {
 }
 
 /// Az él bizonyossága; a sorrend erősségi (a duplikátumoknál az erősebb marad).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub(crate) enum Certainty {
     /// Feloldott cél.
     Certain,
@@ -56,7 +61,7 @@ pub(crate) const FLAG_STATIC: u8 = 4;
 /// Nincs definíciója: a fájl szintű (`__top__`) hívóhely.
 pub(crate) const FLAG_SYNTHETIC: u8 = 8;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Node {
     pub kind: NodeKind,
     /// A fájl sorszáma (`CallGraph::file`); `Leaf`-nél `u32::MAX`.
@@ -82,7 +87,7 @@ impl Node {
 }
 
 /// Egy hívás-él (16 bájt): a hívó a `CallGraph::callees` kulcsa, itt a hívott.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Edge {
     pub to: NodeId,
     /// A hívási hely: (fájl sorszáma, sor).
@@ -90,10 +95,12 @@ pub(crate) struct Edge {
     pub certainty: Certainty,
     /// Kategória-index (`category_name`).
     pub category: u8,
+    /// A hívás ciklus törzsében áll (`Call::in_loop`): iterációnként fut. A 16 bájtba belefér.
+    pub in_loop: bool,
 }
 
 /// Egy bekötés-él (event → figyelő) többlet-adata, amely nem fér az `Edge` 16 bájtjába.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct WireNote {
     /// String-nevű event kiváltott neve (`order.archived`); osztály-event esetén `None`.
     pub event: Option<Box<str>>,
@@ -201,7 +208,89 @@ fn is_go_package(path: &str, import: &str) -> bool {
 /// Egy interfész / absztrakt hívásnál legfeljebb ennyi megvalósításra (és örökölt ősre) fut ki a gráf.
 const MAX_VIA: usize = 6;
 
-/// Az előre-irányú hívásgráf: CSR a hívottakra és a hívókra.
+/// Egy dinamikus hívásból legfeljebb ennyi találgatott él indul (konfig-térkép, metódusnév-előtag).
+const MAX_DYNAMIC: usize = 12;
+
+/// A dinamikus metódusnév szöveges előtagja: `$this->{'on' . ucfirst($e)}` → `on` (a `"on{$e}"` alak is); más
+/// fogadónál, előtag nélkül `None`.
+fn this_prefix(target: &str) -> Option<&str> {
+    let rest = target.strip_prefix("$this->{")?.trim_start();
+    let quote = rest.chars().next().filter(|&c| matches!(c, '\'' | '"'))?;
+    let rest = &rest[1..];
+    let end = rest.find(|c: char| c == quote || c == '{' || c == '$')?;
+    let prefix = &rest[..end];
+    let named = !prefix.is_empty()
+        && prefix
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_');
+    named.then_some(prefix)
+}
+
+/// Pontozott konfig-kulcs a string-literálból: `workflow.actions.` → (`workflow`, [`actions`]); a záró pont (a
+/// `'a.b.' . $x` összefűzés bal oldala) nem számít. Nem kulcs-alak: `None`.
+fn config_key(text: &str) -> Option<(&str, Vec<String>)> {
+    let mut parts = text.trim_end_matches('.').split('.');
+    let name = parts.next()?;
+    let path: Vec<String> = parts.map(str::to_owned).collect();
+    let segment = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    (segment(name) && path.iter().all(|part| segment(part.as_str()))).then_some((name, path))
+}
+
+/// Konfig-olvasás-e a hívás: `config('a.b')`, `Config::get('a.b')`, `config()->get(..)`.
+fn is_config_read(call: &Call) -> bool {
+    match call.kind.as_str() {
+        "func_call" => call.target.eq_ignore_ascii_case("config"),
+        "static_call" => call
+            .target
+            .rsplit_once("::")
+            .is_some_and(|(class, _)| class.rsplit('\\').next() == Some("Config")),
+        _ => false,
+    }
+}
+
+/// A konstans-érték szövegében álló osztály-célok: `X::class` (→ `handle` / `__invoke`) és `'Osztály@metódus'`.
+/// Az osztálynév nyersen (ahogy a forrásban áll); a metódus `None`, ha a szöveg nem nevezi meg.
+fn class_targets(text: &str) -> Vec<(String, Option<String>)> {
+    let mut out = Vec::new();
+    let class_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '\\';
+    // `X::class`
+    for (at, _) in text.match_indices("::class") {
+        let head = &text[..at];
+        let start = head
+            .char_indices()
+            .rev()
+            .take_while(|&(_, c)| class_char(c))
+            .last()
+            .map_or(at, |(index, _)| index);
+        let class = &head[start..];
+        if !class.is_empty() && !matches!(class, "self" | "static" | "parent") {
+            out.push((class.to_owned(), None));
+        }
+    }
+    // `'App\\X@run'`
+    for literal in text.split(['\'', '"']) {
+        if let Some((class, method)) = literal.split_once('@')
+            && !class.is_empty()
+            && class.chars().all(class_char)
+            && !method.is_empty()
+            && method
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            out.push((class.replace("\\\\", "\\"), Some(method.to_owned())));
+        }
+    }
+    out
+}
+
+/// Az előre-irányú hívásgráf: CSR a hívottakra és a hívókra. A serde-alakja a `.callgraph/calls.bin` tartalma
+/// (`crate::graph::persist`): a mezők változása új buildet jelent, ami a tárolt gráfot érvényteleníti.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct CallGraph {
     nodes: Vec<Node>,
     files: Vec<Box<str>>,
@@ -224,6 +313,7 @@ impl CallGraph {
         let mut builder = Builder::new(&records);
         builder.add_definitions(&records);
         builder.add_calls(&records);
+        builder.add_lazy_reads(&records);
         builder.add_wiring(&records);
         builder.add_http(&records);
         builder.finish()
@@ -328,6 +418,27 @@ struct Builder<'a> {
     restricted: HashMap<NodeId, bool>,
     raw: Vec<(NodeId, Edge)>,
     wire_notes: HashMap<WireKey, WireNote>,
+    /// Az éppen felvett hívás ciklusban áll-e: a `push` ezt írja az élre.
+    in_loop: bool,
+    /// A `config/<név>.php` fájlok a rekordok közt: név → a fájlok sorszámai (az első dinamikus hívásnál épül).
+    config_index: Option<HashMap<String, Vec<usize>>>,
+    /// A beolvasott konfig-fájlok a fájl sorszáma szerint (`None`: nem olvasható).
+    configs: HashMap<usize, Option<ConfigFile>>,
+}
+
+/// A fájlban nyersen álló osztálynév teljes neve: a vezető `\\` globális, különben az import (az első szegmens
+/// szerint), végül a fájl névtere.
+fn resolve_class(graph: &FileGraph, namespace: &str, class: &str) -> String {
+    if let Some(global) = class.strip_prefix('\\') {
+        return global.to_owned();
+    }
+    let (head, rest) = class.split_once('\\').unwrap_or((class, ""));
+    match graph.imports.get(head) {
+        Some(full) if rest.is_empty() => full.trim_start_matches('\\').to_owned(),
+        Some(full) => format!("{}\\{rest}", full.trim_start_matches('\\')),
+        None if namespace.is_empty() => class.to_owned(),
+        None => format!("{namespace}\\{class}"),
+    }
 }
 
 /// PHP-ban a névvel hívott, feloldatlan metódushívás-e (`$order->cancel()`): a fogadó ismeretlen típusú.
@@ -381,6 +492,9 @@ impl<'a> Builder<'a> {
             restricted: HashMap::new(),
             raw: Vec::new(),
             wire_notes: HashMap::new(),
+            in_loop: false,
+            config_index: None,
+            configs: HashMap::new(),
         }
     }
 
@@ -852,6 +966,7 @@ impl<'a> Builder<'a> {
                 call_site: site,
                 certainty,
                 category,
+                in_loop: self.in_loop,
             },
         ));
     }
@@ -873,6 +988,15 @@ impl<'a> Builder<'a> {
                 );
                 let category = self.category(&call.category);
                 let site = (fi as u32, call.line);
+                self.in_loop = call.in_loop;
+                // PHP: a dinamikus hívás (`app($class)->{$method}()`) találgatott céljai: a metódus által olvasott
+                // konfig-kulcs / konstans-térkép osztályai, vagy a saját osztály előtag szerinti metódusai; a
+                // jelölés (a `Leaf` él) megmarad mellette
+                if php && call.is_dynamic() {
+                    for to in self.dynamic_targets(fi, graph, call, namespace) {
+                        self.push(from, to, site, Certainty::Guess, category);
+                    }
+                }
                 // PHP: a láncolt hívás (`X::make()->id()->push()`) célja a visszatérési típusokból, mint a `CallerIndex`-ben
                 let chained = php
                     .then(|| self.returns.chain_target(&self.hierarchy, call))
@@ -913,6 +1037,205 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        self.in_loop = false;
+    }
+
+    /// A dinamikus hívás találgatott céljai (rendezve, egyszer, legfeljebb `MAX_DYNAMIC`):
+    /// - `$this->{'on' . ucfirst($e)}()`: a saját osztály `on…` metódusai (a hívó maga nem);
+    /// - különben, ha a metódus konfigot olvas (`config('workflow.actions.' . $x)`): a metódus string-literáljai
+    ///   közül a konfig-kulcsok alatti `'Osztály@metódus'` / `X::class` értékek (metódus nélkül `handle`, majd
+    ///   `__invoke`);
+    /// - és a metódusban olvasott osztály-konstans térkép (`self::HANDLERS[$type]`) ugyanilyen értékei.
+    fn dynamic_targets(
+        &mut self,
+        fi: usize,
+        graph: &FileGraph,
+        call: &Call,
+        namespace: &str,
+    ) -> Vec<NodeId> {
+        let mut out: Vec<NodeId> = Vec::new();
+        if let Some(prefix) = this_prefix(&call.target) {
+            let prefix = prefix.to_ascii_lowercase();
+            let caller = call.caller.as_deref();
+            out.extend(
+                self.locals[fi]
+                    .iter()
+                    .filter(|((container, name), _)| {
+                        let plain = plain_name(name).to_ascii_lowercase();
+                        *container == call.container.as_deref()
+                            && Some(*name) != caller
+                            && plain.len() > prefix.len()
+                            && plain.starts_with(&prefix)
+                    })
+                    .map(|(_, &id)| id),
+            );
+        } else {
+            let here = |container: &Option<String>, caller: &Option<String>| {
+                *container == call.container && *caller == call.caller
+            };
+            let mut targets: Vec<(String, Option<String>)> = Vec::new();
+            if graph
+                .calls
+                .iter()
+                .any(|other| here(&other.container, &other.caller) && is_config_read(other))
+            {
+                for string in graph
+                    .strings
+                    .iter()
+                    .filter(|string| here(&string.container, &string.caller))
+                {
+                    targets.extend(self.config_targets(fi, &string.value));
+                }
+            }
+            // `self::HANDLERS[$type]`: a fájl azonos nevű osztály-konstansának értékei
+            for fetch in graph.calls.iter().filter(|other| {
+                here(&other.container, &other.caller) && other.kind == "const_fetch"
+            }) {
+                let Some((_, name)) = fetch.target.rsplit_once("::") else {
+                    continue;
+                };
+                let values = graph
+                    .constants
+                    .iter()
+                    .filter(|constant| {
+                        constant.name == name && constant.container == call.container
+                    })
+                    .filter_map(|constant| constant.value.as_deref());
+                for value in values {
+                    for (class, method) in class_targets(value) {
+                        targets.push((resolve_class(graph, namespace, &class), method));
+                    }
+                }
+            }
+            for (class, method) in targets {
+                let found = match method {
+                    Some(method) => self.exact(&format!("{class}::{method}"), true),
+                    None => self
+                        .exact(&format!("{class}::handle"), true)
+                        .or_else(|| self.exact(&format!("{class}::__invoke"), true)),
+                };
+                out.extend(found);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out.truncate(MAX_DYNAMIC);
+        out
+    }
+
+    /// A string-literál mint konfig-kulcs (`workflow.actions.`) alatti osztály-célok: (osztály, metódus). A konfig
+    /// a hívó fájlhoz legközelebbi `config/<név>.php` a rekordok közül, a lemezről olvasva.
+    fn config_targets(&mut self, fi: usize, text: &str) -> Vec<(String, Option<String>)> {
+        let Some((name, path)) = config_key(text) else {
+            return Vec::new();
+        };
+        let Some(at) = self.config_file(fi, name) else {
+            return Vec::new();
+        };
+        let (files, unix) = (&self.files, &self.unix);
+        let loaded = self.configs.entry(at).or_insert_with(|| {
+            std::fs::read(&*files[at])
+                .ok()
+                .map(|bytes| ConfigFile::parse(name, &unix[at], &String::from_utf8_lossy(&bytes)))
+        });
+        let Some(config) = loaded else {
+            return Vec::new();
+        };
+        config
+            .under(&path)
+            .filter_map(|entry| entry.target())
+            .map(|(class, method)| (class.to_owned(), method.map(str::to_owned)))
+            .collect()
+    }
+
+    /// A `config/<name>.php` rekord sorszáma: több ilyen fájlnál (monorepo) az, amelyiknek a mappája a hívó
+    /// fájl útjával a leghosszabb közös előtagot adja.
+    fn config_file(&mut self, fi: usize, name: &str) -> Option<usize> {
+        let unix = &self.unix;
+        let index = self.config_index.get_or_insert_with(|| {
+            let mut index: HashMap<String, Vec<usize>> = HashMap::new();
+            for (at, path) in unix.iter().enumerate() {
+                let Some(rest) = path.strip_suffix(".php") else {
+                    continue;
+                };
+                let Some((dir, file)) = rest.rsplit_once('/') else {
+                    continue;
+                };
+                if dir == "config" || dir.ends_with("/config") {
+                    index.entry(file.to_owned()).or_default().push(at);
+                }
+            }
+            index
+        });
+        let here = self.unix[fi].as_str();
+        let shared = |at: usize| {
+            // a `config` mappa szülője és a hívó útja közös előtagjának hossza
+            let root = self.unix[at]
+                .rsplit_once("config/")
+                .map_or("", |(root, _)| root);
+            if here.starts_with(root) {
+                root.len() + 1
+            } else {
+                0
+            }
+        };
+        index
+            .get(name)?
+            .iter()
+            .copied()
+            .filter(|&at| shared(at) > 0)
+            .max_by_key(|&at| (shared(at), std::cmp::Reverse(at)))
+    }
+
+    /// A ciklusváltozón át olvasott relációk (`$order->customer->name` egy lekérdezés-ciklusban, előtöltés
+    /// nélkül): találgatott (`Guess`), ciklusbeli él a modell reláció-metódusára — csak ha az valóban reláció
+    /// (van `orm_relation` hívása: `$this->belongsTo(..)`), így a sima attribútum-olvasásból nem lesz él. A
+    /// metódus-alak (`->orders()->count()`) a rendes hívás-élén át már megvan.
+    fn add_lazy_reads(&mut self, records: &[(&'a str, &'a FileGraph)]) {
+        if records.iter().all(|(_, graph)| graph.loops.is_empty()) {
+            return;
+        }
+        let relation = self.category("orm_relation");
+        let relations: HashSet<NodeId> = self
+            .raw
+            .iter()
+            .filter(|(_, edge)| edge.category == relation)
+            .map(|(from, _)| *from)
+            .collect();
+        self.in_loop = true;
+        for (fi, &(_, graph)) in records.iter().enumerate() {
+            let namespace = graph.namespace.as_deref().unwrap_or("");
+            for fact in &graph.loops {
+                for read in fact.lazy.iter().filter(|read| !read.call) {
+                    let caller = fact
+                        .container
+                        .as_deref()
+                        .map(|c| normalize_type(&symbol_key(namespace, None, plain_name(c))));
+                    let found: Vec<NodeId> = match &read.class {
+                        Some(class) => {
+                            let exact = self.exact(&format!("{class}::{}", read.name), true);
+                            let owner = normalize_type(class);
+                            let method = read.name.to_ascii_lowercase();
+                            match exact.or_else(|| self.typed_first(&owner, &method)) {
+                                Some(id) => vec![id],
+                                None => self.related(&owner, &method),
+                            }
+                        }
+                        None => self.guess(&read.name, caller.as_deref()),
+                    };
+                    let from = self.caller(
+                        fi,
+                        fact.container.as_deref(),
+                        fact.caller.as_deref().unwrap_or("__top__"),
+                        read.line,
+                    );
+                    for to in found.into_iter().filter(|id| relations.contains(id)) {
+                        self.push(from, to, (fi as u32, read.line), Certainty::Guess, relation);
+                    }
+                }
+            }
+        }
+        self.in_loop = false;
     }
 
     /// A keretrendszer által hívott célok: a kiváltó hely `Via` éllel hívja őket.
@@ -1046,8 +1369,14 @@ impl<'a> Builder<'a> {
         // hívó, hívási hely, cél szerint; azonos (hívó, cél, hely) közül az erősebb bizonyosság marad
         self.raw
             .sort_by_key(|(from, edge)| (*from, edge.call_site, edge.to, edge.certainty));
-        self.raw
-            .dedup_by(|b, a| a.0 == b.0 && a.1.to == b.1.to && a.1.call_site == b.1.call_site);
+        self.raw.dedup_by(|b, a| {
+            let same = a.0 == b.0 && a.1.to == b.1.to && a.1.call_site == b.1.call_site;
+            if same {
+                // ugyanaz a hívás ciklusban is áll (pl. egy soron két hívás): a megmaradó él viszi a jelölést
+                a.1.in_loop |= b.1.in_loop;
+            }
+            same
+        });
         let mut fwd_offsets = vec![0u32; count + 1];
         for (from, _) in &self.raw {
             fwd_offsets[from.at() + 1] += 1;
@@ -1082,3 +1411,7 @@ impl<'a> Builder<'a> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "graph_dynamic_tests.rs"]
+mod dynamic_tests;

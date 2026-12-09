@@ -5,8 +5,8 @@ use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{
-    Call, Comment, Constant, Container, ControlFlow, FrameworkFacts, Method, ParseError, Property,
-    StringLit, Write,
+    Call, Comment, Constant, Container, ControlFlow, FrameworkFacts, LoopFact, Method, ParseError,
+    Property, StringLit, Write,
 };
 
 /// Egy PHP-fájl elemzésének eredménye (immutábilis; `FileGraphBuilder` állítja össze).
@@ -43,6 +43,10 @@ pub struct FileGraph {
     /// Framework-tények (Inertia render-helyek, megosztott props): a JSON-ba nem kerül, a pack rekordjába igen.
     #[serde(default, skip_serializing)]
     pub facts: Option<FrameworkFacts>,
+    /// A ciklus-tények (N+1: a ciklusok sortartománya, a ciklusváltozón át elért relációk): a JSON-ba nem kerül, a
+    /// pack rekordjába igen.
+    #[serde(default, skip_serializing)]
+    pub loops: Vec<LoopFact>,
 }
 
 impl FileGraph {

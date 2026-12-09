@@ -1,8 +1,8 @@
 //! Builder: a visitorok ebbe gyűjtenek, a végén immutábilis `FileGraph` lesz belőle.
 
 use super::{
-    Call, Comment, Constant, Container, ControlFlow, FileGraph, Imports, Method, ParseError,
-    Property, StringLit, Write,
+    Call, Comment, Constant, Container, ControlFlow, FileGraph, Imports, LoopFact, Method,
+    ParseError, Property, StringLit, Write,
 };
 
 /// A `FileGraph` lépésenkénti összeállítója.
@@ -25,6 +25,7 @@ pub struct FileGraphBuilder {
     writes: Vec<Write>,
     binary: bool,
     parse_errors: Vec<ParseError>,
+    loops: Vec<LoopFact>,
 }
 
 impl FileGraphBuilder {
@@ -127,6 +128,12 @@ impl FileGraphBuilder {
         self
     }
 
+    /// Egy ciklus-tény felvétele (`FileGraph::loops`).
+    pub fn loop_fact(&mut self, fact: LoopFact) -> &mut Self {
+        self.loops.push(fact);
+        self
+    }
+
     pub fn string(&mut self, s: StringLit) -> &mut Self {
         self.strings.push(s);
         self
@@ -174,6 +181,7 @@ impl FileGraphBuilder {
             binary: self.binary,
             parse_errors: ParseError::finish(self.parse_errors),
             facts: None,
+            loops: self.loops,
         }
     }
 }

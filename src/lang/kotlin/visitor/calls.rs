@@ -115,6 +115,7 @@ impl KotlinVisitor<'_, '_> {
             callee.root.clone()
         };
         b.call(Call {
+            in_loop: false,
             container: scope.container.clone(),
             caller: Some(scope.caller.clone()),
             line: start,
@@ -190,6 +191,7 @@ impl KotlinVisitor<'_, '_> {
         };
         let ln = line(node);
         b.call(Call {
+            in_loop: false,
             container: scope.container.clone(),
             caller: Some(scope.caller.clone()),
             line: ln,

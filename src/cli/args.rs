@@ -34,8 +34,8 @@ fn prune_usage() -> &'static str {
 
 fn callers_usage() -> &'static str {
     crate::t!(
-        "callgraph callers <file>::<method> [--depth N] [--project <dir>] [--full]  (the callers of that definition: certain ones, then name-only \"?\"; <method> may be Type::method or name@L<line>) | callgraph callers <pattern> [--depth N] [--project <dir>] [--by-layer] [--format json]  (Type::method: sectioned text like <file>::<method>; other patterns, --by-layer, --format json: JSON lines)",
-        "callgraph callers <fájl>::<metódus> [--depth N] [--project <mappa>] [--full]  (a definíció hívói: a biztosak, utána a csak név szerintiek \"?\"; a <metódus> Típus::metódus vagy név@L<sor> is lehet) | callgraph callers <minta> [--depth N] [--project <mappa>] [--by-layer] [--format json]  (Típus::metódus: szakaszolt szöveg, mint a <fájl>::<metódus>; más minta, --by-layer, --format json: JSON-sorok)"
+        "callgraph callers <file>::<method> [--depth N] [--project <dir>] [--full]  (the callers of that definition: certain ones, then name-only \"?\"; <method> may be Type::method or name@L<line>) | callgraph callers <Class>.<field> [--depth N]  (PHP, who can change it: level 0 = the writes, then the callers of the writing methods) | callgraph callers <pattern> [--depth N] [--project <dir>] [--by-layer] [--format json]  (Type::method: sectioned text like <file>::<method>; other patterns, --by-layer, --format json: JSON lines)",
+        "callgraph callers <fájl>::<metódus> [--depth N] [--project <mappa>] [--full]  (a definíció hívói: a biztosak, utána a csak név szerintiek \"?\"; a <metódus> Típus::metódus vagy név@L<sor> is lehet) | callgraph callers <Osztály>.<mező> [--depth N]  (PHP, ki változtathatja meg: 0. szint = az írások, utána az író metódusok hívói) | callgraph callers <minta> [--depth N] [--project <mappa>] [--by-layer] [--format json]  (Típus::metódus: szakaszolt szöveg, mint a <fájl>::<metódus>; más minta, --by-layer, --format json: JSON-sorok)"
     )
 }
 
@@ -90,6 +90,25 @@ pub(crate) fn path_like_target(pattern: &str) -> Option<(&str, &str)> {
         }
     }
     None
+}
+
+/// `Osztály.mező` alakú `callers`-cél (`Order.status`, `App\Models\Order.status`): egyetlen `.`-tal elválasztott
+/// azonosító-pár, az osztály rövid neve nagybetűvel kezdődik, nincs benne `::`, út vagy reguláris jel. Csak az alakot
+/// nézi: hogy valóban egy PHP-osztály mezője-e, a parancs dönti el (ha nem, a cél minta marad, mint eddig).
+fn field_target(pattern: &str) -> bool {
+    let identifier = |text: &str| {
+        !text.is_empty()
+            && !text.starts_with(|c: char| c.is_ascii_digit())
+            && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    };
+    let Some((class, field)) = pattern.rsplit_once('.') else {
+        return false;
+    };
+    let class = class.trim_start_matches('\\');
+    let short = class.rsplit('\\').next().unwrap_or(class);
+    short.starts_with(|c: char| c.is_ascii_uppercase())
+        && class.split('\\').all(identifier)
+        && identifier(field)
 }
 
 fn show_usage() -> &'static str {
@@ -204,10 +223,12 @@ pub enum CliArgs {
         /// `--format json`: JSON-sorok (különben a `Típus::metódus` minta szakaszolt szöveget ad).
         json: bool,
     },
-    /// Definícióhoz horgonyzott hívó-keresés: `callers <fájl>::<metódus>` (a fájl létezik).
+    /// Definícióhoz horgonyzott hívó-keresés: `callers <fájl>::<metódus>` (a fájl létezik), vagy `callers
+    /// <Osztály>.<mező>` (üres `file`: a mező írói és azok hívói).
     CallersOf {
         file: PathBuf,
-        /// A metódus neve, vagy `Konténer::név` / `Ns\Konténer::név` / `név@L<sor>`.
+        /// A metódus neve, vagy `Konténer::név` / `Ns\Konténer::név` / `név@L<sor>`; üres `file` mellett a teljes
+        /// `Osztály.mező` cél.
         method: String,
         depth: usize,
         project: Option<PathBuf>,
@@ -991,6 +1012,14 @@ impl CliArgs {
                 "No such file in '{pattern}' — expected <file>::<method>",
                 "Nincs ilyen fájl ebben: '{pattern}' — a várt alak <fájl>::<metódus>"
             ))),
+            // `Osztály.mező`: a mező írói és azok hívói (üres `file`); ha nem PHP-mező, a parancs mintaként keresi
+            None if !by_layer && !json && field_target(pattern) => Ok(Self::CallersOf {
+                file: PathBuf::new(),
+                method: pattern.clone(),
+                depth,
+                project,
+                full,
+            }),
             _ => Ok(Self::Callers {
                 pattern: pattern.clone(),
                 depth,
@@ -1565,6 +1594,35 @@ mod tests {
             CliArgs::Callers { depth: 3, .. }
         ));
         assert!(parse(&["callers", "--def", "missing.rs::run"]).is_err());
+        // `Osztály.mező`: a mező írói és azok hívói — üres fájllal, a teljes cél a `method`-ban
+        for target in ["Order.status", "App\\Models\\Order.status"] {
+            assert_eq!(
+                parse(&["callers", target, "--depth", "2"]).unwrap(),
+                CliArgs::CallersOf {
+                    file: PathBuf::new(),
+                    method: target.into(),
+                    depth: 2,
+                    project: None,
+                    full: false,
+                },
+                "{target}"
+            );
+        }
+        // kisbetűs bal oldal, `::`, reguláris jel, JSON / réteg szerinti kimenet: minta marad
+        for argv in [
+            vec!["callers", "order.status"],
+            vec!["callers", "useForm.submit"],
+            vec!["callers", "Order::status"],
+            vec!["callers", "(Order|Invoice).status"],
+            vec!["callers", "Order.status.code"],
+            vec!["callers", "Order.status", "--format", "json"],
+            vec!["callers", "Order.status", "--by-layer"],
+        ] {
+            assert!(
+                matches!(parse(&argv).unwrap(), CliArgs::Callers { .. }),
+                "{argv:?}"
+            );
+        }
         // a `--by-layer` a minta-keresésé
         assert!(matches!(
             parse(&["callers", target.as_str(), "--by-layer"]).unwrap(),

@@ -176,3 +176,76 @@ fn a_repeated_project_wide_query_is_a_warm_hit_and_edits_arrive_through_the_watc
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+impl Session {
+    /// Megvárja, hogy a stderr-en `calls` darab befejezett hívás (`timing mcp_call`) sora legyen: addigra a hívások
+    /// minden korábbi mérő-sora is megérkezett. A stderr akkori tartalma.
+    fn stderr_after(&self, calls: usize) -> String {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let seen = self.stderr();
+            if seen.matches("timing mcp_call ").count() >= calls || Instant::now() >= deadline {
+                return seen;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// Hányszor épült / töltődött a hívásgráf, számolódott az `arch` jelentés és a PageRank (a mérő-sorokból).
+fn computed(stderr: &str) -> (usize, usize, usize) {
+    (
+        stderr.matches("timing call_graph ").count(),
+        stderr.matches("timing arch ").count(),
+        stderr.matches("timing pagerank ").count(),
+    )
+}
+
+#[test]
+fn a_repeated_graph_view_does_not_recompute_until_a_file_changes() {
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "callgraph-mcp-graphview-{}-{id}",
+        std::process::id()
+    ));
+    for (path, body) in [("src/Repo.php", REPO), ("src/Lookup.php", LOOKUP)] {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+    let dir = dir.canonicalize().unwrap();
+    let mut s = Session::start(&dir);
+    s.send(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"}}}),
+    );
+    s.response(1);
+    s.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+    let arch = json!({"path": ".", "format": "arch"});
+    let hotspots = json!({"path": ".", "format": "hotspots"});
+    // első hívások: a hívásgráf egyszer jön létre (a két nézet közös), az `arch` és a PageRank egyszer számolódik
+    let first_arch = s.call(2, "outline", arch.clone());
+    assert!(first_arch.contains("cycles"), "{first_arch}");
+    let first_hot = s.call(3, "outline", hotspots.clone());
+    assert!(first_hot.contains("Repo::find"), "{first_hot}");
+    assert!(!first_hot.contains("Lookup::again"), "{first_hot}");
+    assert_eq!(computed(&s.stderr_after(2)), (1, 1, 1));
+    // ismétlés változatlan projekten: ugyanaz a válasz, semmi sem számolódik újra
+    assert_eq!(s.call(4, "outline", arch.clone()), first_arch);
+    assert_eq!(s.call(5, "outline", hotspots.clone()), first_hot);
+    assert_eq!(s.call(6, "outline", arch.clone()), first_arch);
+    assert_eq!(computed(&s.stderr_after(5)), (1, 1, 1));
+    // szerkesztés: a következő hívás új gráfot kap, és újraszámol (a régi megjegyzett eredmény nem marad)
+    std::fs::write(dir.join("src/Lookup.php"), LOOKUP_EDITED).unwrap();
+    let edited_hot = s.call(7, "outline", hotspots);
+    assert!(edited_hot.contains("Lookup::again"), "{edited_hot}");
+    s.call(8, "outline", arch);
+    assert_eq!(computed(&s.stderr_after(7)), (2, 2, 2));
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}

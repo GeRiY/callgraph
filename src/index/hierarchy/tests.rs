@@ -148,3 +148,72 @@ fn unqualified_pattern_needs_no_via() {
     let regex = Regex::new("getPlayables").unwrap();
     assert!(ViaMatcher::new(&h, "getPlayables", &regex).is_none());
 }
+
+/// Egy `kind` fajtájú konténer a megadott szülővel, interfésszel és trait-ekkel.
+fn typed(
+    kind: &str,
+    name: &str,
+    extends: &[&str],
+    implements: &[&str],
+    traits: &[&str],
+) -> Container {
+    let mut built = container(name, extends, implements);
+    built.kind = kind.into();
+    built.traits = Some(traits.iter().map(|s| (*s).to_owned()).collect());
+    built
+}
+
+/// Interfész, két trait, absztrakt szülő (trait-tel) és három leszármazott: öröklő, felülíró, saját trait-es.
+fn gateways() -> TypeHierarchy {
+    let graphs = [graph(
+        "App",
+        vec![
+            typed("interface", "Gateway", &[], &[], &[]),
+            typed("trait", "Audited", &[], &[], &[]),
+            typed("trait", "Louder", &[], &[], &[]),
+            typed("class", "Base", &[], &["App\\Gateway"], &["App\\Audited"]),
+            typed("class", "Paypal", &["App\\Base"], &[], &[]),
+            typed("class", "Card", &["App\\Base"], &[], &[]),
+            typed("class", "Special", &["App\\Base"], &[], &["App\\Louder"]),
+        ],
+        vec![
+            method("Gateway", "describe"),
+            method("Audited", "describe"),
+            method("Louder", "describe"),
+            method("Card", "describe"),
+        ],
+    )];
+    TypeHierarchy::from_graphs(graphs.iter())
+}
+
+#[test]
+fn the_body_that_runs_is_the_class_then_its_traits_then_the_parent() {
+    let h = gateways();
+    let runs = |class: &str| h.provider(class, "describe");
+    // a szülő trait-je
+    assert_eq!(runs("app::paypal").as_deref(), Some("app::audited"));
+    assert_eq!(runs("app::base").as_deref(), Some("app::audited"));
+    // a saját metódus
+    assert_eq!(runs("app::card").as_deref(), Some("app::card"));
+    // a saját trait megelőzi a szülőét
+    assert_eq!(runs("app::special").as_deref(), Some("app::louder"));
+    // az interfész nem ad törzset
+    assert_eq!(runs("app::gateway"), None);
+    assert_eq!(h.provider("app::paypal", "missing"), None);
+}
+
+#[test]
+fn the_interface_of_an_inheriting_class_is_a_contract_of_the_trait_method() {
+    let h = gateways();
+    // a trait törzsét a `Base` / `Paypal` futtatja: az interfészük a jelölt; a törzset adó ősök nem
+    assert_eq!(
+        h.contracts_of_users("app::audited", "describe"),
+        [("app::gateway".to_owned(), "Gateway".to_owned())]
+    );
+    assert_eq!(
+        h.contracts_of_users("app::louder", "describe"),
+        [("app::gateway".to_owned(), "Gateway".to_owned())]
+    );
+    // a felülíró osztály metódusának nincs öröklője
+    assert!(h.contracts_of_users("app::card", "describe").is_empty());
+}

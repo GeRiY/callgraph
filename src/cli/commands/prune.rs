@@ -155,6 +155,7 @@ mod tests {
 
     fn graph() -> FileGraph {
         FileGraph {
+            loops: Vec::new(),
             file: "alive.php".into(),
             framework: None,
             namespace: None,

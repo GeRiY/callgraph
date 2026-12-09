@@ -186,6 +186,7 @@ impl SwiftVisitor<'_, '_> {
         b: &mut FileGraphBuilder,
     ) {
         b.call(Call {
+            in_loop: false,
             container: container.map(str::to_string),
             caller: Some("__top__".to_string()),
             line: line(node),

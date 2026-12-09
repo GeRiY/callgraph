@@ -5,6 +5,9 @@ mod docs;
 mod docs_tests;
 mod dynamic;
 mod helpers;
+mod loops;
+#[cfg(test)]
+mod loops_tests;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -45,6 +48,19 @@ impl FileVisitor for CallsVisitor {
         };
         ast_walker::walk_program(&collector, p.program, &mut state);
         let calls = std::mem::take(&mut state.calls);
+        // a ciklus-tények: csak amelyikben van iterációnként futó hívás vagy reláció-elérés
+        for fact in std::mem::take(&mut state.loops) {
+            let used = !fact.lazy.is_empty()
+                || calls.iter().any(|call| {
+                    call.in_loop
+                        && call.caller == fact.caller
+                        && call.container == fact.container
+                        && (fact.line..=fact.end_line).contains(&call.line)
+                });
+            if used {
+                b.loop_fact(fact);
+            }
+        }
         for mut call in calls {
             categorize(&mut call, &state);
             b.call(call);

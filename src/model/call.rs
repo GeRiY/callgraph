@@ -133,6 +133,11 @@ pub struct Call {
     /// (ott a feloldott `package` áll).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// A hívás egy ciklus törzsében áll (`foreach` / `for` / `while` / `do`, vagy kollekció-callback: `each`,
+    /// `map`…): iterációnként fut. A ciklus fejléce (a `foreach` forrás-kifejezése) nem az. Ma csak a PHP-frontend
+    /// tölti; a JSON-ba csak igaz értékkel kerül (`inLoop`).
+    #[serde(rename = "inLoop", default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_loop: bool,
 }
 
 /// A `Call::on` jelölése a nem változó fogadónak (`foo()->m()`).
@@ -180,7 +185,14 @@ impl Call {
             args: None,
             handler: None,
             from: None,
+            in_loop: false,
         }
+    }
+
+    /// Ciklus törzsében álló hívás (`in_loop`).
+    pub fn looped(mut self) -> Self {
+        self.in_loop = true;
+        self
     }
 
     /// A hívás sora.
@@ -270,7 +282,22 @@ mod tests {
             args: None,
             handler: None,
             from: None,
+            in_loop: false,
         }
+    }
+
+    #[test]
+    fn in_loop_is_only_serialized_when_true() {
+        let plain = call("external_call", "x");
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("inLoop"), "{json}");
+        // a régi (mező nélküli) alak is beolvasható
+        let back: Call = serde_json::from_str(&json).unwrap();
+        assert!(!back.in_loop);
+        let looped = plain.looped();
+        let json = serde_json::to_string(&looped).unwrap();
+        assert!(json.contains("\"inLoop\":true"), "{json}");
+        assert_eq!(serde_json::from_str::<Call>(&json).unwrap(), looped);
     }
 
     #[test]

@@ -5,7 +5,7 @@ use crate::lang::php::{
     categorize::{CallInfo, CategoryChain},
     framework::{FrameworkStrategy, GenericStrategy},
 };
-use crate::model::Call;
+use crate::model::{Call, LoopFact};
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -34,6 +34,46 @@ pub(super) struct State {
     pub(super) fn_frames: Vec<FnFrame>,
     /// Csak kérésre (`receiver_types`) gyűlik: a tulajdonság-hozzáférés kezdő offsete → a fogadó feloldott osztálya.
     pub(super) property_receivers: Option<HashMap<u32, String>>,
+    /// Az élő ciklus-keretek (a legbelső a végén): `foreach` / `for` / `while` / `do` és a kollekció-callbackek.
+    pub(super) loop_frames: Vec<LoopFrame>,
+    /// A fájl ciklus-tényei a belépés sorrendjében (a `FileGraph::loops` forrása).
+    pub(super) loops: Vec<LoopFact>,
+    /// Lekérdezés eredményét tartó helyi változók (`$orders = Order::latest()->get()`), metódusonként.
+    pub(super) query_vars: HashMap<String, QueryInfo>,
+}
+
+/// Egy lekérdezés-lánc (`Order::with('customer')->latest()->get()`) ismert adatai.
+#[derive(Debug, Clone, Default)]
+pub(super) struct QueryInfo {
+    /// A lánc gyökér-osztálya feloldva (`App\Models\Order`).
+    pub(super) class: Option<String>,
+    /// Az előre betöltött relációk (`with('customer')`, `load('items.product')` első szegmense).
+    pub(super) eager: Vec<String>,
+    /// A `with(..)` argumentuma nem literál: bármi lehet előre betöltve.
+    pub(super) eager_all: bool,
+}
+
+/// Egy élő ciklus: a törzs bájt-tartománya, a ciklusváltozó és a forrás-lekérdezés.
+pub(super) struct LoopFrame {
+    /// A keretet nyitó node tartománya (a kilépés ehhez párosít).
+    pub(super) owner: (u32, u32),
+    /// A törzs tartománya: csak az ebben álló hívás fut iterációnként (a fejléc nem).
+    pub(super) body: (u32, u32),
+    /// A ciklusváltozó (`$order`); `for` / `while` / `do` esetén nincs.
+    pub(super) var: Option<String>,
+    /// A forrás, ha látható lekérdezés.
+    pub(super) query: Option<QueryInfo>,
+    /// A keret ténye a `State::loops`-ban.
+    pub(super) fact: usize,
+}
+
+impl State {
+    /// Egy ciklus törzsében áll-e a forrás-offset.
+    pub(super) fn in_loop(&self, offset: u32) -> bool {
+        self.loop_frames
+            .iter()
+            .any(|frame| frame.body.0 <= offset && offset < frame.body.1)
+    }
 }
 
 /// A függvény-deklaráció (`function f() {}`) belépése előtti kontextus.
@@ -62,6 +102,9 @@ impl Default for State {
             shadowed: Vec::new(),
             fn_frames: Vec::new(),
             property_receivers: None,
+            loop_frames: Vec::new(),
+            loops: Vec::new(),
+            query_vars: HashMap::new(),
         }
     }
 }
