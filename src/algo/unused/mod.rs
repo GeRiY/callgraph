@@ -813,13 +813,13 @@ fn collapse_classes(project: &Project<'_>, rows: &mut Vec<Row>, lang: Lang) {
 }
 
 /// Kihagyott jelöltek: (név, ok) párok.
-type Skipped<'a> = &'a [(String, String)];
+type SkippedRef<'a> = &'a [(String, String)];
 
 fn render(
     label: &str,
     rows: &[Row],
     tests_only: &[String],
-    skipped: (Skipped<'_>, Skipped<'_>),
+    skipped: (SkippedRef<'_>, SkippedRef<'_>),
     lang: Lang,
     full: bool,
 ) -> String {
