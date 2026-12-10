@@ -216,6 +216,38 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **Az MCP `search` és `find_callers` elfogadja a `query`-t:** a `pattern` másik neve. A `find_callers` leírása
   mostantól jelzi, hogy szűkíthető `path` (mappa) vagy `layer` szerint.
 
+- **A `--format unused` megtalálja a holt ágakat:** a teljes projektben követi a hívásokat minden belépési ponttól
+  (route, parancs, job, listener, teszt). Az egymást hívó, de az elérhető kódból soha nem hívott metódusokat egy
+  sorban mutatja: `dead branch (3): A → B, C  dir/{A.php:7,18, …}`. A csak névalapú (`?`) híváson át elért ágat
+  `medium ?` jelöli. A csak tesztekből, akár közvetve elért metódusok a `tests only` közé kerülnek. A fejléc
+  `N dead branches` és `M unreachable from K entry points` összesítést ad.
+
+- **Az `impact` listázza a módosított szimbólumot lefedő teszteket:** minden módosított szimbólumnál megmutatja a
+  teszteket, amelyek a hívásgráfon át elérik, több lépésnyire is (`(3 hops)`), `?`-lel, ha csak egy tippelt hívás
+  köti össze őket. Ismert tesztfuttató esetén kész `run:` sort ad (Laravel `php artisan test --filter`, Pest,
+  PHPUnit, pytest `-k`, cargo test, vitest / jest, go test).
+
+- **A `--format coverage` kilistázza a tesztelés nélküli metódusokat:** a docblock-lefedettség után új szakasz
+  mutatja fájlonként azokat a metódusokat, amelyeket egy teszt sem ér el a hívásgráfban, sorszámmal:
+  `untested 3/14: recalculate L60, …`.
+
+- **A `trace A --to B` megmutatja a kötelező pontokat:** az utolsó `must pass: X::m :12 · Y::n :30` sor azokat a
+  metódusokat nevezi meg, amelyeken A és B között minden út átmegy. A `must pass: every step` egyetlen utat jelent,
+  amelyben minden lépés kell, a `none` azt, hogy nincs közös pont, a `?` pedig azt, hogy egy tippelt hívás megkerülheti
+  a pontot. A `--to "db write"` (vagy más hatásfajta) esetén azt az egy helyet mutatja, amelyen minden elért írás
+  átmegy.
+
+- **A `trace X --budget N` a legközelebbi elemeket tartja meg:** a keretbe férő elemeket a hívásgráfbeli X-hez
+  közelség szerint választja, így a közvetlen hívók és hívottak megelőzik a népszerű, de távoli metódusokat.
+
+- **A `locate` több kifejezésnél előrehozza az összekötött fájlokat:** a lista alsóbb részén álló fájl, amelyet a
+  hívásgráf egy másik kifejezés találatához köt, feljebb kerül, `~ "term" (called by X)` indoklás sorral.
+
+- **A `show <dir> --format clusters` funkció-szeleteket mutat:** (aliasok: `features`, `slices`) összetartozó
+  fájlcsoportok, a fájlok közti hívásokból számolva. Egy szelet egy sor, `feature: refund (8 files) · cohesion 1.00`,
+  utána a fájljai és a más szeletekhez vezető kapcsolatai (`links → order (3 calls)`). A `--full` mindent kilistáz.
+  A route-fájlok legfelső szintje nem csatlakozik szelethez. MCP-ben az outline `format` paraméter egyik értéke.
+
 ### Változás
 
 - **A sima `callgraph <file>` nyers JSON helyett az outline-t írja ki:** a nyers JSONL továbbra is elérhető a

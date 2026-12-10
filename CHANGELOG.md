@@ -206,6 +206,36 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **MCP `search` and `find_callers` accept `query`:** it is another name for `pattern`. The `find_callers` description
   now says it can be narrowed by `path` (folder) or `layer`.
 
+- **`--format unused` finds dead branches:** it follows the calls from every entry point (routes, commands, jobs,
+  listeners, tests) across the whole project. Methods that call each other but that nothing reachable ever calls are
+  shown as one line: `dead branch (3): A → B, C  dir/{A.php:7,18, …}`. A branch reached only through a name-only
+  (`?`) call is marked `medium ?`. Methods reached only from tests, even indirectly, join `tests only`. The header
+  shows `N dead branches` and `M unreachable from K entry points`.
+
+- **`impact` lists the tests that cover a changed symbol:** for each changed symbol it shows the tests that reach it
+  through the call graph, also several hops away (`(3 hops)`), with `?` when only a guessed call connects them.
+  When the test runner is known it adds a ready `run:` line (Laravel `php artisan test --filter`, Pest, PHPUnit,
+  pytest `-k`, cargo test, vitest / jest, go test).
+
+- **`--format coverage` lists untested methods:** after the docblock coverage, a new section shows, per file, the
+  methods that no test reaches in the call graph, with line numbers: `untested 3/14: recalculate L60, …`.
+
+- **`trace A --to B` shows the points every path must pass:** a last line `must pass: X::m :12 · Y::n :30` names the
+  methods that every path from A to B goes through. `must pass: every step` means a single path where all steps are
+  needed, `none` means there is no common point, and `?` marks that a guessed call could bypass the point. With
+  `--to "db write"` (or another effect kind) it shows the single place every reached write passes through.
+
+- **`trace X --budget N` keeps the closest items:** the items that fit the budget are chosen by how close they are to
+  X in the call graph, so direct callers and callees win over popular but distant methods.
+
+- **`locate` with several terms lifts connected files:** a file lower in the list that the call graph connects to
+  another term's match moves up, with a reason line such as `~ "term" (called by X)`.
+
+- **`show <dir> --format clusters` shows feature slices:** (aliases `features`, `slices`) groups of files that belong
+  together, found from the calls between files. Each slice is one line, `feature: refund (8 files) · cohesion 1.00`,
+  then its files and its links to other slices (`links → order (3 calls)`). `--full` lists everything. The top level
+  of route files does not join a slice. In MCP it is a value of the outline `format` parameter.
+
 ### Changed
 
 - **A plain `callgraph <file>` prints the outline instead of raw JSON:** raw JSONL is still available with `--json`
