@@ -198,6 +198,24 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 - **A `--format hotspots|arch|unused|routes|events` útvonal nélkül is működik:** a parancs a projekt gyökerén fut.
 
+- **A `method_body` és a `--lines` sima sortartományt is elfogad:** a metódusnév nélküli tartomány a fájl megadott
+  sorait írja ki, Vue fájlon is. A `__top__` tartománnyal a kért sorokat adja. MCP-ben a `lines` lehet szám, `[a, b]`
+  vagy szöveg, például `L120-L140`. Ha a tartomány kívül esik a megnevezett metóduson, a válasz megmondja, hogyan
+  kérj fájlbeli tartományt.
+
+- **A `--strings` a Vue sablon attribútumneveit is megtalálja:** a `data-testid` és a `:data-state` is találat, nem
+  csak az értékük.
+
+- **A `locate route::orders.show` a route-táblán át találja meg a névvel ellátott route-okat:** követi a resource
+  route-okat és a csoportok névelőtagját. Az új `route:GET:/orders/5` kifejezés a metódushoz és URL-hez tartozó
+  route-ot keresi meg.
+
+- **Az egyfájlos `--format summary` hossz szerint listázza a metódusokat:** mindegyiknél látszik az ágak száma (cc) és
+  a beágyazási mélység. A fájlra futtatott `--format hotspots` is mutatja a mélységet.
+
+- **Az MCP `search` és `find_callers` elfogadja a `query`-t:** a `pattern` másik neve. A `find_callers` leírása
+  mostantól jelzi, hogy szűkíthető `path` (mappa) vagy `layer` szerint.
+
 ### Változás
 
 - **A sima `callgraph <file>` nyers JSON helyett az outline-t írja ki:** a nyers JSONL továbbra is elérhető a
@@ -392,6 +410,15 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **A skill dokumentáció világosabb:** a `<dir>` lehet `.`, a `--strings` sima részszöveg-keresés, és rövid útmutató
   szól arról, hogyan ellenőrizhető újra egy `unused` ítélet.
 
+- **A sok hívást adó könyvtár-`--grep` összesítve jön:** a CLI-ben és MCP-ben is fájlonként egy sor, nagyon sok fájl
+  esetén mappánként egy sor. A `--full` mindent megmutat.
+
+- **A nagyon általános szóval futtatott `locate --all` rövid marad:** az első néhány fájl után fájlonként egy okot
+  ad, az alapértelmezett kimenet pedig mappákra szűkítést javasol.
+
+- **Az outline összehajtja a jegyzeteket és megjegyzéseket:** a metódus sorában `📝 N 💬 N` jelölés lesz belőlük, a
+  TODO és FIXME sorok megmaradnak. A teljes szöveg `--full`-lal, metódusválasztóval vagy `notes`-szal jön.
+
 ### Javítás
 
 - **A `--grep 'Type::method'` a teljes metódusnevet illeszti:** az `OrderService::cancel` már nem találja meg a
@@ -446,6 +473,12 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   `$item->product->method()` a modell relációin át követhető (a to-many reláció az elemet, a to-one a tulajdonságot
   adja), így a `callers`, az `unused` és a `trace --effects` látja. A frissítés utáni első futás egyszer
   automatikusan újraindexeli a projektet.
+
+- **JS / TS / Vue outline: a helyi változót nem téveszti össze importtal:** a helyi változón vagy paraméteren
+  végzett hívást nem mutatja az azonos nevű importált függvény hívásaként.
+
+- **A `--strings` regex a betűk közti pontot szó szerinti pontnak veszi:** az `orders.show|orders.edit` csak ezeket a
+  neveket találja.
 
 ## [1.5.2] — 2026-12-01
 

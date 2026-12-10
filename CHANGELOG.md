@@ -189,6 +189,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 - **`--format hotspots|arch|unused|routes|events` works without a path:** the command runs on the project root.
 
+- **`method_body` and `--lines` take a plain line range:** a range without a method name prints those lines of the
+  file, also on Vue files. `__top__` with a range prints the requested lines. In MCP, `lines` can be a number,
+  `[a, b]` or text such as `L120-L140`. If the range lies outside the named method, the answer says how to ask for a
+  file range instead.
+
+- **`--strings` also finds Vue template attribute names:** `data-testid` and `:data-state` are found, not only their
+  values.
+
+- **`locate route::orders.show` finds named routes through the route table:** resource routes and group name prefixes
+  are followed. A new `route:GET:/orders/5` term finds the route for a verb and URL.
+
+- **The one-file `--format summary` lists methods by length:** each method shows its branches (cc) and nesting depth.
+  The file `--format hotspots` shows the depth too.
+
+- **MCP `search` and `find_callers` accept `query`:** it is another name for `pattern`. The `find_callers` description
+  now says it can be narrowed by `path` (folder) or `layer`.
+
 ### Changed
 
 - **A plain `callgraph <file>` prints the outline instead of raw JSON:** raw JSONL is still available with `--json`
@@ -372,6 +389,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **The skill docs are clearer:** `<dir>` may be `.`, `--strings` is a plain substring search, and there is a short
   note on how to double-check an `unused` verdict.
 
+- **A directory `--grep` with very many calls is summarized:** in the CLI and in MCP the answer is one line per file,
+  or one line per folder when there are very many files. `--full` shows everything.
+
+- **`locate --all` with a very general word stays short:** after the first few files it lists one reason per file,
+  and the default output suggests narrowing to folders.
+
+- **The outline folds notes and comments:** they become a `📝 N 💬 N` marker on the method line, TODO and FIXME
+  lines stay. The full text comes with `--full`, a method selector, or `notes`.
+
 ### Fixed
 
 - **`--grep 'Type::method'` matches the whole method name:** `OrderService::cancel` no longer matches `cancelAll`.
@@ -422,6 +448,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   $item)` is followed through the model relations (a to-many relation gives the element, a to-one relation the
   property), so `callers`, `unused` and `trace --effects` see it. The first run after updating re-indexes the
   project once automatically.
+
+- **JS / TS / Vue outline: a local variable is no longer mistaken for an import:** a call on a local variable or
+  parameter is not shown as a call on an imported function of the same name.
+
+- **`--strings` regex treats a dot between letters as a literal dot:** `orders.show|orders.edit` matches those names
+  only.
 
 ## [1.5.2] — 2026-12-01
 
