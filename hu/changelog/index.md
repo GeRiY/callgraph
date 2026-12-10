@@ -8,6 +8,228 @@ Minden kiadás dátummal, a legújabb elöl: mi új, mi változott és mi javult
 
 [A legújabb verzió telepítése](https://callgraph.eu/hu/#install)[Legfrissebb kiadás a GitHubon](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.6.0 — 2026-12-10
+
+[Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.6.0)
+
+### Új
+
+- **A `--help` rövid áttekintés, a többit a `callgraph help` adja:** a `callgraph --help` egy képernyőn listázza a fő parancsokat. A `callgraph help <command>` egy parancsot mutat, a `callgraph help all` mindent. A hibás használat egysoros hibaüzenet, amely megnevezi a rossz kapcsolót és a hozzá legközelebbi érvényes alakot. A `--format` neveket ellenőrzi: a `--format nplus1` a `flow`-t javasolja, elírásnál pedig „did you mean” jön.
+
+- **A rövid alak `show` nélkül is működik:** a `callgraph <dir> --grep X`, `callgraph <file>::method --body`, `callgraph app --format arch` és a `callgraph <file>` (az outline) mind működik.
+
+- **A `show [<path>] --uses X [--full]` kilistáz minden helyet, ahol X előfordul:** egy lista, fajta szerint csoportosítva, találatonként egy sor `file:line` formában rövid környezettel. Fajták: `def` (deklaráció), `write` (`=`, `.=`, `??=`, `[]=`, `++`, `unset`), `read`, `call`, `key` (tömb- és string-kulcsok, például `$a['x']`, `['x' => …]`, `request('x')`, `$request->input('x')`, validációs szabálykulcsok), `const` és `tpl` (Blade). Egy Laravel modell tagjánál (`Order.status`) mindazt is kilistázza, amit a `field` mutat: `col` (migrációs oszlop a típusával), `model` (fillable, casts, accessor), `rule` (validáció), `res` (API Resource), `fact` (factory / seeder) és `fe` (frontend: TS típus, `useForm`, `v-model`). A bemenet `x` (puszta név), `Class.x` vagy `Class::x` (tag, az osztálycsaláddal együtt) vagy `'x'` (csak string / kulcs). Fajtánként legfeljebb 4 hely látszik, utána `+N in M files`; a `--full` mindet kilistázza. A bizonytalan receiverű helyet `?` jelöli. MCP-ben a `search` eszköz `kind: "uses"` értékkel. Lefedi a PHP-t, a Bladet, a Laravel frontend érintési pontokat, a JS / TS / Vue-t és a Pythont. JS / TS / Vue-ban megtalálja a TS interface / type tagokat, az osztálymezőket, a Vue `defineProps`-t, a sablonbeli olvasást (`{{ order.status }}`), a `v-model` írást és az objektumkulcsokat. Pythonban a `self.x` írást és olvasást, az osztályattribútumokat, a dataclass mezőket és a dict kulcsokat. A `Class.x` esetén csak az az osztályra (vagy családjára) típusozott receiver biztos; a többi, az osztályt említő fájlban `?` jelölést kap. Példa: `uses Order.status · col 1 · model 1 · rule 2 · res 1 · fact 2 · write 6 · read 8 · key 6 · tpl 4 · fe 3`, majd olyan sorok, mint `col database/migrations/2024_01_02_000000_create_orders_table.php:14 string`, `rule app/Http/Requests/UpdateOrderRequest.php:12 required|in:new,paid,cancelled` és `write app/Models/Order.php:49 cancel =`.
+
+- **A frontend fájlok egymással és a Laravel route-okkal is össze vannak kötve:** a hívásgráfban mostantól fájlok közötti élek is vannak JS / TS / Vue-ban (importok, `new Cart`, `import * as lib`), Pythonban (importok), Goban (azonos vagy importált package) és Swift / Kotlinban (egyedi nevű szabad függvény); az a modulfüggvény, amelyet ugyanabban a fájlban egy osztálymetódus hív, szintén megvan. Így a `trace --effects`, a `--to`, a `--budget` és a `--format hotspots` frontend fájlokon át is működik. A frontendből a backendre menő hívás a Laravel route-jához kapcsolódik: `axios.<verb>`, `axios({ method, url })`, `fetch(uri, { method })`, Inertia `router.<verb>` / `visit`, `useForm().<verb>` és `route('name')`. A kapcsolat akkor biztos, ha a HTTP-ige és a teljes URI (az `/api` előtaggal együtt) vagy a route neve egyezik, különben `?` jelöli. A `trace` útvonala mostantól Vue handler → kliens modul → route sor → controller; a `trace route:...` egy `called from` sort ad a frontend hívóval; egy controller akció `callers` és `impact` kimenete biztos egyezésnél kilistázza a frontend függvényt. A trace célja lehet egy egész fájl, egy Vue oldal kiterjesztés nélkül, vagy `@/` előtagú út.
+
+- **A `show --uses <Class>` megmutatja, hogyan használják a PHP osztályt:** kilistázza az implementálókat és az alosztályokat (az absztrakt osztályt jelöli, a senki által nem hivatkozott osztálynál "never referenced" áll), a container-kötéseket, a configbeli `Foo::class` és `Foo@method` értékeket a kulcsútvonallal, a `new`, a statikus hívásokat és a típusmegadásokat (korlátozott számban). A teljes osztálynév pontosan egy osztályt választ. Az MCP `search` eszköz leírása megemlíti a `Class` és a `config.key` bemenetet.
+
+- **A `show --uses <config.key>` végigköveti a config kulcsot a kódban:** például a `workflow.actions` megmutatja a definíciót, a gyerekértékeket `Class::method` alakra feloldva `file:line`-nal, és a kulcsot olvasó kódot (az előtag-olvasást is). Az olvasóban lévő dinamikus hívást `?` jelöli. Ismeretlen kulcsnál kilistázza a létezőket.
+
+- **A `field <Class>.<field>` bármilyen PHP projektben működik:** kilistázza, hol van deklarálva egy osztály tulajdonsága (láthatóság és típus), és hol írják vagy olvassák, találatonként egy `file:line` a metódus nevével. Írásnak számít az `=`, `.=`, `??=` és más összetett értékadás, a `[]=` (tömbelem vagy hozzáfűzés), a `++` / `--`, az `unset` és a lista-szétbontás. A fejléc a darabszámokat mutatja (`writes N, reads M`). Egy hely akkor számít az osztályhoz, ha `$this`, `self`, `static` vagy `parent` szerepel az osztályban, az ősein, leszármazottain vagy a traitjein belül, vagy `Class::$field` a forma; egy másik osztály saját `$this->field`-je kimarad. A változón keresztüli elérés (`$order->status`) biztos, ha a változó neve az osztályra utal, vagy csak az az osztálycsalád deklarálja a mezőt, különben `?` jelölést kap. Ismeretlen osztálynál egy sort ír, plusz azokat az osztályokat, amelyek ilyen nevű mezőt deklarálnak. Laravel modellnél a szokásos érintési lista mostantól `write` / `read` sorokat is tartalmaz; az olyan Laravel osztály, amely nem modell, az általános módot használja. Az MCP `field` eszköz leírása frissült. Korábban a `field` csak Laravel projektben működött, és semmi sem találta meg a `->field =` írásokat (a `--strings` string literálokat keres, a `--grep` hívásokat).
+
+- **A `CALLGRAPH_TIMING=1` kiírja, hová megy az idő:** bekapcsolva minden projekt-lekérdezés időbontást ír az stderr-re (fájlbejárás, frissítés / elemzés, betöltés, index építése, mentés, megjelenítés; MCP-nél a hívás maga is). Lassú lekérdezés okának kereséséhez jó. Alapból ki van kapcsolva; a normál kimenet nem változik.
+
+- **A `callers` a PHP névegyezéseket valószínűre és bizonytalanra bontja:** PHP osztálymetódusnál a `callers <fájl>::<metódus>` mostantól a biztos hívók és a `== bizonytalan (?)` szakasz között külön `== valószínű (≈) — név szerinti egyezés: egy deklaráló osztály vagy róla elnevezett változó` szakaszt mutat. Az ismeretlen típusú fogadójú hívás ide kerül, ha a fogadó változó vagy tulajdonság az osztályról van elnevezve (`$order->cancel()`, `$this->order->cancel()`, `$orderItem` az `OrderItem`-hez), vagy ha a metódusnevet csak egy osztálycsalád (az osztály, a szülei és a gyerekei) deklarálja, a név nem általános (`save` / `find` / `handle`), és a családban nincs `__call`. A többi névegyezés marad a `?` alatt. Egy másik osztály privát metódusát a név szerinti egyezés sosem ajánlja, az általános Collection / HTTP-válasz neveket (`reject`, `attach`, `pluck`, `json`, `status`, ...) pedig nem találgatja, így kevesebb a téves `?` hívó és a kamu `--effects` sor. Példa: `Ledger::post` és `WebhookClient::post` mellett a `$ledger->post()` valószínű, a `$client->post()` bizonytalan marad.
+
+- **A `CALLGRAPH_DEBUG_UNRESOLVED=1` megmutatja, mi maradt feloldatlan:** hibakereséshez használható; stderr-re írja, hány PHP metódushívást nem sikerült feloldani, a fogadó alakja szerint csoportosítva, példákkal. Alapból ki van kapcsolva; a normál kimenet nem változik.
+
+- **A legfelső szintű PHP függvények definíciók:** egy procedurális fájl függvényei (névtéren belül és `if (!function_exists('x'))` őrök alatt is) megjelennek a fájl vázlatában egy `functions (N):` szakaszban, és rájuk működik a `--body file.php::fname` és a `callers file.php::fname`. A függvényen belüli hívások, stringek és elágazások mostantól a függvényhez tartoznak a `__top__` helyett, a `__top__` törzse pedig már nem tartalmazza a függvények törzsét.
+
+- **A `trace <target> --effects [--depth N]` megmutatja, mit okozhat egy route vagy metódus:** mellékhatás-fajtánként egy sor (`db write`, `db read`, `event` esemény → listener alakban, `queue`, `mail`, `http`, `cache`, `files`, `log`), mindegyik az első hívási hellyel `file:line` formában. Követi a hívásokat a service-eken, az eseményeken / listenereken és a jobokon át legfeljebb N mélységig (alapból 5, legfeljebb 8). A cél lehet `route::name`, `route:POST:/uri`, egy URI, `Controller::method`, `Class@method` vagy `file.php::method`. Az a hatás, amely csak név szerinti egyezésen át, vagy olyan listeneren át érhető el, amely nincs regisztrálva az eseményre, `?` jelölést kap; a lábléc megmondja, mit nem követett (név szerinti hívás, a mélységen túli metódusok). MCP-ben a `trace` eszköz új `effects` és `depth` paramétert kap (`depth` 1-8). A Laravel HTTP kliens láncai, például a `Http::timeout(10)->get($url)` vagy a `Http::withHeaders([...])->post($url)` (több sorban is), `http`-ként jelennek meg. Először Laravel / PHP; a JS `fetch` / `axios` hívások alapszinten lefedettek. Példa: a `callgraph.sh trace OrderController::store --effects` kiírja: `effects of OrderController::store (depth 5; 13 methods)`, majd például `queue SyncInventory::handle app/Services/OrderService.php:38` és `http Http::post app/Services/PaymentService.php:17` sorokat.
+
+- **A `trace <A> --to <B> [--depth N]` megmutatja a hívási utat két cél között:** lépésenként egy számozott sor a hívási hellyel `file:line` formában, legfeljebb N mélységig (alapból 6, legfeljebb 8). A célok ugyanolyan alakúak, mint az `--effects`-nél. Az esemény → listener, a sorba állított job, az observer, az értesítés vagy az interfész implementáció általi lépés külön sort kap (például `event OrderPlaced →`); a kifejezetten regisztrált listenernél a sor azt is mutatja, hol van regisztrálva (`event OrderPlaced → (app/Providers/EventServiceProvider.php:13)`). Legfeljebb 2 alternatív utat mutat, egyenként egy sorban. Ha nincs biztos út, név szerinti egyezéseket próbál, és az ilyen lépéseket `?` jelöli; ha így sincs, ezt kiírja, megmutatja, meddig jutott, és tippet ad (`--depth` vagy `callers`). MCP-ben a `trace` eszköz új `to` paramétert kap. Példa: a `callgraph.sh trace OrderService::place --to SendOrderConfirmation::handle` kiírja: `1. OrderService::place app/Services/OrderService.php:37`, majd `event OrderPlaced →`, majd `2. SendOrderConfirmation::handle app/Listeners/SendOrderConfirmation.php:11`.
+
+- **A `show <dir> --format arch` kb. 25 sorban megmutatja a projekt architektúráját:** ugyanez az MCP `outline` eszközben `format: "arch"` megadásával. Három részből áll. A `layers` rétegenként (controller, service, repository, model, middleware, request, event, listener, job, mail, ...) kiírja a mappát és a metódusok számát, majd a rétegek közti hívások számát (`calls: controller→service 4, service→repository 4, ...`; a service→listener jellegű bekötés is benne van). A `violations` a rétegsorrendet átugró vagy ellene menő hívásokat sorolja fel, például amikor egy controller közvetlenül repositoryt hív; ez akkor is működik, ha a hívás egy globális segédfüggvényen megy át, ilyenkor a függvény definíciójának helye is látszik. Az események, listenerek, jobok, levelek és értesítések sosem számítanak szabálysértésnek, a route / config / helper rétegekbe menő hívás sem, az `app/` alatti PHP segédosztályokat pedig nem veszi `route` rétegnek; a `--full` minden szabálysértést és kört kilistáz. A controller→repository átugrást pedig csak akkor jelzi, ha a projektben legalább 3 service fájl van. A `cycles` a metódusszintű hívási köröket, az osztályszintű köröket és a konstruktor-injektálási köröket sorolja fel a hívási vagy injektálási helyekkel; a kis csoportot egészében mutatja, a nagyobbnál `group of N` szerepel, a csak öröklésből adódó kört (gyerek és szülő) nem jelzi. Példa: `DashboardController::index → orders_by_status() (app/Support/helpers.php:4) → OrderRepository::findByStatus (…:9, …:6)` a `violations` alatt, és `ctor cycle OrderService → PaymentService → StockService → OrderService (file:line, …)` a `cycles` alatt.
+
+- **A `show <dir> --format unused [--full]` kilistázza azokat a PHP metódusokat, amelyeket senki nem hív:** ugyanez az MCP `outline` eszköz `format: "unused"` értékkel. Nem jelzi: a route actionöket és az invokable controllereket / actionöket, a mágikus metódusokat, a listener, job, middleware, mail és notification hookokat, az Eloquent kapcsolatokat, az accessorokat / mutatorokat, a scope-okat, a Blade vagy Vue sablonból hívott metódusokat, azokat az interfész-implementációkat, amelyeknél az interfész metódusát használják, és a dinamikusan hívott metódusokat (`$this->$method()` az osztályban stringből épített névvel, például `'export' . ucfirst($type)`, `call_user_func([$this, 'x'])`, `[$this, 'x']`, `'Class@method'` config stringek). A docblockbeli említés nem számít használatnak. A csak tesztekből hívott metódusok külön szerepelnek (`tests only`). Minden sornak van megbízhatósága, `high` vagy `medium`; a medium sorok `?`-lel végződnek. Az az osztály, amelyre senki nem hivatkozik, egy sor (`MegaReport … (whole class unused: 141 methods)`); a `--full` mindent kilistáz.
+
+- **A `trace <target> --budget [N]` kb. N tokenben megmutatja, mi kell X módosításához:** az alapérték 600. A kimenet a metódus törzse (vágva), a hívói a hívási sorokkal, a hívottak szignatúrái, az event / listener és job átmenetek és a tesztbeli hívók. A legfontosabb sorok vannak elöl (központiság és távolság szerint), a lábléc pedig jelzi, mennyi maradt ki. MCP-ben a `trace` eszköz új `budget` paramétert kap.
+
+- **A `--strings` könyvtáron jelzi, ha gitignore-olt mappákat kihagyott:** hozzáteszi, hogy `(skipped N gitignored dirs: ... — pass the path to include)`, így a hiányzó találat nem rejtély.
+
+- **A `trace --effects` ismeri a Pythont, a Rustot és a Gót:** ezekre a nyelvekre is felsorolja a mellékhatásokat: fájlok, `http`, `db`, `log` és az új `exec` fajta (másik program indítása: `subprocess` Pythonban, `Command` Rustban és Góban). Az olyan nyelvnél, amelyhez nincs szabály, ezt kiírja a "no side effects found" helyett. A lábléc a nem követett dinamikus hívásokat is felsorolja `file:line` alakban, így látszik, hol folytatódhat az út.
+
+- **A `trace` célpontja teljes osztálynevet is elfogad:** az `App\Billing\Invoice::total`, a `\App\Billing\Invoice::total` és az `@` előtag is működik, nem csak a rövid név. Ha két osztálynak ugyanaz a rövid neve, a `--budget` egy sorban megnevezi mindkét fájlt (ilyenkor használd a `file::method` alakot), a `--effects` és a `--to` pedig a fejlécben jelzi.
+
+- **A `callers Class.field [--depth N]` a mezőtől a route-okig követ:** az `App\Models\Order.status` alak is jó. A 0. szint a mezőt író helyeket listázza metódusonként (`?` = a receiver típusa ismeretlen); az 1..N. szint azt, hogy ki hívja ezeket a metódusokat, egészen a route-okig. MCP-ben a `find_callers` path-szal és egy property metódusnevével ugyanezt adja.
+
+- **A PHP dinamikus hívásait követi:** az `app($class)->{$method}()` config kulcs alapján (`'Class@method'`, vagy az `X::class` abban a kulcsban, amelyet az a metódus olvas; metódus nélküli osztály a `handle` / `__invoke`-ra megy), a `$this->{'on' . $x}()` (a saját, ilyen előtagú metódusok) és az ugyanabban a fájlban lévő osztálykonstans-térképek mostantól `?` élt kapnak. A `trace --effects` lábléce így szól: `? N dynamic call followed by config / name (file:line)`, az ilyen hívás mögötti hatások pedig `?` jelölést kapnak.
+
+- **N+1 lekérdezések ciklusban (PHP):** a `foreach` / `for` / `while` / `do` és a kollekció-callbackek (`each`, `map`, `filter`, ...) belsejében lévő hívások meg vannak jelölve. A `trace --effects` a ciklusban lévő adatbázis olvasást vagy írást `×loop`-pal jelöli, a segédfüggvényen keresztülit `×loop? ← File.php:14`-gyel. Az előre betöltött (`with('rel')`) adaton futó ciklust nem jelöli; a lekérdezés feletti ciklusban a reláció elérése `?`. A `show <file> --format flow` minden lekérdezést futtató ciklusról egy sort ír, például `loop L13-15 foreach Customer::all() → query? L14 ...`, a `--format json` pedig `"inLoop": true`-t mutat. A `foreach (Model::...->get() as $x)` ciklusváltozója típusozott, így a `$x->m()` feloldódik.
+
+- **A `show <file> --format api` kilistázza az örökölt metódusokat:** az `inherited:` szakasz a szülőkből és a traitekből látható metódusokat mutatja a forrásukkal (sorrend: osztály, trait, szülő; `(trait via X)`), a felülíró metódus `overrides X::m` jelölést kap, a vendor szülőt pedig `+N from Model` összegzi. Legfeljebb 12 látszik, a `--full` többet mutat.
+
+- **A Vue outline megmutatja, mit olvas és köt a sablon:** a `template()` alatt egy sor listázza a sablon által olvasott adatot és a kötött gyerek komponenseket, például `reads order.id, … · binds StatusBadge :status=…`. Jelzi azt a script-lokálist is, amely egy azonos nevű propot eltakar.
+
+- **A `--format hotspots|arch|unused|routes|events` útvonal nélkül is működik:** a parancs a projekt gyökerén fut.
+
+- **A `method_body` és a `--lines` sima sortartományt is elfogad:** a metódusnév nélküli tartomány a fájl megadott sorait írja ki, Vue fájlon is. A `__top__` tartománnyal a kért sorokat adja. MCP-ben a `lines` lehet szám, `[a, b]` vagy szöveg, például `L120-L140`. Ha a tartomány kívül esik a megnevezett metóduson, a válasz megmondja, hogyan kérj fájlbeli tartományt.
+
+- **A `--strings` a Vue sablon attribútumneveit is megtalálja:** a `data-testid` és a `:data-state` is találat, nem csak az értékük.
+
+- **A `locate route::orders.show` a route-táblán át találja meg a névvel ellátott route-okat:** követi a resource route-okat és a csoportok névelőtagját. Az új `route:GET:/orders/5` kifejezés a metódushoz és URL-hez tartozó route-ot keresi meg.
+
+- **Az egyfájlos `--format summary` hossz szerint listázza a metódusokat:** mindegyiknél látszik az ágak száma (cc) és a beágyazási mélység. A fájlra futtatott `--format hotspots` is mutatja a mélységet.
+
+- **Az MCP `search` és `find_callers` elfogadja a `query`-t:** a `pattern` másik neve. A `find_callers` leírása mostantól jelzi, hogy szűkíthető `path` (mappa) vagy `layer` szerint.
+
+- **A `--format unused` megtalálja a holt ágakat:** a teljes projektben követi a hívásokat minden belépési ponttól (route, parancs, job, listener, teszt). Az egymást hívó, de az elérhető kódból soha nem hívott metódusokat egy sorban mutatja: `dead branch (3): A → B, C dir/{A.php:7,18, …}`. A csak névalapú (`?`) híváson át elért ágat `medium ?` jelöli. A csak tesztekből, akár közvetve elért metódusok a `tests only` közé kerülnek. A fejléc `N dead branches` és `M unreachable from K entry points` összesítést ad.
+
+- **Az `impact` listázza a módosított szimbólumot lefedő teszteket:** minden módosított szimbólumnál megmutatja a teszteket, amelyek a hívásgráfon át elérik, több lépésnyire is (`(3 hops)`), `?`-lel, ha csak egy tippelt hívás köti össze őket. Ismert tesztfuttató esetén kész `run:` sort ad (Laravel `php artisan test --filter`, Pest, PHPUnit, pytest `-k`, cargo test, vitest / jest, go test).
+
+- **A `--format coverage` kilistázza a tesztelés nélküli metódusokat:** a docblock-lefedettség után új szakasz mutatja fájlonként azokat a metódusokat, amelyeket egy teszt sem ér el a hívásgráfban, sorszámmal: `untested 3/14: recalculate L60, …`.
+
+- **A `trace A --to B` megmutatja a kötelező pontokat:** az utolsó `must pass: X::m :12 · Y::n :30` sor azokat a metódusokat nevezi meg, amelyeken A és B között minden út átmegy. A `must pass: every step` egyetlen utat jelent, amelyben minden lépés kell, a `none` azt, hogy nincs közös pont, a `?` pedig azt, hogy egy tippelt hívás megkerülheti a pontot. A `--to "db write"` (vagy más hatásfajta) esetén azt az egy helyet mutatja, amelyen minden elért írás átmegy.
+
+- **A `trace X --budget N` a legközelebbi elemeket tartja meg:** a keretbe férő elemeket a hívásgráfbeli X-hez közelség szerint választja, így a közvetlen hívók és hívottak megelőzik a népszerű, de távoli metódusokat.
+
+- **A `locate` több kifejezésnél előrehozza az összekötött fájlokat:** a lista alsóbb részén álló fájl, amelyet a hívásgráf egy másik kifejezés találatához köt, feljebb kerül, `~ "term" (called by X)` indoklás sorral.
+
+- **A `show <dir> --format clusters` funkció-szeleteket mutat:** (aliasok: `features`, `slices`) összetartozó fájlcsoportok, a fájlok közti hívásokból számolva. Egy szelet egy sor, `feature: refund (8 files) · cohesion 1.00`, utána a fájljai és a más szeletekhez vezető kapcsolatai (`links → order (3 calls)`). A `--full` mindent kilistáz. A route-fájlok legfelső szintje nem csatlakozik szelethez. MCP-ben az outline `format` paraméter egyik értéke.
+
+- **A HTTP-n át hívó feature-tesztek eljutnak a controllerig:** a Laravel / PHPUnit / Pest hívások, például `$this->get('/contacts')`, `->post`, `->putJson`, `route('name')` és `actingAs(...)->get(...)`, a route-on át a controller-akcióhoz kapcsolódnak. Így az `impact` ezeket a teszteket futtatandóként listázza, a `--format coverage` pedig már nem jelzi tesztelés nélkülinek azt a kódot. A változókból összerakott URL-t a változó részen `?`-lel illeszti.
+
+- **A relationön vagy a bejelentkezett felhasználón hívott Eloquent scope-ok megtalálhatók:** `$account->contacts()->filter()` és `Auth::user()->account->contacts()->orderByName()` (az `auth()->user()` és a `$request->user()` is) a model `scopeX` metódusára oldódik fel, így a `callers`, a coverage és az `impact` látja ezeket a hívásokat.
+
+- **A `callgraph stats` részletesebb, továbbra is csak helyben:** a régi `other` sor hook, help, setup és analyze sorokra bomlik, a hook-hívások pedig már nem torzítják a parancssorrend-adatokat. Új sorok mutatják a nehéz kimeneteket változatonként (format / view), a felhasználói hibákat fajtánként, és hogy hova ment az agent, amikor kihagyta a `locate` listát. A telemetriával semmi új nem megy ki.
+
+- **Az MCP-eszköznevek CLI-szóként is működnek:** a `find-callers` vagy `find_callers` a `callers`-t futtatja, a `project_profile` a `profile`-t; az `outline` és a `method_body` is megy. Az elgépelt parancsra a legközelebbit javasolja. A `--help` már a Kotlint is felsorolja.
+
+### Változás
+
+- **A sima `callgraph <file>` nyers JSON helyett az outline-t írja ki:** a nyers JSONL továbbra is elérhető a `--json` kapcsolóval vagy a `callgraph analyze <path>` paranccsal, a JSON nézetet a `--format json` adja. A régi alapkimenetet olvasó szkriptek ezek egyikét igénylik.
+
+- **Az MCP eszközlista és az indulási utasítások még kisebbek:** rövidebbek a leírások, a `project` paraméter magyarázó szöveg nélkül áll, a `notes` és a `projects` eszköz pedig csak akkor szerepel, ha hasznos. Új `guide` téma: `guide {topic: "formats"}` felsorolja a nézetformátumokat. Maguk az eszközök ugyanúgy működnek.
+
+- **A `SKILL.md` skill rövidebb, és kérdés → parancs útválasztót kapott:** a kérdéshez megadja a választ adó parancsot (körök, hotspotok, nem használt kód, N+1 / flow, események, hatások, útvonalak, budget, field / uses, sortartományok).
+
+- **A `trace` mutatja a listenereket és a jobokat:** a `fires X` és `dispatches Y` alatt listenerenként vagy jobonként egy sor van a közvetlen hatásaival (mail, db, ...) és azzal, hol van regisztrálva. A kimenetet egy tippsor zárja: `more: --effects · --to <B> · --budget`.
+
+- **A `--format unused` kevesebb téves találatot ad:** nem szerepelnek a keretrendszer metódusait felülíró metódusok (például egy modell `save`-je) és a kapcsolat-tulajdonságon át hívott metódusok. A teljesen nem használt osztály `--full` mellett is egy sor. A kihagyott belépési pontokat és dinamikus hívásokat néven említi, ha kevés van, a „név egy stringben” találat pedig megmondja, hol van a string.
+
+- **A `--format arch` érthetőbb a köröknél:** a körcsoport minden osztályát megnevezi, a hívássorok és a konstruktor-injektálás sorai külön jelöltek, a metóduskör is egyben konstruktor-gyűrű pedig egy sor. A rétegek közti, eseményeken át menő hívások `(events)` jelölést kapnak. A `--format hotspots` a generált, sorszámozott hívósorozatot egynek számolja.
+
+- **A sorszámozott sorozatok összevonódnak a `--strings` és a kompakt `--grep` listában:** az olyan testvérek, mint a `buildSection001` ... `buildSection140`, egy sorrá válnak. A `?` jelmagyarázat csak akkor jelenik meg, ha van `?` sor, az ismétlődő törzs-tipp pedig megszűnt.
+
+- **A `trace --effects` több adatbázis-hívást ismer fel:** egy modell saját `save()` felülírása (amely a `parent::save()`-et hívja) és az Eloquent alapmetódusok db írásnak és olvasásnak számítanak. A lábléc megnevezi azokat a csak névre egyező hívásokat, amelyeket nem követett.
+
+- **A `--grep ... --depth` mutatja egy route frontend hívóit:** az a frontend hívás, amelyet bizonytalan URI-egyezés köt egy route-hoz, mostantól `?` hívóként megjelenik.
+
+- **A névtelen használatiszám-megosztásra figyelmeztető tipp naponta jelenik meg, és érthetőbb:** bármelyik eszköznél naponta egyszer jelenik meg, csak amíg nem döntesz, CI-ben és `DO_NOT_TRACK` mellett soha, és jobban elmagyarázza, mi kerülne megosztásra. A bekapcsoláshoz továbbra is terminálban kell lenned.
+
+- **A `trace` többet mutat a hatásokról és az útvonalról:** a `trace <A> --to <B>` az út után egy `⇒` sorban kiírja B saját hatásait. A `--to <hatásfajta>` (`http`, `mail`, `db write`, ...) a legrövidebb utakat (legfeljebb 3) mutatja azokhoz a helyekhez, amelyek az adott hatást okozzák. A `trace --effects` alapból 5 szint mélyre megy (eddig 4), és ha a hatás mélyebb metódusban van, a sor megmutatja, hol lép be a folyam abba a metódusba (`← OrderService.php:32`).
+
+- **A `trace --budget` pontosabb:** a törzssorok valódi sorszámot kapnak, a hívott metódusok címkéi (interface, trait, absztrakt, implementáció) helyesek, a fájl szintű hívó sorok pedig nem ismétlik az útvonalat.
+
+- **A `--format unused` megtalálja a sosem példányosított osztályokat:** az a konkrét PHP osztály, amelyre nincs `new`, `::class`, config vagy típusmegadás, "never instantiated" jelölést kap, akkor is, ha a metódusai egy interface-t implementálnak. Ha a vizsgált körben más nyelv is van, vagy nincs PHP, a fejléc jelzi, hogy csak a PHP-t nézi.
+
+- **Az MCP szerver projektenként meleg indexet tart:** a projektszintű ismételt lekérdezés (`callers`, `impact`, `locate`, `trace`, `arch`, `hotspots`, `profile`, grep a teljes projektben) változatlan projekten már nem járja be a könyvtárfát, csak az ismert fájlok és mappák időbélyegét ellenőrzi, így a szerkesztéseket és az új vagy törölt fájlokat azonnal látja. A fájlfigyelő eseményei csak azt frissítik, ami változott, a teljes újraellenőrzés legfeljebb 60 másodpercenként fut (`CALLGRAPH_WARM_SAFETY_SECS`, `0` = kikapcsolva). Legfeljebb 3 projekt marad a memóriában (`CALLGRAPH_POOL_ROOTS`), kb. 256 MB kerettel (`CALLGRAPH_POOL_MB`). A parancssori egyszeri futások a régi módon működnek.
+
+- **A többsoros láncban minden hívás a saját sorában szerepel:** a metódushívás a `->name(` sorát kapja, nem a lánc első sorát. Ez minden olyan kimenetet érint, amely hívási sort mutat.
+
+- **A `callers Type::method` ugyanazt a szakaszolt szöveget írja, mint a `callers file.php::method`:** JSON sorok csak `--format json` mellett jönnek; a `callers Type::method` JSON kimenetére támaszkodó szkriptek ezt a kapcsolót igénylik.
+
+- **A `show <dir> --format hotspots` rangsorolja a projekt legközpontibb metódusait:** könyvtáron mostantól a hívási gráf PageRank-je szerinti top 15 metódust listázza, soronként: `Class::method file:L-L pr:… in:… out:…`. A `pr` 0 és 1000 közötti pontszám; az `in` és az `out` a biztos hívók és hívottak száma, az öröklésen és a traiteken át érkező hívókkal együtt (a `$this->m()` az osztályhierarchián át feloldva). Egyetlen fájlon a kimenet változatlan.
+
+- **A string nevű Laravel események összekötődnek a listenereikkel:** az `Event::listen('order.archived', [ArchiveAudit::class, 'onArchived'])`, az `Event::listen('x', Listener::class)` és a `$listen` tömb string kulcsai az `event('order.archived')` / `Event::dispatch('order.archived')` hívásokhoz kapcsolódnak. Így a `callers ArchiveAudit::onArchived` megtalálja a kiváltást, az `events` nézet kilistázza ezeket az eseményeket, a `trace --to` a lépést `event 'order.archived' →` alakban mutatja, a `trace --effects` pedig felsorolja a string eseményt. A wildcard listener (`order.*`) illeszkedik, és `?` jelölést kap. Eseménynévnek csak a `.`, `:` vagy `*` karaktert tartalmazó nevek számítanak.
+
+- **A PHP hívások feloldódnak típusos closure-paraméteren, `@var` tulajdonságon és fluent metóduson:** a closure-ök, nyílfüggvények és legfelső szintű függvények típusos paraméterein történő hívások feloldódnak, így az `$orders->each(fn (Order $o) => $o->cancel())` bizonytalan `?` névegyezés helyett `Order::cancel`-t ad; a típus nélküli closure-paraméter már nem örökli egy külső változó típusát. A csak docblock `@var Order` típusú tulajdonság típust ad a `$this->prop->m()` hívásnak, az `@var OrderItem[]`, `array<OrderItem>`, `list<OrderItem>` vagy `Collection<OrderItem>` pedig elemtípust a `foreach ($this->items as $i)` ciklushoz. Az a metódus, amely `self`-et, `static`-ot vagy `$this`-t ad vissza (natív típus, `@return` vagy csak docblockos `@return $this`), illetve csak `return $this`-t tartalmaz, megőrzi az osztályt a következő hívásra, így az `$q = $this->scoped(); $q->m()` és az olyan láncok, mint a `$this->a()->a()->b()`, feloldódnak, fájlhatáron át is: az `X::make('k')->id(1)->push()` biztos hívókat, útvonalakat és hatásokat ad.
+
+- **Az MCP eszközlista kisebb:** a csak olvasó eszközök és a paramétereik (például a `project`) leírása rövidebb, a `next` eszköz pedig csak akkor szerepel a listában, ha a next-javaslatok be vannak kapcsolva (`--next` vagy `CALLGRAPH_NEXT=1`; bekapcsolva ugyanúgy működik). Az AI kliens minden munkamenet elején jóval kevesebb szöveget tölt be. Maguk az eszközök ugyanúgy működnek.
+
+- **A `--body <file>::<method> --lines a-b` a metódus sorait adja vissza az adott tartományban:** ugyanez igaz az MCP `method_body` eszközre, ha a `method` és a `lines` is meg van adva. A fejléc `· lines a-b` jelölést mutat; ha a tartomány a metóduson kívül esik, azt jelzi. Korábban a tartomány szó nélkül a fájl nyers sorait adta vissza.
+
+- **A `--strings` több helyen talál tömbkulcsokat:** a Blade sablonkifejezéseken belüli string literálok (`{{ $row['status'] }}`, direktívák) mostantól indexeltek, és a kétbetűs PHP literálok, például az `'id'` vagy a `'no'`, megmaradnak (korábban minden 3 karakternél rövidebb kiesett). A változót tartalmazó, idézőjeles PHP stringek szövege is kereshető: az `"Order $id not found"` megtalálható a `--strings 'Order not found'` kereséssel, és a tárolt szöveg úgy őrzi a változókat, ahogy le vannak írva (`"done: $n keys"`), így a változót tartalmazó keresés is talál, az idézőjelek közti nyers kulcs, például a `"Status: $row[status]"`, pedig a `--strings status` kereséssel, ahogy a `$row['status']`. A procedurális PHP nézetekben a `<?php ?>` / `<?= ?>` körüli látható HTML-szöveg és a szöveges attribútumok (`title`, `alt`, `placeholder`, `aria-label`, `value`) kereshetők, és a találat a forrássort mutatja, nem csak az idézett szöveget (`L3 __top__ <h2>Shipping address</h2>`); a függvényen belüli szöveg a függvényhez tartozik. A frissítés utáni első futás egyszer újraindexeli a projektet (ez a fenti PHP változásokra is vonatkozik).
+
+- **A `field` és a `show --uses` a fogadó ismert típusára épít:** ha a változó típusa ismert (típusos paraméter, `@var` tulajdonság, promotált konstruktor-tulajdonság), az azonos osztály biztos találat, a másik osztály pedig kiesik a `?` tipp helyett. A `--uses Class::method` a hívásait ugyanabból a hívásindexből veszi, mint a `callers`, ezért ugyanolyan biztos. Ha két osztálynak ugyanaz a rövid neve, az első sor mindkettőt megnevezi, a teljes név pedig kiválaszt egyet. A `DB::table()->...->update()` típusú facade-láncok már nem jelennek meg csak név alapján talált `?` hívóként (a `callers` és az `impact` esetén sem). A `--uses` fajtánként előbb fájlonként egy helyet mutat, a `read` / `write` sort ismétlő `key` sor kimarad (PHP), a `field` pedig három helyett négy olvasó fájlt listáz.
+
+- **A könyvtáron futó `--grep` alapból találatonként egy sor:** minden találat egy sor, utána minden feloldott célponthoz egy `def file:line` sor. A `--full` a korábbi, hosszabb alakot adja. A régi könyvtár-`--grep` kimenetet feldolgozó szkriptek `--full`-t igényelnek.
+
+- **Rövidebb outline és `--format api` a generáltnak tűnő osztályoknál:** a sorszámozott testvér-metódusok, például a `buildSection001` ... `buildSection140`, egy sorba összeolvadnak, és csak az eltérő tagokat sorolják fel; a `--full` kibontja őket. A hívási listák rövid osztálynevet használnak, ha a fájl importálja az osztályt.
+
+- **A `callers` kimenete szikárabb:** a fejlécből kimarad a `[method · class ...]` rész, az első szint neve `direct callers`, az útvonal vagy legfelső szintű hívó `routes/api.php:6 (route)` alakban jelenik meg, a procedurális függvények pedig `__top__::` előtag nélkül.
+
+- **A `--format arch` tömörebben mutatja a köröket:** a kör közös könyvtára egyszer szerepel, az azonos osztályokon átmenő osztálykör és konstruktorkör pedig egy sorba olvad, "no method loop" jelzéssel.
+
+- **A fájl módú `--format hotspots` jobban olvasható:** van fejléce, rövid nevei és valódi in / out számai.
+
+- **A Vue / JS fájlok outline-ja `properties (N) L8:` sort mutat.**
+
+- **Kisebb MCP eszközsémák:** az eszközdefiníciók információvesztés nélkül tömörebbek (a paraméter explicit `null` értéke továbbra is elfogadott). A `search` és a `trace` leírása mostantól említi a `uses`, illetve az `effects` / `to` / `budget` kapcsolót `file::method` alakkal, a szerver utasításaiban az eszközlista pedig a `field`, `project_profile` és `trace` eszközt is tartalmazza.
+
+- **A `next` javaslatok a tömör `--grep` alakot olvassák.**
+
+- **A gráfnézetek gyorsabbak:** a `--format arch|hotspots|unused` és a `trace --effects|--to|--budget` már nem építi fel a hívó-indexet. A hívásgráf a `.callgraph/calls.bin` fájlba mentődik (ellenőrzőösszeggel, méretkorláttal), és csendben újraépül, ha bármelyik fájl változik vagy a fájl megsérül. A rangsor és az `arch` eredménye a memóriában marad, amíg a projekt nem változik, így az MCP szerveren az ismételt hívás szinte azonnali, a `show` pedig a sima `arch` / `unused` / `hotspots` esetén kihagyja a felesleges menetet. A kimenet nem változik. A `CALLGRAPH_TIMING=1` új lépéseket mutat (call_graph, pagerank, arch, graph_view, uses, field). Az index formátuma megváltozott, ezért a frissítés utáni első futás egyszer automatikusan újraindexel.
+
+- **Egy PHP trait vagy szülő metódusának `callers` kimenete az interfészen át érkező hívásokat is megtalálja:** ha a metódust használó osztályok implementálnak egy interfészt, az interfészen keresztüli hívások `via Interface` jelöléssel szerepelnek. Az a leszármazott, amely a metódust egy közelebbi törzsből kapja, már nem szerepel.
+
+- **A `--grep X --depth N` továbblép a JS / TS / Vue függvényeken az importálóikig:** például egy Vue oldalig, amely egy route-ra posztoló API-modul függvényt hív. A bizonytalan kapcsolaton függő sorok megtartják a `?` jelölést.
+
+- **A `trace --budget` több eseménykötést talál meg:** a csak a `handle(Event $e)` típusmegadásuk alapján talált listenerek is megjelennek (`?` jelöléssel), és egy lépéssel tovább is látszik: a job, amelyet a listener elindít.
+
+- **A `callers Class.field` mutatja a config-vezérelt dinamikus hívással elért írókat:** az ilyen író a config bejegyzésével jelenik meg, például `config/workflow.php:6 archive → Dispatcher::run … (dynamic) ?`, és a `--depth` a dispatchertől folytatódik.
+
+- **A `show <file> --format flow` többet mond a ciklusokról:** az a ciklus, amely projektkódot hív, de lekérdezést nem futtat, egy `no query` sort kap, az a ciklus pedig, amelynek hívásai elhagyják a fájlt, `no query here (unchecked: …)` sort.
+
+- **A `--format arch` olvashatóbb:** a levágott listák `(--full)`-lal végződnek, és a metódusok közötti körök a csak konstruktorokon átmenő körök előtt szerepelnek.
+
+- **Az outline néven nevezi a rejtett standard hívásokat, ha kevés van:** például `(+2 std: count, strlen)`.
+
+- **A `--grep` „did you mean” javaslatai a hívható nevet részesítik előnyben:** a metódusokat és függvényeket a típusok és a framework beépített nevei elé teszik.
+
+- **A `locate` értelmesebben rangsorol:** az a metódus, amelyet semmi sem hív, `callers: 0` jelölést kap (belépési pontoknál és hookoknál nem), és hátrébb kerül. Előrébb kerül az a fájl, amelynek neve a kifejezés plusz egy szerep (`RefundService`, `RefundsController`), vagy amely a kifejezés mappájában van. A csak egy túl általános szóra illeszkedő találatok nem foglalják el a legjobb helyeket. A csak névre illeszkedés jelölése most `+N name-only ?`.
+
+- **A skill dokumentáció világosabb:** a `<dir>` lehet `.`, a `--strings` sima részszöveg-keresés, és rövid útmutató szól arról, hogyan ellenőrizhető újra egy `unused` ítélet.
+
+- **A sok hívást adó könyvtár-`--grep` összesítve jön:** a CLI-ben és MCP-ben is fájlonként egy sor, nagyon sok fájl esetén mappánként egy sor. A `--full` mindent megmutat.
+
+- **A nagyon általános szóval futtatott `locate --all` rövid marad:** az első néhány fájl után fájlonként egy okot ad, az alapértelmezett kimenet pedig mappákra szűkítést javasol.
+
+- **Az outline összehajtja a jegyzeteket és megjegyzéseket:** a metódus sorában `📝 N 💬 N` jelölés lesz belőlük, a TODO és FIXME sorok megmaradnak. A teljes szöveg `--full`-lal, metódusválasztóval vagy `notes`-szal jön.
+
+- **A `locate` jobban rangsorol:** a szövegen belüli szórész (`unread` az "unreadable"-ben) a leggyengébb találat, a teszt-fájl pedig már nem kerül a tesztelt forrásfájl elé.
+
+- **Megváltozott az index formátuma:** a frissítés utáni első futás egyszer újraindexeli a projektet.
+
+### Javítás
+
+- **A `--grep 'Type::method'` a teljes metódusnevet illeszti:** az `OrderService::cancel` már nem találja meg a `cancelAll`-t. A `callers` ugyanezt a javítást kapta.
+
+- **Az `impact` MCP-n át már nem akad el** bemenetre várva.
+
+- **A `callgraph.sh callers` és a `setup` működik:** a skill wrapper mostantól a binárisnak továbbítja őket; korábban a `callgraph.sh callers app/X.php::m` "Don't mix :: selector and plain file arguments" hibával leállt.
+
+- **Az `Event::listen` és a `$listen` a helyes listenerre kötődik:** az `Event::listen(OrderPlaced::class, [Notify::class, 'handle'])` mostantól a `Notify::handle`-re kapcsolódik; korábban a metódus-hivatkozást az eseménynek vehette. A `$listen` tömbben a string kulcs alatt felsorolt listener már nem kerül az előző osztály eseményéhez.
+
+- **A rossz úttal futtatott `callers` már nem ír ki semmit:** a `callers <rossz út>::m` "Not found ..." hibát ad "Did you mean <legközelebbi fájl>" javaslattal, a semmire sem illeszkedő minta pedig a stderr-en kiírja: "no call target matches ...". A projekt gyökeréhez viszonyított út alkönyvtárból futtatva is működik. Az MCP `find_callers` eszköz elgépelt fájlúttal ugyanazt a "Not found ... Did you mean" hibát adja.
+
+- **A `trace` teljes osztálynévvel azt az osztályt találja meg:** a `trace App\Http\Controllers\OrderController`-t már nem veszi át egy azonos nevű, máshol lévő, route-akcióként használt osztály. Ha egy rövid név egy route-os és egy nem route-os osztályé is, az eszköz mostantól félreérthetőnek jelzi, így választhatsz.
+
+- **A `trace --effects` minden hívási helyet mutat, és megnevezi a ki nem követett vendor-hívásokat:** egy hatásnál legfeljebb 4 hívási hely látszik, utána `+N (--full)`; a `trace --effects --full` (MCP-ben a `trace` `full` paramétere) mindet felsorolja. A vendor osztályba menő hívást, amelyet semmilyen szabály nem sorol be (például az `app(X::class)`-szal feloldott kliens), a lábléc megnevezi mint nem követettet, a `--to <hatás fajtája>` pedig megemlíti, ha semmi nem érhető el. A vendor `*Client` / `*Api` osztály `get`, `post`, `put`, `patch`, `delete`, `request` vagy `send` nevű metódusa `http ?`-ként jelenik meg.
+
+- **A modell-kapcsolatok számlálása mindenhol adatbázis-olvasás:** az `$order->items()->count()` (és az `exists`, `sum`, `get`, `first`, `pluck`, ...) a `trace --effects`-ben ciklusokon kívül is `db read`, nem csak bennük.
+
+- **Kevesebb téves N+1-jelölés:** a memóriában végzett műveletet már nem nézi lekérdezésnek: a már lefutott lekérdezés eredményét (`$rows = X::where()->get()`, majd `$rows->get($k)`), a gyorsítótárból jött értéket, a `collect(...)`-ot és a `sortBy` / `filter` / `map` láncokat. A `$rows->get()` mostantól a Collection metódusára oldódik fel, így a `callers Order::get` már nem listázza. Egy ismeretlen metódus soronkénti callbackjében (`->column(fn ($row) => ...)`) lévő lekérdezést `×loop?` jelöli.
+
+- **A könyvtárra futtatott `--grep` több definíciót mutat:** a `def` sorok között már szerepelnek a trait-ekben lévő definíciók és a találatok által hívott privát metódusok (`$this->m()`, valamint olyan osztályon hívott metódus, amely a trait-től vagy a szülőtől örökli azt).
+
+- **Az MCP `find_callers` elfogadja a `Class.field` mintát:** az `Order.status` ugyanazt adja, mint a CLI: a mezőt író helyeket és a hívókat.
+
+- **A `show --uses <Interface>` mutatja a container tageket:** a `tag([...], 'name')` és a `tagged(...)` sorok `bind`-ként, a tag nevével jelennek meg, akkor is, ha a tag `X::class` formában van megadva.
+
+- **A PHP relációkon át menő hívások feloldódnak:** a `foreach ($order->orderItems as $item)` ciklusban a `$item->product->method()` a modell relációin át követhető (a to-many reláció az elemet, a to-one a tulajdonságot adja), így a `callers`, az `unused` és a `trace --effects` látja. A frissítés utáni első futás egyszer automatikusan újraindexeli a projektet.
+
+- **JS / TS / Vue outline: a helyi változót nem téveszti össze importtal:** a helyi változón vagy paraméteren végzett hívást nem mutatja az azonos nevű importált függvény hívásaként.
+
+- **A `--strings` regex a betűk közti pontot szó szerinti pontnak veszi:** az `orders.show|orders.edit` csak ezeket a neveket találja.
+
+- **Az azonos nevű Vue / Inertia oldalak már nem keverik össze a kezelőiket:** több `Edit.vue` vagy `Create.vue` esetén egy sablonbeli kezelő, például `@submit="update"`, nem mutat más oldal metódusára. Ez javítja a téves `callers`-t és a téves funkció-szeleteket (`--format clusters`). A teszt-fájlok nem részei a szeleteknek.
+
+- **A Kotlin `open`, `sealed`, `override`, `private`, `inline`, `suspend` nevei nem törik el a fájlt:** változó-, property- vagy függvénynévként használva az outline teljes marad. A `remember { Foo() }` a változónak `Foo` típust ad, az egyedi getterű property pedig `name: Type [get]` alakban látszik, külön az azonos nevű függvénytől.
+
+- **A `callers` útvonalai a projektmappához képest relatívak:** akkor is, ha a projekt egy git-repó almappája (`ios/`, `android/`).
+
 ## v1.5.2 — 2026-12-01
 
 [Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.5.2)

@@ -8,6 +8,228 @@ Every release with its date, newest first: what was added, changed and fixed. Do
 
 [Install the latest version](https://callgraph.eu/#install)[Latest release on GitHub](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.6.0 — 2026-12-10
+
+[Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.6.0)
+
+### Added
+
+- **`--help` is a short overview, and `callgraph help` gives the rest:** `callgraph --help` lists the main commands on one screen. `callgraph help <command>` shows one command, `callgraph help all` shows everything. A usage error is one line that names the bad option and the closest valid form. `--format` names are checked: `--format nplus1` suggests `flow`, and a typo gets a "did you mean".
+
+- **The short form works without `show`:** `callgraph <dir> --grep X`, `callgraph <file>::method --body`, `callgraph app --format arch` and `callgraph <file>` (the outline) all work.
+
+- **`show [<path>] --uses X [--full]` lists every place that touches X:** one list, grouped by kind, one line per site as `file:line` with a short context. Kinds: `def` (declaration), `write` (`=`, `.=`, `??=`, `[]=`, `++`, `unset`), `read`, `call`, `key` (array and string keys such as `$a['x']`, `['x' => …]`, `request('x')`, `$request->input('x')`, validation rule keys), `const` and `tpl` (Blade). For a Laravel model member (`Order.status`) it also lists everything `field` reports: `col` (migration column with its type), `model` (fillable, casts, accessor), `rule` (validation), `res` (API Resource), `fact` (factory / seeder) and `fe` (frontend: TS type, `useForm`, `v-model`). The input is `x` (bare name), `Class.x` or `Class::x` (a member, including the class family) or `'x'` (string / key only). Each kind shows at most 4 sites, then `+N in M files`; `--full` lists all. A site with an uncertain receiver is marked `?`. In MCP, use the `search` tool with `kind: "uses"`. Covers PHP, Blade, the Laravel frontend touchpoints, JS / TS / Vue and Python. In JS / TS / Vue it finds TS interface / type members, class fields, Vue `defineProps`, template reads (`{{ order.status }}`), `v-model` writes and object keys. In Python it finds `self.x` writes and reads, class attributes, dataclass fields and dict keys. For `Class.x`, only receivers typed as that class (or its family) are certain; other receivers in files that mention the class are marked `?`. Example: `uses Order.status · col 1 · model 1 · rule 2 · res 1 · fact 2 · write 6 · read 8 · key 6 · tpl 4 · fe 3`, then lines like `col database/migrations/2024_01_02_000000_create_orders_table.php:14 string`, `rule app/Http/Requests/UpdateOrderRequest.php:12 required|in:new,paid,cancelled` and `write app/Models/Order.php:49 cancel =`.
+
+- **Frontend files are connected to each other and to the Laravel routes:** the call graph now has cross-file edges for JS / TS / Vue (imports, `new Cart`, `import * as lib`), Python (imports), Go (same or imported package) and Swift / Kotlin (a free function with a unique name); a module function called from a class method in the same file is found too. So `trace --effects`, `--to`, `--budget` and `--format hotspots` work across frontend files. A frontend call to the backend is linked to its Laravel route: `axios.<verb>`, `axios({ method, url })`, `fetch(uri, { method })`, Inertia `router.<verb>` / `visit`, `useForm().<verb>` and `route('name')`. The link is certain when the HTTP verb and the full URI (including the `/api` prefix) or the route name agree, otherwise it is marked `?`. A `trace` path now goes Vue handler → client module → route line → controller; `trace route:...` adds a `called from` line with the frontend caller; `callers` and `impact` of a controller action list the frontend function on a certain match. A trace target may be a whole file, a Vue page without the extension, or a path with the `@/` prefix.
+
+- **`show --uses <Class>` finds how a PHP class is used:** it lists implementers and subclasses (an abstract class is marked, and a class nobody references says "never referenced"), container bindings, config values such as `Foo::class` or `Foo@method` with their key path, `new`, static calls and type hints (capped). A full class name picks exactly one class. The MCP `search` tool description mentions `Class` and `config.key` as inputs.
+
+- **`show --uses <config.key>` follows a config key through the code:** for example `workflow.actions` shows the definition, its child values resolved to `Class::method` with `file:line`, and the code that reads the key (also prefix reads). A dynamic call in the reader is marked `?`. An unknown key lists the keys that exist.
+
+- **`field <Class>.<field>` works in any PHP project:** it lists where a class property is declared (visibility and type) and every place it is written or read, one `file:line` per site with the method name. Writes include `=`, `.=`, `??=` and other compound assignments, `[]=` (array element or append), `++` / `--`, `unset` and list destructuring. The header line shows the counts (`writes N, reads M`). A site counts for the class when it uses `$this`, `self`, `static` or `parent` inside the class, its ancestors, descendants or traits, or `Class::$field`; another class's own `$this->field` is left out. Access through a variable (`$order->status`) is certain when the variable name refers to the class or only that class family declares the field, otherwise it is marked `?`. An unknown class prints one line plus the classes that declare a field of that name. For a Laravel model the usual touchpoint list now also has `write` / `read` lines; a Laravel class that is not a model uses the generic mode. The MCP `field` tool description is updated. Before, `field` only worked in Laravel projects, and nothing found `->field =` writes (`--strings` finds string literals, `--grep` finds calls).
+
+- **`CALLGRAPH_TIMING=1` prints where the time goes:** set it and every project query writes a timing breakdown to stderr (file walk, refresh / analyze, load, index build, save, render; for MCP also the call itself). Use it to find out why a query is slow. Off by default; the normal output does not change.
+
+- **`callers` sorts PHP name-only matches into probable and uncertain:** for a PHP class method, `callers <file>::<method>` now shows a `== probable (≈) — name match: one declaring class or a variable named after it` section between the certain callers and the `== uncertain (?)` section. A call whose receiver type is unknown moves there when the receiver variable or property is named after the class (`$order->cancel()`, `$this->order->cancel()`, `$orderItem` for `OrderItem`), or when only one class family (the class, its parents and children) declares that method name, the name is not a common one like `save` / `find` / `handle`, and the family has no `__call`. Other name-only matches stay under `?`. A private method of another class is never offered as a name-only match, and common Collection / HTTP-response names (`reject`, `attach`, `pluck`, `json`, `status`, ...) are not guessed, so there are fewer false `?` callers and fewer bogus `--effects` lines. Example: with `Ledger::post` and `WebhookClient::post`, `$ledger->post()` is probable and `$client->post()` stays uncertain.
+
+- **`CALLGRAPH_DEBUG_UNRESOLVED=1` shows what stayed unresolved:** a troubleshooting aid that prints to stderr how many PHP method calls could not be resolved, grouped by receiver shape, with examples. Off by default; the normal output does not change.
+
+- **Top-level PHP functions are definitions:** functions in a procedural file (also inside a namespace and inside `if (!function_exists('x'))` guards) are listed in the file outline in a `functions (N):` section, and `--body file.php::fname` and `callers file.php::fname` work for them. Calls, strings and branches inside a function now belong to that function instead of `__top__`, and the `__top__` body no longer includes function bodies.
+
+- **`trace <target> --effects [--depth N]` shows what a route or method can cause:** one line per kind of side effect (`db write`, `db read`, `event` as event → listener, `queue`, `mail`, `http`, `cache`, `files`, `log`), each with the first call site as `file:line`. It follows calls through services, events / listeners and jobs up to depth N (default 5, at most 8). The target is `route::name`, `route:POST:/uri`, a URI, `Controller::method`, `Class@method` or `file.php::method`. An effect reached only through a name-only match, or through a listener that is not registered for the event, is marked `?`; a footer line says what was not followed (name-only calls, methods beyond the depth). In MCP, the `trace` tool takes the new `effects` and `depth` parameters (`depth` 1-8). Laravel HTTP client chains such as `Http::timeout(10)->get($url)` or `Http::withHeaders([...])->post($url)` (also over several lines) show as `http`. Laravel / PHP first; JS `fetch` / `axios` calls are covered at the basic level. Example: `callgraph.sh trace OrderController::store --effects` prints `effects of OrderController::store (depth 5; 13 methods)`, then lines like `queue SyncInventory::handle app/Services/OrderService.php:38` and `http Http::post app/Services/PaymentService.php:17`.
+
+- **`trace <A> --to <B> [--depth N]` shows the call path between two targets:** one numbered line per step with the call site as `file:line`, up to depth N (default 6, at most 8). The targets take the same forms as `--effects`. A hop through an event → listener, a queued job, an observer, a notification or an interface implementation gets its own line (for example `event OrderPlaced →`); for an explicitly registered listener the line also shows where it is registered (`event OrderPlaced → (app/Providers/EventServiceProvider.php:13)`). Up to 2 alternative paths are shown, one line each. If there is no certain path, it tries name-only matches and marks those steps `?`; if there is still none, it says so, shows how far it got and gives a hint (`--depth` or `callers`). In MCP, the `trace` tool takes the new `to` parameter. Example: `callgraph.sh trace OrderService::place --to SendOrderConfirmation::handle` prints `1. OrderService::place app/Services/OrderService.php:37`, then `event OrderPlaced →`, then `2. SendOrderConfirmation::handle app/Listeners/SendOrderConfirmation.php:11`.
+
+- **`show <dir> --format arch` shows the project's architecture in about 25 lines:** the same as the MCP `outline` tool with `format: "arch"`. Three parts. `layers` lists each layer (controller, service, repository, model, middleware, request, event, listener, job, mail, ...) with its folder and method count, then the layer-to-layer call counts (`calls: controller→service 4, service→repository 4, ...`; wiring such as service→listener is included). `violations` lists calls that skip or go against the layer order, for example a controller calling a repository directly; this also works when the call goes through a global helper function, which is shown with its definition site. Events, listeners, jobs, mails and notifications are never reported as violations, calls into route / config / helper layers are not violations, PHP helper classes under `app/` are not taken for the `route` layer, `--full` lists every violation and cycle, and controller→repository skips are reported only when the project has at least 3 service files. `cycles` lists method-level call cycles, class-level cycles and constructor-injection cycles, each with the call or injection sites; a small group is shown whole, a bigger one notes `group of N`, and a loop that is only inheritance (child and parent) is not reported. Example: `DashboardController::index → orders_by_status() (app/Support/helpers.php:4) → OrderRepository::findByStatus (…:9, …:6)` under `violations`, and `ctor cycle OrderService → PaymentService → StockService → OrderService (file:line, …)` under `cycles`.
+
+- **`show <dir> --format unused [--full]` lists PHP methods nobody calls:** the same as the MCP `outline` tool with `format: "unused"`. Not reported: route actions and invokable controllers / actions, magic methods, listener, job, middleware, mail and notification hooks, Eloquent relations, accessors / mutators, scopes, methods called from Blade or Vue templates, interface implementations whose interface method is used, and methods called dynamically (`$this->$method()` with a name built from a string in the class such as `'export' . ucfirst($type)`, `call_user_func([$this, 'x'])`, `[$this, 'x']`, `'Class@method'` config strings). A mention in a docblock does not count as use. Methods called only from tests are listed separately (`tests only`). Each row has a confidence, `high` or `medium`; medium rows end with `?`. A class nobody references at all is one line (`MegaReport … (whole class unused: 141 methods)`); `--full` lists everything.
+
+- **`trace <target> --budget [N]` shows what you need to change X, in about N tokens:** the default is 600. The output has the method's body (clipped), its callers with the call lines, its callees' signatures, event / listener and job hops, and test callers. The most important lines come first (by centrality and distance), and a footer says how much was left out. In MCP, the `trace` tool takes the new `budget` parameter.
+
+- **`--strings` on a directory says when it skipped gitignored folders:** it adds `(skipped N gitignored dirs: ... — pass the path to include)`, so a missing hit is not a mystery.
+
+- **`trace --effects` knows Python, Rust and Go:** it now lists side effects for these languages too: files, `http`, `db`, `log` and the new kind `exec` (running another program: `subprocess` in Python, `Command` in Rust and Go). For a language without such rules the output says so instead of claiming "no side effects found". The footer also lists the dynamic calls that were not followed, as `file:line`, so you can see where the path may continue.
+
+- **`trace` targets accept full class names:** `App\Billing\Invoice::total`, `\App\Billing\Invoice::total` and a leading `@` work, not only the short name. When two classes share a short name, `--budget` prints one line naming both files (then use `file::method`), and `--effects` and `--to` mention it in the header.
+
+- **`callers Class.field [--depth N]` follows a field to the routes:** also `App\Models\Order.status`. Level 0 lists the places that write the field, per method (`?` = the receiver type is unknown); levels 1..N list who calls those methods, up to the routes. In MCP, `find_callers` with a path and the method name of a property does the same.
+
+- **Dynamic calls in PHP are followed:** `app($class)->{$method}()` driven by a config key (`'Class@method'`, or `X::class` under the key that method reads; a class without a method goes to `handle` / `__invoke`), `$this->{'on' . $x}()` (your own methods with that prefix) and maps of class constants in the same file now get `?` edges. The `trace --effects` footer says `? N dynamic call followed by config / name (file:line)`, and the effects behind such a call are marked `?`.
+
+- **N+1 queries in loops (PHP):** calls inside `foreach` / `for` / `while` / `do` and collection callbacks (`each`, `map`, `filter`, ...) are marked. `trace --effects` marks a database read or write in a loop with `×loop`, and one through a helper with `×loop? ← File.php:14`. A loop over eager-loaded data (`with('rel')`) is not flagged; a relation access in a loop over a query is `?`. `show <file> --format flow` prints one line per loop that runs a query, for example `loop L13-15 foreach Customer::all() → query? L14 ...`, and `--format json` shows `"inLoop": true`. The loop variable of `foreach (Model::...->get() as $x)` is typed, so `$x->m()` resolves.
+
+- **`show <file> --format api` lists inherited methods:** an `inherited:` section shows the visible methods that come from parents and traits with their source (order: class, trait, parent; `(trait via X)`), an overriding method gets `overrides X::m`, and a vendor parent is summarised as `+N from Model`. At most 12 are shown, `--full` shows more.
+
+- **The Vue outline shows what the template reads and binds:** under `template()` one line lists the data the template reads and the child components it binds, for example `reads order.id, … · binds StatusBadge :status=…`. A script local that shadows a prop of the same name is pointed out.
+
+- **`--format hotspots|arch|unused|routes|events` works without a path:** the command runs on the project root.
+
+- **`method_body` and `--lines` take a plain line range:** a range without a method name prints those lines of the file, also on Vue files. `__top__` with a range prints the requested lines. In MCP, `lines` can be a number, `[a, b]` or text such as `L120-L140`. If the range lies outside the named method, the answer says how to ask for a file range instead.
+
+- **`--strings` also finds Vue template attribute names:** `data-testid` and `:data-state` are found, not only their values.
+
+- **`locate route::orders.show` finds named routes through the route table:** resource routes and group name prefixes are followed. A new `route:GET:/orders/5` term finds the route for a verb and URL.
+
+- **The one-file `--format summary` lists methods by length:** each method shows its branches (cc) and nesting depth. The file `--format hotspots` shows the depth too.
+
+- **MCP `search` and `find_callers` accept `query`:** it is another name for `pattern`. The `find_callers` description now says it can be narrowed by `path` (folder) or `layer`.
+
+- **`--format unused` finds dead branches:** it follows the calls from every entry point (routes, commands, jobs, listeners, tests) across the whole project. Methods that call each other but that nothing reachable ever calls are shown as one line: `dead branch (3): A → B, C dir/{A.php:7,18, …}`. A branch reached only through a name-only (`?`) call is marked `medium ?`. Methods reached only from tests, even indirectly, join `tests only`. The header shows `N dead branches` and `M unreachable from K entry points`.
+
+- **`impact` lists the tests that cover a changed symbol:** for each changed symbol it shows the tests that reach it through the call graph, also several hops away (`(3 hops)`), with `?` when only a guessed call connects them. When the test runner is known it adds a ready `run:` line (Laravel `php artisan test --filter`, Pest, PHPUnit, pytest `-k`, cargo test, vitest / jest, go test).
+
+- **`--format coverage` lists untested methods:** after the docblock coverage, a new section shows, per file, the methods that no test reaches in the call graph, with line numbers: `untested 3/14: recalculate L60, …`.
+
+- **`trace A --to B` shows the points every path must pass:** a last line `must pass: X::m :12 · Y::n :30` names the methods that every path from A to B goes through. `must pass: every step` means a single path where all steps are needed, `none` means there is no common point, and `?` marks that a guessed call could bypass the point. With `--to "db write"` (or another effect kind) it shows the single place every reached write passes through.
+
+- **`trace X --budget N` keeps the closest items:** the items that fit the budget are chosen by how close they are to X in the call graph, so direct callers and callees win over popular but distant methods.
+
+- **`locate` with several terms lifts connected files:** a file lower in the list that the call graph connects to another term's match moves up, with a reason line such as `~ "term" (called by X)`.
+
+- **`show <dir> --format clusters` shows feature slices:** (aliases `features`, `slices`) groups of files that belong together, found from the calls between files. Each slice is one line, `feature: refund (8 files) · cohesion 1.00`, then its files and its links to other slices (`links → order (3 calls)`). `--full` lists everything. The top level of route files does not join a slice. In MCP it is a value of the outline `format` parameter.
+
+- **Feature tests that call the app over HTTP reach the controller:** Laravel / PHPUnit / Pest calls such as `$this->get('/contacts')`, `->post`, `->putJson`, `route('name')` and `actingAs(...)->get(...)` now link to the controller action through the route. So `impact` lists those tests as tests to run, and `--format coverage` no longer reports that code as untested. A URL built from variables is matched with `?` for the variable part.
+
+- **Eloquent scopes called on a relation or on the logged-in user are found:** `$account->contacts()->filter()` and `Auth::user()->account->contacts()->orderByName()` (also `auth()->user()` and `$request->user()`) resolve to the model's `scopeX` method, so `callers`, coverage and `impact` see these calls.
+
+- **`callgraph stats` shows more detail, still local only:** the old `other` row is split into hook, help, setup and analyze rows, and hook calls no longer distort the command-order data. New lines show heavy outputs by variant (format / view), user errors by kind, and where the agent went when it skipped the `locate` list. Nothing new is sent with telemetry.
+
+- **MCP tool names work as CLI words:** `find-callers` or `find_callers` runs `callers`, `project_profile` runs `profile`; `outline` and `method_body` work too. A mistyped command suggests the closest one. `--help` now lists Kotlin.
+
+### Changed
+
+- **A plain `callgraph <file>` prints the outline instead of raw JSON:** raw JSONL is still available with `--json` or `callgraph analyze <path>`, and `--format json` gives the JSON view. Scripts that read the old default output need one of these.
+
+- **MCP tool list and startup instructions are smaller again:** descriptions are shorter, the `project` parameter needs no explanation text, and the `notes` and `projects` tools are listed only when they are useful. A new `guide` topic, `guide {topic: "formats"}`, lists the view formats. The tools themselves behave the same.
+
+- **The `SKILL.md` skill is shorter and has a question router:** it maps a question to the command that answers it (cycles, hotspots, unused code, N+1 / flow, events, effects, paths, budget, field / uses, line ranges).
+
+- **`trace` shows listeners and jobs:** under `fires X` and `dispatches Y` there is one line per listener or job with its direct effects (mail, db, ...) and where it is registered. The output ends with one tip line: `more: --effects · --to <B> · --budget`.
+
+- **`--format unused` reports fewer false positives:** methods that override framework methods (for example a model's `save`) and methods called through a relation property are not listed. A wholly unused class stays one line even with `--full`. Skipped entry points and dynamic calls are named when there are few, and a "name in a string" hit says where the string is.
+
+- **`--format arch` is clearer about cycles:** a cycle group names all its classes, call lines and constructor-injection lines are labelled, and a constructor ring that is also a method cycle is one line. Calls between layers that go through events are marked `(events)`. In `--format hotspots`, a generated numbered series of callers counts as one.
+
+- **Numbered series collapse in `--strings` and the compact `--grep` list:** siblings such as `buildSection001` ... `buildSection140` become one line. The `?` legend appears only when a `?` line is shown, and the repeated body tip is gone.
+
+- **`trace --effects` knows more database calls:** a model's own `save()` override (that calls `parent::save()`) and Eloquent base methods count as db writes and reads. The footer names the name-only calls it did not follow.
+
+- **`--grep ... --depth` shows frontend callers of a route:** a frontend call linked to a route by an uncertain URI match now appears as a `?` caller.
+
+- **The anonymous-usage-counts hint is daily and clearer:** it appears once a day on any tool, only until you decide, never in CI or with `DO_NOT_TRACK`, and explains better what would be shared. Turning it on still needs you in a terminal.
+
+- **`trace` shows more of the effects and the path:** `trace <A> --to <B>` prints a `⇒` line after the path with the effects of B itself. `--to <effect kind>` (`http`, `mail`, `db write`, ...) shows the shortest paths (at most 3) to the places that cause that effect. `trace --effects` goes 5 levels deep by default (was 4), and when the effect sits in a deeper method, the line shows where the flow enters that method (`← OrderService.php:32`).
+
+- **`trace --budget` is more exact:** the body lines carry their real line numbers, the callee labels (interface, trait, abstract, implementation) are correct, and file-level caller rows no longer repeat the path.
+
+- **`--format unused` finds never instantiated classes:** a concrete PHP class with no `new`, `::class`, config or type-hint reference is reported as "never instantiated", even when its methods implement an interface. When the scope has other languages, or no PHP, the header says that only PHP is checked.
+
+- **The MCP server keeps a warm index per project:** a repeated project-wide query (`callers`, `impact`, `locate`, `trace`, `arch`, `hotspots`, `profile`, grep across the project) on an unchanged project no longer walks the directory tree. It only checks the timestamps of the known files and folders, so edits and new or deleted files are still seen immediately. File-watcher events refresh only what changed, and a full re-check runs at most every 60 s (`CALLGRAPH_WARM_SAFETY_SECS`, `0` = off). At most 3 projects stay in memory (`CALLGRAPH_POOL_ROOTS`), within a budget of about 256 MB (`CALLGRAPH_POOL_MB`). One-shot runs from the command line behave as before.
+
+- **A call in a multi-line chain is reported at its own line:** each method call is shown at the line of its `->name(`, not at the first line of the chain. This affects every output that shows call lines.
+
+- **`callers Type::method` prints the same sectioned text as `callers file.php::method`:** JSON lines now come only with `--format json`; scripts that read the JSON output of `callers Type::method` need that flag.
+
+- **`show <dir> --format hotspots` ranks the most central methods of a project:** on a directory it now lists the top 15 methods by PageRank over the call graph, one line each: `Class::method file:L-L pr:… in:… out:…`. `pr` is a score from 0 to 1000; `in` and `out` count the certain callers and callees, including callers through inheritance and traits (`$this->m()` resolved via the class hierarchy). On a single file the output is unchanged.
+
+- **String-named Laravel events are wired to their listeners:** `Event::listen('order.archived', [ArchiveAudit::class, 'onArchived'])`, `Event::listen('x', Listener::class)` and string keys in the `$listen` array are linked to the `event('order.archived')` / `Event::dispatch('order.archived')` calls. So `callers ArchiveAudit::onArchived` finds the dispatch, the `events` view lists these events, `trace --to` shows the hop as `event 'order.archived' →`, and `trace --effects` lists the string event. A wildcard listener (`order.*`) is matched and marked `?`. Only names containing `.`, `:` or `*` are recognized as event names.
+
+- **PHP calls on typed closure parameters, `@var` properties and fluent methods resolve:** typed parameters of closures, arrow functions and top-level functions resolve calls on them, so `$orders->each(fn (Order $o) => $o->cancel())` gives `Order::cancel` instead of an uncertain `?` name match; an untyped closure parameter no longer inherits the type of an outer variable. A property typed only by a docblock `@var Order` types `$this->prop->m()`, and `@var OrderItem[]`, `array<OrderItem>`, `list<OrderItem>` or `Collection<OrderItem>` give the element type for `foreach ($this->items as $i)`. A method that returns `self`, `static` or `$this` (native type, `@return`, or docblock-only `@return $this`), or only ever does `return $this`, keeps the class for the next call, so `$q = $this->scoped(); $q->m()` and chains like `$this->a()->a()->b()` resolve, also across files: `X::make('k')->id(1)->push()` gives certain callers, paths and effects.
+
+- **MCP tool list is smaller:** the descriptions of the read-only tools and of their parameters (for example `project`) are shorter, and the `next` tool is listed only when next suggestions are turned on (`--next` or `CALLGRAPH_NEXT=1`; it behaves the same when on). The AI client loads far less text at the start of every session. The tools themselves behave the same.
+
+- **`--body <file>::<method> --lines a-b` returns the method's lines in that range:** the same applies to the MCP tool `method_body` with both `method` and `lines`. The header shows `· lines a-b`; a range outside the method says so. Before, the range silently returned the raw file lines.
+
+- **`--strings` finds array keys in more places:** string literals inside Blade template expressions (`{{ $row['status'] }}`, directives) are now indexed, and two-letter PHP literals such as `'id'` or `'no'` are kept (everything under 3 characters was dropped before). The text of double-quoted PHP strings with variables is searchable too: `"Order $id not found"` is found by `--strings 'Order not found'`, and the stored text keeps the variables as written (`"done: $n keys"`), so a search with the variable matches too, and a bare key such as `"Status: $row[status]"` is found by `--strings status`, like `$row['status']`. In procedural PHP views the visible HTML text and the text attributes (`title`, `alt`, `placeholder`, `aria-label`, `value`) around `<?php ?>` / `<?= ?>` are searchable, and a match shows the source line instead of only the quoted text (`L3 __top__ <h2>Shipping address</h2>`); text inside a function belongs to that function. The first run after updating re-indexes the project once (this also covers the PHP changes above).
+
+- **`field` and `show --uses` trust the known type of the receiver:** when the variable's type is known (typed parameter, `@var` property, promoted constructor property), the same class gives a certain site and another class is dropped, instead of a `?` guess. `--uses Class::method` takes its calls from the same call index as `callers`, so they are equally certain. When two classes share a short name, the first line names both and the full name picks one. `DB::table()->...->update()` style facade chains are no longer offered as name-only `?` callers (also in `callers` and `impact`). `--uses` shows one site per file first within each kind, a `key` line that repeats a `read` / `write` line is dropped (PHP), and `field` lists four read files instead of three.
+
+- **Directory `--grep` is one line per hit by default:** each hit is one line, followed by a `def file:line` line for each resolved target. `--full` gives the previous, longer form. Scripts that parse the old directory `--grep` output need `--full`.
+
+- **Shorter outline and `--format api` for generated-looking classes:** numbered sibling methods such as `buildSection001` ... `buildSection140` collapse into one line, listing only the members that differ; `--full` expands them. Call lists use the short class name when the file imports the class.
+
+- **`callers` output is leaner:** the header no longer has the `[method · class ...]` part, the first level is called `direct callers`, a route or top-level caller is shown as `routes/api.php:6 (route)`, and procedural functions are shown without the `__top__::` prefix.
+
+- **`--format arch` shows cycles more compactly:** the common directory of a cycle is written once, and a class cycle and its constructor cycle over the same classes are merged into one line marked "no method loop".
+
+- **File-mode `--format hotspots` is easier to read:** it has a header, short names, and real in / out counts.
+
+- **Vue / JS files show a `properties (N) L8:` line** in the outline.
+
+- **Smaller MCP tool schemas:** the tool definitions are more compact without losing any information (an explicit `null` for a parameter is still accepted). The `search` and `trace` descriptions now mention `uses` and `effects` / `to` / `budget` with `file::method`, and the tool list in the server instructions lists `field`, `project_profile` and `trace`.
+
+- **`next` suggestions read the compact `--grep` form.**
+
+- **Graph views are faster:** `--format arch|hotspots|unused` and `trace --effects|--to|--budget` no longer build the caller index. The call graph is saved in `.callgraph/calls.bin` (with a checksum, size-capped) and is rebuilt silently when any file changes or the file is damaged. Ranking and `arch` results are kept in memory while the project is unchanged, so repeated calls on the MCP server are near-instant, and `show` skips an unneeded pass for plain `arch` / `unused` / `hotspots`. The output is unchanged. `CALLGRAPH_TIMING=1` shows new steps (call_graph, pagerank, arch, graph_view, uses, field). The index format changed, so the first run after the update re-indexes once automatically.
+
+- **`callers` of a PHP trait or parent method also finds calls through an interface:** when the classes that use the method implement an interface, calls on that interface are listed as `via Interface`. A descendant that gets the method from a nearer body is no longer listed.
+
+- **`--grep X --depth N` continues past JS / TS / Vue functions to their importers:** for example a Vue page that calls an API module function which posts to a route. Rows that hang on an uncertain link keep their `?`.
+
+- **`trace --budget` finds more of the event wiring:** listeners found only by their `handle(Event $e)` type hint are listed (marked `?`), and one more hop is shown: the job a listener dispatches.
+
+- **`callers Class.field` shows writers reached through config-driven dispatch:** such a writer appears with its config entry, for example `config/workflow.php:6 archive → Dispatcher::run … (dynamic) ?`, and `--depth` continues from the dispatcher.
+
+- **`show <file> --format flow` says more about loops:** a loop that calls project code but runs no query gets one `no query` line, and a loop whose calls leave the file says `no query here (unchecked: …)`.
+
+- **`--format arch` is easier to read:** cut lists end with `(--full)`, and method cycles are listed before constructor-only cycles.
+
+- **The outline names hidden standard calls when there are few:** for example `(+2 std: count, strlen)`.
+
+- **`--grep` "did you mean" prefers callable names:** suggestions favour methods and functions over types and framework built-ins.
+
+- **`locate` ranks more sensibly:** a method nothing calls shows `callers: 0` (not for entry points and hooks) and ranks lower. A file named like the term plus a role (`RefundService`, `RefundsController`) or placed in the term's folder ranks higher. Hits that match only a too-general word no longer take the top places. The name-only marker now reads `+N name-only ?`.
+
+- **The skill docs are clearer:** `<dir>` may be `.`, `--strings` is a plain substring search, and there is a short note on how to double-check an `unused` verdict.
+
+- **A directory `--grep` with very many calls is summarized:** in the CLI and in MCP the answer is one line per file, or one line per folder when there are very many files. `--full` shows everything.
+
+- **`locate --all` with a very general word stays short:** after the first few files it lists one reason per file, and the default output suggests narrowing to folders.
+
+- **The outline folds notes and comments:** they become a `📝 N 💬 N` marker on the method line, TODO and FIXME lines stay. The full text comes with `--full`, a method selector, or `notes`.
+
+- **`locate` ranks better:** a word part inside a string (`unread` in "unreadable") is the weakest kind of match, and a test file no longer ranks above the source file it tests.
+
+- **The index format changed:** the first run after the update reindexes the project once.
+
+### Fixed
+
+- **`--grep 'Type::method'` matches the whole method name:** `OrderService::cancel` no longer matches `cancelAll`. `callers` has the same fix.
+
+- **`impact` over MCP no longer hangs** waiting for input.
+
+- **`callgraph.sh callers` and `setup` work:** the skill wrapper now forwards them to the binary; before, `callgraph.sh callers app/X.php::m` failed with "Don't mix :: selector and plain file arguments".
+
+- **`Event::listen` and `$listen` link to the right listener:** `Event::listen(OrderPlaced::class, [Notify::class, 'handle'])` now links to `Notify::handle`; before, the method reference could be taken as the event. In the `$listen` array, a listener listed under a string key is no longer attributed to the previous class event.
+
+- **`callers` with a wrong path no longer prints nothing:** `callers <wrong path>::m` reports "Not found ..." with a "Did you mean <closest file>" hint, and a pattern that matches nothing prints "no call target matches ..." on stderr. A path relative to the project root also works when you run it from a subdirectory. The MCP `find_callers` tool with a mistyped file path now returns the same "Not found ... Did you mean" error.
+
+- **`trace` with a full class name picks that class:** `trace App\Http\Controllers\OrderController` is no longer taken over by a same-named class elsewhere that is a route action. A short name shared by a routed and a non-routed class is now reported as ambiguous, so you can pick one.
+
+- **`trace --effects` shows every call site and the vendor calls it did not follow:** each effect lists up to 4 call sites, then `+N (--full)`; `trace --effects --full` (MCP `trace` with `full`) lists all of them. A call into a vendor class that no rule classifies (for example a client resolved with `app(X::class)`) is named in the footer as not followed, and `--to <effect kind>` mentions it when nothing is reachable. A method named `get`, `post`, `put`, `patch`, `delete`, `request` or `send` on a vendor `*Client` / `*Api` class is shown as `http ?`.
+
+- **Model relation counts are database reads everywhere:** `$order->items()->count()` (also `exists`, `sum`, `get`, `first`, `pluck`, ...) is a `db read` in `trace --effects` also outside loops, not only inside them.
+
+- **Fewer false N+1 marks:** work on data in memory is no longer taken for a query: the result of a query that already ran (`$rows = X::where()->get()` and then `$rows->get($k)`), cached values, `collect(...)` and chains with `sortBy` / `filter` / `map`. `$rows->get()` now resolves to the Collection method, so `callers Order::get` no longer lists it. A query inside a per-row callback of an unknown method (`->column(fn ($row) => ...)`) is marked `×loop?`.
+
+- **Directory `--grep` shows more definitions:** the `def` lines now include definitions inside traits and private methods called by the hits (`$this->m()`, and calls on a class that inherits the method from a trait or parent).
+
+- **MCP `find_callers` accepts `Class.field`:** a pattern such as `Order.status` gives the same answer as the CLI: the places that write the field and its callers.
+
+- **`show --uses <Interface>` shows container tags:** `tag([...], 'name')` and `tagged(...)` lines are listed as `bind` with the tag name, also when the tag is written as `X::class`.
+
+- **PHP calls through relations are resolved:** `$item->product->method()` inside `foreach ($order->orderItems as $item)` is followed through the model relations (a to-many relation gives the element, a to-one relation the property), so `callers`, `unused` and `trace --effects` see it. The first run after updating re-indexes the project once automatically.
+
+- **JS / TS / Vue outline: a local variable is no longer mistaken for an import:** a call on a local variable or parameter is not shown as a call on an imported function of the same name.
+
+- **`--strings` regex treats a dot between letters as a literal dot:** `orders.show|orders.edit` matches those names only.
+
+- **Same-named Vue / Inertia pages no longer mix up their handlers:** with several `Edit.vue` or `Create.vue`, a template handler such as `@submit="update"` no longer points at another page's method. This fixes wrong `callers` and wrong feature slices (`--format clusters`). Test files are not part of slices.
+
+- **Kotlin names like `open`, `sealed`, `override`, `private`, `inline`, `suspend` no longer break the file:** used as variable, property or function names they leave the outline complete. `remember { Foo() }` gives the variable the type `Foo`, and a property with a custom getter shows as `name: Type [get]`, separate from a same-named function.
+
+- **`callers` paths are relative to the project folder:** this also holds when the project is a subfolder of a git repository (`ios/`, `android/`).
+
 ## v1.5.2 — 2026-12-01
 
 [Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.5.2)
