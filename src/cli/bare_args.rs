@@ -160,6 +160,14 @@ pub(super) fn unknown_command(args: &[String], lang: Lang) -> Option<String> {
         [show, word, ..] if show == "show" => word,
         _ => return None,
     };
+    // kapcsoló (`--project …`) nem parancs; más projekt-gyökérnél a munkamappához mért létezés-próba nem dönthet
+    if word.starts_with('-')
+        || args
+            .iter()
+            .any(|a| a == "--project" || a.starts_with("--project="))
+    {
+        return None;
+    }
     let wordlike = !word.is_empty()
         && word
             .chars()
