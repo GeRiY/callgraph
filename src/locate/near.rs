@@ -100,6 +100,9 @@ fn near_symbol(graph: &CallGraph, node: NodeId, seeds: &[NodeId]) -> Symbol {
 
 /// A rangsor a gráf-közelséggel: emelés és holtverseny-bontás (a modul leírása szerint). `rel` a gráf fájlútját a
 /// rangsor útjának alakjára hozza; `terms` a kifejezések száma (egy kifejezésnél a rangsor változatlan).
+/// Ennyi elöl álló fájl nem kap gráf-pontot (már látszik).
+const LIFT_FROM: usize = 2;
+
 pub(crate) fn lift(
     mut files: Vec<FileMatch>,
     graph: &CallGraph,
@@ -203,21 +206,14 @@ pub(crate) fn lift(
             };
             let near = value / top;
             closeness[at] += near;
-            if near < NEAR_MIN || !plain(file) {
+            // az első két fájl már elöl van, a kifejezésre szövegesen illő fájlnak a gráf-sor csak zaj (token)
+            if at < LIFT_FROM || near < NEAR_MIN || !plain(file) {
                 continue;
             }
-            // a kifejezésre szövegesen már elért súly (az erős egyezésű fájl nem kap pontot)
-            let kind = file
-                .hits
-                .iter()
-                .filter(|hit| hit.term == term)
-                .map(|hit| hit.kind)
-                .min();
-            if kind.is_some_and(|kind| kind <= Kind::RoleName) {
+            if file.hits.iter().any(|hit| hit.term == term) {
                 continue;
             }
-            let have = kind.map_or(0, weight) as f64 * rarity;
-            let gain = weight(Kind::Graph) as f64 * rarity * near - have;
+            let gain = weight(Kind::Graph) as f64 * rarity * near;
             if gain >= 1.0 {
                 found[at].push(Near {
                     term,

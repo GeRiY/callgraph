@@ -46,6 +46,11 @@ fn foreign(rel: &str) -> bool {
         || rel.contains("/node_modules/")
 }
 
+/// Route-definíciós fájl (`routes/api.php`, `routes/web.php`): a felső szintje nem köt funkciót.
+fn route_file(rel: &str) -> bool {
+    rel.starts_with("routes/") || rel.contains("/routes/")
+}
+
 /// Útvonal-csomópont (`POST /api/refunds`): szintetikus, de nem a fájl `__top__`-ja.
 fn route_node(node: &Node) -> bool {
     node.has(FLAG_SYNTHETIC) && node.name.as_ref() != "__top__"
@@ -104,6 +109,10 @@ impl FileNet {
             let Some(from) = local_of(info) else {
                 continue;
             };
+            // a route-fájl felső szintje (`Route::post(…, [X::class, 'store'])`) a route-tábla, nem funkció
+            if info.has(FLAG_SYNTHETIC) && route_file(&net.paths[from]) {
+                continue;
+            }
             for edge in graph.callees(id) {
                 let category = category_name(edge.category);
                 if category == "wire_route" {
