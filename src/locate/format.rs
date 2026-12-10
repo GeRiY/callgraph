@@ -14,6 +14,8 @@ use super::terms::{Term, TermKind};
 pub(crate) const DEFAULT_FILES: usize = 5;
 /// Ennyi fájlnál több találat: a kifejezés túl általános.
 pub(crate) const TOO_GENERAL: usize = 30;
+/// A túl általános kifejezés mappánkénti sorában ennyi mappa.
+const FOLDERS: usize = 4;
 
 /// A kiírandó eredmény: a kifejezések és a rangsorolt fájlok.
 pub(crate) struct Report<'a> {
@@ -84,7 +86,13 @@ impl Report<'_> {
                     ""
                 }
             ));
-            let budget = Budget::of(rank == 0, level);
+            // `--all` túl sok fájllal: az első `DEFAULT_FILES` után fájlonként egy sor (különben a széles kifejezés
+            // fájlonként több sora több száz sort adna)
+            let budget = if self.all && k > TOO_GENERAL && rank >= DEFAULT_FILES {
+                Budget::one_row()
+            } else {
+                Budget::of(rank == 0, level)
+            };
             for reason in pick_specific(group(&file.hits), budget, &general) {
                 out.push_str(&format!(
                     "   {}\n",
@@ -158,6 +166,37 @@ impl Report<'_> {
             .collect()
     }
 
+    /// A túl általános kifejezésnél a találatok mappánként (a legtöbb találatú `FOLDERS` mappa, darabszámmal): a
+    /// szűkítéshez a mappa neve adható meg kifejezésként.
+    fn by_folder(&self) -> String {
+        let mut counts: Vec<(&str, usize)> = Vec::new();
+        for file in self.ranked {
+            let dir = file
+                .path
+                .rfind(['/', '\\'])
+                .map_or("", |at| &file.path[..=at]);
+            match counts.iter_mut().find(|(seen, _)| *seen == dir) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((dir, 1)),
+            }
+        }
+        // a darabszám szerint csökkenő, azonosnál az első előfordulás (a rangsor) sorrendjében
+        counts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        let mut list: Vec<String> = counts
+            .iter()
+            .take(FOLDERS)
+            .map(|(dir, n)| format!("{} {n}", if dir.is_empty() { "./" } else { dir }))
+            .collect();
+        if counts.len() > FOLDERS {
+            list.push(format!("+{}", counts.len() - FOLDERS));
+        }
+        let list = list.join(" · ");
+        crate::tf!(
+            "by folder: {list} — add a folder name as a term to narrow\n",
+            "mappánként: {list} — szűkítéshez add meg a mappa nevét kifejezésként\n"
+        )
+    }
+
     /// A záró sorok: találat nélküli és túl általános kifejezések, további fájlok.
     fn footer(&self, out: &mut String, shown: usize) {
         let files_per_term = self.files_per_term();
@@ -180,10 +219,16 @@ impl Report<'_> {
             let TermKind::Route(name) = &term.kind else {
                 continue;
             };
-            if files_per_term[i] == 0 {
+            if files_per_term[i] == 0 && super::terms::is_verb_uri(name) {
                 out.push_str(&crate::tf!(
-                    "  {}: searched the definition ->name('{name}') in routes/*.php and the string '{name}' in PHP / JS / TS / Vue (route(), to_route(), redirect()->route() arguments)\n",
-                    "  {}: keresve a ->name('{name}') definíció a routes/*.php-ban és a '{name}' string a PHP / JS / TS / Vue fájlokban (route(), to_route(), redirect()->route() argumentumai)\n",
+                    "  {}: searched the Laravel route table (routes/*.php) for this verb and URI\n",
+                    "  {}: keresve a Laravel route-táblában (routes/*.php) ezzel az igével és URI-val\n",
+                    term.raw
+                ));
+            } else if files_per_term[i] == 0 {
+                out.push_str(&crate::tf!(
+                    "  {}: searched the route table (routes/*.php: ->name('{name}'), resources, group name prefixes) and the string '{name}' in PHP / JS / TS / Vue (route(), to_route(), redirect()->route() arguments)\n",
+                    "  {}: keresve a route-táblában (routes/*.php: ->name('{name}'), resource, csoport-névelőtag) és a '{name}' string a PHP / JS / TS / Vue fájlokban (route(), to_route(), redirect()->route() argumentumai)\n",
                     term.raw
                 ));
             }
@@ -197,6 +242,9 @@ impl Report<'_> {
             ));
         }
         let total = self.ranked.len();
+        if !general.is_empty() && shown < total {
+            out.push_str(&self.by_folder());
+        }
         if shown < total {
             out.push_str(&crate::tf!(
                 "more: --all ({total} files)\n",

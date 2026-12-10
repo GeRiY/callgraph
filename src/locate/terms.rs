@@ -36,6 +36,13 @@ pub(crate) struct Term {
 /// Az útvonalnév-kifejezés előtagja.
 const ROUTE_PREFIX: &str = "route::";
 
+/// Ige és URI alak-e (`get:/orders/{order}`, kisbetűs bemenettel): betűs ige, `:`, `/`-rel kezdődő URI.
+pub(crate) fn is_verb_uri(route: &str) -> bool {
+    route.split_once(':').is_some_and(|(verb, uri)| {
+        !verb.is_empty() && verb.chars().all(|c| c.is_ascii_alphabetic()) && uri.starts_with('/')
+    })
+}
+
 impl Term {
     /// Egy kifejezés előkészítése; a körülötte álló idézőjelek / backtickek lekerülnek. Üres kifejezés: `None`.
     /// Szóközzel: `Phrase`; `route::név`: `Route`; különben `Name`.
@@ -57,7 +64,11 @@ impl Term {
             });
         }
         let lower = raw.to_lowercase();
-        if let Some(route) = lower.strip_prefix(ROUTE_PREFIX).filter(|r| !r.is_empty()) {
+        // `route:GET:/orders/{order}` (ige és URI, a `trace` alakja): szintén útvonal-kifejezés, a route-táblából
+        let route = lower
+            .strip_prefix(ROUTE_PREFIX)
+            .or_else(|| lower.strip_prefix("route:").filter(|r| is_verb_uri(r)));
+        if let Some(route) = route.filter(|r| !r.is_empty()) {
             let route = route.to_owned();
             return Some(Self {
                 raw: raw.to_owned(),

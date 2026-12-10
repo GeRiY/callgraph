@@ -1194,6 +1194,90 @@ fn search_uses_kind_is_in_the_schema_and_matches_the_cli() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Terepjelentés (1922) 1, 2, 4: a `method_body` sávja metódus nélkül / `__top__`-pal / számként a fájl sorai (Vue-n
+/// is); a metóduson kívüli sáv üzenete az eszköz-hívást javasolja; a `query` a `pattern` álneve.
+#[test]
+fn method_body_line_ranges_and_the_query_alias_work_on_the_first_call() {
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("callgraph-mcp-lines-{}-{id}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("Svc.php"),
+        "<?php\nclass Svc\n{\n    public function run()\n    {\n        return 'hello there';\n    }\n\n    // tail one\n    // tail two\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("page.vue"),
+        "<script setup>\nconst a = 1;\nconst b = 2;\n</script>\n<template>\n  <div>{{ a }}</div>\n</template>\n",
+    )
+    .unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let mut s = Session::start_in(&dir);
+    s.send(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"}}}),
+    );
+    s.response(1);
+    s.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+    let calls = [
+        json!({"path": "page.vue", "method": "__top__", "lines": "5-6"}),
+        json!({"path": "page.vue", "lines": "5-6"}),
+        json!({"path": "page.vue", "lines": [5, 6]}),
+        json!({"path": "page.vue", "method": "L5-L6"}),
+        json!({"path": "page.vue", "range": "5-6"}),
+    ];
+    for (at, args) in calls.into_iter().enumerate() {
+        let result = s.call(2 + at as u64, "method_body", args.clone());
+        assert_ne!(result["isError"], json!(true), "{args}: {result}");
+        assert!(
+            text(&result).contains("     5  <template>"),
+            "{args}: {result}"
+        );
+        assert!(
+            text(&result).contains("     6    <div>"),
+            "{args}: {result}"
+        );
+        assert!(!text(&result).contains("const a"), "{args}: {result}");
+    }
+    let one = s.call(10, "method_body", json!({"path": "Svc.php", "lines": 9}));
+    assert!(text(&one).contains("     9      // tail one"), "{one}");
+    // `__top__` + sáv a PHP-n: a kért sorok, nem a fájl eleje
+    let top = s.call(
+        11,
+        "method_body",
+        json!({"path": "Svc.php", "method": "__top__", "lines": "9-10"}),
+    );
+    assert!(text(&top).contains("    10      // tail two"), "{top}");
+    assert!(!text(&top).contains("<?php"), "{top}");
+    // a metóduson kívüli sáv: egy sor, a működő hívással
+    let outside = s.call(
+        12,
+        "method_body",
+        json!({"path": "Svc.php", "method": "run", "lines": "9-10"}),
+    );
+    assert!(
+        text(&outside).contains(
+            "(lines 9-10 are outside Svc::run (L4-7); for a file range drop the method: method_body {path, lines: \"9-10\"})"
+        ),
+        "{outside}"
+    );
+    // sem metódus, sem sáv: egysoros hiba a helyes paraméterrel
+    let none = s.call(13, "method_body", json!({"path": "Svc.php"}));
+    assert_eq!(none["isError"], json!(true), "{none}");
+    assert!(text(&none).contains("'lines'"), "{none}");
+    // `query` = `pattern`
+    let search = s.call(14, "search", json!({"kind": "strings", "query": "hello"}));
+    assert_ne!(search["isError"], json!(true), "{search}");
+    assert!(text(&search).contains("hello there"), "{search}");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `find_callers` a CLI `callers` parancsával egyezően: az `Osztály.mező` minta a mező-módot adja (írók + hívóik), a
 /// `path` + `method` elgépelt úttal pedig a CLI hibáját (`Not found: …`, `Did you mean: …`).
 #[test]

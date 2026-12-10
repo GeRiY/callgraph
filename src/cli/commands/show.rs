@@ -6,6 +6,7 @@ use crate::query::format::{BodyMode, FormatterRegistry};
 use crate::query::{OutputLimit, QueryEngine, SelectorSet};
 use std::io::Write;
 use std::path::PathBuf;
+#[derive(Clone)]
 pub struct ShowCommand {
     paths: Vec<PathBuf>,
     project: Option<PathBuf>,
@@ -81,6 +82,13 @@ impl Command for ShowCommand {
     fn run(&self, out: &mut dyn Write, _err: &mut dyn Write) -> Result<i32> {
         if let Some(pattern) = self.notes.as_deref() {
             return self.search_notes(pattern, out, _err);
+        }
+        // `<fájl>::__top__ --lines a-b` (`--body`-val is): a kért fájl-sorok, nem a top-level kód sávja
+        if let Some(paths) = self.top_with_lines() {
+            let mut plain = self.clone();
+            plain.paths = paths;
+            plain.body = false;
+            return plain.run(out, _err);
         }
         let selectors = match SelectorSet::parse(&self.paths) {
             Ok(value) => value,
@@ -507,6 +515,25 @@ impl ShowCommand {
         FormatterRegistry::format(&self.format, rows)
     }
 
+    /// `--lines` mellett csak `__top__` / `__module__` szelektorok: a fájlok útja a szelektor nélkül (a sáv a fájlé —
+    /// a Vue-nak nincs is `__top__`-ja). Más esetben `None`.
+    fn top_with_lines(&self) -> Option<Vec<PathBuf>> {
+        self.lines.as_ref()?;
+        let mut paths = Vec::with_capacity(self.paths.len());
+        for path in &self.paths {
+            let text = path.to_string_lossy();
+            let (file, method) = text.split_once("::")?;
+            if file.is_empty() || !crate::query::format::top_level::is_pseudo_name(method) {
+                return None;
+            }
+            let file = PathBuf::from(file);
+            if !paths.contains(&file) {
+                paths.push(file);
+            }
+        }
+        (!paths.is_empty()).then_some(paths)
+    }
+
     /// `show <cél>... --notes <minta>`: a célok alatti, a mintára illeszkedő jegyzetek (`root:` konvencióval).
     fn search_notes(&self, pattern: &str, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32> {
         let engine = QueryEngine::new(self.project.as_deref(), self.label.clone());
@@ -609,19 +636,29 @@ fn strict_code(engine: &QueryEngine) -> i32 {
 }
 
 /// A `--lines` értéke: `a-b`, `a` (egy sor) vagy `a-` (a fájl végéig); a végpont a formázóban a fájl hosszára vágódik.
+/// Elfogadja a gyakori változatokat is: `L120-L140`, `120:140`, `120..140`, `120–140`, `120 - 140`.
 fn parse_lines(value: &str) -> Option<(u32, u32)> {
-    let (start, end) = match value.split_once('-') {
-        Some((start, "")) => (start, None),
-        Some((start, end)) => (start, Some(end)),
-        None => (value, Some(value)),
+    let value = value.trim();
+    // az elválasztó egységesen `-` (`:`, `..`, en/em dash)
+    let normalized = value
+        .replace("..", "-")
+        .replace([':', '\u{2013}', '\u{2014}'], "-");
+    let number = |part: &str| {
+        let part = part.trim();
+        let part = part
+            .strip_prefix('L')
+            .or_else(|| part.strip_prefix('l'))
+            .unwrap_or(part);
+        part.trim().parse::<u32>().ok()
     };
-    let start = start
-        .trim()
-        .parse::<u32>()
-        .ok()
-        .filter(|start| *start > 0)?;
+    let (start, end) = match normalized.split_once('-') {
+        Some((start, end)) if end.trim().is_empty() => (start, None),
+        Some((start, end)) => (start, Some(end)),
+        None => (normalized.as_str(), Some(normalized.as_str())),
+    };
+    let start = number(start).filter(|start| *start > 0)?;
     let end = match end {
-        Some(end) => end.trim().parse::<u32>().ok()?,
+        Some(end) => number(end)?,
         None => u32::MAX,
     };
     (end >= start).then_some((start, end))
@@ -629,5 +666,8 @@ fn parse_lines(value: &str) -> Option<(u32, u32)> {
 
 fn lines_error(value: &str) -> String {
     // Az [error-id] sort a callgraph-burok (R6g) teszi hozzá, mint a többi hibánál.
-    format!("A --lines alakja: <n>-<m>, <n> vagy <n>- (kaptam: {value})")
+    crate::tf!(
+        "--lines takes <n>-<m>, <n> or <n>- (got: {value}), e.g. --lines 120-140",
+        "A --lines alakja: <n>-<m>, <n> vagy <n>- (kaptam: {value}), pl. --lines 120-140"
+    )
 }

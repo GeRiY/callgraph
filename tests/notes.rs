@@ -161,16 +161,30 @@ fn notes_round_trip_through_the_binary() {
     let file_note = line_of(&outline, "· Legacy file, do not extend");
     assert_eq!(file_note, header + 1, "{outline}");
     assert!(outline.lines().nth(file_note).unwrap().starts_with("  📝 "));
+    // a metódus-jegyzet alapból egy jelölő a metódus-sor végén (a szerkezet látsszon), a szövege a fájl végi
+    // súgó szerint a kijelölt metódusnál
     let run = line_of(&outline, "  run()  L");
-    let method_note = line_of(&outline, "· Slow: N+1 query");
-    assert_eq!(method_note, run + 1, "{outline}");
-    let line = outline.lines().nth(method_note).unwrap();
-    assert!(line.starts_with("    📝 "), "{line}");
-    assert!(time_re().is_match(line), "{line}");
     assert!(
-        !outline[outline.find("  other()").unwrap()..].contains("📝"),
+        outline.lines().nth(run).unwrap().ends_with("  📝 1"),
         "{outline}"
     );
+    assert!(!outline.contains("Slow: N+1 query"), "{outline}");
+    assert!(outline.trim_end().ends_with("--notes \"\")"), "{outline}");
+    assert!(
+        !outline[outline.find("  other()").unwrap()..]
+            .lines()
+            .next()
+            .unwrap()
+            .contains("📝"),
+        "{outline}"
+    );
+    let selected = p.show(&["src/shop.php::run"]);
+    let run = line_of(&selected, "  run()  L");
+    let method_note = line_of(&selected, "· Slow: N+1 query");
+    assert_eq!(method_note, run + 1, "{selected}");
+    let line = selected.lines().nth(method_note).unwrap();
+    assert!(line.starts_with("    📝 "), "{line}");
+    assert!(time_re().is_match(line), "{line}");
     // a gépi formátum változatlan
     assert_eq!(p.show(&["--format", "json", file]), json_before);
     // --body: a jegyzet a fejléc után, a forrás előtt

@@ -26,12 +26,13 @@ use rayon::prelude::*;
 use crate::analysis::Analyzer;
 use crate::error::{CallgraphError, Result};
 use crate::packages::Inertia;
+use crate::packages::frameworks::laravel::Laravel;
 
 use callers::CallerCounts;
 use format::Report;
-use matcher::Matcher;
+use matcher::{Matcher, RouteDef};
 use rank::{FileMatch, rank};
-use terms::{Term, TermKind, drop_stopwords};
+use terms::{Term, TermKind, drop_stopwords, is_verb_uri};
 
 // a projekt fájljainak forrása: a `uses` csomag-használat is ezen át járja be a projekt-gráfot
 pub(crate) use source::ProjectSource;
@@ -71,6 +72,11 @@ impl Locator {
         // a Laravel Wayfinder generált fájljai (`resources/js/actions`, `routes`, `wayfinder`) nem kiindulópontok: a
         // nevük a controller-akcióké, a tartalmuk gépi — kimaradnak a rangsorból
         let wayfinder = crate::packages::frameworks::laravel::wayfinder::active(&self.root);
+        // `route::` kifejezésnél a Laravel route-tábla (a `trace` táblája): a resource / csoport-előtagos nevek
+        // definíciója is megvan; más kifejezésnél nem épül
+        let mut laravel = packages
+            .filter(|_| terms.iter().any(|t| matches!(t.kind, TermKind::Route(_))))
+            .and_then(|packages| Laravel::detect(&self.root, packages));
         let (terms, ranked, issues) =
             ProjectSource::new(&self.root, &self.analyzer).with_files(|files| {
                 if let Some(inertia) = inertia.as_mut() {
@@ -81,6 +87,14 @@ impl Locator {
                     inertia.scan(code, &crate::packages::DiskProjectFiles);
                 }
                 let inertia = inertia.as_ref();
+                if let Some(laravel) = laravel.as_mut() {
+                    let code = files
+                        .iter()
+                        .filter(|file| file.code)
+                        .map(|file| (file.path, file.graph));
+                    laravel.scan(code, &crate::packages::DiskProjectFiles, false);
+                }
+                let laravel = laravel.as_ref();
                 // a szintaktikai hibás fájlok a záró sorhoz (a rangsoruk hiányos térképből jön)
                 let issues: Vec<(String, u32)> = files
                     .iter()
@@ -94,7 +108,10 @@ impl Locator {
                     files.iter().map(|file| file.graph),
                 );
                 let mut match_all = |terms: &[Term]| -> Vec<FileMatch> {
-                    let matcher = Matcher::new(terms, &callers).with_packages(packages);
+                    let routes = route_defs(laravel, terms);
+                    let matcher = Matcher::new(terms, &callers)
+                        .with_packages(packages)
+                        .with_routes(&routes);
                     // fájlonként párhuzamosan: az eredmény a bejárás sorrendjében gyűlik össze (a rangsor bemenete
                     // ugyanaz, mint sorban), a jegyzet-számok utána, egy szálon kerülnek a térképbe
                     let scored: Vec<(FileMatch, Option<(String, usize)>)> = files
@@ -200,10 +217,57 @@ impl Locator {
     }
 }
 
+/// A `route::` kifejezések útvonalai a route-táblából (`Laravel::find_routes`, ahogy a `trace` keresi): név,
+/// `GET:/uri` vagy controller-akció szerint. Laravel nélkül üres.
+fn route_defs(laravel: Option<&Laravel>, terms: &[Term]) -> Vec<RouteDef> {
+    let Some(laravel) = laravel else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (term, t) in terms.iter().enumerate() {
+        let TermKind::Route(lower) = &t.kind else {
+            continue;
+        };
+        let verb_uri = is_verb_uri(lower);
+        for route in laravel.find_routes(&route_target(&t.raw)) {
+            let label = match &route.name {
+                Some(name) if !verb_uri => name.clone(),
+                _ => format!("{} {}", route.verb, route.uri),
+            };
+            out.push(RouteDef {
+                term,
+                file: route.file.replace('\\', "/"),
+                line: route.line,
+                label,
+            });
+        }
+    }
+    out
+}
+
+/// A route-tábla keresési célja a kifejezés eredeti alakjából: az előtag (`route::` / `route:`) nélkül, az ige
+/// nagybetűvel (`route:get:/orders` → `GET:/orders`); a név kis-/nagybetűje marad.
+fn route_target(raw: &str) -> String {
+    let rest = ["route::", "route:"]
+        .iter()
+        .find_map(|prefix| {
+            raw.get(..prefix.len())
+                .filter(|head| head.eq_ignore_ascii_case(prefix))
+                .map(|_| &raw[prefix.len()..])
+        })
+        .unwrap_or(raw);
+    match rest.split_once(':') {
+        Some((verb, uri)) if is_verb_uri(&rest.to_ascii_lowercase()) => {
+            format!("{}:{uri}", verb.to_ascii_uppercase())
+        }
+        _ => rest.to_owned(),
+    }
+}
+
 /// A parancs használata (a CLI és a hibaüzenet közös szövege).
 pub(crate) fn usage() -> &'static str {
     crate::t!(
-        "callgraph locate <term>... [--all] [--project <alias|dir>]  (names and domain terms from the task: functions, classes, files, columns, routes; \"a quoted phrase\" = one term, matched as a whole against strings; route::<name> = a route name: its definition and route() calls; --name = a CSS custom property)",
-        "callgraph locate <kifejezés>... [--all] [--project <alias|mappa>]  (a feladat nevei és fogalmai: függvények, osztályok, fájlok, oszlopok, útvonalak; \"idézőjeles kifejezés\" = egyetlen kifejezés, egészében a stringekre illesztve; route::<név> = útvonalnév: a definíciója és a route() hívásai; --nev = CSS custom property)"
+        "callgraph locate <term>... [--all] [--project <alias|dir>]  (names and domain terms from the task: functions, classes, files, columns, routes; \"a quoted phrase\" = one term, matched as a whole against strings; route::<name> = a route name: its definition and route() calls, route:GET:/uri = the route line; --name = a CSS custom property)",
+        "callgraph locate <kifejezés>... [--all] [--project <alias|mappa>]  (a feladat nevei és fogalmai: függvények, osztályok, fájlok, oszlopok, útvonalak; \"idézőjeles kifejezés\" = egyetlen kifejezés, egészében a stringekre illesztve; route::<név> = útvonalnév: a definíciója és a route() hívásai, route:GET:/uri = a route sora; --nev = CSS custom property)"
     )
 }

@@ -4,6 +4,7 @@ mod grep_compact;
 mod grep_defs;
 mod grep_depth;
 mod grep_flat;
+mod grep_group;
 mod grep_text;
 mod issues;
 mod json_keys;

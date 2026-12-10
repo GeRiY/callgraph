@@ -64,7 +64,7 @@ impl Formatter for Summary {
     /// Az egymást követő, azonos mappájú sorok egy `mappa/` fejléc alá kerülnek (két szóközzel
     /// behúzva) — ez olcsóbb, mint minden sorban megismételni az utat; az egyedül álló sor
     /// inkább a teljes útját kapja fejléc nélkül (a fejléc + behúzás ott drágább lenne).
-    /// Egyetlen fájl kimenete változatlan: csak a fájlnév.
+    /// Egyetlen fájlnál a fájlnév, alatta a metódusok mérőszámai (`summary_metrics::block`).
     fn format(&self, rows: &[QueryResult], lang: Lang) -> String {
         let multi = rows
             .iter()
@@ -93,6 +93,10 @@ impl Formatter for Summary {
                 }
             }
             i += run;
+        }
+        // egy fájl: a metódusok hossz / ág / mélység szerint (kód-fájlnál, legalább két metódusnál)
+        if !multi && let Some(row) = rows.first() {
+            out.push_str(&super::summary_metrics::block(&row.graph, lang));
         }
         out
     }

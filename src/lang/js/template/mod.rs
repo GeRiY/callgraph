@@ -1,5 +1,6 @@
 //! Vue template-elemzés: tűrő parser + bejárás a `caller:'template'` hívásokhoz, sztringekhez, elágazásokhoz.
 
+mod attr_list;
 mod attrs;
 mod emit;
 mod entities;
@@ -19,6 +20,7 @@ use super::calls::Scope;
 use super::lines::LineIndex;
 use super::sfc::Sfc;
 use crate::model::{Constant, FileGraph};
+pub use attr_list::{TemplateAttr, template_attributes};
 use emit::Emitter;
 pub use facts::{ComponentUse, TemplateFacts};
 use node::{Node, Prop};

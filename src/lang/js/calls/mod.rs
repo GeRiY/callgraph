@@ -191,6 +191,39 @@ mod tests {
     }
 
     #[test]
+    fn a_local_or_parameter_does_not_borrow_another_scope_binding() {
+        // a `const items = load()` csak a saját függvényében köt; a paraméter / helyi név / újraírt név árnyékol
+        let c = calls(concat!(
+            "import { load } from './api';\n",
+            "const rows = load();\n",
+            "function a() { const items = load(); return items.length; }\n",
+            "function b() { const items = [1]; return items.filter(Boolean); }\n",
+            "function c(rows) { return rows.filter(Boolean); }\n",
+            "function d() { let items = load(); items = []; return items.filter(Boolean); }\n",
+            "function e() { return [1].map((rows) => rows.filter(Boolean)); }\n",
+            "function f() { const items = load().map(String); return items.filter(Boolean); }\n",
+            "function g() { return rows.filter(Boolean); }\n",
+            "function h() { const items = load(); return items.filter(Boolean); }\n",
+        ));
+        let filter = |caller: &str| {
+            c.iter()
+                .find(|x| x.0 == caller && x.1.ends_with("filter"))
+                .map(|x| x.3.clone())
+        };
+        for f in ["b", "c", "d", "e", "f"] {
+            assert_eq!(filter(f), Some(None), "{f}: {c:?}");
+        }
+        for f in ["g", "h"] {
+            assert!(
+                filter(f)
+                    .flatten()
+                    .is_some_and(|r| r.ends_with("::load().filter")),
+                "{f}: {c:?}"
+            );
+        }
+    }
+
+    #[test]
     fn template_names_are_classified_only_in_a_template_scope() {
         // in a script a bare `emit` is not a Vue emit unless bound; `$emit` always is
         let c = calls("function f() { emit('a'); $emit('b'); }\n");

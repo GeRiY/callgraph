@@ -51,7 +51,7 @@ impl Matcher {
             invalid: false,
         };
         if looks_like_regex(pattern) {
-            match regex::RegexBuilder::new(pattern)
+            match regex::RegexBuilder::new(&literal_dots(pattern))
                 .case_insensitive(true)
                 .build()
             {
@@ -62,23 +62,62 @@ impl Matcher {
         matcher
     }
 
+    /// A részlet vagy a regex illik-e a szövegre (az interpolációk kezelése nélkül).
+    fn found(&self, text: &str) -> bool {
+        text.to_lowercase().contains(&self.needle)
+            || self.regex.as_ref().is_some_and(|re| re.is_match(text))
+    }
+
     /// A régi részlet-illesztés mindig érvényes marad (`price (USD)` szó szerint is találat); a regex ráadás.
     /// Az interpolált PHP-sztring (`"Order $id not found"`) a változók nélküli, szóközöket összevont alakjára is
     /// illeszt (`Order not found`).
     fn is_match(&self, value: &str) -> bool {
-        let found = |text: &str| {
-            text.to_lowercase().contains(&self.needle)
-                || self.regex.as_ref().is_some_and(|re| re.is_match(text))
-        };
-        if found(value) {
+        if self.found(value) {
             return true;
         }
         if !value.contains('$') {
             return false;
         }
         let bare = strip_interpolations(value);
-        bare != value && (found(&bare) || bare.to_lowercase().contains(&squeeze(&self.needle)))
+        bare != value && (self.found(&bare) || bare.to_lowercase().contains(&squeeze(&self.needle)))
     }
+}
+
+/// A regex-mintában a két szókarakter közti `.` szó szerinti pont (`orders.show|orders.edit`: útvonalnév, ne
+/// illjen az `orders/show`-ra); a `.*`, `.+`, `(.)`, `\w.` és a karakterosztálybeli pont változatlan.
+fn literal_dots(pattern: &str) -> String {
+    let chars: Vec<char> = pattern.chars().collect();
+    let word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
+    let mut out = String::with_capacity(pattern.len() + 4);
+    // az előző karakter escape-elt volt-e (`\w`), és most escape után állunk-e
+    let mut prev_escaped = false;
+    let mut escaped = false;
+    let mut class = false;
+    for (at, &c) in chars.iter().enumerate() {
+        if escaped {
+            out.push(c);
+            escaped = false;
+            prev_escaped = true;
+            continue;
+        }
+        let literal = c == '.'
+            && !class
+            && !prev_escaped
+            && word(at.checked_sub(1).and_then(|p| chars.get(p)))
+            && word(chars.get(at + 1));
+        match c {
+            '\\' => escaped = true,
+            '[' => class = true,
+            ']' => class = false,
+            _ => {}
+        }
+        if literal {
+            out.push('\\');
+        }
+        out.push(c);
+        prev_escaped = false;
+    }
+    out
 }
 
 /// Az interpolációk (`$n`, `$a[k]`, `$o->p`, `{$x->y}`) elhagyása és a szóközök összevonása: `kész: $n kulcs` →
@@ -179,12 +218,64 @@ impl Strings {
                 });
             }
         }
+        for row in rows {
+            template_hits(matcher, row, &mut hits);
+        }
         hits.sort_by(|a, b| {
             (&a.file, a.line)
                 .cmp(&(&b.file, b.line))
                 .then_with(|| a.raw_line().cmp(&b.raw_line()))
         });
         hits
+    }
+}
+
+/// A `.vue` fájl template-attribútumai (lekérdezéskor a forrásból): a statikus attribútum neve, értéke vagy
+/// `név="érték"` alakja, a kötöttnek (`:data-state`) csak a neve illeszt. A sor `data-testid="order-row"` alakú; az
+/// ugyanott álló, már meglévő érték-találat (`"order-row"`) ezt az alakot kapja, nem ismétlődik.
+fn template_hits(matcher: &Matcher, row: &QueryResult, hits: &mut Vec<Hit>) {
+    let file = &row.graph.file;
+    if !file.to_ascii_lowercase().ends_with(".vue") {
+        return;
+    }
+    let Ok(text) = crate::io::read_source_lossy(std::path::Path::new(file)) else {
+        return;
+    };
+    // olcsó előszűrés: a részletre sehol sem illő fájlt nem kell elemezni (a regex `^` / `$` horgonya az egész
+    // fájlra nem illene, ott nincs előszűrés)
+    if matcher.regex.is_none() && !matcher.found(&text) {
+        return;
+    }
+    let caller = row.graph.containers.first().map_or_else(
+        || "template".to_owned(),
+        |c| format!("{}::template", c.name),
+    );
+    for attr in crate::lang::js::template_attributes(&text) {
+        let matched = matcher.found(&attr.name)
+            || (!attr.bound
+                && (attr.value.as_deref().is_some_and(|v| matcher.found(v))
+                    || matcher.found(&attr.text())));
+        if !matched {
+            continue;
+        }
+        let shown: String = flatten(&attr.text()).chars().take(160).collect();
+        let same_value = attr
+            .value
+            .as_deref()
+            .filter(|_| !attr.bound)
+            .map(|v| format!("\"{}\"", flatten(&v.chars().take(160).collect::<String>())));
+        let known = hits.iter_mut().find(|hit| {
+            hit.file == *file && hit.line == attr.line && Some(&hit.value) == same_value.as_ref()
+        });
+        match known {
+            Some(hit) => hit.value = shown,
+            None => hits.push(Hit {
+                file: file.clone(),
+                line: attr.line,
+                caller: caller.clone(),
+                value: shown,
+            }),
+        }
     }
 }
 
@@ -402,6 +493,21 @@ mod tests {
         assert!(!Matcher::new("Order found").is_match("Order $id not found"));
         // `$` nélküli érték: változatlan
         assert!(!Matcher::new("a  b").is_match("a b"));
+    }
+
+    #[test]
+    fn a_dot_between_words_is_literal_in_a_regex() {
+        assert_eq!(
+            literal_dots("orders.show|orders.edit"),
+            "orders\\.show|orders\\.edit"
+        );
+        // helyettesítő marad: `.*`, `(.)`, escape után, karakterosztályban, már escape-elve
+        for pattern in ["a.*b", "a(.)b", "\\w.x", "[a.b]", "orders\\.(show|edit)"] {
+            assert_eq!(literal_dots(pattern), pattern, "{pattern}");
+        }
+        let routes = Matcher::new("orders.show|orders.edit");
+        assert!(routes.is_match("orders.show") && routes.is_match("orders.edit"));
+        assert!(!routes.is_match("Orders/Show"));
     }
 
     #[test]

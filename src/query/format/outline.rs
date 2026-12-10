@@ -100,6 +100,10 @@ fn outline(
         return s;
     }
     let mut hidden: Vec<String> = Vec::new();
+    // a jegyzetek / megjegyzések szövege csak a `--full`, a `--grep` nézet és a kijelölt metódusok alatt; az
+    // alap outline-ban metódusonként egy jelölő (`  📝 2  💬 3`), hogy a szerkezet látsszon
+    let expand = row.std_calls || source.is_some() || row.methods.is_some();
+    let mut folded = Folded::default();
     // a Vue `defineProps<X>()` interfésze nem külön konténer (a komponens props-listája ugyanezt mondja)
     let visible = g
         .containers
@@ -177,19 +181,49 @@ fn outline(
                 b.pop();
                 b.push_str(" [hook]\n");
             }
+            // a metódus jegyzetei / megjegyzései: kibontva sorok, alapból jelölő a metódus-sor végén
+            let comments: Vec<&crate::model::Comment> = g
+                .comments
+                .iter()
+                .filter(|_| !compact)
+                .filter(|comment| comment.caller.as_deref() == Some(&m.name))
+                .filter(|comment| comment.container.as_deref() == m.container.as_deref())
+                .collect();
+            // a címkés megjegyzés (`TODO`, `FIXME` …) teendő: alapból is sor marad
+            let (tagged, plain): (Vec<_>, Vec<_>) = comments
+                .into_iter()
+                .partition(|comment| expand || comment.tag.is_some());
+            let note_count = if !notes.is_empty() {
+                crate::notes::method_count(notes, m.container.as_deref(), &m.name)
+            } else if expand {
+                0
+            } else {
+                crate::notes::method_count(&row.notes, m.container.as_deref(), &m.name)
+            };
+            if note_count > 0 || !plain.is_empty() {
+                // a metódus-sor végére (a sorvége elé)
+                b.pop();
+                b.push_str(&crate::notes::mark(note_count));
+                if !plain.is_empty() {
+                    write!(b, "  💬 {}", plain.len()).unwrap();
+                }
+                b.push('\n');
+            }
+            if expand {
+                crate::notes::method_lines(
+                    &mut b,
+                    &row.notes,
+                    m.container.as_deref(),
+                    &m.name,
+                    "    ",
+                );
+            } else {
+                folded.notes |= note_count > 0;
+            }
+            folded.comments |= !plain.is_empty();
             if let Some(props) = super::outline_members::component_props(g, m) {
                 writeln!(b, "    {props}").unwrap();
             }
-            if !notes.is_empty() {
-                let n = crate::notes::method_count(notes, m.container.as_deref(), &m.name);
-                if n > 0 {
-                    // a metódus-sor végére (a sorvége elé)
-                    b.pop();
-                    b.push_str(&crate::notes::mark(n));
-                    b.push('\n');
-                }
-            }
-            crate::notes::method_lines(&mut b, &row.notes, m.container.as_deref(), &m.name, "    ");
             // Laravel route-akció: egy sor a route-okkal (route-tábla / route nélkül nincs sor)
             if let Some(route) = row.laravel.as_ref().and_then(|laravel| {
                 laravel.route_line(g.namespace.as_deref(), m.container.as_deref()?, &m.name)
@@ -240,13 +274,7 @@ fn outline(
                 call_lines(&mut b, row, &method_calls(g, m), lines, lang, "    ");
             }
             // kompakt alakban a megjegyzések (💬) elmaradnak
-            for comment in g
-                .comments
-                .iter()
-                .filter(|_| !compact)
-                .filter(|comment| comment.caller.as_deref() == Some(&m.name))
-                .filter(|comment| comment.container.as_deref() == m.container.as_deref())
-            {
+            for comment in tagged {
                 match &comment.tag {
                     Some(tag) => writeln!(b, "    💬 [{tag}] {}", comment.text),
                     None => writeln!(b, "    💬 {}", comment.text),
@@ -266,7 +294,37 @@ fn outline(
     }
     super::outline_procedural::functions(row, &mut s);
     std_hidden_line(&mut s, &hidden, lang);
+    folded.hint(&mut s, lang);
     s
+}
+
+/// Az alap outline-ban jelölővé összecsukott jegyzetek / megjegyzések: a fájl végén egy súgó-sor mondja,
+/// hogyan kérhető a szövegük.
+#[derive(Default)]
+struct Folded {
+    notes: bool,
+    comments: bool,
+}
+
+impl Folded {
+    fn hint(&self, s: &mut String, lang: Lang) {
+        let line = match (self.notes, self.comments) {
+            (false, false) => return,
+            (true, false) => lang.pick(
+                "(📝 N = notes; text: <file>::<method> or --notes \"\")\n",
+                "(📝 N = jegyzet; szövege: <fájl>::<metódus> vagy --notes \"\")\n",
+            ),
+            (false, true) => lang.pick(
+                "(💬 N = comments; text: <file>::<method>)\n",
+                "(💬 N = megjegyzés; szövege: <fájl>::<metódus>)\n",
+            ),
+            (true, true) => lang.pick(
+                "(📝 N = notes, 💬 N = comments; text: <file>::<method>, notes: --notes \"\")\n",
+                "(📝 N = jegyzet, 💬 N = megjegyzés; szövegük: <fájl>::<metódus>, jegyzetek: --notes \"\")\n",
+            ),
+        };
+        s.push_str(line);
+    }
 }
 
 /// Szabványkönyvtári / beépített hívás kategóriája-e (`native_rust`, `native_php`, `native_js` …): az outline

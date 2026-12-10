@@ -30,8 +30,9 @@ pub use parse::{ParsedProgram, parse_program, parse_recovering, source_type_for}
 pub use resolve::{ResolveConfig, Resolved, Resolver};
 pub use sfc::{Sfc, SfcBlock, SfcBlockKind};
 pub use template::{
-    ComponentUse, ExprKind, TemplateExpr, TemplateFacts, TemplateRead, TemplateReads,
-    analyze_template, shadowed_props, template_expressions, template_facts, template_reads,
+    ComponentUse, ExprKind, TemplateAttr, TemplateExpr, TemplateFacts, TemplateRead, TemplateReads,
+    analyze_template, shadowed_props, template_attributes, template_expressions, template_facts,
+    template_reads,
 };
 
 /// The key prefix of a component's emits: `Card.vue::emit:` for a Vue file, so `emit('save')` in `Card.vue` and the

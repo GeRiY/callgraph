@@ -1,7 +1,9 @@
 //! A `--grep` outline kompakt (hívásonként egy sor) alakja, ha az outline túl hosszú; és a találatonként egysoros
-//! alak az úttal (`compact_lines`): mappa-lekérdezésnél ez az alap, egy fájlnál a `--compact` kéri.
+//! alak az úttal (`compact_lines`): mappa-lekérdezésnél ez az alap, egy fájlnál a `--compact` kéri; ennek túl hosszú
+//! változata helyett fájlonként / mappánként egy sor (`grep_group`).
 
 use super::QueryResult;
+use super::grep_group::{GROUP_AT, grouped};
 use super::grep_text::{calls_in, header_line, row_runs, with_headers};
 use crate::i18n::Lang;
 use crate::notes::NoteMarks;
@@ -28,13 +30,28 @@ pub(super) fn grep_flat(
     marks: &NoteMarks,
     compact: bool,
     defs: &[String],
+    root: &std::path::Path,
 ) -> String {
     if compact && !rows.is_empty() {
         let runs = row_runs(rows, layers);
         // `--full`: nincs sorkorlát
         let max = (!full)
             .then(|| limit.unwrap_or_else(|| crate::query::OutputLimit::from_env(false).limit));
-        return compact_lines(rows, source, lang, max, &runs, marks, defs);
+        let text = compact_lines(rows, source, lang, max, &runs, marks, defs);
+        // sok hívás-sor (a közös cél és a `def` sorok fölött): fájlonként / mappánként egy sor (`grep_group`);
+        // rétegenkénti bontásnál (`--by-layer`) és `--full`-lal a sorok maradnak
+        if let Some(max) = max.filter(|_| runs.is_empty()) {
+            let head_len = defs.len() + usize::from(single_target(rows).is_some());
+            if text.lines().count() > GROUP_AT + head_len {
+                let head: String = text
+                    .lines()
+                    .take(head_len)
+                    .map(|line| format!("{line}\n"))
+                    .collect();
+                return grouped(rows, source, lang, max, &head, root);
+            }
+        }
+        return text;
     }
     let text = grep_outline(rows, lang, source, Some(marks));
     if rows.is_empty() {

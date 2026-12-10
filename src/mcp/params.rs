@@ -106,10 +106,17 @@ pub(crate) struct MethodBodyParams {
     /// File (project-relative).
     pub path: String,
     /// Method name or array of names; `__top__` = top-level code. Optional with `lines`.
-    #[serde(default)]
+    #[serde(default, alias = "methods")]
     pub method: OneOrMany,
     /// Line range `a-b` / `a` / `a-`; with `method`: only its lines in the range.
-    #[serde(default)]
+    // a kliensek számot (`120`), számpárt (`[120, 140]`) vagy `range` nevet is küldenek: mind elfogadva, a séma string
+    #[serde(
+        default,
+        alias = "range",
+        alias = "line_range",
+        deserialize_with = "lines_value"
+    )]
+    #[schemars(with = "Option<String>")]
     pub lines: Option<String>,
     #[serde(default)]
     pub project: Option<String>,
@@ -124,11 +131,42 @@ pub(crate) struct MethodBodyParams {
     pub full: bool,
 }
 
+// A `lines` értéke string-ként: `"120-140"` marad, a `120` szám `"120"`, a `[120, 140]` pár `"120-140"`.
+fn lines_value<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    // egy sorszám: szám vagy string
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Part {
+        Number(u64),
+        Text(String),
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Lines {
+        Number(u64),
+        Text(String),
+        Pair(Vec<Part>),
+    }
+    let text = |part: Part| match part {
+        Part::Number(n) => n.to_string(),
+        Part::Text(text) => text,
+    };
+    Ok(match Option::<Lines>::deserialize(deserializer)? {
+        None => None,
+        Some(Lines::Number(n)) => Some(n.to_string()),
+        Some(Lines::Text(value)) => Some(value),
+        Some(Lines::Pair(parts)) => Some(parts.into_iter().map(text).collect::<Vec<_>>().join("-")),
+    })
+}
+
 // `find_callers`: hívók / hatáselemzés.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct FindCallersParams {
     /// Callee: `cancel` (whole name), a regex, `Order::cancel`, `Order.status` (PHP field); JS keys `useForm.js::submit`, `route::orders.show`. Not needed with `method`.
-    #[serde(default)]
+    #[serde(default, alias = "query")]
     pub pattern: String,
     /// Scope (file / directory); default: whole root. With `method`: the defining file.
     #[serde(default)]
@@ -164,6 +202,7 @@ pub(crate) struct SearchParams {
     /// uses = `x`, `Class.x`, `'key'`, PHP `Class`, `config.key`: def / write / read / call / key.
     pub kind: SearchKind,
     /// Substring; strings: regex if it has `| ^ $ ( ) [ ] \ * + ? {`.
+    #[serde(alias = "query")]
     pub pattern: String,
     /// Scope; default: whole root.
     #[serde(default)]
@@ -696,6 +735,55 @@ mod tests {
         let guide: GuideParams =
             serde_json::from_value(serde_json::json!({"topic": null})).unwrap();
         assert!(guide.topic.is_none());
+    }
+
+    #[test]
+    fn lines_accept_a_number_a_pair_and_aliases() {
+        let parse = |value: serde_json::Value| {
+            serde_json::from_value::<MethodBodyParams>(value)
+                .unwrap()
+                .lines
+        };
+        assert_eq!(
+            parse(serde_json::json!({"path": "a.vue", "lines": "5-9"})).as_deref(),
+            Some("5-9")
+        );
+        assert_eq!(
+            parse(serde_json::json!({"path": "a.vue", "lines": 7})).as_deref(),
+            Some("7")
+        );
+        assert_eq!(
+            parse(serde_json::json!({"path": "a.vue", "lines": [120, 140]})).as_deref(),
+            Some("120-140")
+        );
+        assert_eq!(
+            parse(serde_json::json!({"path": "a.vue", "range": "1-3"})).as_deref(),
+            Some("1-3")
+        );
+        assert_eq!(
+            parse(serde_json::json!({"path": "a.vue", "lines": null})),
+            None
+        );
+        assert_eq!(parse(serde_json::json!({"path": "a.vue"})), None);
+        // a séma változatlanul string, az álnevek nélkül (a `tools/list` nem nő)
+        let schema = serde_json::to_string(&schemars::schema_for!(MethodBodyParams)).unwrap();
+        assert!(!schema.contains("line_range"), "{schema}");
+    }
+
+    #[test]
+    fn query_is_an_alias_of_pattern() {
+        let search: SearchParams =
+            serde_json::from_value(serde_json::json!({"kind": "strings", "query": "Order"}))
+                .unwrap();
+        assert_eq!(search.pattern, "Order");
+        let callers: FindCallersParams =
+            serde_json::from_value(serde_json::json!({"query": "cancel", "path": "app"})).unwrap();
+        assert_eq!(callers.pattern, "cancel");
+        let schema = serde_json::to_string(&schemars::schema_for!(SearchParams)).unwrap();
+        assert!(
+            schema.contains("\"pattern\"") && !schema.contains("\"query\""),
+            "{schema}"
+        );
     }
 
     #[test]

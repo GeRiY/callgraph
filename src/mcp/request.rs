@@ -8,6 +8,17 @@ use super::params::{
     MethodBodyParams, NotesParams, OutlineParams, SearchKind, SearchParams, TraceParams,
 };
 
+/// Sorsávnak látszik-e egy metódusnév helyére írt érték (`120-140`, `L120-L140`, `120`).
+fn looks_like_range(value: &str) -> bool {
+    let value = value.trim();
+    value
+        .trim_start_matches(['L', 'l'])
+        .starts_with(|c: char| c.is_ascii_digit())
+        && value
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, 'L' | 'l' | '-' | ':' | '.' | ' '))
+}
+
 /// A `find_callers` megengedett mélysége.
 const MAX_DEPTH: u8 = 5;
 
@@ -86,26 +97,39 @@ impl ShowQuery {
 
     /// `method_body`: `<út>::<m1> <út>::<m2> … --body`.
     pub(crate) fn method_body(p: MethodBodyParams) -> Result<Self, String> {
-        let lines = p
+        let mut lines = p
             .lines
             .as_deref()
             .map(str::trim)
             .filter(|l| !l.is_empty())
             .map(str::to_owned);
-        let methods: Vec<String> = p
+        let mut methods: Vec<String> = p
             .method
             .into_vec()
             .into_iter()
+            .map(|m| m.trim().to_owned())
             .filter(|m| !m.is_empty())
             .collect();
-        // metódus nélkül a sáv a fájlé: `--lines a-b` (a CLI értelmezi: `a`, `a-b`, `a-`)
+        // `method: "120-140"` (sáv a metódus helyén): a fájl sorai
+        if lines.is_none() && methods.len() == 1 && looks_like_range(&methods[0]) {
+            lines = methods.pop();
+        }
+        // `__top__` / `__module__` + sáv: a kért fájl-sorok (nem a top-level kód sávja; a Vue-nak nincs is ilyenje)
+        if lines.is_some()
+            && methods
+                .iter()
+                .all(|m| crate::query::format::top_level::is_pseudo_name(m))
+        {
+            methods.clear();
+        }
+        // metódus nélkül a sáv a fájlé: `--lines a-b` (a CLI értelmezi: `a`, `a-b`, `a-`, `L120-L140`)
         if let Some(lines) = lines.as_deref().filter(|_| methods.is_empty()) {
             return Ok(Self::new(p.project, p.path, p.full).flag("--lines", lines));
         }
         if methods.is_empty() {
             return Err(crate::t!(
-                "'method' needs at least one method name (or 'lines').",
-                "A 'method' legalább egy metódusnevet vár (vagy 'lines'-t)."
+                "method_body needs 'method' (a name or an array) or 'lines' (\"120-140\" = those file lines).",
+                "A method_body 'method'-ot (név vagy tömb) vagy 'lines'-t vár (\"120-140\" = a fájl e sorai)."
             )
             .into());
         }
@@ -551,6 +575,54 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn method_body_top_or_a_range_as_method_means_file_lines() {
+        // `__top__` + sáv: a kért fájl-sorok (nem a top-level kód)
+        for top in ["__top__", "__module__"] {
+            let q = ShowQuery::method_body(MethodBodyParams {
+                path: "Cargo.toml".into(),
+                method: OneOrMany::One(top.into()),
+                lines: Some("20-25".into()),
+                ..MethodBodyParams::default()
+            })
+            .unwrap();
+            assert_eq!(
+                q.to_args(&root()).unwrap(),
+                s(&["--lines", "20-25", "Cargo.toml"])
+            );
+        }
+        // a metódus helyére írt sáv: a fájl sorai
+        for range in ["120-140", "L120-L140", "7"] {
+            let q = ShowQuery::method_body(MethodBodyParams {
+                path: "Cargo.toml".into(),
+                method: OneOrMany::One(range.into()),
+                ..MethodBodyParams::default()
+            })
+            .unwrap();
+            assert_eq!(
+                q.to_args(&root()).unwrap(),
+                s(&["--lines", range, "Cargo.toml"])
+            );
+        }
+        // valódi metódus + top: a metódus-ág marad
+        let q = ShowQuery::method_body(MethodBodyParams {
+            path: "Cargo.toml".into(),
+            method: OneOrMany::Many(s(&["__top__", "run"])),
+            lines: Some("1-5".into()),
+            ..MethodBodyParams::default()
+        })
+        .unwrap();
+        assert!(q.to_args(&root()).unwrap().contains(&"--body".to_owned()));
+        // semmi: egysoros hiba a helyes hívással
+        let error = ShowQuery::method_body(MethodBodyParams {
+            path: "Cargo.toml".into(),
+            ..MethodBodyParams::default()
+        })
+        .unwrap_err();
+        assert!(error.contains("lines") && !error.contains('\n'), "{error}");
+        assert!(!looks_like_range("run2") && !looks_like_range("L") && looks_like_range("l12"));
     }
 
     #[test]

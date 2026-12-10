@@ -214,12 +214,24 @@ fn role_name(term: &Term, ident_words: &[String]) -> bool {
         && head.iter().zip(&term.words).all(|(x, w)| same_word(x, w))
 }
 
+/// Egy útvonal a route-táblából egy `route::` kifejezésre: a route-fájl (a gyökérhez relatív, `/`-rel), a sora és a
+/// címkéje (a route neve, vagy `GET /uri`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RouteDef {
+    pub term: usize,
+    pub file: String,
+    pub line: u32,
+    pub label: String,
+}
+
 /// A kifejezések illesztése egy fájl tényeire.
 pub(crate) struct Matcher<'a> {
     terms: &'a [Term],
     callers: &'a CallerCounts,
     /// A projekt csomagjai (a „használja a csomagot” egyezéshez); manifest nélkül `None`.
     packages: Option<&'a Packages>,
+    /// A `route::` kifejezések definíciói a Laravel route-táblából (resource / csoport-előtagos név is).
+    routes: &'a [RouteDef],
     /// A kifejezések kisbetűs alakja `/` elválasztóval (a fájlnév- és út-egyezéshez), kifejezésenként egyszer.
     slashed: Vec<String>,
     /// Van-e `Típus::név` alakú kifejezés: enélkül a definíciók tulajdonosát nem kell kisbetűsíteni.
@@ -234,6 +246,7 @@ impl<'a> Matcher<'a> {
             terms,
             callers,
             packages: None,
+            routes: &[],
             slashed: terms
                 .iter()
                 .map(|term| term.lower.replace('\\', "/"))
@@ -277,6 +290,37 @@ impl<'a> Matcher<'a> {
             }
         }
         None
+    }
+
+    /// A route-tábla definícióival (`route_hits`).
+    pub(crate) fn with_routes(mut self, routes: &'a [RouteDef]) -> Self {
+        self.routes = routes;
+        self
+    }
+
+    /// A `route::név` / `route:GET:/uri` kifejezés definíciója a route-táblából: a route sora a route-fájlban, ha a
+    /// string-egyezés (`->name('név')`) még nem adta meg — a `Route::resource` és a csoport-előtagos
+    /// (`Route::name('orders.')`) név is így található meg.
+    fn route_hits(&self, rel: &str, hits: &mut Vec<Hit>) {
+        if self.routes.is_empty() {
+            return;
+        }
+        let rel = rel.replace('\\', "/");
+        for def in self.routes.iter().filter(|def| def.file == rel) {
+            let known = hits.iter().any(|hit| {
+                hit.term == def.term
+                    && hit.kind == Kind::Definition
+                    && matches!(&hit.symbol, Symbol::Str { line, .. } if *line == def.line)
+            });
+            if !known {
+                let symbol = Symbol::Str {
+                    value: def.label.clone(),
+                    line: def.line,
+                    caller: None,
+                };
+                Self::push(hits, def.term, Kind::Definition, symbol);
+            }
+        }
     }
 
     /// A csomag-egyezéssel (`package_hits`).
@@ -377,6 +421,7 @@ impl<'a> Matcher<'a> {
             self.properties(rel, graph, &mut hits);
             self.strings(rel, graph, &mut hits);
             self.calls(graph, &mut hits);
+            self.route_hits(rel, &mut hits);
         } else {
             self.document_keys(graph, &mut hits);
         }

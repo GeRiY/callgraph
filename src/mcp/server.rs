@@ -173,7 +173,7 @@ impl CallgraphServer {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Who calls it / what breaks if it changes: caller file, method, line range, call line. `pattern` `(^|::|\\.|->)name$` = every call of the name, also with an unknown receiver (use it first); `Order::cancel` = only calls resolved to that type, can miss some. Know the definition? `path` + `method` instead: certain callers, then `?` ones (receiver unknown). Example: {\"pattern\": \"(^|::|\\\\.|->)cancel$\", \"path\": \"app\"}."
+        description = "Who calls it / what breaks if it changes: caller file, method, call line. `pattern` `(^|::|\\.|->)name$` = every call of the name, also with an unknown receiver (use it first); `Order::cancel` = only calls resolved to that type, can miss some. Know the definition? `path` + `method` instead: certain callers, then `?` ones (receiver unknown). Narrow: `path` dir / `layer`. Example: {\"pattern\": \"(^|::|\\\\.|->)cancel$\", \"path\": \"app\"}."
     )]
     async fn find_callers(&self, Parameters(p): Parameters<FindCallersParams>) -> CallToolResult {
         self.execute(CommandKind::FindCallers, ShowQuery::find_callers(p))

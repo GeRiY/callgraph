@@ -130,6 +130,65 @@ fn an_unknown_route_name_says_what_was_searched() {
     assert!(ranked(&out).is_empty(), "{out}");
 }
 
+/// Laravel-projekt, ahol a route-név nem áll stringként a route-fájlban: `Route::resource` és csoport-névelőtag.
+fn laravel_resources() -> Project {
+    Project::new(&[
+        (
+            "composer.json",
+            "{\"name\":\"fixture/app\",\"require\":{\"laravel/framework\":\"^11.0\"}}\n",
+        ),
+        (
+            "routes/web.php",
+            "<?php\nuse App\\Http\\Controllers\\OrderController;\nuse Illuminate\\Support\\Facades\\Route;\n\nRoute::resource('orders', OrderController::class);\nRoute::name('admin.')->group(function () {\n    Route::get('/admin/stats', [OrderController::class, 'stats'])->name('stats');\n});\n",
+        ),
+        (
+            "app/Http/Controllers/OrderController.php",
+            "<?php\nnamespace App\\Http\\Controllers;\n\nclass OrderController\n{\n    public function show($order)\n    {\n        return 1;\n    }\n\n    public function stats()\n    {\n        return 2;\n    }\n}\n",
+        ),
+        (
+            "resources/js/Pages/Orders/Index.vue",
+            "<script setup>\nfunction open(id) {\n  return route('orders.show', id);\n}\n</script>\n",
+        ),
+    ])
+}
+
+#[test]
+fn a_resource_or_group_prefixed_route_name_finds_its_definition_in_the_route_table() {
+    let project = laravel_resources();
+    let out = project.locate(&["route::orders.show", "--all"]);
+    let files = ranked(&out);
+    assert_eq!(
+        files.first().map(String::as_str),
+        Some("routes/web.php"),
+        "{out}"
+    );
+    assert!(out.contains("'orders.show'  L5"), "{out}");
+    assert!(out.contains("(route definition)"), "{out}");
+    assert!(
+        files.contains(&"resources/js/Pages/Orders/Index.vue".to_owned()),
+        "{out}"
+    );
+    // a csoport névelőtagja (`admin.` + `stats`)
+    let out = project.locate(&["route::admin.stats"]);
+    assert!(out.contains("'admin.stats'  L7"), "{out}");
+    assert!(out.contains("(route definition)"), "{out}");
+}
+
+#[test]
+fn a_verb_and_uri_term_finds_the_route_line() {
+    let project = laravel_resources();
+    let out = project.locate(&["route:GET:/orders/5"]);
+    assert_eq!(
+        ranked(&out).first().map(String::as_str),
+        Some("routes/web.php"),
+        "{out}"
+    );
+    assert!(out.contains("'GET /orders/{order}'  L5"), "{out}");
+    let none = project.locate(&["route:POST:/nothing"]);
+    assert!(none.contains("no match: route:POST:/nothing"), "{none}");
+    assert!(none.contains("Laravel route table"), "{none}");
+}
+
 #[test]
 fn a_quoted_phrase_is_one_term_matched_as_a_whole() {
     let project = Project::new(&[

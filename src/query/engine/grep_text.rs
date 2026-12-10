@@ -81,7 +81,16 @@ impl QueryEngine {
             } else {
                 let layers = self.layers.as_ref().filter(|scope| scope.by_layer());
                 grep_flat(
-                    rows, &source, lang, full, limit, layers, &marks, compact, &defs,
+                    rows,
+                    &source,
+                    lang,
+                    full,
+                    limit,
+                    layers,
+                    &marks,
+                    compact,
+                    &defs,
+                    self.root(),
                 )
             };
             // `Típus::metódus` mintánál a név szerinti (feloldatlan fogadójú) hívók is szóba jönnek

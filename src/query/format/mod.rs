@@ -27,6 +27,7 @@ mod source;
 mod stats;
 mod strings;
 mod summary;
+mod summary_metrics;
 pub(crate) mod top_level;
 
 #[cfg(test)]

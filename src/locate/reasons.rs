@@ -78,6 +78,15 @@ impl Budget {
         }
     }
 
+    /// Egyetlen sor, feltöltés nélkül (a `--all` hosszú listájának hátsó fájljai).
+    pub(crate) fn one_row() -> Self {
+        Self {
+            rows: LOW_ROWS,
+            fill: false,
+            top: false,
+        }
+    }
+
     /// Ennyi hívó-név jelenik meg egy definíció sorában.
     pub(crate) fn caller_names(self) -> usize {
         if self.top {

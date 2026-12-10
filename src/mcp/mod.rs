@@ -13,6 +13,7 @@ mod runner;
 mod server;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rmcp::ServiceExt;
 
@@ -20,6 +21,15 @@ use crate::error::{CallgraphError, Result};
 use crate::skill::SkillHome;
 
 pub(crate) use autoupdate::{AUTO_UPDATE_FLAG, auto_update};
+
+/// A folyamat MCP-szerverként fut-e: a kimenetek javasolt hívásai ilyenkor eszköz-alakúak
+/// (`method_body {path, lines: "a-b"}`), nem CLI-parancsok.
+static SERVING: AtomicBool = AtomicBool::new(false);
+
+/// MCP-szerverként fut-e a folyamat (a javasolt hívások alakjához).
+pub(crate) fn serving() -> bool {
+    SERVING.load(Ordering::Relaxed)
+}
 
 /// Elindítja a szervert a folyamat stdin/stdout-ján, és a kliens bontásáig fut. `auto_update` nélkül a napi
 /// háttér-ellenőrzés az első eszköz-eredmény végén szól, ha újabb verzió van (`autoupdate`).
@@ -31,6 +41,7 @@ pub(crate) fn serve_stdio(
 ) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let allowed = allowed_roots(&cwd, allow, err);
+    SERVING.store(true, Ordering::Relaxed);
     // a betöltött projekt-gyökerek figyelése: a változott fájlok a háttérben frissülnek (`graph::watch`)
     crate::graph::watch::enable();
     let runtime = tokio::runtime::Builder::new_current_thread()

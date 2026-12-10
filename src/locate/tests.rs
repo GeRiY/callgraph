@@ -81,6 +81,17 @@ fn a_quoted_phrase_and_a_route_name_are_single_terms() {
 }
 
 #[test]
+fn a_verb_and_uri_is_a_route_term_with_an_upper_case_verb_target() {
+    let term = Term::new("route:GET:/orders/{order}").unwrap();
+    assert_eq!(term.kind, TermKind::Route("get:/orders/{order}".into()));
+    assert_eq!(super::route_target(&term.raw), "GET:/orders/{order}");
+    assert_eq!(super::route_target("route::orders.show"), "orders.show");
+    assert_eq!(super::route_target("Route::Orders.Show"), "Orders.Show");
+    // ige és URI nélkül a `route:` előtag nem útvonal
+    assert_eq!(Term::new("route:orders").unwrap().kind, TermKind::Name);
+}
+
+#[test]
 fn name_part_needs_every_term_word_and_three_letters() {
     let term = Term::new("refund").unwrap();
     assert!(term.matches_words(&w("RefundJob")));

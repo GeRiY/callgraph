@@ -2,7 +2,8 @@
 //! (`cc`) száma, a legnagyobb 20. Csak a lekérdezett fájlokban definiált metódusok számítanak, és az `in` csak az
 //! ezekből a fájlokból jövő hívókat látja (a fejsor ezt ki is mondja) — a projekt-szintű rangsor a mappa
 //! `--format hotspots`-ja (`crate::algo::centrality`). A nevek rövidek (`Osztály::metódus`), a mezők szóközzel
-//! tagoltak, mint a mappa-nézetben.
+//! tagoltak, mint a mappa-nézetben. A `depth` a metódus legmélyebb beágyazása, render-időben a forrásból
+//! (`summary_metrics`); olvashatatlan forrásnál vagy nem kód-fájlnál elmarad.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,6 +29,8 @@ struct Degree {
     callers: BTreeSet<String>,
     targets: BTreeSet<String>,
     cyclomatic: usize,
+    /// A definíció indexe a fájl metódusai közt (a mélység számolásához).
+    method: usize,
 }
 
 impl Degree {
@@ -78,7 +81,7 @@ impl Formatter for Hotspots {
         let mut degrees: BTreeMap<String, Degree> = BTreeMap::new();
         for (row, graph) in graphs.iter().enumerate() {
             let ns = prefix(graph);
-            for m in &graph.methods {
+            for (at, m) in graph.methods.iter().enumerate() {
                 let entry = degrees
                     .entry(symbol(&ns, m.container.as_deref(), &m.name))
                     .or_default();
@@ -88,6 +91,7 @@ impl Formatter for Hotspots {
                         None => m.name.clone(),
                     };
                     entry.row = row;
+                    entry.method = at;
                     entry.range = (m.line, m.end_line.unwrap_or(m.line));
                 }
             }
@@ -138,20 +142,43 @@ impl Formatter for Hotspots {
             let n = rows.len();
             crate::tfl!(lang, "{n} files", "{n} fájl")
         };
+        // a kiírt metódusok mélysége a fájlok forrásából (fájlonként egyszer olvasva)
+        let mut sources: BTreeMap<usize, Option<String>> = BTreeMap::new();
+        let depths: Vec<Option<usize>> = ranked
+            .iter()
+            .take(TOP)
+            .map(|degree| {
+                let graph = &graphs[degree.row];
+                let source = sources
+                    .entry(degree.row)
+                    .or_insert_with(|| super::summary_metrics::read_source(&graph.file));
+                let m = graph.methods.get(degree.method)?;
+                super::summary_metrics::method_depth(&graph.file, source.as_deref()?, m)
+            })
+            .collect();
+        let legend = if depths.iter().any(Option::is_some) {
+            lang.pick(
+                ", depth = deepest nesting",
+                ", depth = legmélyebb beágyazás",
+            )
+        } else {
+            ""
+        };
         let mut out = crate::tfl!(
             lang,
-            "hotspots in {scope}, top {shown} of {total} (in = callers in the listed files only, out = distinct call targets, cc = branches)\n",
-            "hotspotok itt: {scope}, a {shown} legnagyobb a {total}-ból (in = csak a megadott fájlok hívói, out = különböző hívás-célok, cc = ágak)\n"
+            "hotspots in {scope}, top {shown} of {total} (in = callers in the listed files only, out = distinct call targets, cc = branches{legend})\n",
+            "hotspotok itt: {scope}, a {shown} legnagyobb a {total}-ból (in = csak a megadott fájlok hívói, out = különböző hívás-célok, cc = ágak{legend})\n"
         );
-        for degree in ranked.into_iter().take(TOP) {
+        for (degree, depth) in ranked.into_iter().take(TOP).zip(depths) {
             let (start, end) = degree.range;
             let place = if single {
                 format!("L{start}-{end}")
             } else {
                 format!("{}:{start}-{end}", rows[degree.row].graph.file)
             };
+            let depth = depth.map(|d| format!(" depth:{d}")).unwrap_or_default();
             out.push_str(&format!(
-                "{}  {place}  in:{} out:{} cc:{}\n",
+                "{}  {place}  in:{} out:{} cc:{}{depth}\n",
                 degree.label,
                 degree.callers.len(),
                 degree.targets.len(),

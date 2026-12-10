@@ -46,8 +46,28 @@ impl Body {
             .is_none_or(|(first, last)| (first..=last).contains(&number))
     }
 
-    /// A sorszámozott szövegből a sávba eső sorok (a sorszám nélküli sorok maradnak); üresen a sávon kívüliség jelzése.
-    fn clip(&self, text: &str, first: u32, end: u32, lang: crate::i18n::Lang) -> String {
+    /// A kért sáv szövege a javaslathoz: `120-140`, `120` vagy `120-`.
+    fn range_text(&self) -> String {
+        match self.range {
+            Some((first, u32::MAX)) => format!("{first}-"),
+            Some((first, last)) if first == last => first.to_string(),
+            Some((first, last)) => format!("{first}-{last}"),
+            None => String::new(),
+        }
+    }
+
+    /// A sorszámozott szövegből a sávba eső sorok (a sorszám nélküli sorok maradnak); üresen a sávon kívüliség
+    /// jelzése, egy sorban a működő hívással (a metódus nélkül a sáv a fájlé). `who`: `Osztály::metódus`, `file`: a
+    /// fájl útja a CLI-javaslathoz.
+    fn clip(
+        &self,
+        text: &str,
+        span: (u32, u32),
+        who: &str,
+        file: &str,
+        lang: crate::i18n::Lang,
+    ) -> String {
+        let (first, end) = span;
         if self.range.is_none() {
             return text.to_owned();
         }
@@ -62,10 +82,17 @@ impl Body {
             })
             .collect();
         if kept.trim().is_empty() {
+            let range = self.range_text();
+            // MCP-ben az eszköz-hívás, a CLI-ben a parancs (a fájl-sáv metódus nélkül)
+            let call = if crate::mcp::serving() {
+                format!("method_body {{path, lines: \"{range}\"}}")
+            } else {
+                format!("callgraph {file} --lines {range}")
+            };
             return crate::tfl!(
                 lang,
-                "(the requested lines are outside this method: L{first}-{end})\n",
-                "(a kért sorok a metóduson kívül esnek: L{first}-{end})\n"
+                "(lines {range} are outside {who} (L{first}-{end}); for a file range drop the method: {call})\n",
+                "(a(z) {range} sorok kívül esnek a(z) {who} metóduson (L{first}-{end}); fájl-sávhoz hagyd el a metódust: {call})\n"
             );
         }
         kept
@@ -150,7 +177,17 @@ impl Formatter for Body {
                     method.container.as_deref(),
                     &method.name,
                 );
-                out.push_str(&self.clip(&source.text, method.line, end, lang));
+                let who = method.container.as_deref().map_or_else(
+                    || method.name.clone(),
+                    |owner| format!("{owner}::{}", method.name),
+                );
+                out.push_str(&self.clip(
+                    &source.text,
+                    (method.line, end),
+                    &who,
+                    &row.graph.file,
+                    lang,
+                ));
                 out.push('\n');
             }
         }
@@ -291,7 +328,7 @@ mod tests {
             range: Some((10, 11)),
         };
         assert_eq!(
-            body.clip(&text, 7, 19, crate::i18n::Lang::En),
+            body.clip(&text, (7, 19), "A::run", "A.php", crate::i18n::Lang::En),
             "    10          // step one\n    11          $a = 1; // trailing\n"
         );
         assert_eq!(body.range_note(), "  · lines 10-11");
@@ -300,11 +337,11 @@ mod tests {
             range: Some((40, 50)),
         };
         assert_eq!(
-            outside.clip(&text, 7, 19, crate::i18n::Lang::En),
-            "(the requested lines are outside this method: L7-19)\n"
+            outside.clip(&text, (7, 19), "A::run", "A.php", crate::i18n::Lang::En),
+            "(lines 40-50 are outside A::run (L7-19); for a file range drop the method: callgraph A.php --lines 40-50)\n"
         );
         assert_eq!(
-            Body::default().clip(&text, 7, 19, crate::i18n::Lang::En),
+            Body::default().clip(&text, (7, 19), "A::run", "A.php", crate::i18n::Lang::En),
             text
         );
     }

@@ -466,3 +466,42 @@ fn an_over_general_term_counts_only_next_to_a_specific_one() {
     let alone = project.run(&["clean"], true);
     assert_eq!(ranked(&alone).len(), 5, "{alone}");
 }
+
+/// Túl általános kifejezés: az alap kimenet 5 fájl, a záró sorban a találatok mappánként; `--all`-lal az első öt
+/// fájl után fájlonként egy indoklás-sor (nem több száz sor).
+#[test]
+fn a_too_general_term_is_capped_and_grouped_by_folder() {
+    let project = Project::empty();
+    for i in 0..32 {
+        project.write(
+            &format!("app/Items/Item{i}.php"),
+            &format!(
+                "<?php\nclass Item{i}\n{{\n    private $data = [];\n    public function data()\n    {{\n        return $this->data;\n    }}\n    public function getData()\n    {{\n        return $this->data();\n    }}\n}}\n"
+            ),
+        );
+    }
+    for i in 0..3 {
+        project.write(
+            &format!("app/Other/Thing{i}.php"),
+            &format!(
+                "<?php\nclass Thing{i}\n{{\n    public function data()\n    {{\n        return 1;\n    }}\n}}\n"
+            ),
+        );
+    }
+    let out = project.run(&["data"], true).replace('\\', "/");
+    assert_eq!(ranked(&out).len(), 5, "{out}");
+    assert!(out.contains("too general"), "{out}");
+    assert!(
+        out.contains("by folder: app/Items/ 32 · app/Other/ 3"),
+        "{out}"
+    );
+    assert!(out.contains("more: --all (35 files)"), "{out}");
+    let all = project.run(&["data", "--all"], true).replace('\\', "/");
+    let files = ranked(&all);
+    assert_eq!(files.len(), 35, "{all}");
+    for path in files.iter().skip(5) {
+        assert_eq!(rows_of(&all, path).len(), 1, "{path}: {all}");
+    }
+    // a `--all` kimenetben nincs mappánkénti sor (minden fájl látszik)
+    assert!(!all.contains("by folder:"), "{all}");
+}

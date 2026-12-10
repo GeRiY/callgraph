@@ -1,13 +1,13 @@
 //! A bejárás: hívások, `new`, dinamikus import; a kötések a deklarátoroknál töltődnek (forrásbeli sorrendben).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use oxc_ast::ast::{
-    Argument, ArrayExpression, ArrowFunctionExpression, BindingPattern, CallExpression, Class,
-    ExportSpecifier, Expression, Function, IdentifierReference, ImportExpression, JSXElementName,
-    JSXMemberExpression, JSXMemberExpressionObject, JSXOpeningElement, NewExpression,
-    ObjectProperty, Program, TSClassImplements, TSInterfaceHeritage, TSType, TSTypeName,
-    VariableDeclarator,
+    Argument, ArrayExpression, ArrowFunctionExpression, AssignmentExpression, AssignmentOperator,
+    AssignmentTarget, BindingPattern, CallExpression, Class, ExportSpecifier, Expression, Function,
+    IdentifierReference, ImportExpression, JSXElementName, JSXMemberExpression,
+    JSXMemberExpressionObject, JSXOpeningElement, NewExpression, ObjectProperty, Program,
+    TSClassImplements, TSInterfaceHeritage, TSType, TSTypeName, VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::GetSpan;
@@ -24,6 +24,12 @@ use crate::lang::js::imports::categorize;
 use crate::lang::js::methods::{Docs, MethodIndex};
 use crate::lang::js::resolve::Resolver;
 use crate::model::{Call, DYNAMIC_CALL, DYNAMIC_KIND};
+
+/// Egy függvény-keret kötés-változásai: (név, előző érték).
+type UndoLog = Vec<(String, Option<Binding>)>;
+
+/// Egy köthető hívás-érték: (`<feloldás>()`, kategória, a hívott).
+type BoundCall = (String, &'static str, Callee);
 
 pub struct Walker<'s> {
     ctx: &'s PassContext<'s>,
@@ -49,6 +55,12 @@ pub struct Walker<'s> {
     called: HashSet<String>,
     /// A rögzített konstans-olvasások (konténer, hívó, sor, név): soronként egyszer.
     reads: HashSet<(String, String, u32, String)>,
+    /// Függvény-keretenként a kötések visszavonási naplója (név, előző érték): a függvény helyi kötése
+    /// (`const items = f()`) nem szivárog ki a testvér-függvényekbe, a paraméter / helyi név pedig árnyékolja
+    /// a külső kötést (`function g(rows) { rows.filter() }` nem a külső `rows = f()` hívása).
+    undo: Vec<UndoLog>,
+    /// A függvényekben létrejött kötések: a bejárás végén a template így is látja őket (ha a név szabad).
+    escaped: HashMap<String, Binding>,
     pub calls: Vec<Call>,
 }
 
@@ -77,6 +89,8 @@ impl<'s> Walker<'s> {
             callees: HashSet::new(),
             called: HashSet::new(),
             reads: HashSet::new(),
+            undo: Vec::new(),
+            escaped: HashMap::new(),
             calls: Vec::new(),
         }
     }
@@ -86,7 +100,51 @@ impl<'s> Walker<'s> {
         self.frames.push(program_frame(&self.scope.types, program));
         self.visit_program(program);
         self.frames.pop();
+        for (name, b) in std::mem::take(&mut self.escaped) {
+            self.scope.bindings.entry(name).or_insert(b);
+        }
         self.drop_imported_values();
+    }
+
+    /// Belépés egy függvény-keretbe: a keret saját nevei (paraméter, helyi deklaráció) árnyékolják a külső
+    /// kötést; az `{emit}` paraméter kötése (előszkennelés) marad.
+    fn push_bindings(&mut self) {
+        self.undo.push(Vec::new());
+        let shadowed: Vec<String> = self
+            .frames
+            .last()
+            .into_iter()
+            .flat_map(|f| f.keys())
+            .filter(|n| {
+                self.scope
+                    .bindings
+                    .get(n.as_str())
+                    .is_some_and(|b| b.category != "vue_emit")
+            })
+            .cloned()
+            .collect();
+        for name in shadowed {
+            self.unset(&name);
+        }
+    }
+
+    /// Kilépés a függvény-keretből: a benne tett kötés-változások visszavonása.
+    fn pop_bindings(&mut self) {
+        for (name, prev) in self.undo.pop().unwrap_or_default().into_iter().rev() {
+            if let Some(b) = prev {
+                self.scope.bindings.insert(name, b);
+            } else {
+                self.scope.bindings.remove(&name);
+            }
+        }
+    }
+
+    /// Egy kötés törlése (a keret végén visszaáll).
+    fn unset(&mut self, name: &str) {
+        let prev = self.scope.bindings.remove(name);
+        if let Some(log) = self.undo.last_mut() {
+            log.push((name.to_string(), prev));
+        }
     }
 
     /// A nem `UPPER_SNAKE` importált név (`import { config } from './a'`) csak akkor konstans-olvasás, ha a fájlban
@@ -417,24 +475,11 @@ impl<'s> Walker<'s> {
 
     /// `const x = hívás()` / `await hívás()` / destrukturálás -> kötés.
     fn bind_declarator(&mut self, d: &VariableDeclarator<'_>) {
-        let Some(mut init) = d.init.as_ref().map(Expression::without_parentheses) else {
+        let Some(init) = d.init.as_ref() else {
             return;
         };
-        if let Expression::AwaitExpression(a) = init {
-            init = a.argument.without_parentheses();
-        }
-        let Expression::CallExpression(c) = init else {
+        let Some((rv, cat, r)) = self.call_value(init) else {
             return;
-        };
-        let r = self.scope.resolve(&c.callee);
-        if r.resolved.is_none() && r.category == "external_call" {
-            return;
-        }
-        let rv = format!("{}()", r.resolved.as_deref().unwrap_or(&r.target));
-        let cat = match r.target.as_str() {
-            "defineEmits" => "vue_emit",
-            "defineProps" | "withDefaults" => "vue_props",
-            _ => r.category,
         };
         match &d.id {
             BindingPattern::BindingIdentifier(id) => {
@@ -457,15 +502,51 @@ impl<'s> Walker<'s> {
         }
     }
 
+    /// `x = hívás()` értékadás: a név új kötése; `false`, ha a jobb oldal nem köthető hívás.
+    fn bind_value(&mut self, name: &str, e: &Expression<'_>) -> bool {
+        let Some((rv, cat, r)) = self.call_value(e) else {
+            return false;
+        };
+        self.set(name, rv, cat, r.from);
+        true
+    }
+
+    /// A köthető érték: `hívás()` / `await hívás()` egy feloldott hívottal → (`<feloldás>()`, kategória, hívott).
+    /// A feloldatlan hívott (`f().map(…)`, ismeretlen függvény) nem köthető: az eredménye nem egy ismert hívásé.
+    fn call_value(&self, e: &Expression<'_>) -> Option<BoundCall> {
+        let mut init = e.without_parentheses();
+        if let Expression::AwaitExpression(a) = init {
+            init = a.argument.without_parentheses();
+        }
+        let Expression::CallExpression(c) = init else {
+            return None;
+        };
+        let r = self.scope.resolve(&c.callee);
+        if r.resolved.is_none() && r.category == "external_call" {
+            return None;
+        }
+        let rv = format!("{}()", r.resolved.as_deref().unwrap_or(&r.target));
+        let cat = match r.target.as_str() {
+            "defineEmits" => "vue_emit",
+            "defineProps" | "withDefaults" => "vue_props",
+            _ => r.category,
+        };
+        Some((rv, cat, r))
+    }
+
     fn set(&mut self, name: &str, resolved: String, category: &'static str, from: Option<String>) {
-        self.scope.bindings.insert(
-            name.to_string(),
-            Binding {
-                resolved,
-                category,
-                from,
-            },
-        );
+        let b = Binding {
+            resolved,
+            category,
+            from,
+        };
+        if let Some(log) = self.undo.last_mut() {
+            self.escaped.insert(name.to_string(), b.clone());
+            let prev = self.scope.bindings.insert(name.to_string(), b);
+            log.push((name.to_string(), prev));
+        } else {
+            self.scope.bindings.insert(name.to_string(), b);
+        }
     }
 }
 
@@ -535,6 +616,7 @@ impl<'a> Visit<'a> for Walker<'_> {
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         let saved = self.enter(it.span.start);
         self.frames.push(function_frame(&self.scope.types, it));
+        self.push_bindings();
         self.locals.push(function_locals(it));
         // a nem-metódus `function`-ben a `this` nem az osztály
         let unbinds = self
@@ -548,6 +630,7 @@ impl<'a> Visit<'a> for Walker<'_> {
             self.classes.pop();
         }
         self.locals.pop();
+        self.pop_bindings();
         self.frames.pop();
         self.leave(saved);
     }
@@ -555,9 +638,11 @@ impl<'a> Visit<'a> for Walker<'_> {
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         let saved = self.enter(it.span.start);
         self.frames.push(arrow_frame(&self.scope.types, it));
+        self.push_bindings();
         self.locals.push(arrow_locals(it));
         walk::walk_arrow_function_expression(self, it);
         self.locals.pop();
+        self.pop_bindings();
         self.frames.pop();
         self.leave(saved);
     }
@@ -577,6 +662,25 @@ impl<'a> Visit<'a> for Walker<'_> {
         }
         walk::walk_variable_declarator(self, it);
         self.context_decl = None;
+    }
+
+    /// `items = []` egy `const`-on kívüli kötött néven: a régi hívás-eredmény kötése megszűnik (a jobb oldal
+    /// előbb fut, a kötés csak utána változik).
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        walk::walk_assignment_expression(self, it);
+        if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left
+            && self
+                .scope
+                .bindings
+                .get(id.name.as_str())
+                .is_some_and(|b| b.resolved.contains("()"))
+        {
+            let keep = it.operator == AssignmentOperator::Assign
+                && self.bind_value(id.name.as_str(), &it.right);
+            if !keep {
+                self.unset(id.name.as_str());
+            }
+        }
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
