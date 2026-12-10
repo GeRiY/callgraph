@@ -128,7 +128,7 @@ fn ident(path: &str) -> String {
 #[test]
 fn the_shortest_certain_paths_are_found_with_their_alternatives() {
     let graph = project();
-    let Outcome::Paths { paths, guess } = find(
+    let Outcome::Paths { paths, guess, .. } = find(
         &graph,
         &id(&graph, "App\\Ctl::store"),
         &id(&graph, "App\\Deep::go"),
@@ -174,7 +174,7 @@ fn the_depth_limit_decides_whether_a_path_exists() {
 #[test]
 fn a_name_only_edge_is_used_only_when_no_certain_path_exists_and_is_marked() {
     let graph = project();
-    let Outcome::Paths { paths, guess } = find(
+    let Outcome::Paths { paths, guess, .. } = find(
         &graph,
         &id(&graph, "App\\Guessy::start"),
         &id(&graph, "App\\Mailer::deliver"),

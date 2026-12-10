@@ -83,9 +83,9 @@ fn chain(graph: &CallGraph, roots: &[NodeId], targets: &[NodeId], guess: bool) -
     let mut order: Vec<NodeId> = Vec::new();
     let mut queue: VecDeque<NodeId> = VecDeque::new();
     for &root in roots {
-        if !index.contains_key(&root) {
+        if let std::collections::hash_map::Entry::Vacant(slot) = index.entry(root) {
             order.push(root);
-            index.insert(root, order.len());
+            slot.insert(order.len());
             queue.push_back(root);
         }
     }
