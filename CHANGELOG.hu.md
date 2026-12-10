@@ -250,6 +250,26 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   utána a fájljai és a más szeletekhez vezető kapcsolatai (`links → order (3 calls)`). A `--full` mindent kilistáz.
   A route-fájlok legfelső szintje nem csatlakozik szelethez. MCP-ben az outline `format` paraméter egyik értéke.
 
+- **A HTTP-n át hívó feature-tesztek eljutnak a controllerig:** a Laravel / PHPUnit / Pest hívások, például
+  `$this->get('/contacts')`, `->post`, `->putJson`, `route('name')` és `actingAs(...)->get(...)`, a route-on át a
+  controller-akcióhoz kapcsolódnak. Így az `impact` ezeket a teszteket futtatandóként listázza, a `--format coverage`
+  pedig már nem jelzi tesztelés nélkülinek azt a kódot. A változókból összerakott URL-t a változó részen `?`-lel
+  illeszti.
+
+- **A relationön vagy a bejelentkezett felhasználón hívott Eloquent scope-ok megtalálhatók:**
+  `$account->contacts()->filter()` és `Auth::user()->account->contacts()->orderByName()` (az `auth()->user()` és a
+  `$request->user()` is) a model `scopeX` metódusára oldódik fel, így a `callers`, a coverage és az `impact` látja
+  ezeket a hívásokat.
+
+- **A `callgraph stats` részletesebb, továbbra is csak helyben:** a régi `other` sor hook, help, setup és analyze
+  sorokra bomlik, a hook-hívások pedig már nem torzítják a parancssorrend-adatokat. Új sorok mutatják a nehéz
+  kimeneteket változatonként (format / view), a felhasználói hibákat fajtánként, és hogy hova ment az agent, amikor
+  kihagyta a `locate` listát. A telemetriával semmi új nem megy ki.
+
+- **Az MCP-eszköznevek CLI-szóként is működnek:** a `find-callers` vagy `find_callers` a `callers`-t futtatja, a
+  `project_profile` a `profile`-t; az `outline` és a `method_body` is megy. Az elgépelt parancsra a legközelebbit
+  javasolja. A `--help` már a Kotlint is felsorolja.
+
 ### Változás
 
 - **A sima `callgraph <file>` nyers JSON helyett az outline-t írja ki:** a nyers JSONL továbbra is elérhető a
@@ -453,6 +473,11 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **Az outline összehajtja a jegyzeteket és megjegyzéseket:** a metódus sorában `📝 N 💬 N` jelölés lesz belőlük, a
   TODO és FIXME sorok megmaradnak. A teljes szöveg `--full`-lal, metódusválasztóval vagy `notes`-szal jön.
 
+- **A `locate` jobban rangsorol:** a szövegen belüli szórész (`unread` az "unreadable"-ben) a leggyengébb találat, a
+  teszt-fájl pedig már nem kerül a tesztelt forrásfájl elé.
+
+- **Megváltozott az index formátuma:** a frissítés utáni első futás egyszer újraindexeli a projektet.
+
 ### Javítás
 
 - **A `--grep 'Type::method'` a teljes metódusnevet illeszti:** az `OrderService::cancel` már nem találja meg a
@@ -513,6 +538,17 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 - **A `--strings` regex a betűk közti pontot szó szerinti pontnak veszi:** az `orders.show|orders.edit` csak ezeket a
   neveket találja.
+
+- **Az azonos nevű Vue / Inertia oldalak már nem keverik össze a kezelőiket:** több `Edit.vue` vagy `Create.vue`
+  esetén egy sablonbeli kezelő, például `@submit="update"`, nem mutat más oldal metódusára. Ez javítja a téves
+  `callers`-t és a téves funkció-szeleteket (`--format clusters`). A teszt-fájlok nem részei a szeleteknek.
+
+- **A Kotlin `open`, `sealed`, `override`, `private`, `inline`, `suspend` nevei nem törik el a fájlt:** változó-,
+  property- vagy függvénynévként használva az outline teljes marad. A `remember { Foo() }` a változónak `Foo` típust
+  ad, az egyedi getterű property pedig `name: Type [get]` alakban látszik, külön az azonos nevű függvénytől.
+
+- **A `callers` útvonalai a projektmappához képest relatívak:** akkor is, ha a projekt egy git-repó almappája
+  (`ios/`, `android/`).
 
 ## [1.5.2] — 2026-12-01
 

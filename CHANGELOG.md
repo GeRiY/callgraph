@@ -238,6 +238,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   then its files and its links to other slices (`links → order (3 calls)`). `--full` lists everything. The top level
   of route files does not join a slice. In MCP it is a value of the outline `format` parameter.
 
+- **Feature tests that call the app over HTTP reach the controller:** Laravel / PHPUnit / Pest calls such as
+  `$this->get('/contacts')`, `->post`, `->putJson`, `route('name')` and `actingAs(...)->get(...)` now link to the
+  controller action through the route. So `impact` lists those tests as tests to run, and `--format coverage` no
+  longer reports that code as untested. A URL built from variables is matched with `?` for the variable part.
+
+- **Eloquent scopes called on a relation or on the logged-in user are found:** `$account->contacts()->filter()` and
+  `Auth::user()->account->contacts()->orderByName()` (also `auth()->user()` and `$request->user()`) resolve to the
+  model's `scopeX` method, so `callers`, coverage and `impact` see these calls.
+
+- **`callgraph stats` shows more detail, still local only:** the old `other` row is split into hook, help, setup and
+  analyze rows, and hook calls no longer distort the command-order data. New lines show heavy outputs by variant
+  (format / view), user errors by kind, and where the agent went when it skipped the `locate` list. Nothing new is
+  sent with telemetry.
+
+- **MCP tool names work as CLI words:** `find-callers` or `find_callers` runs `callers`, `project_profile` runs
+  `profile`; `outline` and `method_body` work too. A mistyped command suggests the closest one. `--help` now lists
+  Kotlin.
+
 ### Changed
 
 - **A plain `callgraph <file>` prints the outline instead of raw JSON:** raw JSONL is still available with `--json`
@@ -430,6 +448,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **The outline folds notes and comments:** they become a `📝 N 💬 N` marker on the method line, TODO and FIXME
   lines stay. The full text comes with `--full`, a method selector, or `notes`.
 
+- **`locate` ranks better:** a word part inside a string (`unread` in "unreadable") is the weakest kind of match, and
+  a test file no longer ranks above the source file it tests.
+
+- **The index format changed:** the first run after the update reindexes the project once.
+
 ### Fixed
 
 - **`--grep 'Type::method'` matches the whole method name:** `OrderService::cancel` no longer matches `cancelAll`.
@@ -486,6 +509,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 - **`--strings` regex treats a dot between letters as a literal dot:** `orders.show|orders.edit` matches those names
   only.
+
+- **Same-named Vue / Inertia pages no longer mix up their handlers:** with several `Edit.vue` or `Create.vue`, a
+  template handler such as `@submit="update"` no longer points at another page's method. This fixes wrong `callers`
+  and wrong feature slices (`--format clusters`). Test files are not part of slices.
+
+- **Kotlin names like `open`, `sealed`, `override`, `private`, `inline`, `suspend` no longer break the file:** used
+  as variable, property or function names they leave the outline complete. `remember { Foo() }` gives the variable
+  the type `Foo`, and a property with a custom getter shows as `name: Type [get]`, separate from a same-named
+  function.
+
+- **`callers` paths are relative to the project folder:** this also holds when the project is a subfolder of a git
+  repository (`ios/`, `android/`).
 
 ## [1.5.2] — 2026-12-01
 
