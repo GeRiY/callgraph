@@ -126,6 +126,7 @@ pub(super) fn weight(kind: Kind) -> u64 {
         Kind::StringLit => 300,
         Kind::Call => 200,
         Kind::Graph => 300,
+        Kind::StringPart => 50,
     }
 }
 
@@ -384,6 +385,7 @@ pub(crate) fn rank(mut files: Vec<FileMatch>, is_test: impl Fn(&str) -> bool) ->
     for file in &mut files {
         file.exact = exact(file, &lifts);
     }
+    tests_behind_subjects(&mut files, &is_test);
     files.sort_by(|a, b| {
         b.exact
             .cmp(&a.exact)
@@ -391,6 +393,61 @@ pub(crate) fn rank(mut files: Vec<FileMatch>, is_test: impl Fn(&str) -> bool) ->
             .then_with(|| a.path.cmp(&b.path))
     });
     files
+}
+
+/// A tesztfájl a tesztelt forrása mögé (`ChatListStoreTest.kt` → `ChatListStore.kt`, `test_api.py` → `api.py`):
+/// ha a forrás is a listán van, és a teszt minden kifejezésére illik, a teszt pontszáma legfeljebb a forrásé
+/// `TEST_FACTOR_PERMILLE`-szerese, és a pontos szintre emelő egyezése (pl. egy több kifejezést egyesítő
+/// tesztnév) a forrást is a pontos szintre emeli — a teszt így nem előzheti meg a forrást.
+fn tests_behind_subjects(files: &mut [FileMatch], is_test: &dyn Fn(&str) -> bool) {
+    let mut sources: HashMap<String, usize> = HashMap::new();
+    for (at, file) in files.iter().enumerate() {
+        if !is_test(&file.path) {
+            // azonos törzsű források közül az első (a többi nem egyértelmű, de ártalmatlan)
+            sources.entry(file_stem(&file.path)).or_insert(at);
+        }
+    }
+    let pairs: Vec<(usize, usize)> = files
+        .iter()
+        .enumerate()
+        .filter(|(_, file)| is_test(&file.path))
+        .filter_map(|(at, file)| {
+            let source = *sources.get(&test_subject(&file.path)?)?;
+            let mine = files[source].terms();
+            file.terms()
+                .iter()
+                .all(|term| mine.contains(term))
+                .then_some((at, source))
+        })
+        .collect();
+    for (test, source) in pairs {
+        let cap = files[source].score * TEST_FACTOR_PERMILLE / 1000;
+        files[test].score = files[test].score.min(cap);
+        if files[test].exact && !files[source].demoted && !is_translation_path(&files[source].path)
+        {
+            files[source].exact = true;
+        }
+    }
+}
+
+/// A fájlnév törzse kisbetűvel, az első pont előtt (`ChatListStore.kt` → `chatliststore`).
+fn file_stem(path: &str) -> String {
+    let unix = path.replace('\\', "/");
+    let name = unix.rsplit('/').next().unwrap_or(&unix);
+    name.split('.').next().unwrap_or(name).to_ascii_lowercase()
+}
+
+/// A tesztfájl tesztelt forrásának törzse (`ChatListStoreTest.kt`, `store.spec.ts`, `test_api.py`, `repo_test.go`
+/// → `chatliststore`, `store`, `api`, `repo`); `None`, ha a névből nem olvasható ki.
+fn test_subject(path: &str) -> Option<String> {
+    let stem = file_stem(path);
+    let stripped = stem
+        .strip_suffix("tests")
+        .or_else(|| stem.strip_suffix("test"))
+        .or_else(|| stem.strip_prefix("test_"))
+        .unwrap_or(&stem)
+        .trim_matches('_');
+    (!stripped.is_empty()).then(|| stripped.to_owned())
 }
 
 /// Széles körben illik-e a kifejezés: több mint `TOO_GENERAL` fájlban, vagy — legalább `GENERAL_MIN_FILES` egyező

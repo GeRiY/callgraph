@@ -38,6 +38,9 @@ pub(crate) enum Kind {
     /// Gráf-közelség: a fájl egy definíciója a hívásgráfban közel áll a kifejezés egyező definícióihoz (`near`); a
     /// matcher nem adja, csak a szöveges rangsor utáni lépés.
     Graph,
+    /// Egy string-literál egy szavának csak az eleje a kifejezés (`unread` ~ `'unreadable image'`): a leggyengébb jel,
+    /// a teljes szavas (vagy ragozott: `orders`, `cancelled`) string-egyezés `StringLit`.
+    StringPart,
 }
 
 /// Amire az egyezés mutat a fájlban.
@@ -777,10 +780,20 @@ impl<'a> Matcher<'a> {
             for (i, term) in self.terms.iter().enumerate() {
                 let kind = match &term.kind {
                     TermKind::Name => {
-                        let found = term.lower.chars().count() >= 3
-                            && starts_a_word(&s.value, &value, &term.lower)
-                            && !*class_list.get_or_insert_with(|| is_class_list(&s.value));
-                        found.then_some(Kind::StringLit)
+                        let found = if term.lower.chars().count() >= 3 {
+                            word_match(&s.value, &value, &term.lower)
+                        } else {
+                            None
+                        };
+                        found
+                            .filter(|_| !*class_list.get_or_insert_with(|| is_class_list(&s.value)))
+                            .map(|whole| {
+                                if whole {
+                                    Kind::StringLit
+                                } else {
+                                    Kind::StringPart
+                                }
+                            })
                     }
                     TermKind::Phrase => {
                         let flat = flat.get_or_insert_with(|| collapse_spaces(&value));
@@ -926,25 +939,68 @@ fn dir_match(rel: &str, term: &Term) -> Option<String> {
 /// camelCase-határon (`workOrder`; csak ASCII stringnél, ahol a két alak bájtra együtt áll). A vége szabad
 /// (`cancel` ~ `cancelled`). A nem betűvel / számjeggyel kezdődő kifejezés (`$fillable`, `--name`) részstringként.
 pub(crate) fn starts_a_word(original: &str, lower: &str, needle: &str) -> bool {
+    word_match(original, lower, needle).is_some()
+}
+
+/// Ragozó végződések: a szó a kifejezés + ilyen végződés (`orders`, `cancelled`, `loading`) — egész szavas egyezés.
+const INFLECTIONS: &[&str] = &["s", "es", "d", "ed", "ing"];
+
+/// Szóhatáron kezdődő egyezés a stringben (`starts_a_word`): `Some(true)`, ha legalább egy előfordulás egész szó
+/// (utána szóhatár, camelCase-határ, vagy csak ragozó végződés: `orders`, `cancelled`), `Some(false)`, ha csak egy
+/// hosszabb szó eleje (`unread` ~ `unreadable`), `None`, ha nem illik.
+pub(crate) fn word_match(original: &str, lower: &str, needle: &str) -> Option<bool> {
     if !needle.chars().next().is_some_and(char::is_alphanumeric) {
-        return lower.contains(needle);
+        return lower.contains(needle).then_some(true);
     }
     let aligned = original.is_ascii() && original.len() == lower.len();
     let bytes = original.as_bytes();
-    lower.match_indices(needle).any(|(at, _)| {
-        let Some(prev) = lower[..at].chars().next_back() else {
-            return true;
+    let mut found = None;
+    for (at, _) in lower.match_indices(needle) {
+        let starts = match lower[..at].chars().next_back() {
+            None => true,
+            Some(prev) if !prev.is_alphanumeric() => true,
+            // camelCase-határ az eredeti írásmódban: nagybetű kisbetű / számjegy után, vagy egy nagybetűs rövidítés
+            // vége (`HTTPServer` → `server`)
+            Some(_) => {
+                aligned
+                    && bytes[at].is_ascii_uppercase()
+                    && (!bytes[at - 1].is_ascii_uppercase()
+                        || bytes.get(at + 1).is_some_and(u8::is_ascii_lowercase))
+            }
         };
-        if !prev.is_alphanumeric() {
-            return true;
+        if !starts {
+            continue;
         }
-        // camelCase-határ az eredeti írásmódban: nagybetű kisbetű / számjegy után, vagy egy nagybetűs rövidítés
-        // vége (`HTTPServer` → `server`)
-        aligned
-            && bytes[at].is_ascii_uppercase()
-            && (!bytes[at - 1].is_ascii_uppercase()
-                || bytes.get(at + 1).is_some_and(u8::is_ascii_lowercase))
-    })
+        if ends_a_word(bytes, lower, at + needle.len(), needle, aligned) {
+            return Some(true);
+        }
+        found = Some(false);
+    }
+    found
+}
+
+/// A `lower[end..]` a szó vége-e: nem betű, camelCase-határ (`unreadCount`), vagy csak ragozó végződés (a
+/// kettőzött mássalhangzóval is: `cancel` → `cancelled`).
+fn ends_a_word(bytes: &[u8], lower: &str, end: usize, needle: &str, aligned: bool) -> bool {
+    let rest = &lower[end..];
+    let Some(next) = rest.chars().next() else {
+        return true;
+    };
+    if !next.is_alphabetic() || (aligned && bytes[end].is_ascii_uppercase()) {
+        return true;
+    }
+    let tail_len = rest
+        .char_indices()
+        .find(|&(at, c)| !c.is_lowercase() || (aligned && bytes[end + at].is_ascii_uppercase()))
+        .map_or(rest.len(), |(at, _)| at);
+    let tail = &rest[..tail_len];
+    if INFLECTIONS.contains(&tail) {
+        return true;
+    }
+    // kettőzött utolsó mássalhangzó: `cancel` + `led`, `stop` + `ping`
+    let last = needle.chars().next_back();
+    let mut chars = tail.chars();
+    chars.next() == last && INFLECTIONS.contains(&chars.as_str()) && chars.as_str().len() >= 2
 }
 
 /// CSS-osztálylistának látszik-e a string (Tailwind / utility osztályok: `w-full rounded-[4px] border`,

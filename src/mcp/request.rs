@@ -338,6 +338,18 @@ impl ShowQuery {
         &self.path
     }
 
+    /// A hívás változata a helyi statisztikához (`stats::variant`): rögzített nevek (a formátum / nézet, a fő
+    /// kapcsolók), a kért szöveg nélkül; csak helyben tárolódik.
+    pub(crate) fn stats_variant(&self, tool: crate::stats::CommandKind) -> Option<String> {
+        let sub = match self.command {
+            Subcommand::Trace => Some("trace"),
+            Subcommand::Field => Some("field"),
+            Subcommand::Impact => Some("impact"),
+            Subcommand::Show | Subcommand::Locate | Subcommand::Callers => None,
+        };
+        crate::stats::variant(tool, sub, &self.flags)
+    }
+
     /// A kért szimbólum(ok) szövege a helyi használati méréshez (`stats::ToolCall::symbol`, csak a memóriában): a
     /// metódusnevek, a hívó-minta (`--grep`), és a string- / konstans-keresés szövege, ha egyetlen azonosító. A
     /// `locate` kifejezései nem számítanak.

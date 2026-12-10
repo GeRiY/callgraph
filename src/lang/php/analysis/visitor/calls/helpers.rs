@@ -208,6 +208,10 @@ impl Collector<'_, '_> {
     /// A láncolt hívás fogadójának késleltetett típusa: a lánc kezdete `Ns\X::make`, utána a metódusnevek
     /// (`Ns\X::make>id>ga`). A visszatérési típusokat az index oldja fel (a deklaráló fájl lehet másik).
     pub(super) fn chain_ref(&self, s: &State, e: &Expression<'_>) -> Option<String> {
+        // `Auth::user()`, `auth()->user()`, `$request->user()`: a felhasználó-modell (az index oldja fel)
+        if self.is_auth_user(s, e) {
+            return Some(crate::model::AUTH_USER_ROOT.to_owned());
+        }
         match strip(e) {
             Expression::Call(AstCall::StaticMethod(c)) => {
                 let ClassLikeMemberSelector::Identifier(m) = &c.method else {
@@ -261,6 +265,10 @@ impl Collector<'_, '_> {
         let name = lossy(i.value);
         if let Some(ty) = self.receiver_type(s, p.object) {
             return Some(format!("{}::{mark}{name}", ty.trim_start_matches('\\')));
+        }
+        if self.is_auth_user(s, p.object) {
+            // `Auth::user()->account`: a felhasználó-modell relációja
+            return Some(format!("{}>{mark}{name}", crate::model::AUTH_USER_ROOT));
         }
         match strip(p.object) {
             Expression::Variable(Variable::Direct(v)) if v.name == b"$this" => {
@@ -385,6 +393,47 @@ impl Collector<'_, '_> {
     /// globális `App` álnév.
     fn is_app_facade(&self, s: &State, class: &Expression<'_>) -> bool {
         self.is_facade(s, class, "Illuminate\\Support\\Facades\\App")
+    }
+
+    /// A bejelentkezett felhasználó kifejezése-e: `Auth::user()` / `Request::user()` (homlokzat), `auth()->user()`,
+    /// `request()->user()`, `$request->user()` (a `$request` nevű vagy `…Request` típusú változó).
+    fn is_auth_user(&self, s: &State, e: &Expression<'_>) -> bool {
+        match strip(e) {
+            Expression::Call(AstCall::StaticMethod(c)) => {
+                let ClassLikeMemberSelector::Identifier(m) = &c.method else {
+                    return false;
+                };
+                lossy(m.value).eq_ignore_ascii_case("user")
+                    && (self.is_facade(s, c.class, AUTH_FACADE)
+                        || self.is_facade(s, c.class, REQUEST_FACADE))
+            }
+            Expression::Call(AstCall::Method(c)) => {
+                let ClassLikeMemberSelector::Identifier(m) = &c.method else {
+                    return false;
+                };
+                if !lossy(m.value).eq_ignore_ascii_case("user") {
+                    return false;
+                }
+                match strip(c.object) {
+                    Expression::Call(AstCall::Function(f)) => {
+                        let Expression::Identifier(i) = strip(f.function) else {
+                            return false;
+                        };
+                        let name = lossy(i.value());
+                        let name = name.trim_start_matches('\\');
+                        name.eq_ignore_ascii_case("auth") || name.eq_ignore_ascii_case("request")
+                    }
+                    Expression::Variable(Variable::Direct(v)) => {
+                        v.name == b"$request"
+                            || self
+                                .receiver_type(s, c.object)
+                                .is_some_and(|ty| ty.ends_with("Request"))
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
     }
 
     /// A `full` nevű homlokzat (teljes névvel, importtal, vagy import nélkül a globális álnévvel: `Http`, `\Http`).
@@ -575,6 +624,9 @@ impl Collector<'_, '_> {
 /// Beépített (nem osztály) típusnév: nem ad receiver-típust.
 /// A `Http` homlokzat teljes neve.
 const HTTP_FACADE: &str = "Illuminate\\Support\\Facades\\Http";
+/// A bejelentkezett felhasználó homlokzatai (`Auth::user()`, `Request::user()`).
+const AUTH_FACADE: &str = "Illuminate\\Support\\Facades\\Auth";
+const REQUEST_FACADE: &str = "Illuminate\\Support\\Facades\\Request";
 
 /// A Laravel HTTP-kliens kérés-építője.
 const PENDING_REQUEST: &str = "Illuminate\\Http\\Client\\PendingRequest";

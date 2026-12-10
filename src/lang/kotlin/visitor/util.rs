@@ -222,6 +222,9 @@ pub(super) fn infer_type(parsed: &ParsedKotlin<'_>, value: Node<'_>) -> Option<S
     if value.kind() != "call_expression" {
         return None;
     }
+    if let Some(t) = remembered_type(parsed, value) {
+        return Some(t);
+    }
     let callee = named_children(value)
         .into_iter()
         .find(|c| !is_comment(*c))?;
@@ -247,6 +250,33 @@ pub(super) fn infer_type(parsed: &ParsedKotlin<'_>, value: Node<'_>) -> Option<S
         "setOf" => Some("Set".into()),
         _ => None,
     }
+}
+
+/// `remember { ChatListStore() }` / `remember(key) { … }`: a lambda utolsó kifejezésének következtetett típusa.
+fn remembered_type(parsed: &ParsedKotlin<'_>, value: Node<'_>) -> Option<String> {
+    let mut callee = first_code_child(value)?;
+    while callee.kind() == "call_expression" {
+        callee = first_code_child(callee)?;
+    }
+    if !IDENTS.contains(&callee.kind()) || parsed.text(callee) != "remember" {
+        return None;
+    }
+    let lambda = child_of(value, "annotated_lambda").and_then(|a| child_of(a, "lambda_literal"))?;
+    let mut result = last_code_child(lambda)?;
+    if result.kind() == "statements" {
+        result = last_code_child(result)?;
+    }
+    infer_type(parsed, result)
+}
+
+/// Az első nem-komment nevesített gyerek.
+fn first_code_child(node: Node<'_>) -> Option<Node<'_>> {
+    named_children(node).into_iter().find(|c| !is_comment(*c))
+}
+
+/// Az utolsó nem-komment nevesített gyerek.
+fn last_code_child(node: Node<'_>) -> Option<Node<'_>> {
+    named_children(node).into_iter().rfind(|c| !is_comment(*c))
 }
 
 /// A `val` / `var` kulcsszó (a node közvetlen tokenje vagy a `binding_pattern_kind` alatt).

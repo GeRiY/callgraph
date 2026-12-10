@@ -201,6 +201,7 @@ impl CallerIndex {
             let namespace = graph.namespace.as_deref().unwrap_or("");
             for call in &graph.calls {
                 let caller = call.caller.clone().unwrap_or_else(|| "__top__".to_string());
+                let mut unsure = false;
                 // Swift: a másik fájlban elakadt fogadó-lánc (`Store::session.user`) feloldása a property-típusokon át
                 let chained = (call.resolved.is_none() && path.ends_with(".swift"))
                     .then(|| chain_target(&properties, call.on.as_deref()?, &call.target))
@@ -217,6 +218,17 @@ impl CallerIndex {
                         (call.resolved.is_none() && path.ends_with(".kt"))
                             .then(|| route_target(&kotlin_routes, call.on.as_deref()?))
                             .flatten()
+                    })
+                    .or_else(|| {
+                        // PHP: a reláció-lekérdezésen hívott scope (`$account->contacts()->filter()`,
+                        // `Auth::user()->account->contacts()->filter()` → `Contact::scopeFilter`) — a visszatérési
+                        // típus (`contacts(): HasMany`) előtt; a több célmodellű láncszemnél bizonytalan (`?`)
+                        let (target, sure) = path
+                            .ends_with(".php")
+                            .then(|| wiring.relation_scope_target(&returns, &hierarchy, call))
+                            .flatten()?;
+                        unsure = !sure;
+                        Some(target)
                     })
                     .or_else(|| {
                         // PHP: `X::make('k')->id()->push()` → `X::push` (a lánc a visszatérési típusokon át)
@@ -281,7 +293,7 @@ impl CallerIndex {
                             && call.category == "external_call"
                             && own_python.is_none())
                             || uncertain),
-                    unsure: false,
+                    unsure,
                     rewritten: chained.is_some(),
                     wire: (call.kind == "wire")
                         .then_some((call.line, call.end_line.unwrap_or(call.line))),

@@ -818,11 +818,19 @@ impl<'a> Builder<'a> {
                 .map(|id| (id, Certainty::Via))
                 .collect();
         }
-        // a feloldatlan belső segédfüggvény a hívó konténerében
+        // a feloldatlan belső segédfüggvény a hívó konténerében: előbb a hívó saját fájljában — az azonos nevű
+        // komponensek (`Contacts/Edit.vue`, `Users/Edit.vue`) közös `Edit::update` kulcsa az elsőként beolvasotté,
+        // így a többi template-je egy idegen fájl metódusát „hívná” biztosan
         let mut found = None;
         if call.resolved.is_none() && call.category == "internal_helper" {
-            let container = call.container.as_deref().map(plain_name);
-            found = self.exact(&symbol_key(ns, container, &call.target), php);
+            found = self.locals[fi]
+                .get(&(call.container.as_deref(), call.target.as_str()))
+                .copied()
+                .filter(|id| !self.nodes[id.at()].has(FLAG_SYNTHETIC));
+            if found.is_none() {
+                let container = call.container.as_deref().map(plain_name);
+                found = self.exact(&symbol_key(ns, container, &call.target), php);
+            }
         }
         if let Some(id) = found.or_else(|| self.exact(target, php)) {
             return self.with_implementers(id);
@@ -1005,15 +1013,36 @@ impl<'a> Builder<'a> {
                         self.push(from, to, site, Certainty::Guess, category);
                     }
                 }
+                // PHP: a reláció-lekérdezésen hívott scope (`$account->contacts()->filter()`,
+                // `Auth::user()->account->contacts()->filter()`): a reláció célmodelljének scope-ja, mint a
+                // `CallerIndex`-ben — a visszatérési típus (`contacts(): HasMany`) előtt, mert az a scope-ot nem ismeri;
+                // a több célmodellű láncszemnél találgatás
+                let relation_scope = php
+                    .then(|| {
+                        self.wiring
+                            .relation_scope_target(&self.returns, &self.hierarchy, call)
+                    })
+                    .flatten()
+                    .and_then(|(key, sure)| {
+                        let certainty = if sure {
+                            Certainty::Certain
+                        } else {
+                            Certainty::Guess
+                        };
+                        Some((self.exact(&key, true)?, certainty))
+                    });
                 // PHP: a láncolt hívás (`X::make()->id()->push()`) célja a visszatérési típusokból, mint a `CallerIndex`-ben
-                let chained = php
+                let chained = (php && relation_scope.is_none())
                     .then(|| self.returns.chain_target(&self.hierarchy, call))
                     .flatten();
                 // PHP: az Eloquent scope-hívás (`Shelf::query()->stocked()` → `scopeStocked`), mint a `CallerIndex`-ben
-                let scope = (php && chained.is_none())
-                    .then(|| self.wiring.scope_target(path, call))
-                    .flatten()
-                    .and_then(|key| self.exact(&key, true));
+                let scope = relation_scope.or_else(|| {
+                    (php && chained.is_none())
+                        .then(|| self.wiring.scope_target(path, call))
+                        .flatten()
+                        .and_then(|key| self.exact(&key, true))
+                        .map(|id| (id, Certainty::Certain))
+                });
                 let patched;
                 let call = match chained {
                     Some(target) => {
@@ -1026,7 +1055,7 @@ impl<'a> Builder<'a> {
                     None => call,
                 };
                 let found = match scope {
-                    Some(id) => vec![(id, Certainty::Certain)],
+                    Some(found) => vec![found],
                     None => self.resolve(namespace, call, php, fi, graph),
                 };
                 if found.is_empty() {

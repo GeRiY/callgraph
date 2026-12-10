@@ -4,6 +4,10 @@
 //! jön (a hívás sorától). Az egyezés csak akkor biztos, ha az ige és a teljes URI egyezik (a `routes/api.php` `/api`
 //! előtagjával együtt), vagy a Ziggy route-név és az ige; a sablon-literál (`/orders/${id}`), az előtag-eltérés
 //! (axios `baseURL`) és a több illő route bizonytalan (`?`).
+//!
+//! A PHP tesztfájlok (PHPUnit / Pest feature-teszt) kérései is ide tartoznak: `$this->get('/contacts')`,
+//! `$this->actingAs($u)->post(route('contacts.store'), [..])`, `->putJson('/api/x/'.$id)`, `$this->json('POST', '/x')`,
+//! Pest `get('/x')`. A teszt így a route-on át a controller-akcióig ér (tesztelt-e, melyik teszt éri el).
 
 use std::sync::LazyLock;
 
@@ -12,6 +16,7 @@ use regex::Regex;
 use super::has_verb;
 use super::routes::Route;
 use crate::core::srcscan::{self, Dialect};
+use crate::locate::rank::is_test_path;
 use crate::model::{Call, FileGraph};
 
 /// Az argumentum-keresés bájt-korlátja a nyitó zárójeltől.
@@ -37,6 +42,8 @@ const CLIENT_EXTENSIONS: [&str; 9] = ["js", "jsx", "ts", "tsx", "mjs", "cjs", "m
 const FETCH: &str = "fetch";
 const VISIT: &str = "visit";
 const CONFIG: &str = "config";
+/// A PHP-teszt `json('POST', '/x')` hívása: az ige az első argumentum.
+const JSON: &str = "json";
 /// A sablon-literál helyettesítésének (`${id}`) helye az URI-ban.
 const HOLE: &str = "{}";
 /// Előtag-eltérésnél legfeljebb ennyi szegmens lehet a különbség (`/refunds` ↔ `/api/v1/refunds`).
@@ -127,20 +134,56 @@ impl ClientRequest {
         })
     }
 
+    /// PHP tesztfájl-e (PHPUnit / Pest): a kérései a teszt-kliens hívásai (`$this->get('/x')`).
+    pub(crate) fn is_test_file(path: &str) -> bool {
+        path.ends_with(".php") && is_test_path(path)
+    }
+
+    /// Van-e a PHP tesztfájlban teszt-kérés, amelynek a közelében URI-alakú string vagy `route('név')` áll — csak ekkor
+    /// érdemes a forrást beolvasni.
+    pub(crate) fn any_test(graph: &FileGraph) -> bool {
+        graph.calls.iter().any(|call| {
+            test_method(call).is_some() && {
+                let lines = call.line..=call.line.saturating_add(2);
+                graph
+                    .strings
+                    .iter()
+                    .any(|s| lines.contains(&s.line) && s.value.starts_with('/'))
+                    || graph
+                        .calls
+                        .iter()
+                        .any(|other| lines.contains(&other.line) && other.target == "route")
+            }
+        })
+    }
+
     /// A fájl kérései a gráf hívásaiból és a forrásából (`text`), forrás-sorrendben, ismétlés nélkül. Kimarad, aminek
-    /// a célja nem literál (változó, függvényhívás), abszolút URL, vagy az igéje változó.
-    pub(crate) fn scan(graph: &FileGraph, text: &str) -> Vec<Self> {
+    /// a célja nem literál (változó, függvényhívás), abszolút URL, vagy az igéje változó. A PHP tesztfájlban
+    /// (`is_test_file`) a teszt-kliens hívásai (`$this->get('/x')`) a kérések.
+    pub(crate) fn scan(path: &str, graph: &FileGraph, text: &str) -> Vec<Self> {
+        let php = Self::is_test_file(path);
+        let dialect = if php { Dialect::Php } else { Dialect::Js };
         let mut starts = vec![0usize];
         starts.extend(text.match_indices('\n').map(|(at, _)| at + 1));
         let mut out: Vec<Self> = Vec::new();
         for call in &graph.calls {
-            let Some(method) = client_method(call) else {
+            let method = if php {
+                test_method(call)
+            } else {
+                client_method(call)
+            };
+            let Some(method) = method else {
                 continue;
             };
-            let Some(args) = source_args(text, &starts, call) else {
+            let Some(args) = source_args(text, &starts, call, dialect) else {
                 continue;
             };
-            let Some(request) = Self::parse(call, method, &args) else {
+            let request = if php {
+                Self::parse_test(call, method, &args)
+            } else {
+                Self::parse(call, method, &args)
+            };
+            let Some(request) = request else {
                 continue;
             };
             if !out.contains(&request) {
@@ -188,6 +231,34 @@ impl ClientRequest {
             named,
             templated,
             unsure,
+        })
+    }
+
+    /// Egy PHP teszt-kérés a forrásbeli argumentumaiból: `get('/x')`, `postJson(route('x.store'), [..])`,
+    /// `json('PUT', '/x/'.$id)`.
+    fn parse_test(call: &Call, method: &str, args: &[String]) -> Option<Self> {
+        let (verb, target) = if method == JSON {
+            let verb = args.first()?.trim();
+            let verb = verb
+                .strip_prefix(['\'', '"'])
+                .and_then(|rest| rest.strip_suffix(['\'', '"']))?;
+            if !VERBS.iter().any(|known| known.eq_ignore_ascii_case(verb)) {
+                return None;
+            }
+            (verb.to_ascii_uppercase(), args.get(1)?)
+        } else {
+            (method.to_ascii_uppercase(), args.first()?)
+        };
+        let (target, named, templated) = parse_php_target(target)?;
+        Some(Self {
+            container: call.container.clone(),
+            caller: call.caller.clone(),
+            line: call.line,
+            verb,
+            target,
+            named,
+            templated,
+            unsure: false,
         })
     }
 
@@ -265,9 +336,48 @@ fn client_method(call: &Call) -> Option<&'static str> {
     (inertia || call.category == "http_call" || CLIENTS.contains(&name)).then_some(verb)
 }
 
+/// A PHP teszt-kliens hívása-e (PHPUnit `$this->get('/x')`, a `$this`-ből induló láncon is: `$this->actingAs($u)
+/// ->post(..)`; Pest `get('/x')`), és melyik metódusa: az ige (`post`; a `getJson` … `deleteJson` is) vagy `json`.
+/// A property-ből induló lánc (`$this->user->contacts()->delete()`) nem kérés.
+fn test_method(call: &Call) -> Option<&'static str> {
+    let name = call.target.rsplit('\\').next().unwrap_or(&call.target);
+    let method = if name == JSON {
+        JSON
+    } else {
+        let bare = name.strip_suffix("Json").unwrap_or(name);
+        VERBS.iter().copied().find(|verb| *verb == bare)?
+    };
+    match call.kind.as_str() {
+        // Pest: a `Pest\Laravel` függvényei
+        "func_call" => call.container.is_none().then_some(method),
+        "method_call" => own_receiver(call).then_some(method),
+        _ => None,
+    }
+}
+
+/// A hívás fogadója maga a teszt (`$this`), vagy egy `$this` metódusából induló lánc (`actingAs`, `withHeaders` …);
+/// Pest-closure-ben (konténer nélkül) a függvényből induló lánc (`actingAs($u)->get(..)`) is.
+fn own_receiver(call: &Call) -> bool {
+    let Some(chain) = call.chain_ref() else {
+        return call.on.as_deref() == Some("this");
+    };
+    let mut parts = chain.split('>');
+    let root = parts.next().unwrap_or("");
+    if parts.any(|part| part.starts_with('.')) {
+        return false;
+    }
+    match root.rsplit_once("::") {
+        Some((class, method)) => {
+            let short = class.rsplit('\\').next().unwrap_or(class);
+            !method.starts_with('.') && call.container.as_deref() == Some(short)
+        }
+        None => call.container.is_none() && !root.starts_with('.') && !root.is_empty(),
+    }
+}
+
 /// A hívás argumentumai a forrásból: a hívás neve a saját sorában (többsoros láncnál a következő kettőben), utána
-/// elhagyható TS típus-argumentum (`post<Refund>(`), majd a zárójel.
-fn source_args(text: &str, starts: &[usize], call: &Call) -> Option<Vec<String>> {
+/// elhagyható TS típus-argumentum (`post<Refund>(`), majd a zárójel. A PHP-ben (`dialect`) a `#` megjegyzés.
+fn source_args(text: &str, starts: &[usize], call: &Call, dialect: Dialect) -> Option<Vec<String>> {
     let index = usize::try_from(call.line).ok()?.checked_sub(1)?;
     let from = *starts.get(index)?;
     let to = starts.get(index + 3).copied().unwrap_or(text.len());
@@ -275,7 +385,7 @@ fn source_args(text: &str, starts: &[usize], call: &Call) -> Option<Vec<String>>
     let short = call.target.rsplit('.').next().unwrap_or(&call.target);
     let open =
         open_paren(region, &call.target).or_else(|| open_paren(region, &format!(".{short}")))?;
-    srcscan::call_args(&text[from + open + 1..], Dialect::Js, MAX_SCAN)
+    srcscan::call_args(&text[from + open + 1..], dialect, MAX_SCAN)
 }
 
 /// A `name` hívásának nyitó zárójele a szövegben (bájt-hely): a név előtt nem állhat azonosító-karakter, utána
@@ -378,6 +488,85 @@ fn parse_target(expr: &str) -> Option<(String, bool, bool)> {
     }
     let uri = uri.split(['?', '#']).next().unwrap_or("");
     (uri.starts_with('/') && !uri.starts_with("//")).then(|| (uri.to_owned(), false, templated))
+}
+
+/// A PHP teszt-kérés célja az első argumentum forrásából: (URI vagy route-név, név-e, sablon-e). Az összefűzés
+/// (`'/contacts/'.$id.'/edit'`) és a `"…{$id}"` / `"…$id"` behelyettesítés nem literál része `{}` (sablon). Ha az
+/// első darab nem literál (változó, függvényhívás), vagy abszolút URL: `None`.
+fn parse_php_target(expr: &str) -> Option<(String, bool, bool)> {
+    let expr = expr.trim();
+    if let Some(found) = ROUTE_NAME.captures(expr) {
+        return Some((found[1].to_owned(), true, false));
+    }
+    let mut uri = String::new();
+    let mut templated = false;
+    for (at, part) in srcscan::split_top(expr, ".", Dialect::Php)
+        .into_iter()
+        .map(str::trim)
+        .enumerate()
+    {
+        let quote = part.chars().next().filter(|c| matches!(*c, '\'' | '"'));
+        match quote {
+            Some(quote) if part.len() >= 2 && part.ends_with(quote) => {
+                let inner = &part[1..part.len() - 1];
+                if quote == '"' && inner.contains('$') {
+                    uri.push_str(&php_holes(inner));
+                    templated = true;
+                } else {
+                    uri.push_str(inner);
+                }
+            }
+            _ if at == 0 => return None,
+            _ => {
+                uri.push_str(HOLE);
+                templated = true;
+            }
+        }
+    }
+    let uri = uri.split(['?', '#']).next().unwrap_or("");
+    (uri.starts_with('/') && !uri.starts_with("//")).then(|| (uri.to_owned(), false, templated))
+}
+
+/// A PHP dupla idézőjeles string behelyettesítései (`{$c->id}`, `$id`, `$c->id`, `$a[0]`) `{}`-re cserélve.
+fn php_holes(text: &str) -> String {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('$') {
+        let braced = rest[..at].ends_with('{');
+        let head = if braced { at - 1 } else { at };
+        out.push_str(&rest[..head]);
+        let after = &rest[at + 1..];
+        let end = if braced {
+            after.find('}').map_or(after.len(), |close| close + 1)
+        } else {
+            let mut end = after.find(|c: char| !ident(c)).unwrap_or(after.len());
+            loop {
+                let tail = &after[end..];
+                if let Some(prop) = tail.strip_prefix("->")
+                    && prop.starts_with(ident)
+                {
+                    end += 2 + prop.find(|c: char| !ident(c)).unwrap_or(prop.len());
+                } else if tail.starts_with('[')
+                    && let Some(close) = tail.find(']')
+                {
+                    end += close + 1;
+                } else {
+                    break;
+                }
+            }
+            end
+        };
+        if end == 0 && !braced {
+            // magányos `$`: szó szerint marad
+            out.push('$');
+        } else {
+            out.push_str(HOLE);
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// A sablon-literál `${…}` helyettesítései `{}`-re cserélve (egymásba ágyazott kapcsos zárójelekkel is).
@@ -505,7 +694,7 @@ mod tests {
             text.push('\n');
             builder.call(call(kind, target, category, *resolved, at as u32 + 1));
         }
-        ClientRequest::scan(&builder.build(), &text)
+        ClientRequest::scan("/p/resources/js/api.ts", &builder.build(), &text)
     }
 
     fn summary(found: &[ClientRequest]) -> Vec<(u32, &str, &str, bool, bool)> {
@@ -771,5 +960,110 @@ mod tests {
             "C:\\p\\resources\\js\\Pages\\Create.VUE"
         ));
         assert!(!ClientRequest::is_client_file("app/Http/Controllers/X.php"));
+    }
+
+    const PHP_TEST: &str = "/p/tests/Feature/ContactsTest.php";
+
+    /// PHP tesztfájl soraihoz egy-egy hívás: (forrás, fajta, cél, fogadó).
+    fn test_requests(lines: &[(&str, &str, &str, Option<&str>)]) -> Vec<ClientRequest> {
+        let mut builder = FileGraphBuilder::new(PHP_TEST);
+        let mut text = String::new();
+        for (at, (source, kind, target, on)) in lines.iter().enumerate() {
+            text.push_str(source);
+            text.push('\n');
+            builder.call(
+                Call::new(*kind, *target, "external_call")
+                    .at(at as u32 + 1)
+                    .within(Some("ContactsTest".to_owned()), Some("test_x".to_owned()))
+                    .on(on.map(str::to_owned)),
+            );
+        }
+        ClientRequest::scan(PHP_TEST, &builder.build(), &text)
+    }
+
+    const ACTING: Option<&str> = Some("<expr>ret:Tests\\Feature\\ContactsTest::actingAs");
+
+    #[test]
+    fn php_test_requests_on_this_become_requests() {
+        let found = test_requests(&[
+            (
+                "        $this->get('/contacts?search=a');",
+                "method_call",
+                "get",
+                Some("this"),
+            ),
+            (
+                "            ->post(route('contacts.store'), ['a' => 1]);",
+                "method_call",
+                "post",
+                ACTING,
+            ),
+            (
+                "        $this->putJson('/contacts/'.$contact->id.'/restore');",
+                "method_call",
+                "putJson",
+                Some("this"),
+            ),
+            (
+                "        $this->json('PATCH', \"/contacts/{$contact->id}\");",
+                "method_call",
+                "json",
+                Some("this"),
+            ),
+            (
+                "        $response = $this->delete(\"/contacts/$id\");",
+                "method_call",
+                "delete",
+                Some("this"),
+            ),
+        ]);
+        assert_eq!(
+            summary(&found),
+            vec![
+                (1, "GET", "/contacts", false, false),
+                (2, "POST", "contacts.store", true, false),
+                (3, "PUT", "/contacts/{}/restore", false, true),
+                (4, "PATCH", "/contacts/{}", false, true),
+                (5, "DELETE", "/contacts/{}", false, true),
+            ]
+        );
+        assert!(found.iter().all(|r| !r.unsure));
+    }
+
+    #[test]
+    fn php_calls_on_other_receivers_or_without_a_literal_are_not_requests() {
+        let found = test_requests(&[
+            // property-ből induló lánc (modell törlése), más fogadó, változó cél, abszolút URL
+            (
+                "        $this->user->contacts()->first()->delete('/x');",
+                "method_call",
+                "delete",
+                Some("<expr>ret:Tests\\Feature\\ContactsTest::.user>contacts>first"),
+            ),
+            (
+                "        $client->get('/contacts');",
+                "method_call",
+                "get",
+                Some("$client"),
+            ),
+            (
+                "        $this->get($url);",
+                "method_call",
+                "get",
+                Some("this"),
+            ),
+            (
+                "        $this->get('https://example.test/contacts');",
+                "method_call",
+                "get",
+                Some("this"),
+            ),
+        ]);
+        assert!(found.is_empty(), "{found:?}");
+        assert!(ClientRequest::is_test_file(PHP_TEST));
+        assert!(!ClientRequest::is_test_file(
+            "/p/app/Http/ContactsController.php"
+        ));
+        assert!(!ClientRequest::is_test_file("/p/tests/contacts.test.ts"));
     }
 }

@@ -505,3 +505,44 @@ fn a_too_general_term_is_capped_and_grouped_by_folder() {
     // a `--all` kimenetben nincs mappánkénti sor (minden fájl látszik)
     assert!(!all.contains("by folder:"), "{all}");
 }
+
+/// Android-projekt: a tesztfájl (`ChatListStoreTest.kt`, egy mindkét kifejezést egyesítő tesztnévvel) nem előzi
+/// meg a tesztelt forrást, ha az is illik minden kifejezésére; a csak egy hosszabb szó elejére illő string
+/// (`unread` ~ `'unreadable image'`) a leggyengébb jel.
+#[test]
+fn a_kotlin_test_ranks_below_its_source_and_word_parts_in_strings_rank_last() {
+    let project = Project::empty();
+    project.write(
+        "app/src/main/java/x/ChatListStore.kt",
+        "package x\n\ndata class ChatListState(val unread: Int = 0)\n\nclass ChatListStore {\n    private var state = ChatListState()\n\n    fun markRead(chatId: String) {\n        prefs.remove(\"chat_read\")\n        state = state.copy(unread = 0)\n    }\n}\n",
+    );
+    project.write(
+        "app/src/test/java/x/ChatListStoreTest.kt",
+        "package x\n\nclass ChatListStoreTest {\n    @Test\n    fun unreadIsClearedAfterChatRead() {\n        val store = ChatListStore()\n        store.markRead(\"chat_read\")\n        assertEquals(0, store.unread)\n    }\n}\n",
+    );
+    project.write(
+        "app/src/main/java/x/ImagePreparation.kt",
+        "package x\n\nobject ImagePreparation {\n    fun prepare(path: String) {\n        error(\"unreadable image at $path\")\n    }\n}\n",
+    );
+    let out = project
+        .run(&["unread", "chat_read"], true)
+        .replace('\\', "/");
+    let files = ranked(&out);
+    let at = |path: &str| {
+        files
+            .iter()
+            .position(|f| f == path)
+            .unwrap_or_else(|| panic!("{path}: {out}"))
+    };
+    let source = at("app/src/main/java/x/ChatListStore.kt");
+    let test = at("app/src/test/java/x/ChatListStoreTest.kt");
+    let image = at("app/src/main/java/x/ImagePreparation.kt");
+    assert_eq!(source, 0, "{out}");
+    assert!(source < test && test < image, "{out}");
+    let rows = rows_of(&out, "app/src/main/java/x/ImagePreparation.kt");
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("~ \"unread\" (string, part of a word)")),
+        "{out}"
+    );
+}

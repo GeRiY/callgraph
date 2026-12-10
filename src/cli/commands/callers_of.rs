@@ -29,6 +29,9 @@ pub struct CallersOfCommand {
     project: Option<PathBuf>,
     /// `--full`: a kimeneti korlát nélkül.
     full: bool,
+    /// A `project` csak a már megtalált gyökér (a `callers <Típus::metódus>` adja át), nem a felhasználó
+    /// `--project`-je: az utak ekkor is a munkamappától látszanak, mint `--project` nélkül.
+    located: bool,
 }
 
 /// A kért definíció a `<metódus>` szelektorból: név, opcionális konténer és sor.
@@ -141,7 +144,14 @@ impl CallersOfCommand {
             depth,
             project,
             full: false,
+            located: false,
         }
+    }
+
+    /// A `project` a hívó által megtalált gyökér (nem `--project`): a kiírt utak alapja a munkamappa marad.
+    pub fn located(mut self, located: bool) -> Self {
+        self.located = located;
+        self
     }
 
     /// `--full`: a kimeneti korlát (alapból 400 sor, `CALLGRAPH_OUT_LIMIT`) nélkül.
@@ -315,7 +325,7 @@ impl CallersOfCommand {
 
     /// A kiírt utak alapja (a gráf kulcsai a gyökérhez fűzött utak maradnak).
     fn shown_from(&self, root: &Path) -> PathBuf {
-        if self.project.is_some() {
+        if self.project.is_some() && !self.located {
             root.to_path_buf()
         } else {
             display_base(root)
@@ -1069,10 +1079,28 @@ impl Command for CallersOfCommand {
 
 /// A kiírt utak alapja `--project` nélkül: a projekt-gyökér. Ha a gyökér a munkamappa alatt áll (marker nélküli projektben a
 /// gyökér-keresés a fájl mappájáig jut, és az utak puszta fájlnevek lennének), a munkamappa: az utak onnan nyithatók,
-/// ahonnan a parancs futott.
+/// ahonnan a parancs futott. Ha a munkamappa áll a gyökér alatt (a projekt a git-gyökér almappája, pl. `<git>/ios`,
+/// jelölőfájl nélkül: a gyökér-keresés a `.git`-ig megy), szintén a munkamappa — a `show` / `locate` is onnan írja
+/// az utakat (`root:` sor), így egy kimeneten belül sem keveredik a `ios/GroupChat/…` és a `GroupChat/…` alak.
 fn display_base(root: &Path) -> PathBuf {
-    match std::env::current_dir() {
-        Ok(cwd) if root != cwd && root.starts_with(&cwd) => cwd,
+    let Ok(cwd) = std::env::current_dir() else {
+        return root.to_path_buf();
+    };
+    // a gyökér lehet kanonikus (Windowson `\\?\C:\…`, macOS-en `/private/var/…`): a munkamappa nyers és kanonikus
+    // alakja közül az számít, amelyik vele összevethető
+    let canonical = cwd.canonicalize().unwrap_or_else(|_| cwd.clone());
+    for candidate in [cwd, canonical] {
+        let base = display_base_from(root, Some(candidate));
+        if base != root {
+            return base;
+        }
+    }
+    root.to_path_buf()
+}
+
+fn display_base_from(root: &Path, cwd: Option<PathBuf>) -> PathBuf {
+    match cwd {
+        Some(cwd) if root != cwd && (root.starts_with(&cwd) || cwd.starts_with(root)) => cwd,
         _ => root.to_path_buf(),
     }
 }
@@ -1628,6 +1656,15 @@ mod tests {
         assert_eq!(display_base(&cwd), cwd);
         let elsewhere = Path::new("/p-not-under-the-working-folder");
         assert_eq!(display_base(elsewhere), elsewhere);
+        // a munkamappa a gyökér alatt (`<git>/ios`): az utak a munkamappától, mint a `show`-ban
+        assert_eq!(
+            display_base_from(Path::new("/repo"), Some(PathBuf::from("/repo/ios"))),
+            PathBuf::from("/repo/ios")
+        );
+        assert_eq!(
+            display_base_from(Path::new("/repo"), None),
+            PathBuf::from("/repo")
+        );
     }
 
     #[test]

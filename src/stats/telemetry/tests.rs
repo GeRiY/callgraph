@@ -113,7 +113,7 @@ fn populate(dir: &std::path::Path, calls_today: usize) {
             day,
             &event(CommandKind::Show, Outcome::Error(ErrorKind::NotFound)),
         );
-        store.record_hit(day, crate::stats::buckets::RankBucket::First);
+        store.record_hit(day, crate::stats::buckets::RankBucket::First, None);
         store.record_next(day, CommandKind::Locate, false);
     }
 }
@@ -332,6 +332,11 @@ fn populate_flow(dir: &std::path::Path) {
         output: crate::stats::reuse::OutputItems::from_text(
             "1. app/Http/RefundController.php  ★★★\n   processRefund (exact method)\n",
         ),
+        // a csak helyi részletek (változat, hiba-fajta): a beküldésbe nem kerülhetnek
+        detail: crate::stats::detail::Detail {
+            variant: Some("flow full".to_owned()),
+            user_error: Some(crate::stats::detail::UserError::NoSuchMethod),
+        },
     };
     store.record_call(&call(CommandKind::Locate, yesterday_ms));
     store.record_call(&call(CommandKind::Show, yesterday_ms + 3_000));
@@ -385,6 +390,17 @@ fn payload_schema_2_adds_edges_and_sessions_without_names() {
         assert!(crate::stats::tracking_tests::is_use_key(key), "{key}");
     }
     assert!(!text.contains("processRefund"), "{text}");
+    // a csak helyi részletek (`local`) nem mennek el
+    for local in [
+        "local",
+        "variants",
+        "user_errors",
+        "locate_miss",
+        "no_such_method",
+        "flow full",
+    ] {
+        assert!(!text.contains(local), "{local}: {text}");
+    }
     // a napbejegyzés mezői; az élek nélküli nap nem kap üres `edges`-t
     for day in days {
         for key in day.as_object().unwrap().keys() {

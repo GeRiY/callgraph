@@ -483,8 +483,10 @@ pub(crate) fn describe(reason: &Reason, terms: &[Term], names: usize) -> String 
         .filter_map(|&t| terms.get(t))
         .map(|term| format!("\"{}\"", term.raw))
         .collect();
-    let fuzzy = matches!(reason.kind, Kind::NamePart | Kind::RoleName | Kind::Graph)
-        && !matches!(reason.symbol, Symbol::Package { .. });
+    let fuzzy = matches!(
+        reason.kind,
+        Kind::NamePart | Kind::RoleName | Kind::Graph | Kind::StringPart
+    ) && !matches!(reason.symbol, Symbol::Package { .. });
     let arrow = if fuzzy { "~" } else { "←" };
     let mut text = format!("{what}  {arrow} {} ({})", quoted.join(", "), label(reason));
     if !reason.also.is_empty() {
@@ -539,6 +541,7 @@ fn label(reason: &Reason) -> String {
         Kind::PathPart => crate::t!("path", "útvonal").to_owned(),
         Kind::NamePart => crate::t!("name part", "név-részlet").to_owned(),
         Kind::StringLit => crate::t!("string", "string").to_owned(),
+        Kind::StringPart => crate::t!("string, part of a word", "string, szórészlet").to_owned(),
         Kind::Call => crate::t!("call", "hívás").to_owned(),
         // a gráf-közeli definíció: a szomszédos egyező definícióval (`called by X` / `calls X`), ha van
         Kind::Graph => match &reason.symbol {

@@ -400,6 +400,164 @@ fn a_controller_change_shows_route_page_and_validation() {
     );
 }
 
+const HTTP_ROUTES: &str = "<?php\nuse App\\Http\\Controllers\\ContactsController;\nuse Illuminate\\Support\\Facades\\Route;\n\nRoute::get('/contacts', [ContactsController::class, 'index'])->name('contacts');\nRoute::put('/contacts/{contact}', [ContactsController::class, 'update'])->name('contacts.update');\nRoute::delete('/contacts/{contact}', [ContactsController::class, 'destroy'])->name('contacts.destroy');\n";
+
+const HTTP_CONTROLLER: &str = "<?php\nnamespace App\\Http\\Controllers;\n\nuse App\\Models\\Contact;\n\nclass ContactsController\n{\n    public function index(): array\n    {\n        return Contact::listed();\n    }\n\n    public function update(int $contact): void\n    {\n        Contact::touchAll();\n    }\n\n    public function destroy(int $contact): void\n    {\n        Contact::purge();\n    }\n}\n";
+
+const HTTP_MODEL: &str = "<?php\nnamespace App\\Models;\n\nclass Contact\n{\n    public static function listed(): array\n    {\n        return [];\n    }\n\n    public static function touchAll(): void\n    {\n    }\n\n    public static function purge(): void\n    {\n    }\n\n    public static function archive(): void\n    {\n    }\n}\n";
+
+const HTTP_TEST: &str = "<?php\nnamespace Tests\\Feature;\n\nuse Tests\\TestCase;\n\nclass ContactsTest extends TestCase\n{\n    public function test_index(): void\n    {\n        $this->actingAs($this->user)\n            ->get('/contacts?search=a')\n            ->assertOk();\n    }\n\n    public function test_update(): void\n    {\n        $response = $this->put('/contacts/'.$this->contact->id, ['a' => 1]);\n    }\n\n    public function test_destroy(): void\n    {\n        $this->deleteJson(route('contacts.destroy', 5))->assertOk();\n    }\n}\n";
+
+/// A Laravel feature test calls the app over HTTP (`$this->get('/contacts')`): through the route it reaches the
+/// controller action and what that calls. A templated URI (`'/contacts/'.$id`) is a guess (`?`).
+fn http_test_project() -> Project {
+    Project::new(&[
+        (
+            "composer.json",
+            "{\"require\": {\"laravel/framework\": \"^11.0\"}}\n",
+        ),
+        ("routes/web.php", HTTP_ROUTES),
+        (
+            "app/Http/Controllers/ContactsController.php",
+            HTTP_CONTROLLER,
+        ),
+        ("app/Models/Contact.php", HTTP_MODEL),
+        (
+            "tests/TestCase.php",
+            "<?php\nnamespace Tests;\n\nabstract class TestCase\n{\n}\n",
+        ),
+        ("tests/Feature/ContactsTest.php", HTTP_TEST),
+    ])
+}
+
+#[test]
+fn http_requests_in_feature_tests_reach_the_controller_action() {
+    let project = http_test_project();
+    // `get('/contacts?search=a')` → GET /contacts → index → Contact::listed
+    let out = project.impact(&[], &one_line("app/Models/Contact.php", 8));
+    assert!(
+        out.contains("tests/Feature/ContactsTest.php::test_index"),
+        "{out}"
+    );
+    // `deleteJson(route('contacts.destroy', 5))`: the route name and the verb
+    let out = project.impact(
+        &[],
+        &one_line("app/Http/Controllers/ContactsController.php", 20),
+    );
+    assert!(
+        out.contains("tests/Feature/ContactsTest.php::test_destroy"),
+        "{out}"
+    );
+    // `put('/contacts/'.$id)`: a templated URI is only a guess
+    let out = project.impact(
+        &[],
+        &one_line("app/Http/Controllers/ContactsController.php", 15),
+    );
+    assert!(
+        out.contains("tests/Feature/ContactsTest.php::test_update?"),
+        "{out}"
+    );
+    let coverage = project.command(&["show", "app/Models/Contact.php", "--format", "coverage"]);
+    let coverage = coverage_text(coverage);
+    assert!(
+        coverage.contains("app/Models/Contact.php  untested 2/4: touchAll L11?, archive L19\n"),
+        "{coverage}"
+    );
+}
+
+const SCOPE_ROUTES: &str = "<?php\nuse App\\Http\\Controllers\\ContactsController;\nuse Illuminate\\Support\\Facades\\Route;\n\nRoute::get('/accounts/{account}/contacts', [ContactsController::class, 'index']);\n";
+
+const SCOPE_CONTROLLER: &str = "<?php\nnamespace App\\Http\\Controllers;\n\nuse App\\Models\\Account;\n\nclass ContactsController\n{\n    public function index(Account $account): array\n    {\n        return $account->contacts()->with('organization')->orderByName()->filter([])->get();\n    }\n}\n";
+
+const SCOPE_ACCOUNT: &str = "<?php\nnamespace App\\Models;\n\nuse Illuminate\\Database\\Eloquent\\Model;\n\nclass Account extends Model\n{\n    public function contacts()\n    {\n        return $this->hasMany(Contact::class);\n    }\n}\n";
+
+const SCOPE_CONTACT: &str = "<?php\nnamespace App\\Models;\n\nuse Illuminate\\Database\\Eloquent\\Model;\n\nclass Contact extends Model\n{\n    public function scopeFilter($query, array $filters)\n    {\n    }\n\n    public function scopeOrderByName($query)\n    {\n    }\n\n    public function scopeActive($query)\n    {\n    }\n}\n";
+
+const SCOPE_TEST: &str = "<?php\nnamespace Tests\\Feature;\n\nuse Tests\\TestCase;\n\nclass ContactsTest extends TestCase\n{\n    public function test_index(): void\n    {\n        $this->get('/accounts/1/contacts')->assertOk();\n    }\n}\n";
+
+/// A scope called on a relation query (`$account->contacts()->orderByName()->filter()`, `contacts()` is
+/// `hasMany(Contact::class)`) is the related model's `scopeX`: the feature test reaches it through the route.
+#[test]
+fn scopes_on_a_relation_query_are_reached_by_the_feature_test() {
+    let project = Project::new(&[
+        (
+            "composer.json",
+            "{\"require\": {\"laravel/framework\": \"^11.0\"}}\n",
+        ),
+        ("routes/web.php", SCOPE_ROUTES),
+        (
+            "app/Http/Controllers/ContactsController.php",
+            SCOPE_CONTROLLER,
+        ),
+        ("app/Models/Account.php", SCOPE_ACCOUNT),
+        ("app/Models/Contact.php", SCOPE_CONTACT),
+        ("tests/Feature/ContactsTest.php", SCOPE_TEST),
+    ]);
+    let coverage =
+        coverage_text(project.command(&["show", "app/Models/Contact.php", "--format", "coverage"]));
+    assert!(
+        coverage.contains("app/Models/Contact.php  untested 1/3: scopeActive L16\n"),
+        "{coverage}"
+    );
+    let out = project.impact(&[], &one_line("app/Models/Contact.php", 9));
+    assert!(
+        out.contains("tests/Feature/ContactsTest.php::test_index"),
+        "{out}"
+    );
+}
+
+const AUTH_ROUTES: &str = "<?php\nuse App\\Http\\Controllers\\ContactsController;\nuse Illuminate\\Support\\Facades\\Route;\n\nRoute::get('/contacts', [ContactsController::class, 'index']);\n";
+
+const AUTH_CONTROLLER: &str = "<?php\nnamespace App\\Http\\Controllers;\n\nuse Illuminate\\Support\\Facades\\Auth;\n\nclass ContactsController\n{\n    public function index(): array\n    {\n        return Auth::user()->account->contacts()\n            ->with('organization')\n            ->orderByName()\n            ->filter([])\n            ->get();\n    }\n}\n";
+
+const AUTH_USER: &str = "<?php\nnamespace App\\Models;\n\nuse Illuminate\\Database\\Eloquent\\Model;\nuse Illuminate\\Database\\Eloquent\\Relations\\BelongsTo;\n\nclass User extends Model\n{\n    public function account(): BelongsTo\n    {\n        return $this->belongsTo(Account::class);\n    }\n}\n";
+
+const AUTH_ACCOUNT: &str = "<?php\nnamespace App\\Models;\n\nuse Illuminate\\Database\\Eloquent\\Model;\nuse Illuminate\\Database\\Eloquent\\Relations\\HasMany;\n\nclass Account extends Model\n{\n    public function contacts(): HasMany\n    {\n        return $this->hasMany(Contact::class);\n    }\n}\n";
+
+const AUTH_TEST: &str = "<?php\nnamespace Tests\\Feature;\n\nuse Tests\\TestCase;\n\nclass ContactsTest extends TestCase\n{\n    public function test_index(): void\n    {\n        $this->actingAs($this->user)->get('/contacts')->assertOk();\n    }\n}\n";
+
+/// The chain may start at the logged-in user (`Auth::user()->account->contacts()->filter()`): `App\Models\User`,
+/// its `account` relation (`belongsTo(Account::class)`), then `contacts()` (`hasMany(Contact::class)`, declared
+/// `HasMany`) — the scopes are `Contact`'s.
+#[test]
+fn scopes_on_a_relation_of_the_logged_in_user_are_reached_by_the_feature_test() {
+    let project = Project::new(&[
+        (
+            "composer.json",
+            "{\"require\": {\"laravel/framework\": \"^11.0\"}}\n",
+        ),
+        ("routes/web.php", AUTH_ROUTES),
+        (
+            "app/Http/Controllers/ContactsController.php",
+            AUTH_CONTROLLER,
+        ),
+        ("app/Models/User.php", AUTH_USER),
+        ("app/Models/Account.php", AUTH_ACCOUNT),
+        ("app/Models/Contact.php", SCOPE_CONTACT),
+        ("tests/Feature/ContactsTest.php", AUTH_TEST),
+    ]);
+    let coverage =
+        coverage_text(project.command(&["show", "app/Models/Contact.php", "--format", "coverage"]));
+    assert!(
+        coverage.contains("app/Models/Contact.php  untested 1/3: scopeActive L16\n"),
+        "{coverage}"
+    );
+    // the caller index resolves it the same way
+    let callers =
+        coverage_text(project.command(&["callers", "app/Models/Contact.php::scopeFilter"]));
+    assert!(callers.contains("ContactsController::index"), "{callers}");
+}
+
+fn coverage_text(mut command: Command) -> String {
+    let out = command.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
 #[test]
 fn a_changed_page_file_shows_where_it_is_rendered_and_its_route() {
     let project = Project::laravel(&[]);

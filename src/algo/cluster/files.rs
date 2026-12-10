@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 use super::super::graph::{Certainty, FLAG_SYNTHETIC, FLAG_TEST, Node, category_name};
 use super::super::project::{Project, Scope};
 use super::louvain::Adjacency;
+use crate::locate::rank::is_test_path;
 
 /// Egy biztos hívás súlya (1.0).
 pub(super) const UNIT: u64 = 10;
@@ -83,7 +84,10 @@ impl FileNet {
         let graph = project.graph;
         let mut chosen: Vec<(&str, u32)> = (0..graph.file_count() as u32)
             .map(|at| (project.file_rel(at), at))
-            .filter(|(rel, _)| !rel.is_empty() && scope.contains(rel) && !foreign(rel))
+            // a tesztfájl nem funkció: a felső szintje (Pest `get('/x')`, JS `describe`) sem köt be
+            .filter(|(rel, _)| {
+                !rel.is_empty() && scope.contains(rel) && !foreign(rel) && !is_test_path(rel)
+            })
             .collect();
         chosen.sort();
         chosen.dedup_by(|b, a| a.0 == b.0);

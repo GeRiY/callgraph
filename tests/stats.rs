@@ -142,6 +142,8 @@ fn records_cli_runs_and_reports_them() {
     assert!(report.contains(" · 3 calls: cli 3\n"), "{report}");
     assert_eq!(row(&report, "show")[1..3], ["2", "1"], "{report}");
     assert_eq!(row(&report, "locate")[1..3], ["1", "0"], "{report}");
+    // a felhasználói hiba fajtája (csak helyben): a hiányzó fájl
+    assert!(report.contains("user errors: no such file 1\n"), "{report}");
     assert!(
         report.contains("stays local unless") && report.contains("CALLGRAPH_STATS=0"),
         "{report}"
@@ -196,6 +198,43 @@ fn writes_nothing_outside_a_skill_install_without_the_env_var() {
     assert!(!bad.status.success());
 
     for dir in [root, skill] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// A Claude Code-hook (`hook pre-nudge`, minden Grep / Read / Bash előtt), a puszta `<fájl>` alak és a verzió-kérés
+/// saját sort kap (nem `other`), a hook a parancs-sorrendbe és az eseménynaplóba nem kerül.
+#[test]
+fn hook_bare_and_version_runs_get_their_own_rows() {
+    let root = temp_dir("rows-project");
+    let skill = temp_dir("rows-skill");
+    let stats = temp_dir("rows-data");
+    project(&root);
+    let dir = Some(stats.as_path());
+
+    let hook = run(&root, &skill, dir, &["hook", "pre-nudge"]);
+    assert!(hook.status.success(), "{hook:?}");
+    let bare = run(&root, &skill, dir, &["src/Order.php", "--format", "flow"]);
+    assert!(bare.status.success(), "{bare:?}");
+    let version = run(&root, &skill, dir, &["--version"]);
+    assert!(version.status.success(), "{version:?}");
+
+    let report = run(&root, &skill, dir, &["stats"]);
+    assert!(report.status.success(), "{report:?}");
+    let report = String::from_utf8_lossy(&report.stdout);
+    assert!(report.contains(" · 3 calls: cli 2, hook 1\n"), "{report}");
+    assert_eq!(row(&report, "hook")[1], "1", "{report}");
+    assert_eq!(row(&report, "show")[1], "1", "{report}");
+    assert_eq!(row(&report, "help")[1], "1", "{report}");
+    assert!(!report.lines().any(|l| l.starts_with("other ")), "{report}");
+    // a hook nem lép a munkamenetbe: az eseménynaplóban csak a két parancssori futás
+    let log_dir = stats.join("events");
+    let logs: Vec<_> = std::fs::read_dir(&log_dir).unwrap().collect();
+    let log = std::fs::read_to_string(logs[0].as_ref().unwrap().path()).unwrap();
+    assert_eq!(log.lines().count(), 2, "{log}");
+    assert!(!log.contains("\"hook\""), "{log}");
+
+    for dir in [root, skill, stats] {
         let _ = std::fs::remove_dir_all(dir);
     }
 }

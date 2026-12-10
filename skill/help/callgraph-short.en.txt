@@ -1,4 +1,4 @@
-callgraph — code map for agents (PHP, JS/TS/Vue, Rust, Swift, Python, Go): structure, callers, effects without reading files.
+callgraph — code map for agents (PHP, JS/TS/Vue, Rust, Swift, Kotlin, Python, Go): structure, callers, effects without reading files.
   callgraph <file|dir>                        outline: classes, methods with line ranges, their calls
   callgraph <file>::<method> --body           source of one method (::m1 ::m2 = more; --lines 10-40 = any range)
   callgraph <dir> --grep <name> [--depth N]   who calls it (name or Type::method; N = callers of callers; --compact)

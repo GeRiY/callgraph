@@ -135,3 +135,62 @@ fn stats_count_swift_categories() {
         assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
     }
 }
+
+/// A projekt a git-gyökér almappája (`<git>/ios/`, jelölőfájl nélkül), a parancs onnan fut: a `callers` útjai is
+/// a munkamappától látszanak (`GroupChat/…`), mint a `show` / `locate` kimenetében, nem a git-gyökértől (`ios/…`).
+#[test]
+fn callers_paths_are_relative_to_the_project_folder_below_the_git_root() {
+    let project = TempDir::with_samples();
+    // a minták a temp-mappa gyökerében: a git-gyökér egy üres almappa
+    let repo = project.0.join("repo");
+    let ios = repo.join("ios");
+    let group = ios.join("GroupChat");
+    fs::create_dir_all(&group).unwrap();
+    fs::write(
+        group.join("Store.swift"),
+        "enum Store {\n    static func load() -> [String] { [] }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        group.join("ChatView.swift"),
+        "import SwiftUI\n\nstruct ChatView: View {\n    var body: some View { Text(\"x\") }\n\n    func reload() {\n        let fresh = Store.load()\n        print(fresh)\n    }\n}\n",
+    )
+    .unwrap();
+    let initialized = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&repo)
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if !initialized {
+        // git nélkül: a gyökér-keresésnek elég a `.git` mappa
+        fs::create_dir_all(repo.join(".git")).unwrap();
+    }
+    let callers = |target: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+            .args(["callers", target])
+            .current_dir(&ios)
+            .env("CALLGRAPH_LANG", "en")
+            .env("CALLGRAPH_UPDATE_CHECK", "0")
+            .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
+            .env_remove("CALLGRAPH_NO_GRAPH")
+            .env_remove("CALLGRAPH_OUT_LIMIT")
+            .output()
+            .expect("callgraph runs");
+        let stdout = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
+        assert!(
+            out.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        stdout
+    };
+    for target in ["GroupChat/Store.swift::load", "Store::load"] {
+        let out = callers(target);
+        assert!(
+            out.contains("GroupChat/ChatView.swift  ChatView::reload()"),
+            "{target}:\n{out}"
+        );
+        assert!(out.contains("GroupChat/Store.swift"), "{target}:\n{out}");
+        assert!(!out.contains("ios/"), "{target}:\n{out}");
+    }
+}

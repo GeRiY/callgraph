@@ -319,10 +319,10 @@ fn old_month_files_without_the_new_fields_still_load() {
     assert_eq!(show.calls, 2);
     assert_eq!(show.in_size, [0; InputBucket::COUNT]);
     assert!(show.lang.is_empty());
-    assert!(file.edges.is_empty() && file.sessions.is_empty());
+    assert!(file.edges.is_empty() && file.sessions.is_empty() && file.local.is_empty());
     // üresen nem kerülnek ki az új mezők
     let text = file.to_json();
-    for field in ["edges", "sessions", "in_size", "lang"] {
+    for field in ["edges", "sessions", "in_size", "lang", "local"] {
         assert!(!text.contains(field), "{field}: {text}");
     }
 }
@@ -392,6 +392,7 @@ fn failing(
         target,
         symbols: Vec::new(),
         output: None,
+        detail: Default::default(),
     }
 }
 

@@ -118,3 +118,5 @@ mod tests_feature;
 mod tests_language;
 #[cfg(test)]
 mod tests_links;
+#[cfg(test)]
+mod tests_soft_keywords;

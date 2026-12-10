@@ -1,6 +1,7 @@
 //! Parser-réteg: a tree-sitter + tree-sitter-kotlin-ng elrejtése (Adapter minta).
 //! Tree-sitter-specifikus típus csak ide és a `visitor` alá kerülhet.
 
+mod soft_keywords;
 mod tree_sitter_adapter;
 
 pub(crate) use tree_sitter_adapter::TreeSitterKotlin;
@@ -52,6 +53,28 @@ mod tests {
         assert_eq!(errors[0].0, 3, "{errors:?}");
         let clean = TreeSitterKotlin.parse("class A\n").unwrap();
         assert!(clean.errors(5).is_empty());
+    }
+
+    #[test]
+    fn modifier_words_as_identifiers_parse_cleanly() {
+        let src = "package x\nfun a() { var open = false; open = true }\nfun b() = 1\n";
+        let parsed = TreeSitterKotlin.parse(src).unwrap();
+        assert!(
+            parsed.first_error_line().is_none(),
+            "{:?}",
+            parsed.errors(5)
+        );
+        let funs: Vec<&str> = named_children(parsed.root())
+            .into_iter()
+            .filter(|n| n.kind() == "function_declaration")
+            .map(|n| parsed.text(n.child_by_field_name("name").unwrap()))
+            .collect();
+        // a node-ok szövege az eredeti forrásból jön (nem a maszkoltból)
+        assert_eq!(funs, ["a", "b"]);
+        assert!(parsed.text(parsed.root()).contains("var open = false"));
+        // a valódi szintaktikai hiba megmarad
+        let broken = TreeSitterKotlin.parse("fun open( {\n").unwrap();
+        assert!(broken.first_error_line().is_some());
     }
 
     /// Fejlesztői segéd: `cargo test kotlin_dump -- --ignored --nocapture` a fa S-kifejezéséhez.

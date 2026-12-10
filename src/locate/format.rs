@@ -120,7 +120,10 @@ impl Report<'_> {
         !self.ranked.is_empty()
             && self.ranked.iter().all(|file| {
                 is_translation_path(&file.path)
-                    || file.hits.iter().all(|hit| hit.kind == Kind::StringLit)
+                    || file
+                        .hits
+                        .iter()
+                        .all(|hit| matches!(hit.kind, Kind::StringLit | Kind::StringPart))
             })
     }
 
@@ -137,7 +140,7 @@ impl Report<'_> {
                     *seen = true;
                 }
                 if !translation
-                    && hit.kind != Kind::StringLit
+                    && !matches!(hit.kind, Kind::StringLit | Kind::StringPart)
                     && let Some(found) = code.get_mut(hit.term)
                 {
                     *found = true;

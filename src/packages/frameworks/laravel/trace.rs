@@ -362,7 +362,7 @@ impl AppCalls {
         let requests = if ClientRequest::any(graph) {
             files
                 .read(path)
-                .map(|text| ClientRequest::scan(graph, &text))
+                .map(|text| ClientRequest::scan(rel, graph, &text))
                 .unwrap_or_default()
         } else {
             Vec::new()

@@ -233,3 +233,42 @@ fn a_scope_keeps_only_its_files_and_an_alias_points_to_the_view() {
         + &String::from_utf8_lossy(&error.stdout);
     assert!(text.contains("--format clusters"), "{text}");
 }
+
+/// Options API page: the template handlers (`@submit.prevent="update"`) are its own methods. Every `Edit.vue` is the
+/// `Edit` component, so the `Edit::update` key is shared by all of them.
+const EDIT_PAGE: &str = "<template>
+  <form @submit.prevent=\"update\">
+    <button type=\"button\" @click=\"destroy\">Delete</button>
+  </form>
+</template>
+
+<script>
+export default {
+  methods: {
+    update() {
+      this.form.put('/x')
+    },
+    destroy() {
+      this.form.delete('/x')
+    },
+  },
+}
+</script>
+";
+
+#[test]
+fn same_named_pages_do_not_link_through_their_template_handlers() {
+    let project = Project::laravel(&[
+        ("resources/js/admin/Contacts/Edit.vue", EDIT_PAGE),
+        ("resources/js/admin/Users/Edit.vue", EDIT_PAGE),
+    ]);
+    // the handlers call the methods of their own file: the two pages are not linked
+    let out = project.run(&[
+        "show",
+        "resources/js/admin",
+        "--format",
+        "clusters",
+        "--full",
+    ]);
+    assert_eq!(out, "clusters: no files in scope call each other\n");
+}

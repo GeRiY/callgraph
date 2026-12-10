@@ -1,6 +1,7 @@
 //! A `callgraph stats` szövege (tömör, ≤ ~20 sor): időszak, hívások kliensenként, parancsonként a hívások, a
 //! hibák, az idő- és a kimenet-méret sávjai, a `locate`-találati arány, és hogy hol az adat, és hogy nem megy
-//! sehova.
+//! sehova. A csak helyi részletekből (`detail.rs`) kiegészítő sorok: a nagy kimenetek változatonként, a
+//! felhasználói hibák fajtánként, és a `locate` utáni nem-első-5 esetek kategóriánként.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -8,6 +9,7 @@ use std::path::Path;
 
 use super::buckets::{LatencyBucket, RankBucket, SizeBucket};
 use super::day::Day;
+use super::detail::{LocalDay, LocateMiss, UserError};
 use super::event::{Client, CommandKind};
 use super::events::{EVENT_DAYS, EVENTS_DIR, EventLine, read as read_events};
 use super::reuse::{FILE_BANDS, SYM_BANDS};
@@ -56,7 +58,14 @@ pub(crate) fn render(totals: &Totals, today: Day, days: u32, dir: &Path, enabled
             "felh. hiba = használat, nincs meg, nem támogatott fájl (számolva, nem naplózva) · belső = az errors.jsonl-ben is\n"
         ));
     }
+    out.push_str(&heavy_lines(&totals.local));
+    if let Some(line) = user_error_line(&totals.local) {
+        out.push_str(&line);
+    }
     if let Some(line) = totals.commands.get(&CommandKind::Locate).and_then(hit_line) {
+        out.push_str(&line);
+    }
+    if let Some(line) = miss_line(&totals.local) {
         out.push_str(&line);
     }
     if let Some(line) = next_line(totals) {
@@ -147,6 +156,88 @@ fn hit_line(locate: &Counters) -> Option<String> {
         "locate hits: first result was the one opened: {first} of {total}, top 5: {top5} of {total}, none of the list: {unlisted}\n",
         "locate-találat: az első találat volt a megnyitott fájl: {first} / {total}, az első 5 között: {top5} / {total}, egyik sem: {unlisted}\n"
     ))
+}
+
+/// Legfeljebb ennyi változat-sor a nagy kimenetekről.
+const MAX_HEAVY: usize = 6;
+
+/// A nagy (2k+ token) vagy levágott kimenetű hívások változatonként (`  framework_view routes  5 calls · 8k+: 5`),
+/// a legtöbb nagy kimenetű elöl; üres, ha nem volt ilyen.
+fn heavy_lines(local: &LocalDay) -> String {
+    let mut rows: Vec<(&str, &str, u64, String)> = local
+        .variants
+        .iter()
+        .filter(|(_, c)| c.heavy() > 0 || c.truncated > 0)
+        .filter_map(|(key, c)| {
+            let (command, variant) = key.split_once('|')?;
+            let mut parts = vec![crate::tf!("{} calls", "{} hívás", c.calls)];
+            for bucket in [SizeBucket::To8K, SizeBucket::Over8K] {
+                let n = c.size[bucket.index()];
+                if n > 0 {
+                    parts.push(format!("{}: {n}", bucket.label()));
+                }
+            }
+            if c.truncated > 0 {
+                parts.push(crate::tf!("truncated: {}", "levágva: {}", c.truncated));
+            }
+            Some((command, variant, c.heavy() + c.truncated, parts.join(" · ")))
+        })
+        .collect();
+    if rows.is_empty() {
+        return String::new();
+    }
+    rows.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(b.0)).then(a.1.cmp(b.1)));
+    let mut out = crate::t!(
+        "heavy outputs (2k+ tokens) by variant:\n",
+        "nagy kimenetek (2k+ token) változatonként:\n"
+    )
+    .to_owned();
+    for (command, variant, _, counts) in rows.into_iter().take(MAX_HEAVY) {
+        let name = if variant == "-" {
+            command.to_owned()
+        } else {
+            format!("{command} {variant}")
+        };
+        let _ = writeln!(out, "  {name}  {counts}");
+    }
+    out
+}
+
+/// `a 6 · b 4` a darabszám szerint csökkenő sorrendben (egyenlőnél a felsorolás sorrendjében).
+fn counted<K: Copy + Ord>(
+    counts: &BTreeMap<K, u64>,
+    order: &[K],
+    label: fn(K) -> &'static str,
+) -> String {
+    let mut items: Vec<(K, u64)> = counts
+        .iter()
+        .filter(|(_, n)| **n > 0)
+        .map(|(k, n)| (*k, *n))
+        .collect();
+    let rank = |k: &K| order.iter().position(|o| o == k).unwrap_or(order.len());
+    items.sort_by(|a, b| b.1.cmp(&a.1).then(rank(&a.0).cmp(&rank(&b.0))));
+    items
+        .iter()
+        .map(|(k, n)| format!("{} {n}", label(*k)))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// A felhasználói hibák fajtánként, ha volt.
+fn user_error_line(local: &LocalDay) -> Option<String> {
+    let text = counted(&local.user_errors, &UserError::ALL, UserError::label);
+    (!text.is_empty()).then(|| crate::tf!("user errors: {text}\n", "felhasználói hibák: {text}\n"))
+}
+
+/// A `locate` utáni, nem az első 5-be eső esetek kategóriánként, ha volt.
+fn miss_line(local: &LocalDay) -> Option<String> {
+    let text = counted(&local.locate_miss, &LocateMiss::ALL, LocateMiss::label);
+    (!text.is_empty()).then(|| {
+        crate::tf!(
+            "locate, not in the top 5: {text}\n",
+            "locate, nem az első 5 közül: {text}\n"
+        )
+    })
 }
 
 /// A javaslatok (`next`) elfogadási aránya, ha volt javaslat-sor: összesen és parancsonként.

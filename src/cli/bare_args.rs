@@ -122,7 +122,71 @@ pub fn normalize(args: Vec<String>) -> Vec<String> {
     normalize_with(args, bare_path_is_show())
 }
 
+/// Az MCP-eszközök nevei parancsszóként (`callgraph find-callers …`): a megfelelő CLI-alak. A harmadik elem a hozzáfűzendő
+/// kapcsoló (`method_body` = `show <fájl>::<metódus> --body`).
+const COMMAND_ALIASES: [(&str, &str, Option<&str>); 7] = [
+    ("find-callers", "callers", None),
+    ("find_callers", "callers", None),
+    ("project_profile", "profile", None),
+    ("project-profile", "profile", None),
+    ("outline", "show", None),
+    ("method_body", "show", Some("--body")),
+    ("method-body", "show", Some("--body")),
+];
+
+/// Az első szó MCP-eszköznévből CLI-parancsra írva (ha nincs ilyen nevű fájl/mappa: az elsőbbséget élvez).
+fn resolve_alias(args: &mut Vec<String>) {
+    let Some(first) = args.first() else {
+        return;
+    };
+    let Some((_, command, flag)) = COMMAND_ALIASES.iter().find(|(alias, ..)| alias == first) else {
+        return;
+    };
+    if std::path::Path::new(first).exists() {
+        return;
+    }
+    args[0] = (*command).to_owned();
+    if let Some(flag) = flag
+        && !args.iter().any(|a| a.as_str() == *flag)
+    {
+        args.push((*flag).to_owned());
+    }
+}
+
+/// Parancsszónak látszó, de ismeretlen első szó (`callgraph calers x`, normalizálás után `show calers x`): hiba a
+/// legközelebbi parancs nevével. `None`: nem ilyen (út, szelektor, létező fájl, vagy nincs hasonló parancs).
+pub(super) fn unknown_command(args: &[String], lang: Lang) -> Option<String> {
+    let word = match args {
+        [show, word, ..] if show == "show" => word,
+        _ => return None,
+    };
+    let wordlike = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !wordlike || std::path::Path::new(word).exists() {
+        return None;
+    }
+    let lower = word.to_ascii_lowercase().replace('_', "-");
+    let known = COMMANDS
+        .iter()
+        .chain(["help", "analyze"].iter())
+        .map(|known| (distance(&lower, known), *known))
+        // rövid szónál (`app` ~ `mcp`) csak egy elütés számít, hogy egy hiányzó mappa ne legyen parancs-tévesztés
+        .filter(|(d, known)| {
+            *d <= usize::from(lower.len() > 4) + 1 || (known.len() >= 5 && lower.contains(*known))
+        })
+        .min()?
+        .1;
+    Some(crate::tfl!(
+        lang,
+        "Unknown command: {word}; did you mean {known}? (callgraph help)",
+        "Ismeretlen parancs: {word}; erre gondoltál: {known}? (callgraph help)"
+    ))
+}
+
 fn normalize_with(mut args: Vec<String>, path_is_show: bool) -> Vec<String> {
+    resolve_alias(&mut args);
     // `analyze <út>…`: a nyers JSONL-elemzés kifejezett neve → `<út>… --json`
     if args.first().is_some_and(|first| first == "analyze") {
         args.remove(0);
@@ -413,6 +477,51 @@ mod tests {
             other.starts_with("Ismeretlen formátum: nope (outline|"),
             "{other}"
         );
+    }
+
+    #[test]
+    fn mcp_tool_names_are_cli_aliases() {
+        for (alias, rest, want) in [
+            (
+                "find-callers",
+                &["a.swift::m"][..],
+                &["callers", "a.swift::m"][..],
+            ),
+            ("find_callers", &["save"], &["callers", "save"]),
+            ("project_profile", &[], &["profile"]),
+            (
+                "method_body",
+                &["a.php::m"],
+                &["show", "a.php::m", "--body"],
+            ),
+            ("outline", &["a.php"], &["show", "a.php"]),
+        ] {
+            let mut args = s(&[alias]);
+            args.extend(s(rest));
+            assert_eq!(normalize_with(args, true), s(want), "{alias}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_command_word_names_the_closest_command() {
+        let typo = unknown_command(&s(&["show", "calers", "x"]), Lang::En).unwrap();
+        assert_eq!(
+            typo,
+            "Unknown command: calers; did you mean callers? (callgraph help)"
+        );
+        let hu = unknown_command(&s(&["show", "get-callers", "x"]), Lang::Hu).unwrap();
+        assert!(hu.contains("erre gondoltál: callers?"), "{hu}");
+        // út, szelektor, létező mappa vagy távoli szó: nem parancs-tévesztés
+        for args in [
+            &["show", "a.php"][..],
+            &["show", "src"],
+            &["show", "app/Order.php::save"],
+            &["show", "zzzzzzzz"],
+            &["show", "app"],
+            &["callers", "x"],
+        ] {
+            assert_eq!(unknown_command(&s(args), Lang::En), None, "{args:?}");
+        }
     }
 
     #[test]

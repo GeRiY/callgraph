@@ -1,4 +1,4 @@
-callgraph — kódtérkép agenteknek (PHP, JS/TS/Vue, Rust, Swift, Python, Go): szerkezet, hívók, hatások fájlolvasás nélkül.
+callgraph — kódtérkép agenteknek (PHP, JS/TS/Vue, Rust, Swift, Kotlin, Python, Go): szerkezet, hívók, hatások fájlolvasás nélkül.
   callgraph <fájl|mappa>                      outline: osztályok, metódusok sortartománnyal, a hívásaik
   callgraph <fájl>::<metódus> --body          egy metódus forrása (::m1 ::m2 = több; --lines 10-40 = bármely sáv)
   callgraph <mappa> --grep <név> [--depth N]  ki hívja (név vagy Típus::metódus; N = a hívók hívói; --compact)

@@ -9,6 +9,9 @@
 //! és sávok; az `uses` pedig hogy a következő hívás célja benne volt-e az előző kimenetben (csak sávok,
 //! `reuse.rs`). Egy mért hívás (`record_call`) a munkamenet-állapotot (`session.json`) és a helyi eseménynaplót
 //! (`events/`) is lépteti, ugyanazon zár alatt.
+//!
+//! A `local` (nap → `detail::LocalDay`: a hívások változata, a felhasználói hibák fajtája, a `locate` utáni „egyik
+//! sem” esetek kategóriája) CSAK a helyi riporté: a beküldés (`telemetry::payload`) nem olvassa.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use super::buckets::{InputBucket, LatencyBucket, RankBucket, SizeBucket};
 use super::day::Day;
+use super::detail::{LocalDay, LocateMiss};
 use super::event::{Client, CommandKind, ErrorKind, Event, Outcome};
 use super::events::{EventLine, append as append_event, rfc3339_ms};
 use super::reuse::{self, use_key};
@@ -163,6 +167,9 @@ pub(crate) struct MonthFile {
     /// munkamenet első hívása nem számít; legfeljebb 500 kulcs naponként, a többi `other`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) uses: BTreeMap<Day, BTreeMap<String, u64>>,
+    /// Nap → a csak helyi részletek (`detail.rs`); SOHA nem megy el.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) local: BTreeMap<Day, LocalDay>,
 }
 
 impl Default for MonthFile {
@@ -173,6 +180,7 @@ impl Default for MonthFile {
             edges: BTreeMap::new(),
             sessions: BTreeMap::new(),
             uses: BTreeMap::new(),
+            local: BTreeMap::new(),
         }
     }
 }
@@ -207,6 +215,8 @@ impl MonthFile {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Totals {
     pub(crate) commands: BTreeMap<CommandKind, Counters>,
+    /// A csak helyi részletek összege.
+    pub(crate) local: LocalDay,
 }
 
 impl Totals {
@@ -252,10 +262,20 @@ impl StatsStore {
         });
     }
 
-    /// Egy `locate`-rangsor-találat rögzítése az adott napra; minden hibát elnyel.
-    pub(crate) fn record_hit(&self, day: Day, hit: RankBucket) {
+    /// Egy `locate`-rangsor-találat rögzítése az adott napra, és ha nem az első 5 közé esett, a helyi kategóriája;
+    /// minden hibát elnyel.
+    pub(crate) fn record_hit(&self, day: Day, hit: RankBucket, miss: Option<LocateMiss>) {
         self.update(day, |file| {
             file.counters(day, CommandKind::Locate).hits[hit.index()] += 1;
+            if let Some(miss) = miss {
+                *file
+                    .local
+                    .entry(day)
+                    .or_default()
+                    .locate_miss
+                    .entry(miss)
+                    .or_default() += 1;
+            }
         });
     }
 
@@ -293,6 +313,12 @@ impl StatsStore {
             return;
         }
         let day = Day::from_secs(call.end_ms / 1000);
+        // a Claude Code-hookok (minden Grep / Read / Bash előtt) csak számolódnak: a munkamenetet, a parancs-sorrendet
+        // és az eseménynaplót nem léptetik (különben minden él `…>hook` lenne)
+        if call.event.command == CommandKind::Hook {
+            self.update_locked(day, true, |file| add_counts(file, day, call));
+            return;
+        }
         let start_ms = call.end_ms.saturating_sub(call.ms);
         let session_path = self.dir.join(SESSION_FILE);
         let mut state = SessionState::load(&session_path);
@@ -357,11 +383,7 @@ impl StatsStore {
             });
         }
         self.update_locked(day, true, |file| {
-            let counters = file.counters(day, call.event.command);
-            counters.add_event(&call.event);
-            if let Some(target) = target {
-                counters.add_target(target.lang, target.input);
-            }
+            add_counts(file, day, call);
             add_edge(file.edges.entry(day).or_default(), &step.edge);
             if let Some(key) = &use_edge {
                 add_edge(file.uses.entry(day).or_default(), key);
@@ -469,9 +491,31 @@ impl StatsStore {
                     totals.commands.entry(*command).or_default().merge(counters);
                 }
             }
+            for local in file.local.range(from..=to).map(|(_, local)| local) {
+                totals.local.merge(local);
+            }
             month = month.next_month_start();
         }
         totals
+    }
+}
+
+/// Egy hívás napi számlálói (a cél nyelvével és méretével) és a csak helyi részletei (változat, felhasználói hiba).
+fn add_counts(file: &mut MonthFile, day: Day, call: &Call) {
+    let counters = file.counters(day, call.event.command);
+    counters.add_event(&call.event);
+    if let Some(target) = &call.target {
+        counters.add_target(target.lang, target.input);
+    }
+    let local = file.local.entry(day).or_default();
+    local.add_variant(
+        call.event.command,
+        call.detail.variant.as_deref(),
+        call.event.size,
+        call.event.truncated,
+    );
+    if let Some(kind) = call.detail.user_error {
+        *local.user_errors.entry(kind).or_default() += 1;
     }
 }
 

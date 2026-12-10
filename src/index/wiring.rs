@@ -16,9 +16,46 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
+use super::hierarchy::TypeHierarchy;
+use super::returns::{ReturnTable, relation_link};
 use crate::model::{Call, FileGraph};
 use crate::packages::frameworks::laravel::{Action, ClientRequest, Route, wayfinder};
 use crate::packages::frameworks::{DiskProjectFiles, Laravel};
+
+/// Az Eloquent lekérdezés-építő metódusai, amelyek után a lánc még ugyanazon a modellen áll (a scope-hívás
+/// feloldásához a reláció-lekérdezésen: `$account->contacts()->with('x')->filter()`).
+const BUILDER_METHODS: [&str; 30] = [
+    "with",
+    "withCount",
+    "without",
+    "where",
+    "orWhere",
+    "whereIn",
+    "whereNotIn",
+    "whereNull",
+    "whereNotNull",
+    "whereHas",
+    "whereDoesntHave",
+    "whereBelongsTo",
+    "has",
+    "doesntHave",
+    "orderBy",
+    "orderByDesc",
+    "latest",
+    "oldest",
+    "withTrashed",
+    "onlyTrashed",
+    "withoutTrashed",
+    "select",
+    "addSelect",
+    "distinct",
+    "groupBy",
+    "limit",
+    "take",
+    "skip",
+    "offset",
+    "when",
+];
 
 /// A Laravel observer-metódusok (a modell eseményei).
 const OBSERVER_METHODS: [&str; 12] = [
@@ -150,6 +187,32 @@ impl PhpWiring {
         wiring
     }
 
+    /// A reláció-lekérdezésen hívott scope célja (`$account->contacts()->filter()` → `App\Contact::scopeFilter`, a
+    /// `contacts()` reláció `hasMany(Contact::class)`): a lánc a reláció célmodelljén folytatódik, a reláció-hívás
+    /// után csak a modell scope-jai és lekérdezés-építő metódusok (`BUILDER_METHODS`) állhatnak. (cél, egyértelmű-e):
+    /// a több célmodellű reláció-metódus találata nem biztos. A modellen nincs ilyen scope: `None`.
+    pub(crate) fn relation_scope_target(
+        &self,
+        returns: &ReturnTable,
+        hierarchy: &TypeHierarchy,
+        call: &Call,
+    ) -> Option<(String, bool)> {
+        if self.scopes.is_empty() || call.resolved.is_some() || call.kind != "method_call" {
+            return None;
+        }
+        let chain = call.chain_ref()?;
+        let (model, rest, sure) = returns.relation_query(hierarchy, chain)?;
+        let scope_of = |name: &str| self.scopes.get(&(model.clone(), name.to_ascii_lowercase()));
+        let builder = rest.iter().all(|link| {
+            !relation_link(link) && (scope_of(*link).is_some() || BUILDER_METHODS.contains(link))
+        });
+        if !builder {
+            return None;
+        }
+        let real = scope_of(&call.target)?;
+        Some((format!("{model}::{real}"), sure))
+    }
+
     /// Az Eloquent scope-hívás célja: a lánc (`Shelf::query()->stocked()`) vagy a statikus hívás (`Shelf::stocked()`)
     /// gyökérosztályának `scopeNév` metódusa; nem scope: `None`.
     pub(crate) fn scope_target(&self, path: &str, call: &Call) -> Option<String> {
@@ -214,9 +277,9 @@ impl PhpWiring {
         &self.http
     }
 
-    /// A JS / Vue fájlok HTTP-kérései a projekt route-táblájára illesztve. Lemezt csak akkor olvas, ha van kliens-hívás
-    /// URI-alakú céllal és van route-fájl: a route-tábla projekt-gyökerenként (a `routes/` mappa szülője) épül, a
-    /// kérés célja a JS-fájl forrásából jön.
+    /// A JS / Vue fájlok és a PHP tesztfájlok (`$this->get('/x')`) HTTP-kérései a projekt route-táblájára illesztve.
+    /// Lemezt csak akkor olvas, ha van kliens-hívás URI-alakú céllal és van route-fájl: a route-tábla
+    /// projekt-gyökerenként (a `routes/` mappa szülője) épül, a kérés célja a kliens-fájl forrásából jön.
     fn collect_http(
         &mut self,
         records: &[(&str, &FileGraph)],
@@ -226,7 +289,8 @@ impl PhpWiring {
             .iter()
             .copied()
             .filter(|(path, graph)| {
-                ClientRequest::is_client_file(path) && ClientRequest::any(graph)
+                (ClientRequest::is_client_file(path) && ClientRequest::any(graph))
+                    || (ClientRequest::is_test_file(path) && ClientRequest::any_test(graph))
             })
             .collect();
         if clients.is_empty() {
@@ -284,7 +348,7 @@ impl PhpWiring {
                 continue;
             };
             let mut seen: BTreeSet<(Option<String>, Option<String>, u32, String)> = BTreeSet::new();
-            for request in ClientRequest::scan(graph, &text) {
+            for request in ClientRequest::scan(path, graph, &text) {
                 for (route, sure) in request.routes(routes) {
                     let Action::Controller { class, method } = &route.action else {
                         continue;

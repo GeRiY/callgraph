@@ -469,14 +469,23 @@ pub(super) fn method_line(s: &mut String, m: &Method) {
         .unwrap();
         return;
     }
+    // Kotlin property-getter: `unread: Int  L5-7 [get]` (nem `unread()`, így elválik egy azonos nevű függvénytől)
+    let getter = m.kind.as_deref() == Some(crate::lang::kotlin::GETTER_KIND);
     // `--signatures`: a hívható tagnál `name(params): ret` a `name()` helyett (ha nincs adat, ugyanaz marad)
-    let label = if crate::cli::signatures::enabled() && !parens(m).is_empty() {
+    let label = if getter {
+        match m.return_type.as_deref() {
+            Some(ty) => format!("{}: {ty}", m.name),
+            None => m.name.clone(),
+        }
+    } else if crate::cli::signatures::enabled() && !parens(m).is_empty() {
         super::signature::signature(m)
     } else {
         format!("{}{}", m.name, parens(m))
     };
     let test = if m.kind.as_deref() == Some("test") {
         " [test]"
+    } else if getter {
+        " [get]"
     } else {
         ""
     };

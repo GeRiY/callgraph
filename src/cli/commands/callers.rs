@@ -214,7 +214,8 @@ impl Command for CallersCommand {
                     self.pattern.clone(),
                     self.depth,
                     Some(project.root().to_path_buf()),
-                );
+                )
+                .located(self.project.is_none());
                 command.run(&mut *out, &mut *_err)?;
             }
             return Ok(0);

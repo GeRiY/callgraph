@@ -35,13 +35,23 @@ pub(crate) enum CommandKind {
     Undo,
     /// `rename` (CLI) és `rename` (MCP, opt-in): biztonságos átnevezés (route / osztály / metódus) a teljes projekten.
     Rename,
+    /// A Claude Code-hookok automatikus hívásai (`hook pre-nudge`: minden Grep / Read / Bash előtt, `hook
+    /// session-start`): hook-kliensként, a parancs-sorrendből és az eseménynaplóból kimaradnak.
+    Hook,
+    /// Súgó és verzió (`help`, `--help`, `-h`, `--version`).
+    Help,
+    /// Beállítás és karbantartás: `setup`, `hook install|uninstall|status…`, `set-lang`, `self-update`,
+    /// `telemetry`, `prune`, `feedback`, `error`, `usage-check`.
+    Setup,
+    /// A nyers JSON(L)-elemzés (`analyze`, `--json`, `--cache`…).
+    Analyze,
     Other,
 }
 
 impl CommandKind {
     /// Minden változat (a tesztekhez).
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 21] = [
+    pub(crate) const ALL: [Self; 25] = [
         Self::Show,
         Self::Outline,
         Self::MethodBody,
@@ -62,6 +72,10 @@ impl CommandKind {
         Self::Generate,
         Self::Undo,
         Self::Rename,
+        Self::Hook,
+        Self::Help,
+        Self::Setup,
+        Self::Analyze,
         Self::Other,
     ];
 
@@ -88,6 +102,10 @@ impl CommandKind {
             Self::Generate => "generate",
             Self::Undo => "undo",
             Self::Rename => "rename",
+            Self::Hook => "hook",
+            Self::Help => "help",
+            Self::Setup => "setup",
+            Self::Analyze => "analyze",
             Self::Other => "other",
         }
     }

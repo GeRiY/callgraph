@@ -9,6 +9,7 @@ use super::util::{
     name_node, value_of,
 };
 use super::{KotlinVisitor, MethodSpan, Scope, clip};
+use crate::lang::kotlin::GETTER_KIND;
 use crate::model::{Constant, FileGraphBuilder, Method, Property};
 
 impl KotlinVisitor<'_, '_> {
@@ -140,7 +141,7 @@ impl KotlinVisitor<'_, '_> {
                 node,
                 container,
                 &name,
-                "computed",
+                GETTER_KIND,
                 Vec::new(),
                 declared,
                 interface,

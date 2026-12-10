@@ -88,6 +88,7 @@ impl CallgraphServer {
             .map(|q| (q.project.clone(), q.path().to_owned()));
         let (project, path) = target.unzip();
         let symbol = query.as_ref().ok().and_then(ShowQuery::symbol);
+        let variant = query.as_ref().ok().and_then(|q| q.stats_variant(tool));
         let runner = Arc::clone(&self.runner);
         let invalid = query.is_err();
         let result = match query {
@@ -104,6 +105,7 @@ impl CallgraphServer {
             path: path.as_deref(),
             symbol: symbol.as_deref(),
             invalid,
+            variant,
         };
         self.finish(&call, result)
     }
@@ -125,6 +127,7 @@ impl CallgraphServer {
             path: None,
             symbol: None,
             invalid: false,
+            variant: None,
         }
     }
 

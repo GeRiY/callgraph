@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use super::Recorder;
 use super::buckets::{LatencyBucket, SizeBucket};
+use super::detail::{Detail, UserError};
 use super::event::{Client, CommandKind, ErrorKind, Event, Outcome, truncated};
 use super::events::now_ms;
 use super::locate_hits::{LocateHits, ranked_files};
@@ -29,6 +30,8 @@ pub(crate) struct ToolCall<'a> {
     pub(crate) symbol: Option<&'a str>,
     /// A paraméterek már a lekérdezés előtt hibásak voltak.
     pub(crate) invalid: bool,
+    /// A hívás változata rögzített nevekből (`detail::variant`; csak helyben), ha van.
+    pub(crate) variant: Option<String>,
 }
 
 /// A projekt-gyökér feloldása a cél megkereséséhez (DI): alias (`None` = a szerver munkakönyvtára) → gyökér.
@@ -99,6 +102,14 @@ impl McpStats {
                 false,
             ),
         };
+        // a felhasználói hiba fajtája (az üzenetet csak itt nézi); sikeres `lines`-kérésnél a „kívül esik” válasz
+        let user_error = match (outcome, result) {
+            (Outcome::Error(kind), Err(message)) => UserError::of(kind, message),
+            (Outcome::Ok, Ok(text)) if call.variant.as_deref().is_some_and(has_lines) => {
+                UserError::of_output(text)
+            }
+            _ => None,
+        };
         let elapsed = call.started.elapsed().as_millis();
         self.recorder.record_call(&Call {
             event: Event {
@@ -118,19 +129,29 @@ impl McpStats {
                 .ok()
                 .map(String::as_str)
                 .and_then(OutputItems::from_text),
+            detail: Detail {
+                variant: call.variant.clone(),
+                user_error,
+            },
         });
-        let hit = {
+        let (hit, miss) = {
             let mut hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());
-            match (call.tool, result) {
+            let hit = match (call.tool, result) {
                 (CommandKind::Locate, Ok(text)) => hits.listed(call.project, ranked_files(text)),
                 (CommandKind::Outline | CommandKind::MethodBody | CommandKind::FindCallers, _) => {
                     hits.followed(call.project, call.path.filter(|p| !p.is_empty()))
                 }
                 _ => hits.followed(call.project, None),
-            }
+            };
+            (hit, hits.take_miss())
         };
         if let Some(hit) = hit {
-            self.recorder.record_hit(hit);
+            self.recorder.record_hit(hit, miss);
         }
     }
+}
+
+/// A változat sáv-kérés-e (`lines` módosító: `method_body` `lines`-szal).
+fn has_lines(variant: &str) -> bool {
+    variant.split(' ').any(|part| part == "lines")
 }

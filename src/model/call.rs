@@ -147,6 +147,11 @@ pub const EXPR_RECEIVER: &str = "<expr>";
 /// `Osztály::metódus`) és a rákövetkező metódusnevek (`>`-vel elválasztva); az index oldja fel a visszatérési típusokból.
 const CHAIN_MARK: &str = "<expr>ret:";
 
+/// A bejelentkezett felhasználó (`Auth::user()`, `auth()->user()`, `$request->user()`, `request()->user()`) mint
+/// lánc-kezdet: `<auth-user>::user>.account>contacts`. A felhasználó-modellt (`App\Models\User` / `App\User`) az
+/// index oldja fel, ahol minden osztály ismert.
+pub const AUTH_USER_ROOT: &str = "<auth-user>::user";
+
 impl Call {
     /// A fogadó nem változó, hanem kifejezés (`foo()->m()`), a késleltetett lánc-típussal együtt is.
     pub fn on_expr(&self) -> bool {

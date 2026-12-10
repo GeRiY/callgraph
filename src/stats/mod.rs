@@ -20,10 +20,15 @@
 //! gépet), kizárólag a `rel` / `rep` jelzők kiszámításához; ugyanígy az utolsó hívás kimenetének elemei (fájl-utak,
 //! azonosítók) rövidített kulcsolt hash-ként, kizárólag a `use_file` / `use_sym` sávokhoz (`reuse.rs`: a következő
 //! hívás célja benne volt-e az előző kimenetben). A napi összesítőbe ebből csak a sáv kerül (`uses`).
+//!
+//! Szintén CSAK helyi (a havi fájl `local` része, `detail.rs`; a beküldés nem olvassa): a hívások változata (a
+//! formátum / nézet neve és a fő kapcsolók rögzített listából), a felhasználói hibák fajtája, és a `locate` utáni
+//! „egyik sem” esetek kategóriája.
 
 mod buckets;
 mod cli_probe;
 mod day;
+mod detail;
 mod event;
 mod events;
 mod hmac;
@@ -38,6 +43,8 @@ mod target;
 pub(crate) mod telemetry;
 
 #[cfg(test)]
+mod detail_tests;
+#[cfg(test)]
 mod flow_tests;
 #[cfg(test)]
 mod reuse_tests;
@@ -49,6 +56,7 @@ mod tracking_tests;
 pub(crate) use cli_probe::{CLIENT_ENV, note_failure};
 pub use cli_probe::{CliProbe, Meter};
 pub(crate) use day::Day;
+pub(crate) use detail::variant;
 pub(crate) use event::{CommandKind, truncated};
 pub(crate) use mcp_probe::{McpStats, ToolCall};
 pub(crate) use policy::StatsEnv;
@@ -128,10 +136,10 @@ impl Recorder {
         }
     }
 
-    /// Egy `locate`-rangsor-találat rögzítése a mai napra.
-    pub(crate) fn record_hit(&self, hit: RankBucket) {
+    /// Egy `locate`-rangsor-találat rögzítése a mai napra (a nem az első 5-be esőnél a helyi kategóriával).
+    pub(crate) fn record_hit(&self, hit: RankBucket, miss: Option<detail::LocateMiss>) {
         if let Some(store) = &self.store {
-            store.record_hit(Day::today(), hit);
+            store.record_hit(Day::today(), hit, miss);
         }
     }
 }

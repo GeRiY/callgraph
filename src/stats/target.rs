@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use super::buckets::InputBucket;
+use super::detail::Detail;
 use super::event::{CommandKind, Event};
 use super::hmac::keyed_hex;
 use super::reuse::{OutputItems, query_symbols, single_identifier};
@@ -22,6 +23,8 @@ pub(crate) struct Call {
     pub(crate) symbols: Vec<String>,
     /// A kimenet elemei (`None` = nem volt kimenet).
     pub(crate) output: Option<OutputItems>,
+    /// A csak helyi részletek (változat, felhasználói hiba fajtája; `detail.rs`).
+    pub(crate) detail: Detail,
 }
 
 /// Egy hívás célja (a nyers, kanonikus utakkal; nem tárolódik).
@@ -182,6 +185,9 @@ pub(crate) fn cli_target(command: CommandKind, args: &[String], cwd: &Path) -> O
             | CommandKind::Projects
             | CommandKind::PackageUsage
             | CommandKind::Deps
+            | CommandKind::Hook
+            | CommandKind::Help
+            | CommandKind::Setup
     ) {
         return None;
     }
@@ -195,7 +201,7 @@ pub(crate) fn cli_target(command: CommandKind, args: &[String], cwd: &Path) -> O
         .map(|p| p.display().to_string())
         .or_else(|| project_arg.map(str::to_owned));
     // a parancs neve (`show`, `refresh`…) nem cél; a közvetlen `callgraph <fájl>` alaknál az első argumentum az
-    let skip = usize::from(command != CommandKind::Other);
+    let skip = usize::from(!bare_form(command));
     let mut candidates = Vec::new();
     let mut i = skip;
     while i < args.len() && candidates.len() < MAX_CANDIDATES {
@@ -230,6 +236,9 @@ pub(crate) fn cli_symbols(command: CommandKind, args: &[String]) -> Vec<String> 
             | CommandKind::Projects
             | CommandKind::PackageUsage
             | CommandKind::Deps
+            | CommandKind::Hook
+            | CommandKind::Help
+            | CommandKind::Setup
     ) {
         return Vec::new();
     }
@@ -240,7 +249,7 @@ pub(crate) fn cli_symbols(command: CommandKind, args: &[String]) -> Vec<String> 
     {
         texts.push(pattern.clone());
     }
-    let mut i = usize::from(command != CommandKind::Other);
+    let mut i = usize::from(!bare_form(command));
     while i < args.len() {
         let arg = args[i].as_str();
         i += 1;
@@ -268,6 +277,11 @@ pub(crate) fn cli_symbols(command: CommandKind, args: &[String]) -> Vec<String> 
         }
     }
     query_symbols(&texts.join(" "))
+}
+
+/// A parancsszó nélküli alak: az első argumentum már út (`other`, és a nyers elemzés `<út>… --json` alakja).
+fn bare_form(command: CommandKind) -> bool {
+    matches!(command, CommandKind::Other | CommandKind::Analyze)
 }
 
 /// Egy szimbólumot hordozó kapcsoló értéke: a `--grep` mintájának azonosítói, a `--const` csak egyetlen azonosítóként.

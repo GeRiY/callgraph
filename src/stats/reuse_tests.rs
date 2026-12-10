@@ -67,6 +67,7 @@ fn call(
         target,
         symbols,
         output: output.and_then(OutputItems::from_text),
+        detail: Default::default(),
     }
 }
 
@@ -398,6 +399,7 @@ fn mcp_tool_call_symbols_are_compared_with_the_previous_result() {
         path,
         symbol,
         invalid: false,
+        variant: None,
     };
     stats.tool_call(
         &call(CommandKind::Outline, Some("app/Order.php"), None),

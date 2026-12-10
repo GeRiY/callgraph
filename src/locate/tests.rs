@@ -1403,6 +1403,100 @@ fn string_matches_start_on_a_word_boundary_and_skip_class_lists() {
 }
 
 #[test]
+fn a_word_part_in_a_string_is_the_weakest_match() {
+    use super::matcher::word_match;
+    let at = |original: &str, needle: &str| word_match(original, &original.to_lowercase(), needle);
+    // egész szó, camelCase-határ, ragozott alak: teljes string-egyezés
+    for (value, needle) in [
+        ("unread", "unread"),
+        ("chat_unread_count", "unread"),
+        ("unreadCount", "unread"),
+        ("work_orders", "order"),
+        ("cancelled_at", "cancel"),
+        ("loading data", "load"),
+        ("unread2", "unread"),
+        ("the unreadable, then unread", "unread"),
+    ] {
+        assert_eq!(at(value, needle), Some(true), "{needle} in {value}");
+    }
+    // csak egy hosszabb szó eleje
+    for (value, needle) in [
+        ("unreadable image at ${…}", "unread"),
+        ("ordering", "orde"),
+        ("cancellation", "cancel"),
+    ] {
+        assert_eq!(at(value, needle), Some(false), "{needle} in {value}");
+    }
+    assert_eq!(at("border", "order"), None);
+    // a matcherben: a szórészlet `StringPart`, a rangsorban a string-egyezés alatt
+    let terms = Term::parse_all(&["unread"]);
+    let callers = CallerCounts::build(std::iter::empty::<&FileGraph>());
+    let matcher = Matcher::new(&terms, &callers);
+    let mut image = graph("app/ImagePreparation.kt");
+    image.strings.push(string(5, "unreadable image at ${…}"));
+    let mut store = graph("app/Prefs.kt");
+    store.strings.push(string(3, "unread_count"));
+    let image_hits = matcher.file_hits("app/ImagePreparation.kt", &image, true);
+    let store_hits = matcher.file_hits("app/Prefs.kt", &store, true);
+    assert_eq!(
+        image_hits.iter().map(|h| h.kind).collect::<Vec<_>>(),
+        [Kind::StringPart]
+    );
+    assert_eq!(
+        store_hits.iter().map(|h| h.kind).collect::<Vec<_>>(),
+        [Kind::StringLit]
+    );
+    assert!(score(&image_hits) < score(&store_hits));
+}
+
+#[test]
+fn a_test_file_stays_behind_the_source_it_tests() {
+    // a teszt egy mindkét kifejezést egyesítő nevet visel (pontos szint), a forrás ugyanarra a két kifejezésre
+    // gyengébb fajtával illik: a forrás mégis elöl, a teszt pontszáma a forrásé alatt
+    let source = FileMatch::new(
+        "app/src/main/java/x/ChatListStore.kt".into(),
+        vec![hit(0, Kind::NamePart), hit(1, Kind::StringLit)],
+    )
+    .unwrap();
+    let test = FileMatch::new(
+        "app/src/test/java/x/ChatListStoreTest.kt".into(),
+        vec![
+            hit(0, Kind::NamePart),
+            hit(1, Kind::NamePart),
+            hit(1, Kind::StringLit),
+        ],
+    )
+    .unwrap()
+    .with_multi(2);
+    let other = FileMatch::new(
+        "app/src/main/java/x/Other.kt".into(),
+        vec![hit(0, Kind::NamePart)],
+    )
+    .unwrap();
+    let ranked = rank(vec![test, other, source], super::rank::is_test_path);
+    let order: Vec<&str> = ranked.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        order[..2],
+        [
+            "app/src/main/java/x/ChatListStore.kt",
+            "app/src/test/java/x/ChatListStoreTest.kt"
+        ],
+        "{ranked:?}"
+    );
+    assert!(ranked[1].score < ranked[0].score, "{ranked:?}");
+    // ha a teszt egy olyan kifejezésre is illik, amelyre a forrás nem, a sorrend a régi marad
+    let source = FileMatch::new("src/store.ts".into(), vec![hit(0, Kind::NamePart)]).unwrap();
+    let spec = FileMatch::new(
+        "src/store.spec.ts".into(),
+        vec![hit(0, Kind::NamePart), hit(1, Kind::NamePart)],
+    )
+    .unwrap()
+    .with_multi(2);
+    let ranked = rank(vec![source, spec], super::rank::is_test_path);
+    assert_eq!(ranked[0].path, "src/store.spec.ts", "{ranked:?}");
+}
+
+#[test]
 fn wayfinder_generated_paths_are_recognised() {
     use super::rank::is_wayfinder_generated;
     assert!(is_wayfinder_generated(

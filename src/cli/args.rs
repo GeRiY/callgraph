@@ -9,7 +9,7 @@ use crate::error::{CallgraphError, Result};
 use crate::lang::LanguageRegistry;
 use crate::query::format::BodyMode;
 
-use super::bare_args::{bare_path_is_show, normalize, unknown_format};
+use super::bare_args::{bare_path_is_show, normalize, unknown_command, unknown_format};
 use super::field_args::parse_field;
 use super::generate_args::{parse_gen, parse_undo};
 use super::help_args::{brief, parse_help};
@@ -523,6 +523,9 @@ impl CliArgs {
             return help;
         }
         let args = normalize(args);
+        if let Some(message) = unknown_command(&args, crate::i18n::lang()) {
+            return Err(CallgraphError::Usage(message));
+        }
         let command = args.first().cloned().unwrap_or_default();
         Self::dispatch(&args)
             .map_err(|error| brief(&command, args.get(1..).unwrap_or_default(), error))

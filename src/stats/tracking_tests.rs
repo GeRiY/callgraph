@@ -8,6 +8,7 @@ use super::Recorder;
 use super::buckets::{InputBucket, RankBucket, SizeBucket};
 use super::cli_probe::{Meter, classify};
 use super::day::Day;
+use super::detail::{LocateMiss, UserError, variant_words};
 use super::event::{Client, CommandKind, ErrorKind, truncated};
 use super::locate_hits::{LocateHits, WINDOW, ranked_files};
 use super::mcp_probe::{McpStats, ToolCall};
@@ -187,6 +188,7 @@ fn the_day_file_holds_no_paths_or_names() {
         path,
         symbol: Some("processRefund"),
         invalid: false,
+        variant: None,
     };
     stats.tool_call(&call(CommandKind::Locate, None), &Ok(locate_output.into()));
     stats.tool_call(
@@ -240,10 +242,16 @@ fn the_day_file_holds_no_paths_or_names() {
             known.contains(&s.as_str())
                 || Day::parse(s).is_some()
                 || is_edge_key(s)
-                || is_use_key(s),
+                || is_use_key(s)
+                || is_local_word(s),
             "unexpected text in the day file: {s}"
         );
     }
+    // a csak helyi részletek: a változat (itt `-`) és a felhasználói hibák fajtája
+    let local = value["local"].as_object().unwrap().values().next().unwrap();
+    assert_eq!(local["user_errors"]["no_such_file"], 1, "{text}");
+    assert_eq!(local["user_errors"]["unknown_project"], 1, "{text}");
+    assert_eq!(local["variants"]["outline|-"]["calls"], 1, "{text}");
     // az átmenet-élek is rögzültek (a négy hívás egy munkamenet)
     let edges: Vec<&String> = value["edges"]
         .as_object()
@@ -351,6 +359,30 @@ pub(super) fn known_words() -> Vec<&'static str> {
         .collect()
 }
 
+/// A csak helyi rész (`local`) rögzített szavai: a mezők, a hiba- és `locate`-kategóriák neve, és a
+/// `{parancs}|{változat}` kulcsok.
+pub(super) fn is_local_word(text: &str) -> bool {
+    let serde_name = |json: String| json.trim_matches('"').to_owned();
+    ["local", "variants", "user_errors", "locate_miss"].contains(&text)
+        || UserError::ALL
+            .iter()
+            .any(|k| serde_name(serde_json::to_string(k).unwrap()) == text)
+        || LocateMiss::ALL
+            .iter()
+            .any(|k| serde_name(serde_json::to_string(k).unwrap()) == text)
+        || is_variant_key(text)
+}
+
+/// `{parancs}|{változat}`: a parancs neve és a változat szavai mind a rögzített listából.
+pub(super) fn is_variant_key(key: &str) -> bool {
+    let Some((command, variant)) = key.split_once('|') else {
+        return false;
+    };
+    let words = variant_words();
+    CommandKind::ALL.iter().any(|c| c.name() == command)
+        && variant.split(' ').all(|word| words.contains(&word))
+}
+
 /// Egy átmenet-él kulcsa a rögzített szerkezetben: `{előző}[!]>{ez}|{rel}|{szünet}` vagy `other`.
 pub(super) fn is_edge_key(key: &str) -> bool {
     if key == "other" {
@@ -430,5 +462,29 @@ fn every_variant_serializes_to_a_fixed_name() {
     for kind in ErrorKind::ALL {
         let json = serde_json::to_string(&kind).unwrap();
         assert!(fixed(json.trim_matches('"')), "{json}");
+    }
+    let word = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    };
+    for kind in UserError::ALL {
+        let json = serde_json::to_string(&kind).unwrap();
+        assert!(word(json.trim_matches('"')), "{json}");
+    }
+    for kind in LocateMiss::ALL {
+        let json = serde_json::to_string(&kind).unwrap();
+        assert!(word(json.trim_matches('"')), "{json}");
+    }
+    // a változat-szavak: kisbetű, szám, `_`, `-` (a formátumnevek), szóköz és `/` nélkül
+    for w in variant_words() {
+        assert!(
+            !w.is_empty()
+                && w.bytes().all(|b| b.is_ascii_lowercase()
+                    || b.is_ascii_digit()
+                    || b == b'_'
+                    || b == b'-'),
+            "{w}"
+        );
     }
 }

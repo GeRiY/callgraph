@@ -113,7 +113,7 @@ fn records_and_sums_days_across_months() {
         day("2026-11-02"),
         &event(CommandKind::Locate, Client::Mcp, Outcome::Ok, 60),
     );
-    store.record_hit(day("2026-11-02"), RankBucket::First);
+    store.record_hit(day("2026-11-02"), RankBucket::First, None);
     // az időszakon kívül
     store.record(day("2026-10-20"), &show);
     assert!(dir.join("2026-10.json").is_file());
@@ -245,16 +245,16 @@ fn report_is_short_and_shows_the_locate_hit_rate() {
             20,
         ),
     );
-    store.record_hit(today, RankBucket::First);
-    store.record_hit(today, RankBucket::NotListed);
+    store.record_hit(today, RankBucket::First, None);
+    store.record_hit(today, RankBucket::NotListed, None);
     let totals = store.totals(today.minus(6), today);
     let text = render(&totals, today, 7, &dir, true);
-    assert!(text.lines().count() <= 27, "{text}");
+    assert!(text.lines().count() <= 31, "{text}");
     assert!(text.contains("2026-10-31"), "{text}");
     let lang = crate::i18n::lang();
     assert!(text.contains(lang.pick("1 of 2", "1 / 2")), "{text}");
     assert!(text.contains("CALLGRAPH_STATS=0"), "{text}");
-    assert!(text.contains("mcp 21, cli 1"), "{text}");
+    assert!(text.contains("mcp 25, cli 1"), "{text}");
 
     let empty = render(&Default::default(), today, 7, &dir, false);
     assert_eq!(empty.lines().count(), 3, "{empty}");

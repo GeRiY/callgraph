@@ -8,9 +8,9 @@
 //! (`foreach ($order->orderItems as $item)`), a `.név` az egy-az-egyhez reláció property-je (`$item->product`) — a
 //! célmodell a modell `orm_relation` hívásából (`hasMany(OrderItem::class)`) jön.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use crate::model::{Call, FileGraph, Method};
+use crate::model::{AUTH_USER_ROOT, Call, FileGraph, Method};
 
 use super::anchor::plain_name;
 use super::hierarchy::{TypeHierarchy, normalize};
@@ -35,6 +35,11 @@ pub(crate) struct ReturnTable {
     /// Az Eloquent-relációk: (normalizált modell, kisbetűs reláció-metódus) → (a célmodell teljes neve, többes-e).
     /// A reláció-property láncszemeihez (`Ns\Order::*orderItems>.product`).
     relations: HashMap<(String, String), (String, bool)>,
+    /// A több célmodellű reláció-metódusok (feltételes `hasMany(A::class)` / `hasMany(B::class)`): a cél csak tipp.
+    ambiguous: HashSet<(String, String)>,
+    /// A bejelentkezett felhasználó modellje (`Auth::user()`): a projekt `App\Models\User` / `App\User` osztálya, és
+    /// hogy egyértelmű-e (mindkettő létezik: nem az).
+    user_model: Option<(String, bool)>,
 }
 
 /// A többes relációk (`hasMany` …): a property egy kollekció, az eleme a célmodell. A többi ismert fajta egy modellt
@@ -48,6 +53,15 @@ const MANY_RELATIONS: [&str; 6] = [
     "morphedbymany",
 ];
 const ONE_RELATIONS: [&str; 4] = ["hasone", "belongsto", "hasonethrough", "morphone"];
+/// A Laravel alap felhasználó-modelljei, előnyben az első (`config/auth.php` `providers.users.model` alapértéke).
+const USER_MODELS: [&str; 2] = ["App\\Models\\User", "App\\User"];
+
+/// A bejelentkezett felhasználó lánc-kezdetének (`<auth-user>::user`) osztály-része.
+fn auth_user_class() -> &'static str {
+    AUTH_USER_ROOT
+        .split_once("::")
+        .map_or(AUTH_USER_ROOT, |(class, _)| class)
+}
 
 /// Reláció-láncszem-e (`*név`: többes reláció eleme, `.név`: egy-az-egyhez reláció property-je).
 pub(super) fn relation_link(link: &str) -> bool {
@@ -67,12 +81,22 @@ impl ReturnTable {
     /// A fájlok (út, gráf) PHP-metódusaiból; nem PHP fájl kimarad.
     pub(crate) fn build(records: &[(&str, &FileGraph)]) -> Self {
         let mut returns = HashMap::new();
-        let mut relations = HashMap::new();
+        let mut relations: HashMap<(String, String), (String, bool)> = HashMap::new();
+        let mut ambiguous = HashSet::new();
+        let mut users: Vec<&str> = Vec::new();
         for (path, graph) in records {
             if !path.ends_with(".php") {
                 continue;
             }
             let namespace = graph.namespace.as_deref().unwrap_or("");
+            for container in graph.containers.iter().filter(|c| c.kind == "class") {
+                let full = qualify(namespace, &container.name);
+                if let Some(known) = USER_MODELS.iter().find(|known| full == **known)
+                    && !users.contains(known)
+                {
+                    users.push(*known);
+                }
+            }
             // a reláció-metódus (`return $this->hasMany(OrderItem::class)`): az `orm_relation` hívás és a vele
             // azonos metódusban, azonos soron álló `X::class` hivatkozás (a célmodell)
             for call in graph.calls.iter().filter(|c| c.category == "orm_relation") {
@@ -93,12 +117,20 @@ impl ReturnTable {
                         .flatten()
                 });
                 if let Some(related) = related {
-                    relations
-                        .entry((
-                            normalize(&qualify(namespace, plain_name(container))),
-                            plain_name(caller).to_ascii_lowercase(),
-                        ))
-                        .or_insert((related.trim_start_matches('\\').to_owned(), many));
+                    let key = (
+                        normalize(&qualify(namespace, plain_name(container))),
+                        plain_name(caller).to_ascii_lowercase(),
+                    );
+                    let related = related.trim_start_matches('\\').to_owned();
+                    match relations.get(&key) {
+                        Some((known, _)) if *known != related => {
+                            ambiguous.insert(key);
+                        }
+                        Some(_) => {}
+                        None => {
+                            relations.insert(key, (related, many));
+                        }
+                    }
                 }
             }
             for method in &graph.methods {
@@ -121,11 +153,20 @@ impl ReturnTable {
                 }
             }
         }
-        Self { returns, relations }
+        let user_model = USER_MODELS
+            .iter()
+            .find(|known| users.contains(*known))
+            .map(|known| ((*known).to_owned(), users.len() == 1));
+        Self {
+            returns,
+            relations,
+            ambiguous,
+            user_model,
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.returns.is_empty() && self.relations.is_empty()
+        self.returns.is_empty() && self.relations.is_empty() && self.user_model.is_none()
     }
 
     /// A `class` modell `name` relációjának célmodellje (örökölt relációé is), ha a reláció többes volta egyezik
@@ -151,9 +192,94 @@ impl ReturnTable {
         (*is_many == many).then(|| related.clone())
     }
 
+    /// A reláció-lekérdezés lánca (`Ns\Account::contacts>orderByName`, `Ns\User::.account>contacts`): az első
+    /// reláció-metódus hívásának (`contacts()`, nem a property-je) célmodellje, a hívás után következő láncszemek, és
+    /// hogy a cél egyértelmű-e (a reláció-metódusnak egyetlen célmodellje van). Nincs ilyen láncszem, vagy előtte egy
+    /// szem ismeretlen: `None`.
+    pub(crate) fn relation_query<'c>(
+        &self,
+        hierarchy: &TypeHierarchy,
+        chain: &'c str,
+    ) -> Option<(String, Vec<&'c str>, bool)> {
+        if self.relations.is_empty() {
+            return None;
+        }
+        let mut links = chain.split('>');
+        let (root, first) = links.next()?.rsplit_once("::")?;
+        let mut class = root.trim_start_matches('\\').to_owned();
+        let mut link = first;
+        // minden láncszem egyértelmű-e (a felhasználó-modell, a reláció-property-k célmodellje)
+        let mut sure = true;
+        for _ in 0..MAX_LINKS {
+            if !relation_link(link)
+                && let Some((related, unique)) = self.relation_call(hierarchy, &class, link)
+            {
+                return Some((related, links.collect(), sure && unique));
+            }
+            let (next, unique) = self.step_sure(hierarchy, &class, link)?;
+            sure &= unique;
+            class = next;
+            link = links.next()?;
+        }
+        None
+    }
+
+    /// Egy láncszem (`step`) és hogy egyértelmű-e: a felhasználó-modell és a reláció-property célmodellje lehet
+    /// bizonytalan, a visszatérési típus nem.
+    fn step_sure(
+        &self,
+        hierarchy: &TypeHierarchy,
+        class: &str,
+        method: &str,
+    ) -> Option<(String, bool)> {
+        if class == auth_user_class() {
+            return self.user_model.clone();
+        }
+        if let Some(name) = method.strip_prefix(['*', '.']) {
+            let ty = normalize(class);
+            let name = name.to_ascii_lowercase();
+            let ambiguous = std::iter::once(ty.clone())
+                .chain(
+                    hierarchy
+                        .ancestors(&ty)
+                        .into_iter()
+                        .map(|(ancestor, _)| ancestor),
+                )
+                .any(|owner| self.ambiguous.contains(&(owner, name.clone())));
+            return Some((self.step(hierarchy, class, method)?, !ambiguous));
+        }
+        Some((self.step(hierarchy, class, method)?, true))
+    }
+
+    /// A `class` modell `name` reláció-metódusának célmodellje (örökölt relációé is), és hogy egyértelmű-e.
+    fn relation_call(
+        &self,
+        hierarchy: &TypeHierarchy,
+        class: &str,
+        name: &str,
+    ) -> Option<(String, bool)> {
+        let ty = normalize(class);
+        let name = name.to_ascii_lowercase();
+        let key = std::iter::once(ty.clone())
+            .chain(
+                hierarchy
+                    .ancestors(&ty)
+                    .into_iter()
+                    .map(|(ancestor, _)| ancestor),
+            )
+            .map(|owner| (owner, name.clone()))
+            .find(|key| self.relations.contains_key(key))?;
+        let (related, _) = self.relations.get(&key)?;
+        Some((related.clone(), !self.ambiguous.contains(&key)))
+    }
+
     /// A `class` osztály `method` metódusának visszatérési osztálya (örökölt metódusé is); a `*név` / `.név`
     /// láncszem a `név` reláció célmodellje (`relation_link`).
     fn step(&self, hierarchy: &TypeHierarchy, class: &str, method: &str) -> Option<String> {
+        // `<auth-user>::user`: a bejelentkezett felhasználó modellje
+        if class == auth_user_class() {
+            return self.user_model.as_ref().map(|(model, _)| model.clone());
+        }
         if let Some(name) = method.strip_prefix('*') {
             return self.relation(hierarchy, class, name, true);
         }

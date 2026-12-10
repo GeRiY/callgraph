@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use super::Recorder;
 use super::buckets::{LatencyBucket, SizeBucket};
+use super::detail::{Detail, UserError, variant};
 use super::event::{Client, CommandKind, ErrorKind, Event, Outcome, truncated};
 use super::events::now_ms;
 use super::reuse::{OutputItems, SAMPLE_BYTES};
@@ -87,12 +88,15 @@ impl CliProbe {
 
     /// Az argumentumok hibásak voltak (a parancs el sem indult).
     pub fn failed(self, error: &CallgraphError) {
-        self.record(Outcome::Error(ErrorKind::of(error)), 0, false, None);
+        let kind = ErrorKind::of(error);
+        let user_error = UserError::of(kind, &error.to_string());
+        self.record(Outcome::Error(kind), 0, false, None, user_error);
     }
 
     /// A futás vége: az eredmény, a kimenet mérete, és nem nulla kilépési kódnál a hibacsatorna eleje (csak a
     /// kategóriához: „nincs meg” / használat / egyéb; a szöveg nem tárolódik).
     pub fn finish<W: Write, E: Write>(self, result: &Result<i32>, out: &Meter<W>, err: &Meter<E>) {
+        let err_head = String::from_utf8_lossy(err.head());
         let outcome = match result {
             // `--strict`: a 3-as kód (szintaktikai hibás fájl) sikeres lekérdezés
             Ok(0 | crate::cli::strict::STRICT_EXIT_CODE) => Outcome::Ok,
@@ -101,10 +105,24 @@ impl CliProbe {
                 if *code == 2 {
                     ErrorKind::Usage
                 } else {
-                    ErrorKind::of_message(&String::from_utf8_lossy(err.head()))
+                    ErrorKind::of_message(&err_head)
                 }
             })),
             Err(error) => Outcome::Error(ErrorKind::of(error)),
+        };
+        // a felhasználói hiba fajtája a hibaüzenetből (csak itt nézi, nem tárolja); sikeres `--lines`-nál a
+        // „kívül esik a metóduson” válasz
+        let lines = self
+            .args
+            .iter()
+            .any(|a| a == "--lines" || a.starts_with("--lines="));
+        let user_error = match (outcome, result) {
+            (Outcome::Error(kind), Err(error)) => UserError::of(kind, &error.to_string()),
+            (Outcome::Error(kind), Ok(_)) => UserError::of(kind, &err_head),
+            (Outcome::Ok, _) if lines => {
+                UserError::of_output(&String::from_utf8_lossy(out.sample()))
+            }
+            (Outcome::Ok, _) => None,
         };
         let head = String::from_utf8_lossy(out.head());
         let cut = truncated(&head);
@@ -115,10 +133,17 @@ impl CliProbe {
             }
             _ => None,
         };
-        self.record(outcome, out.chars(), cut, output);
+        self.record(outcome, out.chars(), cut, output, user_error);
     }
 
-    fn record(self, outcome: Outcome, chars: usize, truncated: bool, output: Option<OutputItems>) {
+    fn record(
+        self,
+        outcome: Outcome,
+        chars: usize,
+        truncated: bool,
+        output: Option<OutputItems>,
+        user_error: Option<UserError>,
+    ) {
         let Some((command, client)) = self.target else {
             return;
         };
@@ -152,22 +177,39 @@ impl CliProbe {
             target: cli_target(command, &self.args, &cwd),
             symbols: cli_symbols(command, &self.args),
             output,
+            detail: Detail {
+                variant: cli_variant(command, &self.args),
+                user_error,
+            },
         });
         // opt-in beküldés a normál futásokra ráülve (bekapcsolva és esedékesen: leválasztott háttérfolyamat)
         telemetry.maybe_spawn(super::telemetry::now_secs());
     }
 }
 
-/// A parancs és a kliens a nyers argumentumokból; `None` = nem mérjük.
+/// A parancs és a kliens a nyers (a `cli::normalize` utáni: a puszta `<út>` / `<fájl>::m` alak már `show …`)
+/// argumentumokból; `None` = nem mérjük. A `hook pre-nudge` / `session-start` (a Claude Code-hookok: minden Grep /
+/// Read / Bash előtt, ill. munkamenet-induláskor) hook-kliensként, saját `hook` sorban; az `other` csak az
+/// ismeretlen alak.
 pub(crate) fn classify(args: &[String], client: Option<&str>) -> Option<(CommandKind, Client)> {
     let client = match client {
         None | Some("") => Client::Cli,
         Some("hook") => Client::Hook,
         Some(_) => return None,
     };
-    let command = match args.first().map_or("", String::as_str) {
+    let first = args.first().map_or("", String::as_str);
+    let second = args.get(1).map(String::as_str);
+    // a súgó (`help …`, bárhol `--help` / `-h`) és a magában álló verzió-kérés a puszta alak előtt dől el
+    let help = first == "help"
+        || args.iter().any(|a| a == "--help" || a == "-h")
+        || (args.len() == 1 && matches!(first, "--version" | "-V" | "version"));
+    let command = match first {
         "mcp" | "stats" => return None,
-        "hook" if args.get(1).is_some_and(|a| a == "post-edit") => return None,
+        "hook" if second == Some("post-edit") => return None,
+        "hook" if matches!(second, Some("pre-nudge" | "session-start")) => {
+            return Some((CommandKind::Hook, Client::Hook));
+        }
+        _ if help => CommandKind::Help,
         "show" | "wrap" => CommandKind::Show,
         "locate" => CommandKind::Locate,
         "profile" => CommandKind::Profile,
@@ -183,9 +225,67 @@ pub(crate) fn classify(args: &[String], client: Option<&str>) -> Option<(Command
         "uses" => CommandKind::PackageUsage,
         "trace" | "field" => CommandKind::FrameworkView,
         "impact" => CommandKind::FindCallers,
+        "hook" | "setup" | "set-lang" | "self-update" | "telemetry" | "prune" | "feedback"
+        | "error" | "usage-check" => CommandKind::Setup,
+        _ if args.iter().any(|a| is_analyze_flag(a)) => CommandKind::Analyze,
         _ => CommandKind::Other,
     };
     Some((command, client))
+}
+
+/// A nyers JSON-elemzés kapcsolója-e (`--json`, `--cache`, `--no-cache`, `--lang`; `=érték` alakban is).
+fn is_analyze_flag(arg: &str) -> bool {
+    let name = arg.split_once('=').map_or(arg, |(name, _)| name);
+    matches!(name, "--json" | "--no-cache" | "--lang" | "--cache")
+}
+
+/// A CLI-hívás változata (csak helyben, `detail::variant`): az alparancs rögzített neve és a kapcsolók.
+pub(crate) fn cli_variant(command: CommandKind, args: &[String]) -> Option<String> {
+    let first = args.first().map_or("", String::as_str);
+    let second = args.get(1).map_or("", String::as_str);
+    let sub: Option<&'static str> = match command {
+        CommandKind::FrameworkView => match first {
+            "trace" => Some("trace"),
+            "field" => Some("field"),
+            _ => None,
+        },
+        CommandKind::FindCallers if first == "impact" => Some("impact"),
+        CommandKind::Hook => match second {
+            "pre-nudge" => Some("nudge"),
+            "session-start" => Some("session"),
+            _ => None,
+        },
+        CommandKind::Help if args.len() == 1 && matches!(first, "--version" | "-V" | "version") => {
+            Some("version")
+        }
+        CommandKind::Help => Some("help"),
+        CommandKind::Setup => match first {
+            "hook" => Some("hook_admin"),
+            "setup" => Some("setup"),
+            "set-lang" => Some("set_lang"),
+            "self-update" => Some("self_update"),
+            "telemetry" => Some("telemetry"),
+            "prune" => Some("prune"),
+            "feedback" => Some("feedback"),
+            "error" => Some("error"),
+            "usage-check" => Some("usage_check"),
+            _ => None,
+        },
+        _ => None,
+    };
+    if matches!(
+        command,
+        CommandKind::Help | CommandKind::Setup | CommandKind::Hook
+    ) {
+        return sub.map(str::to_owned);
+    }
+    // a puszta alaknál az első argumentum már út, nem parancsszó
+    let rest = if matches!(command, CommandKind::Other | CommandKind::Analyze) {
+        args
+    } else {
+        args.get(1..).unwrap_or_default()
+    };
+    variant(command, sub, rest)
 }
 
 /// Számláló író: továbbad, és megjegyzi a karakterszámot (UTF-8) meg az első `SAMPLE_BYTES` bájtot (ennek eleje a
