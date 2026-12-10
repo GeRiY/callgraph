@@ -2142,7 +2142,7 @@ fn ranked_file(path: &str, hits: Vec<Hit>, score: u64) -> FileMatch {
 /// hívottja — a gráf-közelség korlátos pontot és indoklás-sort ad neki, így megelőzi a csak `refund`-ra illő fájlt.
 #[test]
 fn a_file_graph_close_to_another_term_is_lifted_with_a_reason() {
-    let files = vec![
+    let files = [
         service(
             "app/OrderService.php",
             "OrderService",
