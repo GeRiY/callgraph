@@ -45,7 +45,7 @@ pub(crate) use outline::{
 };
 pub use parse_errors::trailer as parse_trailer;
 pub(crate) use parse_errors::{file_lines as parse_error_lines, issue as parse_issue};
-pub(crate) use summary::folder_summary;
+pub(crate) use summary::{folder_summary, rows_text as summary_rows};
 
 use crate::error::{CallgraphError, Result};
 use crate::i18n::Lang;

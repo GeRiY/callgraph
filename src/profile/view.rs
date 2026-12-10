@@ -5,7 +5,6 @@
 use crate::error::Result;
 use crate::i18n::Lang;
 use crate::query::QueryResult;
-use crate::query::format::FormatterRegistry;
 
 use super::layer::{Layer, Mixed};
 use super::scope::LayerScope;
@@ -67,10 +66,10 @@ pub(crate) fn layered_summary(
             Lang::Hu => format!("[{name}]  {n} fájl\n"),
         });
         for row in members {
-            out.push_str(&FormatterRegistry::format(
-                "summary",
+            out.push_str(&crate::query::format::summary_rows(
                 std::slice::from_ref(row),
-            )?);
+                lang,
+            ));
         }
     }
     Ok(out)

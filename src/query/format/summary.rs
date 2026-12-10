@@ -66,6 +66,27 @@ impl Formatter for Summary {
     /// inkább a teljes útját kapja fejléc nélkül (a fejléc + behúzás ott drágább lenne).
     /// Egyetlen fájlnál a fájlnév, alatta a metódusok mérőszámai (`summary_metrics::block`).
     fn format(&self, rows: &[QueryResult], lang: Lang) -> String {
+        let mut out = rows_text(rows, lang);
+        // egy fájl: a metódusok hossz / ág / mélység szerint (kód-fájlnál, legalább két metódusnál)
+        if !is_multi(rows)
+            && let Some(row) = rows.first()
+        {
+            out.push_str(&super::summary_metrics::block(&row.graph, lang));
+        }
+        out
+    }
+}
+
+/// Több fájl van-e a sorok közt.
+fn is_multi(rows: &[QueryResult]) -> bool {
+    rows.iter()
+        .skip(1)
+        .any(|row| row.graph.file != rows[0].graph.file)
+}
+
+/// A fájl-sorok a metódus-mérőszámok nélkül (a rétegenkénti summary fájlonként ezt hívja).
+pub(crate) fn rows_text(rows: &[QueryResult], lang: Lang) -> String {
+    {
         let multi = rows
             .iter()
             .skip(1)
@@ -93,10 +114,6 @@ impl Formatter for Summary {
                 }
             }
             i += run;
-        }
-        // egy fájl: a metódusok hossz / ág / mélység szerint (kód-fájlnál, legalább két metódusnál)
-        if !multi && let Some(row) = rows.first() {
-            out.push_str(&super::summary_metrics::block(&row.graph, lang));
         }
         out
     }
