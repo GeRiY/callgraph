@@ -148,9 +148,10 @@ pub const EXPR_RECEIVER: &str = "<expr>";
 const CHAIN_MARK: &str = "<expr>ret:";
 
 /// A bejelentkezett felhasználó (`Auth::user()`, `auth()->user()`, `$request->user()`, `request()->user()`) mint
-/// lánc-kezdet: `<auth-user>::user>.account>contacts`. A felhasználó-modellt (`App\Models\User` / `App\User`) az
-/// index oldja fel, ahol minden osztály ismert.
-pub const AUTH_USER_ROOT: &str = "<auth-user>::user";
+/// lánc-kezdet: `@auth::user>.account>contacts`. A felhasználó-modellt (`App\Models\User` / `App\User`) az
+/// index oldja fel, ahol minden osztály ismert. A jelölőben nem állhat `<` / `>` (a `>` a láncszem-elválasztó, a `<`
+/// előtti részt a típus-normalizálás levágja), sem `\` (névtér-elválasztó).
+pub const AUTH_USER_ROOT: &str = "@auth::user";
 
 impl Call {
     /// A fogadó nem változó, hanem kifejezés (`foo()->m()`), a késleltetett lánc-típussal együtt is.

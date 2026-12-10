@@ -56,7 +56,7 @@ const ONE_RELATIONS: [&str; 4] = ["hasone", "belongsto", "hasonethrough", "morph
 /// A Laravel alap felhasználó-modelljei, előnyben az első (`config/auth.php` `providers.users.model` alapértéke).
 const USER_MODELS: [&str; 2] = ["App\\Models\\User", "App\\User"];
 
-/// A bejelentkezett felhasználó lánc-kezdetének (`<auth-user>::user`) osztály-része.
+/// A bejelentkezett felhasználó lánc-kezdetének (`@auth::user`) osztály-része.
 fn auth_user_class() -> &'static str {
     AUTH_USER_ROOT
         .split_once("::")
@@ -276,7 +276,7 @@ impl ReturnTable {
     /// A `class` osztály `method` metódusának visszatérési osztálya (örökölt metódusé is); a `*név` / `.név`
     /// láncszem a `név` reláció célmodellje (`relation_link`).
     fn step(&self, hierarchy: &TypeHierarchy, class: &str, method: &str) -> Option<String> {
-        // `<auth-user>::user`: a bejelentkezett felhasználó modellje
+        // `@auth::user`: a bejelentkezett felhasználó modellje
         if class == auth_user_class() {
             return self.user_model.as_ref().map(|(model, _)| model.clone());
         }
@@ -487,6 +487,32 @@ mod tests {
         assert_eq!(target("App\\Models\\Order::.note"), None);
         assert!(relation_rooted("App\\Models\\Order::.customer>x"));
         assert!(!relation_rooted("App\\Models\\Order::query>x"));
+    }
+
+    #[test]
+    fn a_relation_query_from_the_logged_in_user_reaches_the_related_model() {
+        let user = model("User", &[("account", "belongsTo", "App\\Models\\Account")]);
+        let account = model(
+            "Account",
+            &[("contacts", "hasMany", "App\\Models\\Contact")],
+        );
+        let (returns, hierarchy) = table(&[user, account]);
+        // `Auth::user()->account->contacts()->with('o')->filter()`
+        let chain = format!("{AUTH_USER_ROOT}>.account>contacts>with");
+        assert_eq!(
+            returns.relation_query(&hierarchy, &chain),
+            Some(("App\\Models\\Contact".to_owned(), vec!["with"], true))
+        );
+        // `Auth::user()->account->label()`: a felhasználó-modellen át a reláció célja
+        assert_eq!(
+            returns
+                .chain_target(
+                    &hierarchy,
+                    &chain_call(&format!("{AUTH_USER_ROOT}>.account"), "label")
+                )
+                .as_deref(),
+            Some("App\\Models\\Account::label")
+        );
     }
 
     #[test]

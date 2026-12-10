@@ -215,3 +215,28 @@ fn an_unresolved_chain_keeps_a_deferred_receiver_type() {
     assert_eq!(b.on.as_deref(), Some("<expr>"));
     assert!(b.chain_ref().is_none());
 }
+
+/// A bejelentkezett felhasználó (`Auth::user()`, `auth()->user()`, `$request->user()`) lánc-kezdet: `@auth::user`; a
+/// jelölőben nincs `>` (a láncszem-elválasztó).
+#[test]
+fn the_logged_in_user_starts_a_deferred_chain() {
+    let src = "use Illuminate\\Support\\Facades\\Auth;\nclass C { function f($request) {\n  Auth::user()->account->contacts()->with('o')->filter([]);\n  auth()->user()->posts()->latest();\n  $request->user()->tags();\n} }\n";
+    let all = calls(src);
+    let on = |name: &str| {
+        all.iter()
+            .find(|c| c.target == name)
+            .and_then(|c| c.on.clone())
+    };
+    assert_eq!(
+        on("contacts").as_deref(),
+        Some("<expr>ret:@auth::user>.account")
+    );
+    assert_eq!(
+        on("filter").as_deref(),
+        Some("<expr>ret:@auth::user>.account>contacts>with")
+    );
+    assert_eq!(on("posts").as_deref(), Some("<expr>ret:@auth::user"));
+    assert_eq!(on("latest").as_deref(), Some("<expr>ret:@auth::user>posts"));
+    assert_eq!(on("tags").as_deref(), Some("<expr>ret:@auth::user"));
+    assert!(!crate::model::AUTH_USER_ROOT.contains(['<', '>', '\\']));
+}
