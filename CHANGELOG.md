@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+## [1.6.0] — 2026-12-10
+
 ### Added
 
 - **`--help` is a short overview, and `callgraph help` gives the rest:** `callgraph --help` lists the main commands
@@ -1848,7 +1850,8 @@ First release.
 - Built-in update: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Prebuilt packages for macOS (arm64, x86_64), Linux (x86_64, ARM64, static musl) and Windows.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.5.2...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.6.0...develop
+[1.6.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.6.0
 [1.5.2]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.2
 [1.5.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.1
 [1.5.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.0

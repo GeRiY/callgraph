@@ -6,6 +6,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+## [1.6.0] — 2026-12-10
+
 ### Új
 
 - **A `--help` rövid áttekintés, a többit a `callgraph help` adja:** a `callgraph --help` egy képernyőn listázza a fő
@@ -1972,7 +1974,8 @@ Első kiadás.
 - Beépített frissítés: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Előre fordított csomagok macOS-re (arm64, x86_64), Linuxra (x86_64, ARM64, statikus musl) és Windowsra.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.5.2...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.6.0...develop
+[1.6.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.6.0
 [1.5.2]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.2
 [1.5.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.1
 [1.5.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.0
