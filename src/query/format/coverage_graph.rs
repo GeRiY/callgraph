@@ -1,6 +1,6 @@
 //! A `coverage` nézet gráf-alapú része: a lekérdezett fájlok metódusai, amelyeket egy teszt sem ér el a
 //! hívásgráfban (sem közvetlenül, sem tranzitívan) — fájlonként egy sor, a fontosság (a nem tesztelt metódusok
-//! hívóinak száma) szerint rendezve: `app/Services/OrderService.php  untested 3/14: cancelAll, warm, legacyTotal?`.
+//! hívóinak száma) szerint rendezve: `app/Services/OrderService.php  untested 3/14: cancelAll L55, warm L80, legacyTotal L97?`.
 //! A `?`: csak név szerinti találgatás élén át érhető el egy tesztből (nem biztosan tesztelt).
 
 use std::collections::HashMap;
@@ -149,7 +149,9 @@ pub(crate) fn untested(project: &Project<'_>, rels: &[String], lang: Lang) -> St
             .untested
             .iter()
             .take(MAX_NAMES)
-            .map(|(name, _, guess, _)| format!("{name}{}", if *guess { "?" } else { "" }))
+            .map(|(name, _, guess, line)| {
+                format!("{name} L{line}{}", if *guess { "?" } else { "" })
+            })
             .collect();
         if gap.untested.len() > MAX_NAMES {
             names.push(format!("+{}", gap.untested.len() - MAX_NAMES));
@@ -222,7 +224,9 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("app/Services/OrderService.php  untested 2/4: warm, legacyTotal\n"),
+            out.contains(
+                "app/Services/OrderService.php  untested 2/4: warm L19, legacyTotal L23\n"
+            ),
             "{out}"
         );
         let hu = untested(&project, &wanted, Lang::Hu);
