@@ -938,6 +938,7 @@ fn dir_match(rel: &str, term: &Term) -> Option<String> {
 /// forrásban áll): a string elején, nem betű / számjegy után (`work_orders`, `/work-orders`, `orders.status`), vagy
 /// camelCase-határon (`workOrder`; csak ASCII stringnél, ahol a két alak bájtra együtt áll). A vége szabad
 /// (`cancel` ~ `cancelled`). A nem betűvel / számjeggyel kezdődő kifejezés (`$fillable`, `--name`) részstringként.
+#[cfg(test)]
 pub(crate) fn starts_a_word(original: &str, lower: &str, needle: &str) -> bool {
     word_match(original, lower, needle).is_some()
 }

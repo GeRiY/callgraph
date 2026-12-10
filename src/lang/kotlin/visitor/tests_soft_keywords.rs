@@ -9,7 +9,7 @@ use crate::model::FileGraph;
 fn graph_of(name: &str, source: &str) -> FileGraph {
     KotlinFrontend::with_defaults()
         .analyze(&SourceFile::new(
-            &format!("/p/{name}"),
+            format!("/p/{name}"),
             source.as_bytes().to_vec(),
             None,
         ))

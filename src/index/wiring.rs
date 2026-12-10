@@ -204,7 +204,7 @@ impl PhpWiring {
         let (model, rest, sure) = returns.relation_query(hierarchy, chain)?;
         let scope_of = |name: &str| self.scopes.get(&(model.clone(), name.to_ascii_lowercase()));
         let builder = rest.iter().all(|link| {
-            !relation_link(link) && (scope_of(*link).is_some() || BUILDER_METHODS.contains(link))
+            !relation_link(link) && (scope_of(link).is_some() || BUILDER_METHODS.contains(link))
         });
         if !builder {
             return None;
