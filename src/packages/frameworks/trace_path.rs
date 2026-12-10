@@ -58,7 +58,7 @@ fn answer(
             )
         );
     }
-    let outcome = path::find(graph, starts, targets, depth);
+    let outcome = path::find_with_must(graph, starts, targets, depth);
     // több azonos rövid nevű osztály valamelyik végen: a keresés mindből indul / mindbe érkezhet, a fejléc kimondja
     let notes: Vec<String> = [(from, starts), (to, targets)]
         .into_iter()

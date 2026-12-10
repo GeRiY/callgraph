@@ -1,7 +1,10 @@
 //! A `trace --budget` jelölt-sorai: a cél hívói, hívottai (mélység 1–2), a keretrendszer-kötések és a tesztek.
-//! Minden sor kap egy pontszámot: `fontosság / (1 + mélység)^1.5`, ahol a fontosság a PageRank (0.6), a belépési pont
-//! (0.2) és a biztos él (0.2) súlyozott összege.
+//! Minden sor rangja a sor csomópontjának a célból indított személyre szabott PageRankja (`near`: mindkét irányú
+//! élekkel, `centrality::personalized`) — a több úton is elérhető, szorosabban kötött sor előbbre kerül; azonos
+//! rangnál a régi pontszám dönt: `fontosság / (1 + mélység)^1.5`, ahol a fontosság a PageRank (0.6), a belépési
+//! pont (0.2) és a biztos él (0.2) súlyozott összege.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use super::text::{Lines, Owner, clip, owner_kind, signature};
@@ -24,8 +27,21 @@ pub(super) enum Section {
 pub(super) struct Item {
     pub section: Section,
     pub depth: u8,
+    /// A csomópont személyre szabott PageRankja a célból (a sorrend elsődleges kulcsa).
+    pub near: f64,
+    /// A régi heurisztikus pontszám (holtversenyben dönt).
     pub score: f64,
     pub text: String,
+}
+
+impl Item {
+    /// A rangsor: előbb a nagyobb `near`, azonosnál a nagyobb `score`.
+    pub(super) fn rank(&self, other: &Self) -> Ordering {
+        other
+            .near
+            .total_cmp(&self.near)
+            .then(other.score.total_cmp(&self.score))
+    }
 }
 
 /// A másodrendű (mélység 2) jelöltek száma szülőnként és összesen.
@@ -39,6 +55,8 @@ pub(super) struct Env<'a> {
     pub rel: &'a dyn Fn(&str) -> String,
     pub lines: &'a Lines<'a>,
     ranks: HashMap<NodeId, u32>,
+    /// A célból indított személyre szabott PageRank.
+    near: HashMap<NodeId, f64>,
 }
 
 /// Bekötés-él-e (event → figyelő, observer, job, értesítés, route → akció).
@@ -53,17 +71,25 @@ impl<'a> Env<'a> {
         graph: &'a CallGraph,
         rel: &'a dyn Fn(&str) -> String,
         lines: &'a Lines<'a>,
+        target: NodeId,
     ) -> Self {
         let ranks = centrality::rank(graph)
             .into_iter()
             .map(|ranked| (ranked.node, ranked.score))
             .collect();
+        let near = centrality::personalized(graph, &[target]);
         Self {
             graph,
             rel,
             lines,
             ranks,
+            near,
         }
+    }
+
+    /// A csomópont közelsége a célhoz (személyre szabott PageRank; el nem ért csomópontnál 0).
+    fn near(&self, node: NodeId) -> f64 {
+        self.near.get(&node).copied().unwrap_or(0.0)
     }
 
     /// A csomópont fontossága 0–1: PageRank 0.6, belépési pont 0.2, biztos él 0.2.
@@ -215,6 +241,7 @@ pub(super) fn collect(env: &Env<'_>, target: NodeId) -> Vec<Item> {
                 Item {
                     section: Section::Tests,
                     depth: 1,
+                    near: env.near(caller),
                     score: env.score(caller, certain, 1),
                     text: env.caller_line(caller, edge),
                 },
@@ -229,6 +256,7 @@ pub(super) fn collect(env: &Env<'_>, target: NodeId) -> Vec<Item> {
             Item {
                 section: Section::Callers,
                 depth: 1,
+                near: env.near(caller),
                 score: env.score(caller, certain, 1),
                 text: env.caller_line(caller, edge),
             },
@@ -237,32 +265,25 @@ pub(super) fn collect(env: &Env<'_>, target: NodeId) -> Vec<Item> {
     // hívók (2. mélység)
     let mut second = 0;
     for &parent in &first_callers {
-        let mut found: Vec<(f64, String)> = real_callers(graph, parent)
+        let mut found: Vec<Item> = real_callers(graph, parent)
             .filter(|(caller, _)| {
                 *caller != target && !first_callers.contains(caller) && !env.is_test(*caller)
             })
-            .map(|(caller, edge)| {
-                (
-                    env.score(caller, edge.certainty == Certainty::Certain, 2),
-                    format!("  {}", env.caller_line(caller, edge)),
-                )
+            .map(|(caller, edge)| Item {
+                section: Section::Callers,
+                depth: 2,
+                near: env.near(caller),
+                score: env.score(caller, edge.certainty == Certainty::Certain, 2),
+                text: format!("  {}", env.caller_line(caller, edge)),
             })
             .collect();
-        found.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (score, text) in found.into_iter().take(PER_PARENT) {
+        found.sort_by(Item::rank);
+        for item in found.into_iter().take(PER_PARENT) {
             if second >= MAX_SECOND {
                 break;
             }
             second += 1;
-            push(
-                &mut items,
-                Item {
-                    section: Section::Callers,
-                    depth: 2,
-                    score,
-                    text,
-                },
-            );
+            push(&mut items, item);
         }
     }
     // hívottak és bekötések (1. mélység)
@@ -281,6 +302,7 @@ pub(super) fn collect(env: &Env<'_>, target: NodeId) -> Vec<Item> {
             Item {
                 section: Section::Callees,
                 depth: 1,
+                near: env.near(edge.to),
                 score: env.score(edge.to, certain, 1),
                 text: callee_text(env, edge, false),
             },
@@ -317,6 +339,7 @@ pub(super) fn collect(env: &Env<'_>, target: NodeId) -> Vec<Item> {
                 found.push(Item {
                     section: Section::Callees,
                     depth: 2,
+                    near: env.near(edge.to),
                     score: env.score(edge.to, edge.certainty == Certainty::Certain, 2),
                     text: callee_text(env, edge, true),
                 });
@@ -327,7 +350,7 @@ pub(super) fn collect(env: &Env<'_>, target: NodeId) -> Vec<Item> {
                 .filter(|edge| edge.to != target)
                 .map(|edge| wiring_item(env, parent, edge, 2, true)),
         );
-        found.sort_by(|a, b| b.score.total_cmp(&a.score));
+        found.sort_by(Item::rank);
         for item in found.into_iter().take(PER_PARENT) {
             if second >= MAX_SECOND {
                 break;
@@ -384,6 +407,7 @@ fn wiring_item(env: &Env<'_>, from: NodeId, edge: &Edge, depth: u8, nested: bool
     Item {
         section: Section::Wiring,
         depth,
+        near: env.near(edge.to),
         score: env.score(edge.to, certain, depth),
         text,
     }
@@ -407,6 +431,7 @@ fn wiring_hop(env: &Env<'_>, edge: &Edge, unsure: bool) -> Item {
     Item {
         section: Section::Wiring,
         depth: 2,
+        near: env.near(edge.to),
         score: env.score(edge.to, certain, 2),
         text,
     }

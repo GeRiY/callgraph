@@ -376,6 +376,51 @@ fn a_trait_callee_is_labelled_as_a_trait_and_a_plain_class_is_not() {
     );
 }
 
+/// A `settle` egy sokak által hívott hubot hív: a globális PageRank szerint a hub (2. mélység) a fontosabb, a célból
+/// indított személyre szabott rang szerint a közvetlen hívott (`Order::addItem`) előzi — szűk keretben ez fér be.
+#[test]
+fn a_direct_callee_outranks_a_popular_second_step_callee() {
+    let mut files = project();
+    files[0] = file(
+        SERVICE,
+        "OrderService",
+        &[("place", 5, 10), ("settle", 12, 13)],
+        &[
+            ("place", "App\\Order::addItem", 7),
+            ("place", "App\\OrderService::settle", 8),
+            ("settle", "App\\Hub::run", 13),
+        ],
+    );
+    files.push(file("/p/app/Hub.php", "Hub", &[("run", 3, 4)], &[]));
+    for at in 0..6 {
+        files.push(file(
+            &format!("/p/app/U{at}.php"),
+            &format!("U{at}"),
+            &[("go", 3, 4)],
+            &[("go", "App\\Hub::run", 3)],
+        ));
+    }
+    let graph = CallGraph::build(borrowed(&files));
+    let target = graph.node_of("App\\OrderService::place").expect("place");
+    let rel = |path: &str| path.trim_start_matches("/p/").to_owned();
+    let texts = sources();
+    let source = |path: &str| texts.get(path).cloned();
+    let lines = text::Lines::new(&source);
+    let env = Env::new(&graph, &rel, &lines, target);
+    let mut items = collect(&env, target);
+    items.sort_by(Item::rank);
+    let position = |needle: &str| {
+        items
+            .iter()
+            .position(|item| item.text.contains(needle))
+            .unwrap_or_else(|| panic!("{needle}: {items:?}"))
+    };
+    assert!(
+        position("Order::addItem") < position("Hub::run"),
+        "{items:?}"
+    );
+}
+
 /// Egy osztály a megadott névtérben: egy metódus (név, sor, paraméterek) és a belőle induló `X::dispatch` hívások.
 fn wired(
     path: &str,

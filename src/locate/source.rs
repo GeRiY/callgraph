@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
+use crate::algo::CallGraph;
 use crate::analysis::Analyzer;
 use crate::error::Result;
 use crate::io::FileWalker;
@@ -39,6 +40,17 @@ impl<'a> ProjectSource<'a> {
 
     /// A `visit` a projekt fájljaival (a bejárás sorrendjében); a gráfok kölcsönzöttek, a hívás idejére.
     pub(crate) fn with_files<R>(&self, visit: impl FnOnce(&[SourceFile<'_>]) -> R) -> Result<R> {
+        self.with_files_and_calls(false, |files, _| visit(files))
+    }
+
+    /// Mint a `with_files`, és `calls`-ra a tárolt projekt hívásgráfja is (`ProjectGraph::call_graph`: az
+    /// oldalfájlból, vagy építve és kiírva); tároló nélkül, vagy ha a gráf nem áll elő, `None` (a gráfot itt nem
+    /// építjük meg a fájlokból).
+    pub(crate) fn with_files_and_calls<R>(
+        &self,
+        calls: bool,
+        visit: impl FnOnce(&[SourceFile<'_>], Option<&CallGraph>) -> R,
+    ) -> Result<R> {
         let shared = if self.graph {
             crate::graph::shared(self.root)
         } else {
@@ -46,11 +58,21 @@ impl<'a> ProjectSource<'a> {
         };
         if let Some(shared) = shared {
             let mut graph = crate::graph::lock(&shared);
+            if calls {
+                // a tárolt hívásgráf olvasása a háttérben, a tények betöltésével párhuzamosan
+                graph.prefetch_call_graph();
+            }
             // meleg MCP-ben a változatlan projekten bejárás és bélyeg-ellenőrzés nélkül
             let files = crate::graph::project_files(&mut graph, self.root, self.analyzer)?;
             graph.load_facts(&files, self.analyzer)?;
+            let built = calls && graph.call_graph(self.analyzer).is_ok();
             // a mentés hibája (pl. közben írásvédetté vált tároló) nem akasztja meg a választ
             let _ = graph.save();
+            let call_graph = if built {
+                graph.built_call_graph()
+            } else {
+                None
+            };
             let rows: Vec<SourceFile<'_>> = files
                 .iter()
                 .filter_map(|path| {
@@ -59,7 +81,7 @@ impl<'a> ProjectSource<'a> {
                 })
                 .filter(|file| !file.graph.binary)
                 .collect();
-            return Ok(visit(&rows));
+            return Ok(visit(&rows, call_graph));
         }
         let registry = self.analyzer.registry();
         let files = crate::graph::legacy_order(
@@ -75,7 +97,7 @@ impl<'a> ProjectSource<'a> {
             .filter(|(_, graph)| !graph.binary)
             .map(|(path, graph)| self.entry(path, graph))
             .collect();
-        Ok(visit(&rows))
+        Ok(visit(&rows, None))
     }
 
     fn entry<'g>(&self, path: &'g Path, graph: &'g FileGraph) -> SourceFile<'g> {

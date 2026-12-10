@@ -7,6 +7,9 @@
 //!
 //! A `show <mappa> --format hotspots` a legfontosabb 15 metódust írja ki: `pr` (0–1000, a legnagyobbhoz
 //! viszonyítva), a biztos és közvetett (`Via`) hívók (`in`) és hívottak (`out`) száma, hely.
+//!
+//! A személyre szabott változat (`personalized`: véletlen séta visszatéréssel egy mag-halmazba, mindkét irányú
+//! élekkel) a `trace --budget` sorainak és a `locate` gráf-közelségének mértéke.
 
 use std::collections::HashMap;
 
@@ -15,8 +18,11 @@ use super::graph::{CallGraph, Certainty, FLAG_SYNTHETIC, FLAG_TEST, NodeId};
 use super::project::{Project, Scope};
 use crate::i18n::Lang;
 
+mod personalized;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use personalized::personalized;
 
 const DAMPING: f64 = 0.85;
 const MAX_ITERATIONS: usize = 30;

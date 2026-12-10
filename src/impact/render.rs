@@ -140,9 +140,15 @@ fn caller_text(caller: &Caller) -> String {
     }
 }
 
+/// `file::test`, `?` when only a guessed call reaches the symbol, `(N hops)` beyond a direct call.
 fn test_text(test: &Caller) -> String {
     let mark = if test.uncertain { "?" } else { "" };
-    format!("{}{mark}", test.who_in_file())
+    let hops = if test.level > 1 {
+        crate::tf!(" ({} hops)", " ({} lépés)", test.level)
+    } else {
+        String::new()
+    };
+    format!("{}{mark}{hops}", test.who_in_file())
 }
 
 fn file_head(file: &FileReport) -> String {
@@ -235,7 +241,13 @@ fn symbol_text(symbol: &SymbolReport, out: &mut String) {
     }
     if !symbol.tests.is_empty() {
         let items: Vec<String> = symbol.tests.iter().map(test_text).collect();
-        let _ = writeln!(out, "    tests: {}", capped(&items, MAX_LIST));
+        let _ = writeln!(
+            out,
+            "    {} ({}): {}",
+            crate::t!("tests", "tesztek"),
+            items.len(),
+            capped(&items, MAX_LIST)
+        );
     }
 }
 
@@ -251,6 +263,17 @@ fn file_page_text(file: &FileReport, out: &mut String) {
     }
     let _ = writeln!(out, "{line}");
     routes_text(&page.routes, "  ", out);
+}
+
+/// `run: php artisan test --filter 'test_a|test_b'` per known test runner.
+fn run_text(report: &Report, out: &mut String) {
+    for command in &report.run {
+        let _ = writeln!(
+            out,
+            "{}",
+            crate::tf!("run: {command}", "futtatás: {command}")
+        );
+    }
 }
 
 fn tail_text(report: &Report, out: &mut String) {
@@ -288,6 +311,7 @@ fn text(report: &Report) -> String {
             symbol_text(symbol, &mut out);
         }
     }
+    run_text(report, &mut out);
     tail_text(report, &mut out);
     out
 }
@@ -354,6 +378,7 @@ fn compact(report: &Report) -> String {
             );
         }
     }
+    run_text(report, &mut out);
     tail_text(report, &mut out);
     out
 }
@@ -437,6 +462,7 @@ fn to_json(report: &Report) -> String {
         "files": files,
         "deleted": report.deleted,
         "other": report.other,
+        "run": report.run,
     });
     let mut text = serde_json::to_string_pretty(&value).unwrap_or_default();
     text.push('\n');
@@ -528,14 +554,10 @@ mod tests {
                 caller("app/B.php", "B", "index", 20, 1, true),
                 caller("app/C.php", "C", "run", 3, 2, false),
             ],
-            tests: vec![caller(
-                "tests/OrgTest.php",
-                "OrgTest",
-                "test_delete",
-                12,
-                1,
-                false,
-            )],
+            tests: vec![
+                caller("tests/OrgTest.php", "OrgTest", "test_delete", 12, 1, false),
+                caller("tests/OrgTest.php", "OrgTest", "test_purge", 30, 3, true),
+            ],
             route_entries: 1,
             facts: Facts {
                 routes: vec![RouteFact {
@@ -561,6 +583,7 @@ mod tests {
             other: vec!["README.md".into(), "composer.json".into()],
             deleted: Vec::new(),
             depth: 2,
+            run: vec!["php artisan test --filter 'test_delete'".into()],
         }
     }
 
@@ -580,6 +603,8 @@ mod tests {
         assert_eq!(symbol["routes"][0]["verb"], "DELETE");
         assert_eq!(symbol["callers"][1]["uncertain"], true);
         assert_eq!(symbol["tests"][0]["file"], "tests/OrgTest.php");
+        assert_eq!(symbol["tests"][1]["level"], 3);
+        assert_eq!(value["run"][0], "php artisan test --filter 'test_delete'");
         assert_eq!(value["other"][0], "README.md");
     }
 
@@ -607,7 +632,11 @@ mod tests {
         assert!(out.contains("A::edit L71 · B::index L20?"), "{out}");
         assert!(out.contains("depth 2: C::run L3"), "{out}");
         assert!(
-            out.contains("tests: tests/OrgTest.php::test_delete"),
+            out.contains("    tests (2): tests/OrgTest.php::test_delete · tests/OrgTest.php::test_purge? (3 hops)\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("run: php artisan test --filter 'test_delete'\n"),
             "{out}"
         );
         assert!(out.contains("README.md · composer.json"), "{out}");
@@ -631,6 +660,7 @@ mod tests {
             other: Vec::new(),
             deleted: Vec::new(),
             depth: 1,
+            run: Vec::new(),
         };
         let out = text(&report);
         assert!(out.contains("impact: "), "{out}");

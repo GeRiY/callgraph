@@ -782,7 +782,7 @@ impl CliArgs {
         }
         if paths.is_empty() {
             // réteg-kapcsolóhoz (`--layer`, `--layers`, `--by-layer`) út nélkül a projekt gyökere (mint a `profile`-nál);
-            // a mappa-nézetekhez (`--format hotspots|arch|unused|routes…`) szintén; a fájl-nézetek (outline, json,
+            // a mappa-nézetekhez (`--format hotspots|arch|unused|clusters|routes…`) szintén; a fájl-nézetek (outline, json,
             // gráf-rajz, törzs) és a `flow` (az egész projektre túl nagy) útja nem találgatható
             let directory_view = !matches!(
                 format.as_str(),
@@ -1448,7 +1448,7 @@ mod tests {
             other => panic!("{other:?}"),
         };
         let dot = vec![PathBuf::from(".")];
-        for format in ["hotspots", "arch", "unused", "routes", "events"] {
+        for format in ["hotspots", "arch", "unused", "clusters", "routes", "events"] {
             assert_eq!(paths(&["show", "--format", format]), dot, "{format}");
         }
         assert_eq!(paths(&["show", "--format=arch", "--full"]), dot);

@@ -24,8 +24,15 @@
 //! A soha nem példányosított megvalósítás (`classes::never_instantiated`): konkrét osztály, amelynek minden őse
 //! projektbeli, és semmi sem hivatkozik rá — egy sorban, `fájl:sor`-ral, akkor is, ha a metódusai
 //! interfész-megvalósításként kimaradnak.
+//!
+//! Elérhetőség (`reach`): a hívásgráf egészén a belépési pontokból (bekötés, név, mappa, keretrendszer-, dinamikus
+//! és sablon-hívás szerint felismert gyökerek, fájl szintű és nem PHP-kód) bejárva. Az el nem ért, egymást hívó
+//! metódusok egy sorba kerülnek (`dead branch (3): A::x → B::y → C::z  app/{A.php:10, B.php:4,7}`), a tagjaik
+//! külön sorként nem; a csak `?` (találgatott) hívással elért metódus legfeljebb `medium ?`; a csak tesztből (akár
+//! közvetve) elért a „csak tesztből” sorba kerül. A fejsor végén: hány metódus nem érhető el hány belépési pontból.
 
 mod classes;
+mod reach;
 mod rules;
 mod scan;
 #[cfg(test)]
@@ -51,6 +58,9 @@ const MAX_ROWS: usize = 20;
 /// Ennyi `medium` sorig mind kiíródik, fölötte csak a legvalószínűbb `SHOWN_MEDIUM`.
 const MAX_MEDIUM: usize = 8;
 const SHOWN_MEDIUM: usize = 5;
+/// A kiírt halott ágak száma (`--full`: mind), és egy ág kiírt tagjainak száma (`--full`: mind).
+const MAX_BRANCHES: usize = 8;
+const MAX_BRANCH_NAMES: usize = 6;
 /// A „csak tesztből hívott” sor neveinek száma (`--full`: több).
 const MAX_TESTS_ONLY: usize = 6;
 const MAX_TESTS_ONLY_FULL: usize = 30;
@@ -87,6 +97,8 @@ enum Confidence {
 
 /// Egy nem használt metódus.
 struct Row {
+    /// A metódus csomópontja (az egész osztály sorának nincs).
+    id: Option<NodeId>,
     label: String,
     place: String,
     confidence: Confidence,
@@ -528,6 +540,170 @@ fn method_of<'a>(facts: &'a crate::model::FileGraph, line: u32, name: &str) -> O
         .find(|m| m.line == line && plain_name(&m.name) == name)
 }
 
+/// A jelölt adatai egy metódus-csomópontból; `None`, ha a fájlja nincs a projekt fájl-gráfjai között.
+fn candidate<'a>(
+    project: &Project<'a>,
+    index: &HashMap<&str, usize>,
+    id: NodeId,
+) -> Option<Candidate<'a>> {
+    let graph = project.graph;
+    let info = graph.node(id);
+    let &file = index.get(graph.file(info.file))?;
+    let method = method_of(project.facts[file].1, info.line, &info.name);
+    let public = !matches!(
+        method.and_then(|m| m.visibility.as_deref()),
+        Some("private" | "protected")
+    );
+    Some(Candidate {
+        id,
+        file,
+        method,
+        public,
+        tests: inbound(graph, id).tests,
+    })
+}
+
+/// Egy halott ág: el nem ért, egymást hívó metódusok csoportja.
+struct Branch {
+    size: usize,
+    /// A tagok (`A::x → B::y, C::z`) és a helyük.
+    names: String,
+    places: String,
+    confidence: Confidence,
+    /// A legkétesebb tag kételye (`B::y: common name`), `high`-nál üres.
+    why: String,
+    /// A rendezés kulcsa: az első tag helye.
+    first: String,
+}
+
+/// A metódus jelentett sora; `note`: a hívó-helyzetből adódó megjegyzés (`callers unreachable`).
+fn row_of(
+    judge: &Judge<'_>,
+    reach: &reach::Reach,
+    cand: &Candidate<'_>,
+    note: Option<String>,
+    lang: Lang,
+) -> Row {
+    let project = judge.project;
+    let graph = project.graph;
+    let info = graph.node(cand.id);
+    let (mut confidence, mut why, mut doubts, name_only) = judge.confidence(cand, lang);
+    if let Some(note) = note {
+        why.push_str(&format!(", {note}"));
+    }
+    // csak `?` (találgatott) hívással elért: legfeljebb `medium`
+    if reach.state(cand.id) == reach::State::Maybe {
+        why.push_str(&format!(", {}", maybe_note(judge, reach, &[cand.id], lang)));
+        doubts += 1;
+        if confidence == Confidence::High {
+            confidence = Confidence::Medium;
+        }
+    }
+    Row {
+        id: Some(cand.id),
+        class: (
+            cand.file,
+            info.container.as_deref().unwrap_or("").to_owned(),
+        ),
+        rel: project.file_rel(info.file).to_owned(),
+        whole: None,
+        collapsed: false,
+        private: !cand.public,
+        doubts,
+        name_only,
+        label: def_label(graph, cand.id),
+        place: format!("{}:{}", project.file_rel(info.file), info.line),
+        confidence,
+        why,
+    }
+}
+
+/// A `?`-es elérés megjegyzése: az első találgatott hívás helye a tagok valamelyikébe.
+fn maybe_note(judge: &Judge<'_>, reach: &reach::Reach, members: &[NodeId], lang: Lang) -> String {
+    let graph = judge.graph();
+    match members.iter().find_map(|&id| reach.guess_site(graph, id)) {
+        Some(site) => {
+            let place = judge.project.place(site);
+            crate::tfl!(
+                lang,
+                "reached only via ? call at {place}",
+                "csak ? hívással elérhető innen: {place}"
+            )
+        }
+        None => crate::tfl!(lang, "reached only via ? calls", "csak ? hívással elérhető"),
+    }
+}
+
+/// A halott ág sora: a tagok kiírási sorrendben, a legkétesebb tag bizonyossága.
+fn branch_of(
+    judge: &Judge<'_>,
+    reach: &reach::Reach,
+    index: &HashMap<&str, usize>,
+    group: &[NodeId],
+    lang: Lang,
+    full: bool,
+) -> Branch {
+    let project = judge.project;
+    let graph = project.graph;
+    let order = reach::chain(graph, group);
+    let limit = if full { order.len() } else { MAX_BRANCH_NAMES };
+    let mut names = String::new();
+    let mut sites: Vec<(String, u32)> = Vec::new();
+    for (at, &(id, linked)) in order.iter().take(limit).enumerate() {
+        if at > 0 {
+            names.push_str(if linked { " → " } else { ", " });
+        }
+        names.push_str(&def_label(graph, id));
+        let info = graph.node(id);
+        sites.push((project.file_rel(info.file).to_owned(), info.line));
+    }
+    if order.len() > limit {
+        names.push_str(&format!(", +{}", order.len() - limit));
+    }
+    // a legkétesebb tag: bármely tag dinamikus / név szerinti hívása az egész ágat élővé tenné
+    let mut confidence = Confidence::High;
+    let mut why = String::new();
+    for &(id, _) in &order {
+        let Some(cand) = candidate(project, index, id) else {
+            continue;
+        };
+        let (own, text, _, _) = judge.confidence(&cand, lang);
+        if own > confidence {
+            confidence = own;
+            // a láthatóság (első tétel) nélkül
+            let doubt = text
+                .split_once(", ")
+                .map_or(text.as_str(), |(_, rest)| rest);
+            why = format!("{}: {doubt}", def_label(graph, id));
+        }
+    }
+    if group
+        .iter()
+        .any(|&id| reach.state(id) == reach::State::Maybe)
+    {
+        let note = maybe_note(judge, reach, group, lang);
+        why = if why.is_empty() {
+            note
+        } else {
+            format!("{why}; {note}")
+        };
+        if confidence == Confidence::High {
+            confidence = Confidence::Medium;
+        }
+    }
+    Branch {
+        size: group.len(),
+        names,
+        places: reach::places(&sites),
+        confidence,
+        why,
+        first: sites
+            .first()
+            .map(|(rel, line)| format!("{rel}:{line:08}"))
+            .unwrap_or_default(),
+    }
+}
+
 /// A jelentés a megnyitott projektről.
 pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: bool) -> String {
     let graph = project.graph;
@@ -554,6 +730,7 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
         .enumerate()
         .map(|(at, (path, _))| (*path, at))
         .collect();
+    let in_scope = |id: NodeId| scope.contains(project.file_rel(graph.node(id).file));
     let mut candidates: Vec<Candidate<'_>> = Vec::new();
     for id in graph.ids() {
         let info = graph.node(id);
@@ -563,34 +740,24 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
         {
             continue;
         }
-        let path = graph.file(info.file);
-        if !is_php_source(path) || !scope.contains(project.file_rel(info.file)) {
+        if !is_php_source(graph.file(info.file)) || !in_scope(id) || inbound(graph, id).used {
             continue;
         }
-        let Some(&file) = index.get(path) else {
-            continue;
-        };
-        let counts = inbound(graph, id);
-        if counts.used {
-            continue;
+        if let Some(cand) = candidate(project, &index, id) {
+            candidates.push(cand);
         }
-        let method = method_of(project.facts[file].1, info.line, &info.name);
-        let public = !matches!(
-            method.and_then(|m| m.visibility.as_deref()),
-            Some("private" | "protected")
-        );
-        candidates.push(Candidate {
-            id,
-            file,
-            method,
-            public,
-            tests: counts.tests,
-        });
     }
-    let wanted: HashSet<String> = candidates
+    // elérhetőség, első kör: a bekötés / név szerint felismert belépési pontokból
+    let mut reach = reach::Reach::new(graph, &index);
+    let open = reach.open();
+    let mut wanted: HashSet<String> = candidates
         .iter()
         .map(|cand| graph.node(cand.id).name.to_ascii_lowercase())
         .collect();
+    wanted.extend(
+        open.iter()
+            .map(|&id| graph.node(id).name.to_ascii_lowercase()),
+    );
     let mut by_name: HashMap<String, Vec<(NodeId, String)>> = HashMap::new();
     for id in graph.ids() {
         let info = graph.node(id);
@@ -616,11 +783,30 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
         by_name,
         sources: RefCell::new(HashMap::new()),
     };
+    // második kör: a keretrendszer által / dinamikusan hívott (kihagyott) metódusok is belépési pontok
+    let mut skips: HashMap<NodeId, Option<Skip>> = HashMap::new();
+    let mut extra: Vec<NodeId> = Vec::new();
+    for &id in &open {
+        let Some(cand) = candidate(project, &index, id) else {
+            continue;
+        };
+        let skip = judge.skip(&cand, lang);
+        if skip.is_some() {
+            extra.push(id);
+        }
+        skips.insert(id, skip);
+    }
+    reach.finish(graph, &extra);
+    let candidate_ids: HashSet<NodeId> = candidates.iter().map(|cand| cand.id).collect();
     let (mut entry, mut dynamic): (Skipped, Skipped) = (Vec::new(), Vec::new());
     let mut rows: Vec<Row> = Vec::new();
     let mut tests_only: Vec<String> = Vec::new();
     for cand in &candidates {
-        match judge.skip(cand, lang) {
+        let skip = skips
+            .get(&cand.id)
+            .cloned()
+            .unwrap_or_else(|| judge.skip(cand, lang));
+        match skip {
             Some(Skip::Entry(reason)) => {
                 entry.push((def_label(graph, cand.id), reason));
                 continue;
@@ -636,29 +822,31 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
             tests_only.push(def_label(graph, cand.id));
             continue;
         }
-        let info = graph.node(cand.id);
-        let (confidence, why, doubts, name_only) = judge.confidence(cand, lang);
-        rows.push(Row {
-            class: (
-                cand.file,
-                info.container.as_deref().unwrap_or("").to_owned(),
-            ),
-            rel: project.file_rel(info.file).to_owned(),
-            whole: None,
-            collapsed: false,
-            private: !cand.public,
-            doubts,
-            name_only,
-            label: def_label(graph, cand.id),
-            place: format!("{}:{}", project.file_rel(info.file), info.line),
-            confidence,
-            why,
-        });
+        rows.push(row_of(&judge, &reach, cand, None, lang));
+    }
+    // a nem jelölt (hívott, de csak el nem ért kódból hívott) metódusok: csak tesztből elért, vagy el nem ért
+    let mut unreachable: Vec<NodeId> = Vec::new();
+    let mut dead = 0usize;
+    for &id in &open {
+        match reach.state(id) {
+            reach::State::Tests if !candidate_ids.contains(&id) && in_scope(id) => {
+                tests_only.push(def_label(graph, id));
+            }
+            reach::State::Maybe => unreachable.push(id),
+            reach::State::Dead => {
+                unreachable.push(id);
+                if in_scope(id) {
+                    dead += 1;
+                }
+            }
+            _ => {}
+        }
     }
     collapse_classes(project, &mut rows, lang);
     for orphan in classes::never_instantiated(project, scope) {
         let parents = orphan.parents.join(", ");
         rows.push(Row {
+            id: None,
             label: orphan.class.clone(),
             place: format!("{}:{}", orphan.rel, orphan.line),
             confidence: Confidence::High,
@@ -676,6 +864,45 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
             collapsed: false,
         });
     }
+    // halott ágak: az egész osztály sora által fedett metódusok nélkül
+    let whole: HashSet<(usize, String)> = rows
+        .iter()
+        .filter(|row| row.whole.is_some())
+        .map(|row| row.class.clone())
+        .collect();
+    unreachable.retain(|&id| {
+        let info = graph.node(id);
+        let key = index
+            .get(graph.file(info.file))
+            .map(|&file| (file, info.container.as_deref().unwrap_or("").to_owned()));
+        !key.is_some_and(|key| whole.contains(&key))
+    });
+    let mut branches: Vec<Branch> = Vec::new();
+    let mut in_branch: HashSet<NodeId> = HashSet::new();
+    for group in reach::components(graph, &unreachable) {
+        if !group.iter().any(|&id| in_scope(id)) {
+            continue;
+        }
+        if let [id] = group[..] {
+            // magányos, hívott metódus: minden hívója el nem ért kód (pl. egy egész osztály sora fedi)
+            if !candidate_ids.contains(&id)
+                && let Some(cand) = candidate(project, &index, id)
+            {
+                let note = crate::tfl!(lang, "callers unreachable", "a hívói nem érhetők el");
+                rows.push(row_of(&judge, &reach, &cand, Some(note), lang));
+            }
+            continue;
+        }
+        in_branch.extend(group.iter().copied());
+        branches.push(branch_of(&judge, &reach, &index, &group, lang, full));
+    }
+    rows.retain(|row| row.id.is_none_or(|id| !in_branch.contains(&id)));
+    branches.sort_by(|a, b| {
+        a.confidence
+            .cmp(&b.confidence)
+            .then(b.size.cmp(&a.size))
+            .then_with(|| a.first.cmp(&b.first))
+    });
     // high: privát / védett elöl, fájl szerint; medium: kevesebb kétely, privát, kevesebb név szerinti hívó
     rows.sort_by(|a, b| {
         a.confidence.cmp(&b.confidence).then_with(|| {
@@ -702,9 +929,23 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: boo
         &rows,
         &tests_only,
         (entry.as_slice(), dynamic.as_slice()),
+        &branches,
         lang,
         full,
     );
+    // a fejsor végén: hány metódus nem érhető el hány belépési pontból
+    if let Some(end) = text.find('\n') {
+        text.insert_str(
+            end,
+            &crate::tfl!(
+                lang,
+                " · {} unreachable from {} entry points",
+                " · {} nem érhető el {} belépési pontból",
+                dead,
+                reach.entries
+            ),
+        );
+    }
     // vegyes hatókör: a fejsor végén a nem vizsgált, más nyelvű fájlok
     if other > 0
         && let Some(end) = text.find('\n')
@@ -787,6 +1028,7 @@ fn collapse_classes(project: &Project<'_>, rows: &mut Vec<Row>, lang: Lang) {
             continue;
         }
         whole.push(Row {
+            id: None,
             label: class.clone(),
             place: rel.clone(),
             confidence: Confidence::High,
@@ -821,6 +1063,7 @@ fn render(
     rows: &[Row],
     tests_only: &[String],
     skipped: (SkippedRef<'_>, SkippedRef<'_>),
+    branches: &[Branch],
     lang: Lang,
     full: bool,
 ) -> String {
@@ -851,15 +1094,22 @@ fn render(
     // a kihagyottak száma, és ha kevés van belőlük, név szerint: `dynamic 2 [A::x, A::y ($this->$method L74)]`
     let entry = format!("{}{}", skipped.0.len(), skipped_names(skipped.0));
     let dynamic = format!("{}{}", skipped.1.len(), skipped_names(skipped.1));
+    // a halott ágak száma a bizonyosság-számok után (ha van)
+    let dead = match branches.len() {
+        0 => String::new(),
+        1 => crate::tfl!(lang, " · 1 dead branch", " · 1 halott ág"),
+        n => crate::tfl!(lang, " · {} dead branches", " · {} halott ág", n),
+    };
     let mut text = if full {
         crate::tfl!(
             lang,
-            "unused in {}: {} · {} medium · {} low (tests-only {}) — skipped: entry points {}, dynamic {}\n",
-            "nem használt itt: {}: {} · {} közepes · {} alacsony (csak tesztből {}) — kihagyva: belépési pontok {}, dinamikus {}\n",
+            "unused in {}: {} · {} medium · {} low{} (tests-only {}) — skipped: entry points {}, dynamic {}\n",
+            "nem használt itt: {}: {} · {} közepes · {} alacsony{} (csak tesztből {}) — kihagyva: belépési pontok {}, dinamikus {}\n",
             label,
             high,
             medium,
             low,
+            dead,
             tests_only.len(),
             entry,
             dynamic
@@ -867,11 +1117,12 @@ fn render(
     } else {
         crate::tfl!(
             lang,
-            "unused in {}: {} · {} medium (tests-only {}) — skipped: entry points {}, dynamic {}\n",
-            "nem használt itt: {}: {} · {} közepes (csak tesztből {}) — kihagyva: belépési pontok {}, dinamikus {}\n",
+            "unused in {}: {} · {} medium{} (tests-only {}) — skipped: entry points {}, dynamic {}\n",
+            "nem használt itt: {}: {} · {} közepes{} (csak tesztből {}) — kihagyva: belépési pontok {}, dinamikus {}\n",
             label,
             high,
             medium,
+            dead,
             tests_only.len(),
             entry,
             dynamic
@@ -918,6 +1169,39 @@ fn render(
             "+{} more (--full lists all)\n",
             "+{} további (--full: mind)\n",
             highs.len() - cap
+        ));
+    }
+    // a halott ágak: a `low` csak `--full`-lal
+    let shown: Vec<&Branch> = branches
+        .iter()
+        .filter(|branch| full || branch.confidence != Confidence::Low)
+        .collect();
+    let branch_cap = if full { shown.len() } else { MAX_BRANCHES };
+    for branch in shown.iter().take(branch_cap) {
+        text.push_str(&crate::tfl!(
+            lang,
+            "dead branch ({}): {}  {}",
+            "halott ág ({}): {}  {}",
+            branch.size,
+            branch.names,
+            branch.places
+        ));
+        if branch.confidence != Confidence::High {
+            let name = if branch.confidence == Confidence::Medium {
+                crate::tfl!(lang, "medium", "közepes")
+            } else {
+                crate::tfl!(lang, "low", "alacsony")
+            };
+            text.push_str(&format!("  ({name}: {}) ?", branch.why));
+        }
+        text.push('\n');
+    }
+    if branches.len() > branch_cap.min(shown.len()) {
+        text.push_str(&crate::tfl!(
+            lang,
+            "+{} dead branches (--full)\n",
+            "+{} halott ág (--full)\n",
+            branches.len() - branch_cap.min(shown.len())
         ));
     }
     let medium_cap = if full || mediums.len() <= MAX_MEDIUM {

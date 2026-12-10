@@ -42,7 +42,17 @@ impl Report<'_> {
                 "locate: {n} kifejezés · nincs találat a projekt-térképen\n"
             ));
         } else {
-            let m: usize = self.ranked.iter().map(|file| file.hits.len()).sum();
+            // a gráf-közelség (`Kind::Graph`) nem szöveges találat
+            let m: usize = self
+                .ranked
+                .iter()
+                .map(|file| {
+                    file.hits
+                        .iter()
+                        .filter(|hit| hit.kind != Kind::Graph)
+                        .count()
+                })
+                .sum();
             out.push_str(&crate::tf!(
                 "locate: {n} terms · {m} matches in {k} files · start here ↓\n",
                 "locate: {n} kifejezés · {m} találat {k} fájlban · innen indulj ↓\n"
@@ -122,7 +132,7 @@ impl Report<'_> {
         let mut any = vec![false; n];
         for file in self.ranked {
             let translation = is_translation_path(&file.path);
-            for hit in &file.hits {
+            for hit in file.hits.iter().filter(|hit| hit.kind != Kind::Graph) {
                 if let Some(seen) = any.get_mut(hit.term) {
                     *seen = true;
                 }

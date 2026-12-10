@@ -185,7 +185,11 @@ fn a_name_only_edge_is_used_only_when_no_certain_path_exists_and_is_marked() {
     assert!(guess);
     assert_eq!(paths[0].hops(), 1);
     assert_eq!(paths[0].guesses(), 1);
-    let outcome = Outcome::Paths { paths, guess: true };
+    let outcome = Outcome::Paths {
+        paths,
+        guess: true,
+        must: None,
+    };
     let text = render(&graph, &outcome, ("a", "b"), 6, &ident, Lang::En);
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
@@ -414,4 +418,223 @@ fn an_effect_kind_with_many_holders_shows_at_most_three_paths() {
         Some("… +1 more with http  (trace Hub::go --effects)"),
         "{text}"
     );
+}
+
+// --- kötelező pontok (`must pass`) ---
+
+/// `Top::run` → `Hub::go` → `Left::a` / `Right::b` → `End::finish`; a `bypass` igaz: a `Top::run` név szerint
+/// (`$m->finish()`) közvetlenül is hívja a célt.
+fn choke_project(bypass: bool) -> CallGraph {
+    let mut top: Vec<Spec<'_>> = vec![("Hub::go", Some("App\\Hub::go"), None, 6)];
+    if bypass {
+        top.push(("finish", None, Some("$m"), 7));
+    }
+    let files = [
+        file("/p/app/Top.php", "Top", "run", &top),
+        file(
+            "/p/app/Hub.php",
+            "Hub",
+            "go",
+            &[
+                ("Left::a", Some("App\\Left::a"), None, 6),
+                ("Right::b", Some("App\\Right::b"), None, 7),
+            ],
+        ),
+        file(
+            "/p/app/Left.php",
+            "Left",
+            "a",
+            &[("End::finish", Some("App\\End::finish"), None, 6)],
+        ),
+        file(
+            "/p/app/Right.php",
+            "Right",
+            "b",
+            &[("End::finish", Some("App\\End::finish"), None, 6)],
+        ),
+        file("/p/app/End.php", "End", "finish", &[]),
+    ];
+    CallGraph::build(files.iter().map(|(path, graph)| (path.as_str(), graph)))
+}
+
+#[test]
+fn alternative_paths_end_with_the_method_every_path_goes_through() {
+    let graph = choke_project(false);
+    let outcome = find_with_must(
+        &graph,
+        &id(&graph, "App\\Top::run"),
+        &id(&graph, "App\\End::finish"),
+        6,
+    );
+    let text = render(&graph, &outcome, ("a", "b"), 6, &ident, Lang::En);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines.iter().any(|l| l.starts_with("alt: ")), "{text}");
+    assert_eq!(lines.last(), Some(&"must pass: Hub::go :5"), "{text}");
+    let hu = render(&graph, &outcome, ("a", "b"), 6, &ident, Lang::Hu);
+    assert!(hu.ends_with("minden úton: Hub::go :5\n"), "{hu}");
+}
+
+#[test]
+fn without_a_common_method_the_alternatives_say_none() {
+    let graph = project();
+    let outcome = find_with_must(
+        &graph,
+        &id(&graph, "App\\Ctl::store"),
+        &id(&graph, "App\\Deep::go"),
+        6,
+    );
+    let text = render(&graph, &outcome, ("a", "b"), 6, &ident, Lang::En);
+    assert!(text.ends_with("\nmust pass: none\n"), "{text}");
+}
+
+#[test]
+fn a_single_path_does_not_repeat_itself_as_must_pass() {
+    let graph = project();
+    let outcome = find_with_must(
+        &graph,
+        &id(&graph, "App\\C0::m"),
+        &id(&graph, "App\\C4::m"),
+        6,
+    );
+    let Outcome::Paths { must, paths, .. } = &outcome else {
+        panic!("path expected");
+    };
+    assert_eq!(paths.len(), 1);
+    let names: Vec<String> = must
+        .iter()
+        .flatten()
+        .map(|m| def_label(&graph, m.node))
+        .collect();
+    assert_eq!(names, ["C1::m", "C2::m", "C3::m"]);
+    // az úttal egyező lista helyett a rövid alak
+    let text = render(&graph, &outcome, ("a", "b"), 6, &ident, Lang::En);
+    assert!(text.ends_with("\nmust pass: every step\n"), "{text}");
+    // 1 ugrás: nincs mit mondani
+    let direct = find_with_must(
+        &graph,
+        &id(&graph, "App\\C0::m"),
+        &id(&graph, "App\\C1::m"),
+        6,
+    );
+    let text = render(&graph, &direct, ("a", "b"), 6, &ident, Lang::En);
+    assert!(!text.contains("must pass"), "{text}");
+}
+
+#[test]
+fn a_must_pass_point_a_name_only_call_can_bypass_is_uncertain() {
+    let graph = choke_project(true);
+    let outcome = find_with_must(
+        &graph,
+        &id(&graph, "App\\Top::run"),
+        &id(&graph, "App\\End::finish"),
+        6,
+    );
+    let text = render(&graph, &outcome, ("a", "b"), 6, &ident, Lang::En);
+    // a biztos utak mind a `Hub::go`-n mennek át, a találgatott `$m->finish()` megkerüli
+    assert!(
+        text.starts_with("path Top::run → End::finish  (3 hops)\n"),
+        "{text}"
+    );
+    assert_eq!(
+        text.lines().last(),
+        Some("must pass: Hub::go :5 ?"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_effect_kind_names_the_common_point_of_all_its_call_sites() {
+    let files = [
+        file(
+            "/p/app/Pay.php",
+            "Pay",
+            "run",
+            &[("Svc::place", Some("App\\Svc::place"), None, 6)],
+        ),
+        file(
+            "/p/app/Svc.php",
+            "Svc",
+            "place",
+            &[
+                ("A::send", Some("App\\A::send"), None, 6),
+                ("B::send", Some("App\\B::send"), None, 7),
+            ],
+        ),
+        file(
+            "/p/app/A.php",
+            "A",
+            "send",
+            &[("Http::post", Some(HTTP_POST), None, 7)],
+        ),
+        file(
+            "/p/app/B.php",
+            "B",
+            "send",
+            &[("Http::post", Some(HTTP_POST), None, 8)],
+        ),
+    ];
+    let graph = CallGraph::build(files.iter().map(|(path, graph)| (path.as_str(), graph)));
+    let start = id(&graph, "App\\Pay::run");
+    let text = render_kind(
+        &graph,
+        &start,
+        Effect::Http,
+        "Pay::run",
+        6,
+        &ident,
+        Lang::En,
+    );
+    let paths = text.lines().filter(|l| l.starts_with("path ")).count();
+    assert_eq!(paths, 2, "{text}");
+    assert_eq!(
+        text.lines().last(),
+        Some("must pass: Svc::place :5"),
+        "{text}"
+    );
+    // a kezdő után azonnal szétágazik: nincs közös pont
+    let split = render_kind(
+        &graph,
+        &id(&graph, "App\\Svc::place"),
+        Effect::Http,
+        "Svc::place",
+        6,
+        &ident,
+        Lang::En,
+    );
+    assert!(split.ends_with("\nmust pass: none\n"), "{split}");
+    // egyetlen hordozó, egyetlen út: az út maga mondja meg, nincs külön sor
+    let one = render_kind(
+        &graph,
+        &id(&graph, "App\\A::send"),
+        Effect::Http,
+        "A::send",
+        6,
+        &ident,
+        Lang::En,
+    );
+    assert!(!one.contains("must pass"), "{one}");
+}
+
+#[test]
+fn several_targets_share_only_their_common_must_pass_points() {
+    let graph = choke_project(false);
+    let must = dominators::must_pass(
+        &graph,
+        &id(&graph, "App\\Top::run"),
+        &[
+            graph.node_of("App\\Left::a").unwrap(),
+            graph.node_of("App\\Right::b").unwrap(),
+        ],
+    )
+    .unwrap();
+    let names: Vec<String> = must.iter().map(|m| def_label(&graph, m.node)).collect();
+    assert_eq!(names, ["Hub::go"]);
+    assert!(must.iter().all(|m| m.sure));
+    // elérhetetlen cél: nincs válasz
+    let none = dominators::must_pass(
+        &graph,
+        &id(&graph, "App\\End::finish"),
+        &id(&graph, "App\\Top::run"),
+    );
+    assert!(none.is_none());
 }

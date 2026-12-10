@@ -4,12 +4,15 @@
 //!
 //! Felépítés (Facade: `Locator`): `source` (a projekt fájljainak szűkített gráfja) → `callers` (név szerinti
 //! hívószám) → `matcher` (fájlonkénti egyezések) → `rank` (összesítés, rangsor) → `reasons` + `format` (kimenet).
-//! A kifejezések bontása és az egyes / többes szám tűrés: `terms`. A név-index kérésenként a memóriában készül
+//! A kifejezések bontása és az egyes / többes szám tűrés: `terms`. Több kifejezésnél a rangsor után a hívásgráf
+//! közelsége (`near`: személyre szabott PageRank a legjobb fájlok egyező definícióiból) emel korlátosan és bont
+//! holtversenyt. A név-index kérésenként a memóriában készül
 //! (a kifejezések előkészítve, a tények egy menetben); perzisztálni ráér, ha a mérés szerint kell.
 
 mod callers;
 mod format;
 mod matcher;
+mod near;
 pub(crate) mod rank;
 mod reasons;
 mod source;
@@ -77,8 +80,13 @@ impl Locator {
         let mut laravel = packages
             .filter(|_| terms.iter().any(|t| matches!(t.kind, TermKind::Route(_))))
             .and_then(|packages| Laravel::detect(&self.root, packages));
-        let (terms, ranked, issues) =
-            ProjectSource::new(&self.root, &self.analyzer).with_files(|files| {
+        // a hívásgráf csak a több kifejezéses (vagy szavaira bontható mondat-) kérdéshez kell
+        let calls = terms.len() >= 2
+            || terms
+                .iter()
+                .any(|t| t.kind == TermKind::Phrase && !t.quoted);
+        let (terms, ranked, issues) = ProjectSource::new(&self.root, &self.analyzer)
+            .with_files_and_calls(calls, |files, call_graph| {
                 if let Some(inertia) = inertia.as_mut() {
                     let code = files
                         .iter()
@@ -183,6 +191,10 @@ impl Locator {
                     ignored.extend(dropped);
                     terms = next;
                     ranked = match_all(&terms);
+                }
+                if let Some(graph) = call_graph {
+                    let rel = |path: &str| self.relative(Path::new(path));
+                    ranked = near::lift(ranked, graph, &rel, terms.len());
                 }
                 (terms, ranked, issues)
             })?;

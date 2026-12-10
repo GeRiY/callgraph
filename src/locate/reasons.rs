@@ -123,6 +123,7 @@ fn key(symbol: &Symbol) -> String {
         }
         Symbol::Package { name, .. } => format!("g\0{name}"),
         Symbol::Page { page, site, .. } => format!("i\0{page}\0{site}"),
+        Symbol::Near { name, line, .. } => format!("n\0{name}\0{line}"),
     }
 }
 
@@ -137,7 +138,8 @@ fn line_of(symbol: &Symbol) -> u32 {
         | Symbol::Str { line, .. }
         | Symbol::Call { line, .. }
         | Symbol::Package { line, .. }
-        | Symbol::Page { line, .. } => *line,
+        | Symbol::Page { line, .. }
+        | Symbol::Near { line, .. } => *line,
     }
 }
 
@@ -453,6 +455,9 @@ pub(crate) fn describe(reason: &Reason, terms: &[Term], names: usize) -> String 
         ),
         Symbol::Package { label, .. } => format!("pkg {label}  {}", lines(&reason.lines)),
         Symbol::Page { site, .. } => format!("page ← {site}  {}", lines(&reason.lines)),
+        Symbol::Near {
+            name, line, end, ..
+        } => format!("{name}()  L{line}-{end}"),
         Symbol::Call { caller, target, .. } => {
             let at = lines(&reason.lines);
             let mut text = match caller {
@@ -478,7 +483,7 @@ pub(crate) fn describe(reason: &Reason, terms: &[Term], names: usize) -> String 
         .filter_map(|&t| terms.get(t))
         .map(|term| format!("\"{}\"", term.raw))
         .collect();
-    let fuzzy = matches!(reason.kind, Kind::NamePart | Kind::RoleName)
+    let fuzzy = matches!(reason.kind, Kind::NamePart | Kind::RoleName | Kind::Graph)
         && !matches!(reason.symbol, Symbol::Package { .. });
     let arrow = if fuzzy { "~" } else { "←" };
     let mut text = format!("{what}  {arrow} {} ({})", quoted.join(", "), label(reason));
@@ -535,6 +540,18 @@ fn label(reason: &Reason) -> String {
         Kind::NamePart => crate::t!("name part", "név-részlet").to_owned(),
         Kind::StringLit => crate::t!("string", "string").to_owned(),
         Kind::Call => crate::t!("call", "hívás").to_owned(),
+        // a gráf-közeli definíció: a szomszédos egyező definícióval (`called by X` / `calls X`), ha van
+        Kind::Graph => match &reason.symbol {
+            Symbol::Near {
+                via: Some(via),
+                calls: true,
+                ..
+            } => crate::tf!("calls {via}", "hívja: {via}"),
+            Symbol::Near { via: Some(via), .. } => {
+                crate::tf!("called by {via}", "hívója: {via}")
+            }
+            _ => crate::t!("graph-near", "gráf-közeli").to_owned(),
+        },
     }
 }
 

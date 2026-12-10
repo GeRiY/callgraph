@@ -19,6 +19,7 @@ pub(crate) enum OutlineFormat {
     Hotspots,
     Arch,
     Unused,
+    Clusters,
     Stats,
 }
 
@@ -539,6 +540,7 @@ impl OutlineFormat {
             Self::Hotspots => "hotspots",
             Self::Arch => "arch",
             Self::Unused => "unused",
+            Self::Clusters => "clusters",
             Self::Stats => "stats",
         }
     }

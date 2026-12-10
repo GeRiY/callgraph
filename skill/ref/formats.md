@@ -13,6 +13,7 @@
 | `hotspots` | file: top 20 methods by in/out degree and cyclomatic complexity; directory: top 15 by PageRank (`pr` 0-1000, in/out) |
 | `unused` | directory: methods no non-test code calls (high / medium, `--full` adds low), skipping framework entry points (routes, listeners, mail / notification hooks, relations, accessors, scopes), interface implementations, dynamic / string / Blade-called names; test-only callers listed apart |
 | `arch` | directory: layers + layer-to-layer calls, upward / layer-skipping call violations (also via global helper functions), call cycles with witness path and call sites (method, class, constructor injection) |
+| `clusters` | directory: feature slices, files that call each other most (calls, events, jobs, HTTP, Inertia pages); per cluster: name, size, cohesion 0-1, top files, links; `--full` all |
 | `coverage` | undocumented public methods |
 | `stats` | category statistics |
 | `mermaid` / `dot` | for visualization (inheritance and call edges) |

@@ -5,8 +5,10 @@
 //! mélység 1–2; jelölés a típus szerint: `(interface)`, `(trait)`, `(abstract)`, a megvalósítás `(impl)`), `== wiring`
 //! (event → figyelő, job: a kiváltó hely és a figyelő — a csak típus-jelzésből felismert `?`-lel —, alatta a figyelő
 //! által indított job: `  út:sor  → Job::handle  út:sor`), `== tests` (a tesztből hívók, soronként egy; a
-//! fájl-szintű hívónál csak `út:sor  kód`). A sorokat a pontszámuk (`fontosság / (1 + mélység)^1.5`; fontosság: PageRank
-//! 0.6, belépési pont 0.2, biztos él 0.2) szerint adja hozzá mohón a keretig; előbb minden szakasz legjobb sora.
+//! fájl-szintű hívónál csak `út:sor  kód`). A sorokat a rangjuk szerint adja hozzá mohón a keretig (előbb minden
+//! szakasz legjobb sora): a rang a sor csomópontjának a célból indított személyre szabott PageRankja (mindkét irányú
+//! élekkel: hívott 1.0, hívó 0.7, bekötés / közvetett 0.8, találgatás 0.3), holtversenyben a régi pontszám
+//! (`fontosság / (1 + mélység)^1.5`; fontosság: PageRank 0.6, belépési pont 0.2, biztos él 0.2).
 //! Lábléc: `(~T tokens of N; +K omitted — raise --budget)`.
 
 mod collect;
@@ -95,14 +97,14 @@ fn select(items: &[Item], mut room: usize) -> Vec<usize> {
             .iter()
             .enumerate()
             .filter(|(_, item)| item.section == section)
-            .max_by(|a, b| a.1.score.total_cmp(&b.1.score).then(b.0.cmp(&a.0)))
+            .min_by(|a, b| a.1.rank(b.1).then(a.0.cmp(&b.0)))
             .map(|(at, _)| at);
         if let Some(at) = best {
             take(at, &mut room, &mut chosen);
         }
     }
     let mut order: Vec<usize> = (0..items.len()).collect();
-    order.sort_by(|&a, &b| items[b].score.total_cmp(&items[a].score).then(a.cmp(&b)));
+    order.sort_by(|&a, &b| items[a].rank(&items[b]).then(a.cmp(&b)));
     for at in order {
         take(at, &mut room, &mut chosen);
     }
@@ -141,7 +143,7 @@ pub(crate) fn build(
 ) -> String {
     let budget = budget.max(1);
     let lines = Lines::new(source);
-    let env = Env::new(graph, rel, &lines);
+    let env = Env::new(graph, rel, &lines, target);
     let info = graph.node(target);
     let mut text = format!(
         "context {}  {}:{}-{}\n",
@@ -170,7 +172,7 @@ pub(crate) fn build(
     chosen.sort_by(|&a, &b| {
         (items[a].section, items[a].depth)
             .cmp(&(items[b].section, items[b].depth))
-            .then(items[b].score.total_cmp(&items[a].score))
+            .then(items[a].rank(&items[b]))
             .then(a.cmp(&b))
     });
     let mut current: Option<Section> = None;

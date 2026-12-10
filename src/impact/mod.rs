@@ -2,17 +2,22 @@
 //! a revision range, or a unified diff on stdin) is mapped to the innermost changed symbols through the project
 //! graph's line ranges; each symbol gets its callers (the `--grep '(^|::|\.|->)name$'` search, restricted to the
 //! container, `--depth` levels), the framework links the index already knows (routes, Inertia pages, FormRequests)
-//! and the tests among the callers. Output: `render.rs`; diff input: `diff.rs`; line → symbol: `map.rs`.
+//! and the tests among the callers. The tests to run come from the call graph too (`test_reach.rs`: every test that
+//! reaches the symbol, any number of hops), with a ready command line when the runner is known (`run_cmd.rs`).
+//! Output: `render.rs`; diff input: `diff.rs`; line → symbol: `map.rs`.
 
 mod diff;
 mod links;
 mod map;
 mod render;
+mod run_cmd;
+pub(crate) mod test_reach;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use crate::algo::{CallGraph, FLAG_SYNTHETIC, NodeId};
 use crate::analysis::Analyzer;
 use crate::error::Result;
 use crate::graph::ProjectGraph;
@@ -71,7 +76,7 @@ pub(crate) struct Caller {
     pub name: String,
     /// The line of the call.
     pub line: u32,
-    /// 1 = calls the symbol, 2 = calls a level-1 caller, …
+    /// 1 = calls the symbol, 2 = calls a level-1 caller, … (a test: the hops to the symbol; 0 = the changed test)
     pub level: usize,
     /// A name-only match (receiver type unknown): shown with `?`.
     pub uncertain: bool,
@@ -103,7 +108,7 @@ pub(crate) struct SymbolReport {
     pub touched: Touched,
     /// Callers outside the test files, by level.
     pub callers: Vec<Caller>,
-    /// Callers in test files (any level).
+    /// Callers in test files (any level) and the tests reaching the symbol in the call graph: by hops, certain first.
     pub tests: Vec<Caller>,
     /// References from route files (`Route::get(.., [X::class, 'm'])`): the route entry, not a caller.
     pub route_entries: usize,
@@ -130,6 +135,8 @@ pub(crate) struct Report {
     /// Deleted code files (their callers are not searched: the old symbols are gone from the index).
     pub deleted: Vec<String>,
     pub depth: usize,
+    /// The command lines running the tests of the change (only for a known test runner).
+    pub run: Vec<String>,
 }
 
 /// The project-relative, `/`-separated path of an indexed file.
@@ -236,11 +243,19 @@ fn analyse(
         Some(graph) => graph,
         None => owned.insert(ProjectGraph::open(store.dir().to_path_buf())),
     };
+    // the stored call graph (tests to run) is read in the background while the facts load
+    graph.prefetch_call_graph();
     // warm MCP: no walk and no stamp check on an unchanged project
     crate::graph::project_files(graph, root, analyzer)?;
     graph.ensure_callers(analyzer)?;
+    // the call graph for the tests to run; unavailable: only the tests among the callers
+    let calls_ok = graph.call_graph(analyzer).is_ok();
     // a failed save (read-only store) does not stop the answer
     let _ = graph.save();
+    let calls = graph.built_call_graph().filter(|_| calls_ok);
+    let nodes = calls
+        .map(|calls| nodes_by_file(root, calls, code))
+        .unwrap_or_default();
     let mut reports = Vec::new();
     let mut unmapped = Vec::new();
     let mut searched = 0;
@@ -282,7 +297,11 @@ fn analyse(
                 }
                 _ => Vec::new(),
             };
-            let (callers, tests, route_entries) = sort_rows(root, rows, &key, &touched);
+            let (callers, mut tests, route_entries) = sort_rows(root, rows, &key, &touched);
+            if let (Some(calls), Some(own)) = (calls, nodes.get(&file.path)) {
+                let sources = sources_of(calls, own, &touched);
+                merge_tests(&mut tests, graph_tests(root, calls, &sources));
+            }
             symbols.push(SymbolReport {
                 touched,
                 callers,
@@ -301,6 +320,114 @@ fn analyse(
         });
     }
     Ok((reports, unmapped))
+}
+
+/// The definitions of the diff's files in the call graph: project-relative path → nodes.
+fn nodes_by_file(
+    root: &Path,
+    calls: &CallGraph,
+    code: &[FileDiff],
+) -> HashMap<String, Vec<NodeId>> {
+    let wanted: HashSet<&str> = code.iter().map(|file| file.path.as_str()).collect();
+    let mut files: HashMap<u32, String> = HashMap::new();
+    for at in 0..calls.file_count() as u32 {
+        let rel = relative(root, calls.file(at));
+        if wanted.contains(rel.as_str()) {
+            files.insert(at, rel);
+        }
+    }
+    let mut out: HashMap<String, Vec<NodeId>> = HashMap::new();
+    if files.is_empty() {
+        return out;
+    }
+    for node in calls.ids() {
+        let info = calls.node(node);
+        if info.is_leaf() || info.has(FLAG_SYNTHETIC) {
+            continue;
+        }
+        if let Some(rel) = files.get(&info.file) {
+            out.entry(rel.clone()).or_default().push(node);
+        }
+    }
+    out
+}
+
+/// The call-graph nodes of a changed symbol: the method (by name, starting in its span), every method of a class
+/// (starting in its span); file-level code has none.
+fn sources_of(calls: &CallGraph, nodes: &[NodeId], touched: &Touched) -> Vec<NodeId> {
+    let name = crate::index::plain_name(&touched.name);
+    nodes
+        .iter()
+        .copied()
+        .filter(|&node| {
+            let info = calls.node(node);
+            let inside = (touched.start..=touched.end).contains(&info.line);
+            match touched.kind {
+                Kind::Method => inside && &*info.name == name,
+                Kind::Class => inside,
+                Kind::File => false,
+            }
+        })
+        .collect()
+}
+
+/// The tests reaching `sources` in the call graph, as caller entries (`level`: the hops).
+fn graph_tests(root: &Path, calls: &CallGraph, sources: &[NodeId]) -> Vec<Caller> {
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    test_reach::tests_reaching(calls, sources)
+        .into_iter()
+        .map(|hit| {
+            let info = calls.node(hit.node);
+            let top = info.has(FLAG_SYNTHETIC);
+            Caller {
+                file: relative(root, calls.node_file(hit.node)),
+                container: if top {
+                    None
+                } else {
+                    info.container.as_deref().map(str::to_owned)
+                },
+                name: if top {
+                    "__top__".to_owned()
+                } else {
+                    info.name.to_string()
+                },
+                line: info.line,
+                level: hit.hops as usize,
+                uncertain: hit.uncertain,
+            }
+        })
+        .collect()
+}
+
+/// The graph's tests merged into the callers' tests (one entry per file and name: the fewest hops, certain if either
+/// is), sorted by hops, certain first.
+fn merge_tests(tests: &mut Vec<Caller>, found: Vec<Caller>) {
+    for test in found {
+        match tests
+            .iter_mut()
+            .find(|seen| seen.file == test.file && seen.name == test.name)
+        {
+            Some(seen) => {
+                if test.level < seen.level {
+                    seen.level = test.level;
+                }
+                seen.uncertain &= test.uncertain;
+            }
+            None => tests.push(test),
+        }
+    }
+    // the callers' list has one entry per level: keep the nearest
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    tests.sort_by(|a, b| {
+        a.level
+            .cmp(&b.level)
+            .then(a.uncertain.cmp(&b.uncertain))
+            .then_with(|| a.file.cmp(&b.file))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    tests.retain(|test| seen.insert((test.file.clone(), test.name.clone())));
 }
 
 /// Number of lines of an untracked file; `None` for a binary file.
@@ -368,12 +495,21 @@ pub fn run(root: &Path, request: &Request, stdin: &mut dyn Read) -> Result<Strin
             }
         }
     }
+    let run = run_cmd::commands(
+        root,
+        reports
+            .iter()
+            .flat_map(|file| &file.symbols)
+            .flat_map(|symbol| &symbol.tests)
+            .map(|test| (test.file.as_str(), test.name.as_str())),
+    );
     let report = Report {
         root: root.to_path_buf(),
         files: reports,
         other,
         deleted,
         depth,
+        run,
     };
     Ok(render::render(&report, request))
 }
@@ -425,6 +561,28 @@ mod tests {
             Some(r"(^|\W)Order(::__construct)?$")
         );
         assert_eq!(pattern_of(&symbol(Kind::File, None, "")), None);
+    }
+
+    #[test]
+    fn graph_tests_merge_by_file_and_name_with_the_fewest_hops() {
+        let test = |name: &str, level: usize, uncertain: bool| Caller {
+            file: "tests/OrderTest.php".to_owned(),
+            container: Some("OrderTest".to_owned()),
+            name: name.to_owned(),
+            line: 3,
+            level,
+            uncertain,
+        };
+        let mut tests = vec![test("test_a", 2, true), test("test_a", 3, false)];
+        merge_tests(
+            &mut tests,
+            vec![test("test_b", 4, true), test("test_a", 1, false)],
+        );
+        let seen: Vec<(&str, usize, bool)> = tests
+            .iter()
+            .map(|t| (t.name.as_str(), t.level, t.uncertain))
+            .collect();
+        assert_eq!(seen, [("test_a", 1, false), ("test_b", 4, true)]);
     }
 
     #[test]

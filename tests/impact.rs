@@ -183,7 +183,7 @@ fn a_changed_method_lists_its_callers_tests_and_the_other_files() {
         "{out}"
     );
     assert!(
-        out.contains("    tests: tests/Feature/OrganizationsTest.php::test_contacts\n"),
+        out.contains("    tests (1): tests/Feature/OrganizationsTest.php::test_contacts\n"),
         "{out}"
     );
     assert!(
@@ -207,6 +207,34 @@ fn depth_two_adds_the_callers_of_the_callers() {
         "{deep}"
     );
     assert!(deep.contains("· 2 callers ·"), "{deep}");
+}
+
+const CONTACTS_TEST: &str = "<?php\nnamespace Tests\\Feature;\n\nuse App\\Http\\Api\\ContactsController;\n\nclass ContactsTest\n{\n    private ContactsController $api;\n\n    public function test_index(): void\n    {\n        $this->api->index(1);\n    }\n}\n";
+
+#[test]
+fn the_tests_to_run_come_from_the_call_graph_with_hops_and_a_command() {
+    let project = php_project();
+    fs::write(
+        project.0.join("tests/Feature/ContactsTest.php"),
+        CONTACTS_TEST,
+    )
+    .unwrap();
+    fs::write(
+        project.0.join("composer.json"),
+        "{\"require\": {\"laravel/framework\": \"^11.0\"}}\n",
+    )
+    .unwrap();
+    // depth 1: the caller search does not reach `test_index` (3 hops away), the call graph does
+    let out = project.impact(&[], &one_line("app/Models/Organization.php", 8));
+    assert!(
+        out.contains("    tests (2): tests/Feature/OrganizationsTest.php::test_contacts · tests/Feature/ContactsTest.php::test_index (3 hops)\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("run: php artisan test --filter 'test_contacts|test_index'\n"),
+        "{out}"
+    );
+    assert!(out.contains("tests: 2 files"), "{out}");
 }
 
 #[test]

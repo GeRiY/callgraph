@@ -5,7 +5,9 @@
 
 pub(crate) mod arch;
 pub(crate) mod centrality;
+pub(crate) mod cluster;
 pub(crate) mod context;
+pub(crate) mod dominators;
 pub(crate) mod effects;
 mod entry;
 #[cfg(test)]

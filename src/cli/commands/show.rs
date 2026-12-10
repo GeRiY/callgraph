@@ -218,6 +218,15 @@ impl Command for ShowCommand {
         }
         let rendered = match self.graph_view(engine.root(), &selectors) {
             Some(result) => result,
+            // `coverage`: a gráf-szakasz a motor gyökerével (nem a sorok útjából találgatva)
+            None if self.format == "coverage"
+                && !self.body
+                && self.lines.is_none()
+                && self.strings.is_none()
+                && self.const_filter.is_none() =>
+            {
+                Ok(FormatterRegistry::format_coverage_at(&rows, engine.root()))
+            }
             None => self.render(&rows),
         };
         let text = match rendered {
@@ -371,7 +380,7 @@ impl ShowCommand {
         ))
     }
 
-    /// A projekt-szintű gráf-nézet (`--format arch` / `unused`, mappa-`hotspots`) gyors útja, ha más kapcsoló nem
+    /// A projekt-szintű gráf-nézet (`--format arch` / `unused` / `clusters`, mappa-`hotspots`) gyors útja, ha más kapcsoló nem
     /// szól bele (`--grep`, `--category`, `--depth`, réteg-kapcsolók, `--body` …, metódus-szelektor): a kimenet a
     /// hívásgráfból jön, a lekérdezett fájlok sorai nem kellenek — a hatókör csak ellenőrzött (ugyanazok a hibák és
     /// ugyanaz a záró `⚠` sor, mint a teljes lekérdezésnél), a fájlok teljes rekordja nem töltődik be és nem másolódik.
@@ -382,8 +391,10 @@ impl ShowCommand {
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> Result<Option<i32>> {
-        let plain = matches!(self.format.as_str(), "arch" | "unused" | "hotspots")
-            && self.grep.is_none()
+        let plain = matches!(
+            self.format.as_str(),
+            "arch" | "unused" | "hotspots" | "clusters"
+        ) && self.grep.is_none()
             && self.category.is_none()
             && self.depth <= 1
             && !self.layers.any()
@@ -439,7 +450,7 @@ impl ShowCommand {
         Ok(Some(strict_code(&engine)))
     }
 
-    /// A projekt-szintű nézetek (a hívásgráfból): `--format arch`, `--format unused`, és a mappa `--format hotspots`-ja (PageRank). `None`:
+    /// A projekt-szintű nézetek (a hívásgráfból): `--format arch`, `--format unused`, `--format clusters` (funkció-szeletek), és a mappa `--format hotspots`-ja (PageRank). `None`:
     /// a szokásos, fájl-szintű formázó dolga (egy fájl, `--body` / `--lines`…, vagy a gráf nem olvasható).
     fn graph_view(
         &self,
@@ -471,6 +482,14 @@ impl ShowCommand {
                         lang,
                         "unused: the project call graph is not available\n",
                         "unused: a projekt hívásgráfja nem olvasható\n"
+                    )
+                }))),
+            "clusters" => Some(Ok(crate::algo::cluster::run(root, &scope, lang, self.full)
+                .unwrap_or_else(|| {
+                    crate::tfl!(
+                        lang,
+                        "clusters: the project call graph is not available\n",
+                        "clusters: a projekt hívásgráfja nem olvasható\n"
                     )
                 }))),
             "hotspots"

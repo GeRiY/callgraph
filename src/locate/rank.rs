@@ -69,6 +69,8 @@ pub(crate) struct FileMatch {
     pub multi: usize,
     /// A fájl csak túl általános kifejezésre illik, miközben a kérdésben pontosabb is van (`rank` állítja).
     pub demoted: bool,
+    /// A pontos szinten van-e (`rank` állítja; a gráf-közelségi lépés ezen a szinten belül rendez újra).
+    pub exact: bool,
 }
 
 impl FileMatch {
@@ -84,6 +86,7 @@ impl FileMatch {
             score,
             multi: 0,
             demoted: false,
+            exact: false,
         })
     }
 
@@ -93,9 +96,15 @@ impl FileMatch {
         self
     }
 
-    /// A fájlban egyező kifejezések (index), növekvő sorrendben, ismétlés nélkül.
+    /// A fájlban (szövegesen) egyező kifejezések (index), növekvő sorrendben, ismétlés nélkül; a gráf-közelség
+    /// (`Kind::Graph`) nem számít.
     pub(crate) fn terms(&self) -> Vec<usize> {
-        let mut terms: Vec<usize> = self.hits.iter().map(|hit| hit.term).collect();
+        let mut terms: Vec<usize> = self
+            .hits
+            .iter()
+            .filter(|hit| hit.kind != Kind::Graph)
+            .map(|hit| hit.term)
+            .collect();
         terms.sort_unstable();
         terms.dedup();
         terms
@@ -104,8 +113,9 @@ impl FileMatch {
 
 /// Az egyezés-fajta súlya: a kifejezések összefűzésével pontosan kiadott tároló / fájlnév (`Whole`) a legerősebb
 /// (a fájl maga a keresett dolog), a pontos definíció és a fájlnév messze erősebb, mint a név-részlet, a string és a hívás
-/// (így egy pontos osztálynév nem marad le a több kifejezésre csak név-részlettel illő fájlok mögött).
-fn weight(kind: Kind) -> u64 {
+/// (így egy pontos osztálynév nem marad le a több kifejezésre csak név-részlettel illő fájlok mögött). A
+/// gráf-közelség (`Graph`) legfeljebb egy név-részletnyit ér.
+pub(super) fn weight(kind: Kind) -> u64 {
     match kind {
         Kind::Whole => 1500,
         Kind::Definition => 1000,
@@ -115,6 +125,7 @@ fn weight(kind: Kind) -> u64 {
         Kind::NamePart => 300,
         Kind::StringLit => 300,
         Kind::Call => 200,
+        Kind::Graph => 300,
     }
 }
 
@@ -370,9 +381,12 @@ pub(crate) fn rank(mut files: Vec<FileMatch>, is_test: impl Fn(&str) -> bool) ->
         Kind::Definition => !dead(hit),
         _ => true,
     };
+    for file in &mut files {
+        file.exact = exact(file, &lifts);
+    }
     files.sort_by(|a, b| {
-        exact(b, &lifts)
-            .cmp(&exact(a, &lifts))
+        b.exact
+            .cmp(&a.exact)
             .then_with(|| b.score.cmp(&a.score))
             .then_with(|| a.path.cmp(&b.path))
     });
@@ -381,7 +395,7 @@ pub(crate) fn rank(mut files: Vec<FileMatch>, is_test: impl Fn(&str) -> bool) ->
 
 /// Széles körben illik-e a kifejezés: több mint `TOO_GENERAL` fájlban, vagy — legalább `GENERAL_MIN_FILES` egyező
 /// fájlnál — az egyező fájlok több mint felében (`matched`: a kifejezésre illő fájlok, `total`: az összes).
-fn wide(matched: usize, total: usize) -> bool {
+pub(super) fn wide(matched: usize, total: usize) -> bool {
     matched > TOO_GENERAL || (total >= GENERAL_MIN_FILES && matched * 2 > total)
 }
 

@@ -2469,3 +2469,107 @@ fn oz_name_only_calls_are_named_in_the_footer() {
     );
     assert!(!out.contains("? not followed: 1 name-only"), "{out}");
 }
+
+// --- G3: kötelező pontok (`must pass`) a `trace --to` végén ---
+
+const G3_CONTROLLER: &str = "<?php
+
+namespace App\\Http\\Controllers;
+
+use App\\Services\\G3Orders;
+
+class G3CheckoutController
+{
+    public function store()
+    {
+        return G3Orders::place();
+    }
+}
+";
+
+/// A `place` (7. sor) két kliensre ágazik; mindkettő HTTP-t hív és a naplóba ír.
+const G3_ORDERS: &str = "<?php
+
+namespace App\\Services;
+
+class G3Orders
+{
+    public static function place()
+    {
+        G3PayClient::send();
+        G3AuditClient::send();
+    }
+}
+";
+
+fn g3_client(name: &str) -> String {
+    format!(
+        "<?php\n\nnamespace App\\Services;\n\nuse Illuminate\\Support\\Facades\\Http;\n\nclass {name}\n{{\n    public static function send()\n    {{\n        Http::post('https://x.example/{name}', []);\n        G3Ledger::book();\n    }}\n}}\n"
+    )
+}
+
+const G3_LEDGER: &str = "<?php
+
+namespace App\\Services;
+
+class G3Ledger
+{
+    public static function book()
+    {
+    }
+}
+";
+
+fn g3_project() -> Project {
+    let pay = g3_client("G3PayClient");
+    let audit = g3_client("G3AuditClient");
+    Project::laravel(&[
+        (
+            "app/Http/Controllers/G3CheckoutController.php",
+            G3_CONTROLLER,
+        ),
+        ("app/Services/G3Orders.php", G3_ORDERS),
+        ("app/Services/G3PayClient.php", pay.as_str()),
+        ("app/Services/G3AuditClient.php", audit.as_str()),
+        ("app/Services/G3Ledger.php", G3_LEDGER),
+    ])
+}
+
+#[test]
+fn g3_alternative_paths_name_the_method_every_path_goes_through() {
+    let project = g3_project();
+    let out = project.trace(&["G3CheckoutController::store", "--to", "G3Ledger::book"]);
+    assert!(
+        out.starts_with("path G3CheckoutController::store → G3Ledger::book  (3 hops)\n"),
+        "{out}"
+    );
+    assert!(out.lines().any(|l| l.starts_with("alt: ")), "{out}");
+    assert_eq!(
+        out.lines().last(),
+        Some("must pass: G3Orders::place :7"),
+        "{out}"
+    );
+    // egyetlen út, amelynek minden lépése kötelező: a rövid alak
+    let single = project.trace(&["G3CheckoutController::store", "--to", "G3PayClient::send"]);
+    assert_eq!(
+        single.lines().last(),
+        Some("must pass: every step"),
+        "{single}"
+    );
+}
+
+#[test]
+fn g3_an_effect_kind_names_where_all_its_calls_can_be_guarded() {
+    let project = g3_project();
+    let out = project.trace(&["G3CheckoutController::store", "--to", "http"]);
+    assert_eq!(
+        out.lines().filter(|l| l.starts_with("path ")).count(),
+        2,
+        "{out}"
+    );
+    assert_eq!(
+        out.lines().last(),
+        Some("must pass: G3Orders::place :7"),
+        "{out}"
+    );
+}

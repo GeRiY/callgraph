@@ -121,12 +121,21 @@ fn an_uncalled_public_method_is_high_and_a_called_one_is_not_listed() {
         out.contains("OrderService::legacyTotal  app/Services/OrderService.php:10  (high: public)"),
         "{out}"
     );
-    assert!(!body(&out).contains("settle"), "{out}");
+    // a `place` → `settle` pár egyetlen belépési pontból sem érhető el: egy halott ág, nem két sor
     assert!(
-        out.lines()
-            .next()
-            .unwrap()
-            .starts_with("unused in .: 2 high · 0 medium"),
+        out.contains(
+            "dead branch (2): OrderService::place → OrderService::settle  app/Services/OrderService.php:20,30\n"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("OrderService::place  "), "{out}");
+    let header = out.lines().next().unwrap();
+    assert!(
+        header.starts_with("unused in .: 1 high · 0 medium · 1 dead branch (tests-only 0)"),
+        "{out}"
+    );
+    assert!(
+        header.ends_with(" · 3 unreachable from 0 entry points"),
         "{out}"
     );
 }
@@ -885,4 +894,219 @@ fn a_mixed_tree_counts_the_unchecked_files_in_the_header() {
         false,
     );
     assert!(!php.contains("PHP only"), "{php}");
+}
+
+/// Egy `__invoke`-os (belépési pont) controller, amelynek a törzse a megadott neveket hívja név szerint.
+fn invokable(names: &[&str]) -> (String, FileGraph) {
+    let path = "/p/app/Http/Controllers/PingController.php";
+    let mut builder = class_builder(path, "PingController", &[("__invoke", None, 5)]);
+    for (at, name) in names.iter().enumerate() {
+        name_only_call(
+            &mut builder,
+            "PingController",
+            "__invoke",
+            name,
+            6 + at as u32,
+        );
+    }
+    (path.to_owned(), builder.build())
+}
+
+/// A halott ág mintája (`app/Legacy2`): `Importer::importAll` → `parseRows`, `Mapper::mapRow` → `normalize`;
+/// mellette egy élő lánc (`PingController::__invoke` → `Live::work` → `Live::help`).
+fn legacy2() -> Vec<(String, FileGraph)> {
+    let importer = "/p/app/Legacy2/Importer.php";
+    let mut import = class_builder(
+        importer,
+        "Importer",
+        &[("importAll", None, 10), ("parseRows", Some("private"), 20)],
+    );
+    resolved_call(
+        &mut import,
+        "Importer",
+        "importAll",
+        "App\\Importer::parseRows",
+        11,
+    );
+    resolved_call(
+        &mut import,
+        "Importer",
+        "importAll",
+        "App\\Mapper::mapRow",
+        12,
+    );
+    let mapper = "/p/app/Legacy2/Mapper.php";
+    let mut map = class_builder(
+        mapper,
+        "Mapper",
+        &[("mapRow", None, 5), ("normalize", Some("private"), 15)],
+    );
+    resolved_call(&mut map, "Mapper", "mapRow", "App\\Mapper::normalize", 6);
+    let ping = "/p/app/Http/Controllers/PingController.php";
+    let mut controller = class_builder(ping, "PingController", &[("__invoke", None, 5)]);
+    resolved_call(
+        &mut controller,
+        "PingController",
+        "__invoke",
+        "App\\Live::work",
+        6,
+    );
+    let live = "/p/app/Services/Live.php";
+    let mut alive = class_builder(
+        live,
+        "Live",
+        &[("work", None, 5), ("help", Some("private"), 9)],
+    );
+    resolved_call(&mut alive, "Live", "work", "App\\Live::help", 6);
+    vec![
+        (importer.to_owned(), import.build()),
+        (mapper.to_owned(), map.build()),
+        (ping.to_owned(), controller.build()),
+        (live.to_owned(), alive.build()),
+    ]
+}
+
+#[test]
+fn methods_that_call_each_other_but_no_entry_point_reaches_are_one_dead_branch() {
+    let out = report_of(&legacy2(), false);
+    assert!(
+        out.contains(
+            "dead branch (4): Importer::importAll → Importer::parseRows, Mapper::mapRow → Mapper::normalize  app/Legacy2/{Importer.php:10,20, Mapper.php:5,15}\n"
+        ),
+        "{out}"
+    );
+    // a tagok külön sorként nem szerepelnek, az élő lánc egyáltalán nem
+    assert!(!out.contains("Importer::importAll  "), "{out}");
+    assert!(!out.contains("Live::"), "{out}");
+    let header = out.lines().next().unwrap();
+    assert!(header.contains(" · 0 medium · 1 dead branch ("), "{out}");
+    assert!(
+        header.ends_with(" · 4 unreachable from 1 entry points"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_branch_reached_only_through_a_guessed_call_is_medium() {
+    let rare = "/p/app/Legacy2/Rare.php";
+    let mut builder = class_builder(
+        rare,
+        "Rare",
+        &[("rareThing", None, 5), ("deeper", Some("private"), 15)],
+    );
+    resolved_call(&mut builder, "Rare", "rareThing", "App\\Rare::deeper", 6);
+    let out = report_of(
+        &[
+            (rare.to_owned(), builder.build()),
+            invokable(&["rareThing"]),
+        ],
+        false,
+    );
+    let line = out
+        .lines()
+        .find(|line| line.starts_with("dead branch (2): Rare::rareThing → Rare::deeper"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        line.contains("reached only via ? call at app/Http/Controllers/PingController.php:6"),
+        "{out}"
+    );
+    assert!(
+        line.contains("  (medium: ") && line.ends_with(") ?"),
+        "{out}"
+    );
+    // a fejsor `unreachable` száma csak a biztosan el nem érteket számolja
+    assert!(
+        out.lines()
+            .next()
+            .unwrap()
+            .ends_with(" · 0 unreachable from 1 entry points"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_chain_reached_only_from_tests_is_on_the_tests_only_line() {
+    let reports = "/p/app/Legacy2/Reports.php";
+    let mut builder = class_builder(
+        reports,
+        "Reports",
+        &[("summary", None, 10), ("rows", Some("private"), 20)],
+    );
+    resolved_call(&mut builder, "Reports", "summary", "App\\Reports::rows", 11);
+    let test_path = "/p/tests/Unit/ReportsTest.php";
+    let mut test = class_builder(test_path, "ReportsTest", &[("testIt", None, 5)]);
+    resolved_call(
+        &mut test,
+        "ReportsTest",
+        "testIt",
+        "App\\Reports::summary",
+        6,
+    );
+    let out = report_of(
+        &[
+            (reports.to_owned(), builder.build()),
+            (test_path.to_owned(), test.build()),
+        ],
+        false,
+    );
+    assert!(
+        out.contains("tests only (2): Reports::rows, Reports::summary"),
+        "{out}"
+    );
+    assert!(!out.contains("dead branch"), "{out}");
+}
+
+#[test]
+fn dead_branches_beyond_the_cap_are_counted_and_full_lists_all() {
+    let files: Vec<(String, FileGraph)> = (0..10)
+        .map(|n| {
+            let path = format!("/p/app/Legacy2/B{n}.php");
+            let class_name = format!("B{n}");
+            let mut builder = class_builder(
+                &path,
+                &class_name,
+                &[("first", None, 5), ("second", Some("private"), 9)],
+            );
+            resolved_call(
+                &mut builder,
+                &class_name,
+                "first",
+                &format!("App\\{class_name}::second"),
+                6,
+            );
+            (path, builder.build())
+        })
+        .collect();
+    let out = report_of(&files, false);
+    assert_eq!(out.matches("dead branch (2): ").count(), 8, "{out}");
+    assert!(out.contains("+2 dead branches (--full)\n"), "{out}");
+    assert!(out.contains(" · 10 dead branches ("), "{out}");
+    let full = report_of(&files, true);
+    assert_eq!(full.matches("dead branch (2): ").count(), 10, "{full}");
+    assert!(!full.contains("dead branches (--full)"), "{full}");
+}
+
+#[test]
+fn branch_places_are_merged_per_file_under_the_common_folder() {
+    let sites = |list: &[(&str, u32)]| -> Vec<(String, u32)> {
+        list.iter()
+            .map(|(rel, line)| ((*rel).to_owned(), *line))
+            .collect()
+    };
+    assert_eq!(
+        reach::places(&sites(&[("app/R/A.php", 10), ("app/R/A.php", 28)])),
+        "app/R/A.php:10,28"
+    );
+    assert_eq!(
+        reach::places(&sites(&[
+            ("app/R/A.php", 10),
+            ("app/R/Sub/B.php", 4),
+            ("app/R/A.php", 7)
+        ])),
+        "app/R/{A.php:10,7, Sub/B.php:4}"
+    );
+    assert_eq!(
+        reach::places(&sites(&[("app/A.php", 1), ("lib/B.php", 2)])),
+        "app/A.php:1, lib/B.php:2"
+    );
 }

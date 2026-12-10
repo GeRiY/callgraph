@@ -159,6 +159,11 @@ impl FormatterRegistry {
         body::Body { mode, range }.format(rows, crate::i18n::lang())
     }
 
+    /// A `coverage` nézet a lekérdezés projekt-gyökerével (a gráf-szakasz nem a sorok útjából keresi).
+    pub fn format_coverage_at(rows: &[QueryResult], root: &std::path::Path) -> String {
+        coverage::render_at(rows, Some(root), crate::i18n::lang())
+    }
+
     /// Rövidítés az alapértelmezett összeállításra.
     pub fn format(name: &str, rows: &[QueryResult]) -> Result<String> {
         Self::with_defaults().render(name, rows)

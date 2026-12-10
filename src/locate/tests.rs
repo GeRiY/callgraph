@@ -2111,3 +2111,105 @@ fn weak_rows_of_an_over_general_term_leave_the_budget_to_specific_rows() {
     let only = [file_hit(1, Kind::NamePart), hit(1, Kind::StringLit)];
     assert_eq!(pick_specific(group(&only), top, &[1]).len(), 2);
 }
+
+/// Egy `App` névterű osztály egy metódussal (`def`, L5-8) és annak hívásaival (`App\X::y` alakban).
+fn service(path: &str, name: &str, def: &str, calls: &[&str]) -> (String, FileGraph) {
+    let mut builder = crate::model::FileGraphBuilder::new(path);
+    builder.namespace_if_unset(Some("App".to_owned()));
+    builder.container(container(name, 1, 20));
+    builder.method(method(Some(name), def, 5, 8));
+    for &target in calls {
+        let short = target.rsplit("::").next().unwrap_or(target);
+        builder.call(
+            Call::new("method_call", short, "external_call")
+                .at(6)
+                .within(Some(name.to_owned()), Some(def.to_owned()))
+                .resolved(Some(target.to_owned())),
+        );
+    }
+    (path.to_owned(), builder.build())
+}
+
+/// A kifejezés-pontosság nélküli rangsor-elem (a `rank` utáni állapot: pontszám, pontos szint).
+fn ranked_file(path: &str, hits: Vec<Hit>, score: u64) -> FileMatch {
+    let mut file = FileMatch::new(path.to_owned(), hits).expect("hits");
+    file.score = score;
+    file.exact = true;
+    file
+}
+
+/// `cancel stock refund`: a `stock`-ra szerep-névvel illő `StockService` a gráfban a `cancel` pontos metódusának
+/// hívottja — a gráf-közelség korlátos pontot és indoklás-sort ad neki, így megelőzi a csak `refund`-ra illő fájlt.
+#[test]
+fn a_file_graph_close_to_another_term_is_lifted_with_a_reason() {
+    let files = vec![
+        service(
+            "app/OrderService.php",
+            "OrderService",
+            "cancel",
+            &["App\\StockService::release"],
+        ),
+        service("app/StockService.php", "StockService", "release", &[]),
+        service("app/RefundService.php", "RefundService", "refund", &[]),
+    ];
+    let graph =
+        crate::algo::CallGraph::build(files.iter().map(|(path, graph)| (path.as_str(), graph)));
+    let cancel = Hit {
+        term: 0,
+        kind: Kind::Definition,
+        symbol: Symbol::Method {
+            container: Some("OrderService".into()),
+            name: "cancel".into(),
+            line: 5,
+            end: 8,
+            callable: true,
+            callers: Callers::default(),
+            sep: "::",
+        },
+    };
+    let role = |term: usize| Hit {
+        term,
+        kind: Kind::RoleName,
+        symbol: Symbol::File,
+    };
+    let ranked = || {
+        vec![
+            ranked_file("app/OrderService.php", vec![cancel.clone()], 5000),
+            ranked_file("app/RefundService.php", vec![role(2)], 2500),
+            ranked_file("app/StockService.php", vec![role(1)], 2400),
+        ]
+    };
+    let rel = |path: &str| path.to_owned();
+    // egy kifejezésnél a rangsor változatlan
+    let single = super::near::lift(ranked(), &graph, &rel, 1);
+    assert_eq!(single, ranked());
+    let lifted = super::near::lift(ranked(), &graph, &rel, 3);
+    let paths: Vec<&str> = lifted.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "app/OrderService.php",
+            "app/StockService.php",
+            "app/RefundService.php"
+        ]
+    );
+    let stock = &lifted[1];
+    assert!(stock.score > 2500 && stock.score <= 2400 + 700, "{stock:?}");
+    let near = stock
+        .hits
+        .iter()
+        .find(|hit| hit.kind == Kind::Graph)
+        .expect("graph hit");
+    assert_eq!(near.term, 0);
+    // a gráf-közelség nem szöveges találat
+    assert_eq!(stock.terms(), [1]);
+    let terms = Term::parse_all(&["cancel", "stock", "refund"]);
+    let text = super::reasons::describe(&group(std::slice::from_ref(near))[0], &terms, 2);
+    assert!(
+        text.starts_with("StockService::release()  L5-8  ~ \"cancel\" ("),
+        "{text}"
+    );
+    assert!(text.contains("OrderService::cancel"), "{text}");
+    // a csak magában álló (gráf-kapcsolat nélküli) fájl nem kap pontot
+    assert_eq!(lifted[2].score, 2500);
+}

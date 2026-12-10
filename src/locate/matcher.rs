@@ -35,6 +35,9 @@ pub(crate) enum Kind {
     StringLit,
     /// Egy hívás célja illik a kifejezésre (pontos név vagy név-részlet) — a hívó fájlt hozza.
     Call,
+    /// Gráf-közelség: a fájl egy definíciója a hívásgráfban közel áll a kifejezés egyező definícióihoz (`near`); a
+    /// matcher nem adja, csak a szöveges rangsor utáni lépés.
+    Graph,
 }
 
 /// Amire az egyezés mutat a fájlban.
@@ -99,6 +102,16 @@ pub(crate) enum Symbol {
         page: String,
         site: String,
         line: u32,
+    },
+    /// A kifejezés definícióihoz a gráfban közel álló definíció (`Kind::Graph`): `name` a címkéje
+    /// (`StockService::release`), `via` a szomszédos egyező definíció, ha van; `calls`: a `name` hívja a `via`-t
+    /// (különben a `via` hívja őt).
+    Near {
+        name: String,
+        line: u32,
+        end: u32,
+        via: Option<String>,
+        calls: bool,
     },
 }
 
@@ -879,7 +892,8 @@ fn identifier_hit(hit: &Hit) -> bool {
         | Symbol::Str { .. }
         | Symbol::Call { .. }
         | Symbol::Package { .. }
-        | Symbol::Page { .. } => false,
+        | Symbol::Page { .. }
+        | Symbol::Near { .. } => false,
     };
     kind && symbol
 }

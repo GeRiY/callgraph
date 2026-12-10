@@ -171,3 +171,33 @@ fn via_edges_count_in_the_caller_and_callee_numbers() {
     );
     assert_eq!(counts("A::go").1, 1);
 }
+
+#[test]
+fn personalized_rank_is_highest_at_the_seed_and_fades_with_distance() {
+    let files = project();
+    let graph = CallGraph::build(borrowed(&files));
+    let node = |key: &str| graph.node_of(key).expect(key);
+    let near = personalized(&graph, &[node("App\\Hub::run")]);
+    let at = |key: &str| near.get(&node(key)).copied().unwrap_or(0.0);
+    // a mag a legközelebbi; a hívott (1.0) közelebb van, mint a hívó (0.7)
+    assert!(at("App\\Hub::run") > at("App\\Leaf::x"), "{near:?}");
+    assert!(at("App\\Leaf::x") > at("App\\A::go"), "{near:?}");
+    assert!(at("App\\A::go") > 0.0, "{near:?}");
+    // a kapcsolat nélküli metódust a séta nem éri el
+    assert!(!near.contains_key(&node("App\\Orphan::alone")), "{near:?}");
+    let total: f64 = near.values().sum();
+    assert!(total <= 1.0 + 1e-9, "{total}");
+}
+
+#[test]
+fn personalized_rank_reaches_two_hops_through_the_callers_too() {
+    let files = project();
+    let graph = CallGraph::build(borrowed(&files));
+    let node = |key: &str| graph.node_of(key).expect(key);
+    // Leaf::y → (hívó) Hub::run → (hívó) A::go: két lépés visszafelé, a közvetlen hívó közelebb
+    let near = personalized(&graph, &[node("App\\Leaf::y")]);
+    let at = |key: &str| near.get(&node(key)).copied().unwrap_or(0.0);
+    assert!(at("App\\Hub::run") > at("App\\A::go"), "{near:?}");
+    assert!(at("App\\A::go") > 0.0, "{near:?}");
+    assert!(personalized(&graph, &[]).is_empty());
+}

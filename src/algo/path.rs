@@ -9,9 +9,14 @@
 //! OrderConfirmationMail :13`). Ha a `--to` egy hatás-fajta (`http`, `mail`, `db write`), a célok a fajta hatásait
 //! hordozó metódusok ([`render_kind`]): metódusonként a legrövidebb út, az utolsó lépés helye maga a hatás hívási
 //! helye; legfeljebb `MAX_PATHS` út.
+//!
+//! A végén a kötelező pontok (`must pass: OrderService::place :12`, [`super::dominators`]): amin minden út átmegy a
+//! célig (fajtánál a fajta minden elért helyéig) — a javítás, ellenőrzés, naplózás helye. Ha az egyetlen
+//! mutatott út minden lépése kötelező, a rövid `must pass: every step` áll (1 ugrásnál semmi).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use super::dominators::{self, Must};
 use super::effects::{self, Effect, Entry, def_label, event_label};
 use super::graph::{CallGraph, Certainty, Edge, FIRST_WIRE, FLAG_TEST, NodeId};
 use crate::i18n::Lang;
@@ -56,14 +61,19 @@ impl Found {
 
 #[derive(Debug)]
 pub(crate) enum Outcome {
-    /// Legalább egy út; a `guess` igaz, ha csak a találgatással együtt lett út.
-    Paths { paths: Vec<Found>, guess: bool },
+    /// Legalább egy út; a `guess` igaz, ha csak a találgatással együtt lett út. A `must` a kötelező pontok (minden
+    /// úton ott állnak; a kezdők és a célok nélkül), ha számolva lett ([`find_with_must`]).
+    Paths {
+        paths: Vec<Found>,
+        guess: bool,
+        must: Option<Vec<Must>>,
+    },
     /// Nincs út: a határ csomópontjai, és hogy a csomópont-határ miatt állt-e meg a bejárás.
     Missing { frontier: Vec<NodeId>, capped: bool },
 }
 
 /// Követhető-e a hívás-él: definícióra mutat, nem útvonal-bekötés, és (biztos módban) nem találgatás.
-fn follow(graph: &CallGraph, edge: &Edge, guess: bool) -> bool {
+pub(super) fn follow(graph: &CallGraph, edge: &Edge, guess: bool) -> bool {
     !graph.node(edge.to).is_leaf()
         && edge.category != FIRST_WIRE + WIRE_ROUTE
         && (guess || edge.certainty != Certainty::Guess)
@@ -215,7 +225,11 @@ pub(crate) fn find(
         let (paths, hit_cap) = paths_in_mode(graph, starts, targets, depth, guess);
         capped |= hit_cap;
         if !paths.is_empty() {
-            return Outcome::Paths { paths, guess };
+            return Outcome::Paths {
+                paths,
+                guess,
+                must: None,
+            };
         }
     }
     let (frontier, hit_cap) = frontier(graph, starts, targets, depth);
@@ -223,6 +237,74 @@ pub(crate) fn find(
         frontier,
         capped: capped || hit_cap,
     }
+}
+
+/// Mint a [`find`], és ha van út, a kötelező pontok is: a metódusok, amelyeken a kezdőkből a célba MINDEN út
+/// átmegy (mélység-határ nélkül, a kezdők és a célok nélkül), a kezdőtől a cél felé.
+pub(crate) fn find_with_must(
+    graph: &CallGraph,
+    starts: &[NodeId],
+    targets: &[NodeId],
+    depth: usize,
+) -> Outcome {
+    let mut outcome = find(graph, starts, targets, depth);
+    if let Outcome::Paths { must, .. } = &mut outcome {
+        *must = dominators::must_pass(graph, starts, targets).map(|list| {
+            list.into_iter()
+                .filter(|m| !targets.contains(&m.node))
+                .collect()
+        });
+    }
+    outcome
+}
+
+/// A kötelező pontok sora: `must pass: OrderService::place :12 · Gateway::charge :30 ?` (a sor a definícióé, a fájl
+/// az út lépései között áll; `?` = egy név szerinti találgatás megkerülheti); üresen `must pass: none`.
+fn must_line(graph: &CallGraph, must: &[Must], lang: Lang) -> String {
+    if must.is_empty() {
+        return crate::tfl!(lang, "must pass: none", "minden úton: nincs közös metódus");
+    }
+    let list = must
+        .iter()
+        .map(|m| {
+            let mark = if m.sure { "" } else { " ?" };
+            format!(
+                "{} :{}{mark}",
+                def_label(graph, m.node),
+                graph.node(m.node).line
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    crate::tfl!(lang, "must pass: {list}", "minden úton: {list}")
+}
+
+/// A kötelező pontok sora, ha mond valamit. Egyetlen mutatott útnál (`single`: az út kezdő utáni lépései, és hogy
+/// legalább hány lépésnél érdemes szólni) a pontosan az úttal egyező lista helyett a rövid `must pass: every step`
+/// áll, triviális (rövid) útnál semmi.
+fn must_text(
+    graph: &CallGraph,
+    must: &[Must],
+    single: Option<(&[NodeId], usize)>,
+    lang: Lang,
+) -> Option<String> {
+    if let Some((steps, min)) = single {
+        let same = must.len() == steps.len()
+            && must
+                .iter()
+                .zip(steps)
+                .all(|(m, &node)| m.sure && m.node == node);
+        if same {
+            return (steps.len() >= min).then(|| {
+                crate::tfl!(
+                    lang,
+                    "must pass: every step",
+                    "minden úton: az út minden lépése"
+                )
+            });
+        }
+    }
+    Some(must_line(graph, must, lang))
 }
 
 /// A két fájl-út közös, egymás utáni elemeinek száma (a célhoz közelebbi fájl nagyobb).
@@ -381,7 +463,9 @@ fn path_to_holder(
         return Some((own, false));
     }
     match find(graph, starts, &[holder], depth) {
-        Outcome::Paths { mut paths, guess } => {
+        Outcome::Paths {
+            mut paths, guess, ..
+        } => {
             paths.truncate(1);
             paths.pop().map(|path| (path, guess))
         }
@@ -407,6 +491,8 @@ pub(crate) fn render_kind(
     let holders: Vec<(NodeId, Vec<Entry>)> = effects::holders(graph, starts, depth + 1, effect);
     let mut lines: Vec<String> = Vec::new();
     let mut shown = 0;
+    // az első mutatott út csomópontjai a kezdő után (a kötelező pontok sorához)
+    let mut first_rest: Vec<NodeId> = Vec::new();
     for (holder, entries) in &holders {
         if shown >= MAX_PATHS {
             break;
@@ -414,6 +500,9 @@ pub(crate) fn render_kind(
         let Some((path, guess)) = path_to_holder(graph, starts, *holder, depth) else {
             continue;
         };
+        if shown == 0 {
+            first_rest = path.nodes[1..].to_vec();
+        }
         shown += 1;
         let from = def_label(graph, path.nodes[0]);
         let count = hops_text(path.hops(), lang);
@@ -436,6 +525,16 @@ pub(crate) fn render_kind(
             &mut lines,
         );
         lines.push(format!("   ⇒ {}", effects::kind_text(effect, entries)));
+    }
+    if shown > 0 {
+        // a fajta minden elért hívási helyének közös kötelező pontjai (hol lehet mindet egy helyen őrizni); a
+        // hordozó maga is lehet, ha a többit is uralja. A `… +N` sor elé: az a lista folytatása.
+        let targets: Vec<NodeId> = holders.iter().map(|(holder, _)| *holder).collect();
+        if let Some(must) = dominators::must_pass(graph, starts, &targets) {
+            // egyetlen hordozó: az út lépései a hordozóval együtt; az 1 ugrásos út magától értetődő
+            let single = (holders.len() == 1).then_some((first_rest.as_slice(), 2));
+            lines.extend(must_text(graph, &must, single, lang));
+        }
     }
     if shown == 0 {
         // a „nincs” csak a követett hívásokra igaz: a vendor-hívások mögé a bejárás nem lát be
@@ -472,7 +571,7 @@ pub(crate) fn render(
     let depth = depth.clamp(1, MAX_DEPTH);
     let mut lines: Vec<String> = Vec::new();
     match outcome {
-        Outcome::Paths { paths, guess } => {
+        Outcome::Paths { paths, guess, must } => {
             let first = &paths[0];
             let from = def_label(graph, first.nodes[0]);
             let to = def_label(graph, first.nodes[first.nodes.len() - 1]);
@@ -496,6 +595,12 @@ pub(crate) fn render(
                 let chain: Vec<String> = other.nodes.iter().map(|&n| def_label(graph, n)).collect();
                 let mark = if other.guesses() > 0 { " ?" } else { "" };
                 lines.push(format!("alt: {}{mark}", chain.join(" → ")));
+            }
+            // a kötelező pontok: több út esetén ez a lényeg; egy útnál rövid alak, ha az út maga
+            if let Some(must) = must {
+                let inner = &first.nodes[1..first.nodes.len() - 1];
+                let single = (paths.len() == 1).then_some((inner, 1));
+                lines.extend(must_text(graph, must, single, lang));
             }
         }
         Outcome::Missing { frontier, capped } => {

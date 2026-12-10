@@ -155,14 +155,14 @@ fn is_help_form(args: &[String]) -> bool {
 }
 
 /// A projekt-gráfból számolt nézetek: nincsenek a formázó-registryben (`ShowCommand::graph_view`).
-const GRAPH_FORMATS: [&str; 2] = ["arch", "unused"];
+const GRAPH_FORMATS: [&str; 3] = ["arch", "unused", "clusters"];
 
 /// A hibaüzenetben felsorolt (felhasználónak szánt) formátumok; a belső nevek (`grep-outline`, `method-index`,
 /// `body`, `jsonl`) érvényesek, de nem hirdetjük őket. Teszt őrzi, hogy mind létezik.
-pub(super) const FORMATS: &str = "outline|api|flow|arch|hotspots|unused|events|summary|stats|coverage|json|mermaid|dot|routes|middleware|validation|jobs|providers|magic|di|views|inertia|ziggy|forms|models|i18n|classes|props|livewire|filament";
+pub(super) const FORMATS: &str = "outline|api|flow|arch|hotspots|unused|clusters|events|summary|stats|coverage|json|mermaid|dot|routes|middleware|validation|jobs|providers|magic|di|views|inertia|ziggy|forms|models|i18n|classes|props|livewire|filament";
 
 /// Gyakori, nem létező formátumnevek → a nézet, amelyik azt tudja (és hogy mit ad).
-const FORMAT_ALIASES: [(&[&str], &str, &str, &str); 6] = [
+const FORMAT_ALIASES: [(&[&str], &str, &str, &str); 7] = [
     (
         &[
             "nplus1", "n+1", "n1", "nplusone", "loops", "loop", "branches", "queries",
@@ -189,6 +189,19 @@ const FORMAT_ALIASES: [(&[&str], &str, &str, &str); 6] = [
         "unused",
         "methods nobody calls",
         "senki által nem hívott metódusok",
+    ),
+    (
+        &[
+            "features",
+            "feature",
+            "slices",
+            "communities",
+            "community",
+            "cluster",
+        ],
+        "clusters",
+        "files that form one feature",
+        "az egy funkciót alkotó fájlok",
     ),
     (
         &["pagerank", "centrality", "central", "hot", "top"],
@@ -394,7 +407,7 @@ mod tests {
             );
         }
         let typo = unknown_format("hotspot", Lang::En).unwrap();
-        assert!(typo.starts_with("Unknown format: hotspot; did you mean hotspots? (outline|api|flow|arch|hotspots|unused|events|"), "{typo}");
+        assert!(typo.starts_with("Unknown format: hotspot; did you mean hotspots? (outline|api|flow|arch|hotspots|unused|clusters|events|"), "{typo}");
         let other = unknown_format("nope", Lang::Hu).unwrap();
         assert!(
             other.starts_with("Ismeretlen formátum: nope (outline|"),
