@@ -150,8 +150,8 @@ An empty or wrong result comes with a hint (`no call target matches …`, `Did y
   `Ctrl::method`, a URI, `Pages/X.vue`): the whole chain in <= 30 lines (route, middleware, action, rules, models, page + props).
   `trace <route|Ctrl::method> --effects [--depth N]` = what side effects it can cause (db, event → listener, queue, mail, http, cache, files, log) with `file:line`; `?` = name-only.
   `trace <Ctrl::method|file::method> --budget [N]` = what to read to change it in ~N tokens (default 600): body, callers with call sites, callee signatures, event / job wiring, tests.
-  `trace A --to B [--depth N]` = the call path A → B (steps with call-site `file:line`, event → listener hops, `alt:` routes; none: nearest reached methods).
-- **"What does my current change affect":** `callgraph.sh impact` after editing (the git diff → changed symbols, callers, routes, pages, tests to run).
+  `trace A --to B [--depth N]` = the call path A → B (steps with call-site `file:line`, event → listener hops, `alt:` routes; none: nearest reached methods; ends with `must pass:` = every path goes through these; B may be `"db write"`). `--budget` picks items by graph closeness.
+- **"What does my current change affect":** `callgraph.sh impact` after editing (the git diff → changed symbols, callers, routes, pages, tests to run: `tests (N): file::test (3 hops)`, then `run:` command).
 - **"Who calls this / what does it affect if I change it":** `callgraph.sh <dir> --grep '(^|::|\.|->)name$' --depth 2`
   (the name pattern catches every call) → `callgraph.sh <caller file>::<caller method> --body`.
 - **Unfamiliar project:** `callgraph.sh profile` (architecture, layers) → `locate <terms>` → the outline of the files it lists → `--body`.
