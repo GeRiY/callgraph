@@ -76,7 +76,7 @@ fn view_struct_is_component_with_wrappers() {
 fn body_is_a_computed_method_with_swiftui_calls() {
     let g = graph(VIEW);
     let body = g.methods.iter().find(|m| m.name == "body").unwrap();
-    assert_eq!(body.kind.as_deref(), Some("computed"));
+    assert_eq!(body.kind.as_deref(), Some(crate::lang::kotlin::GETTER_KIND));
     assert_eq!(body.return_type.as_deref(), Some("some View"));
     assert_eq!((body.line, body.end_line), (9, Some(16)));
     assert_eq!(call(&g, "VStack").category, "swiftui_view");
@@ -197,4 +197,96 @@ fn control_flow_if_switch_guard() {
         .collect();
     assert_eq!(labels, vec!["if (x == 1)", "elseif (x == 2)", "else"]);
     assert_eq!(g.control_flow[2].branches[1].label, "default");
+}
+
+/// Terepi visszajelzés (iOS-agent): számított tulajdonság, nagybetűs függvényhívás, helyi `let`-ek.
+const FIELD: &str = r#"import SwiftUI
+
+func L(_ key: String) -> String { NSLocalizedString(key, comment: "") }
+
+struct ChatView: View {
+    let items: [Item]
+    let pending: [Item]
+
+    var body: some View {
+        VStack {
+            Text(L("chat.title"))
+            Text(T("chat.subtitle"))
+            Badge(count: items.count)
+        }
+    }
+
+    var list: [Item] {
+        let all = items + pending
+        let ids = Set(all.map(\.id))
+        let byName = { (a: Item, b: Item) in a.name < b.name }
+        return all.filter { ids.contains($0.id) }.sorted(by: byName)
+    }
+
+    func refresh() {
+        let all = load()
+        func keep(_ i: Item) -> Bool { i.id > 0 }
+        let format: (Item) -> String = { $0.name }
+        print(format(all[0]), keep(all[0]))
+    }
+
+    func load() -> [Item] { [] }
+}
+"#;
+
+#[test]
+fn computed_properties_are_getters_not_methods() {
+    let g = graph(FIELD);
+    for (name, ty) in [("body", "some View"), ("list", "[Item]")] {
+        let m = g.methods.iter().find(|m| m.name == name).unwrap();
+        assert_eq!(
+            m.kind.as_deref(),
+            Some(crate::lang::kotlin::GETTER_KIND),
+            "{name}"
+        );
+        assert_eq!(m.return_type.as_deref(), Some(ty), "{name}");
+    }
+    let refresh = g.methods.iter().find(|m| m.name == "refresh").unwrap();
+    assert_eq!(refresh.kind.as_deref(), Some("method"));
+}
+
+#[test]
+fn a_capitalized_function_call_is_a_call_not_a_component() {
+    let g = graph(FIELD);
+    // a fájlban `func L(…)`: belső függvényhívás, nem nézet
+    let l = call(&g, "L");
+    assert_eq!(
+        (l.kind.as_str(), l.category.as_str()),
+        ("func_call", "internal_helper")
+    );
+    // másik fájlban deklarált nagybetűs függvény argumentumként (`Text(T("…"))`): függvényhívás
+    let t = call(&g, "T");
+    assert_eq!(
+        (t.kind.as_str(), t.category.as_str()),
+        ("func_call", "global_helper")
+    );
+    // a címkés argumentumú ismeretlen nézet továbbra is komponens
+    assert_eq!(call(&g, "Badge").category, "component_use");
+}
+
+#[test]
+fn local_bindings_and_subscripts_are_not_global_helpers() {
+    let g = graph(FIELD);
+    for local in ["all", "ids", "byName", "format", "keep"] {
+        assert!(
+            !g.calls.iter().any(|c| c.target == local),
+            "{local}: {:?}",
+            g.calls
+        );
+    }
+    assert!(
+        !g.calls
+            .iter()
+            .any(|c| c.category == "global_helper" && c.target != "T"),
+        "{:?}",
+        g.calls
+    );
+    // a valódi hívások maradnak
+    assert_eq!(call(&g, "load").caller.as_deref(), Some("refresh"));
+    assert_eq!(call(&g, "all.filter").caller.as_deref(), Some("list"));
 }

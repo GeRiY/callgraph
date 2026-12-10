@@ -26,6 +26,9 @@ pub(crate) struct CallInfo {
     /// A fogadó deklarált típusa, ha a deklarációból kiderül (`@Environment(\.modelContext) var context` →
     /// `ModelContext`).
     pub recv_type: Option<String>,
+    /// Függvényszerű nagybetűs hívás (`Text(L("key"))`): egy másik hívás címke nélküli argumentuma, csupa címke
+    /// nélküli argumentummal és trailing closure nélkül — a nézet-példányosítás (`Row(item: x)`) nem ilyen.
+    pub fn_like: bool,
 }
 
 /// A fájl ismert nevei: a típusok (nézet-e) és a fájlban definiált függvények.
@@ -86,15 +89,16 @@ fn is_type_name(name: &str) -> bool {
     name.chars().next().is_some_and(char::is_uppercase)
 }
 
-/// `self.x()` vagy a fájlban definiált függvény puszta hívása → `internal_helper`.
+/// `self.x()` vagy a fájlban definiált függvény puszta hívása → `internal_helper`. A nagybetűs név is az, ha a
+/// fájl `func`-ként deklarálja és nem típus (`func L(_ key: String)` → `L("key")` hívás, nem nézet).
 struct Internal;
 impl Rule<CategorizeInput<'_>> for Internal {
     type Output = &'static str;
     fn apply(&self, i: &CategorizeInput<'_>) -> Option<&'static str> {
         let c = i.call;
         let local = i.symbols.functions.contains(&c.name);
-        ((c.on_self && local) || (!c.member && !is_type_name(&c.name) && local))
-            .then_some("internal_helper")
+        let not_type = !i.symbols.types.contains_key(&c.name);
+        ((c.on_self && local) || (!c.member && not_type && local)).then_some("internal_helper")
     }
 }
 
@@ -130,6 +134,8 @@ impl Rule<CategorizeInput<'_>> for Constructor {
             Some(false) => "instantiation",
             None if is_in(SWIFTUI_VIEWS, &c.name) => "swiftui_view",
             None if is_in(NATIVE_TYPES, &c.name) => "native_swift",
+            // ismeretlen, függvényszerű hívás (`Text(L("key"))`): függvény, nem nézet (`FreeFunction`)
+            None if c.fn_like => return None,
             None if c.in_view => "component_use",
             None => "instantiation",
         })
@@ -236,6 +242,35 @@ mod tests {
             ..bare("Unknown")
         };
         assert_eq!(cat(in_view), "component_use");
+    }
+
+    #[test]
+    fn a_capitalized_function_call_is_not_a_view() {
+        // a fájl `func L(_:)`-t deklarál: a nézet-törzsben is függvényhívás
+        let mut own = symbols();
+        own.functions.insert("L".into());
+        let in_view = CallInfo {
+            in_view: true,
+            ..bare("L")
+        };
+        assert_eq!(
+            Categorizer::default().categorize(&in_view, &own),
+            "internal_helper"
+        );
+        // másik fájlban deklarált `L`: `Text(L("key"))` függvényszerű argumentum → függvény, nem komponens
+        let fn_like = CallInfo {
+            in_view: true,
+            fn_like: true,
+            ..bare("L")
+        };
+        assert_eq!(cat(fn_like), "global_helper");
+        // az ismert nézet-típus függvényszerű alakban is komponens
+        let row = CallInfo {
+            in_view: true,
+            fn_like: true,
+            ..bare("TodoRow")
+        };
+        assert_eq!(cat(row), "component_use");
     }
 
     #[test]

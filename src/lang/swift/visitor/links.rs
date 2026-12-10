@@ -365,6 +365,7 @@ impl SwiftVisitor<'_, '_> {
             chained: false,
             in_view: scope.in_view,
             recv_type: None,
+            fn_like: false,
         };
         let category = self.categorizer.categorize(&info, &self.symbols);
         b.call(Call {
@@ -436,6 +437,7 @@ impl SwiftVisitor<'_, '_> {
             chained: false,
             in_view: scope.in_view,
             recv_type: None,
+            fn_like: false,
         };
         let category = self.categorizer.categorize(&info, &self.symbols);
         let start = line(node);

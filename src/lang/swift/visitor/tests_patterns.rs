@@ -265,7 +265,10 @@ fn foreach_rows_and_view_properties_belong_to_their_members() {
     );
     // `var header: some View { … }` nézet-tag: a hívásai hozzá tartoznak
     let header = g.methods.iter().find(|m| m.name == "header").unwrap();
-    assert_eq!(header.kind.as_deref(), Some("computed"));
+    assert_eq!(
+        header.kind.as_deref(),
+        Some(crate::lang::kotlin::GETTER_KIND)
+    );
     let text = call(&g, "Text");
     assert_eq!(
         (text.caller.as_deref(), text.container.as_deref()),

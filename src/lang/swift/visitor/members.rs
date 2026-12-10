@@ -105,7 +105,9 @@ impl SwiftVisitor<'_, '_> {
         if let Some(computed) = node.child_by_field_name("computed_value") {
             let in_view = declared.as_deref().is_some_and(is_view_type)
                 || self.attributes(node).iter().any(|a| a == "@ViewBuilder");
-            let kind = "computed";
+            // számított tulajdonság: olvasás, nem hívás — a Kotlin property-getterrel azonos fajta, így az outline
+            // `body: some View  L6-11 [get]` alakban írja (nem `body()`)
+            let kind = crate::lang::kotlin::GETTER_KIND;
             self.add_member_method(
                 node,
                 container,
@@ -322,11 +324,18 @@ impl SwiftVisitor<'_, '_> {
         out
     }
 
-    /// A törzs `let` / `var` deklarációi (beágyazott típus / függvény nélkül).
+    /// A törzs `let` / `var` deklarációi és a beágyazott függvények nevei (típus nélkül; a beágyazott típus /
+    /// függvény belsejébe nem lép): a hívásuk helyi, nem `global_helper`.
     fn collect_locals(&self, node: Node<'_>, out: &mut HashMap<String, String>) {
         for child in named_children(node) {
             match child.kind() {
-                "class_declaration" | "function_declaration" => continue,
+                "class_declaration" => continue,
+                "function_declaration" => {
+                    if let Some(name) = child.child_by_field_name("name") {
+                        out.entry(self.text(name).to_string()).or_default();
+                    }
+                    continue;
+                }
                 "property_declaration" => {
                     if let Some((name, ty)) = scan::property_type(self.parsed, child) {
                         out.entry(name).or_insert(ty);

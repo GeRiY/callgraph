@@ -86,7 +86,7 @@ fn outline_shows_swiftui_component() {
         "component ContentView implements View  L4-40",
         "@State newTitle: String",
         "@EnvironmentObject settings: AppSettings",
-        "  body()  L11-32",
+        "  body: some View  L11-32 [get]",
         "    swiftui_view Button, HStack, List, NavigationStack, TextField, VStack",
         "    component_use TodoRow",
         "    internal_helper addTodo",

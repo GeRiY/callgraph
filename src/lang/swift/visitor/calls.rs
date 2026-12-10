@@ -29,6 +29,11 @@ impl SwiftVisitor<'_, '_> {
         let Some(callee) = self.callee(expr) else {
             return;
         };
+        // `all[0]` (a tree-sitter-swift hívásként adja) nem hívás; a helyi `let` / paraméter / beágyazott `func`
+        // hívása (`format(x)`, closure) sem projekt-él: nem `global_helper`
+        if is_subscript(node) || (!callee.member && scope.locals.contains_key(&callee.name)) {
+            return;
+        }
         let on_self = callee
             .path
             .as_deref()
@@ -49,11 +54,14 @@ impl SwiftVisitor<'_, '_> {
                 Some(Receiver::Typed(ty)) => Some(ty.clone()),
                 _ => None,
             },
+            fn_like: !callee.member && function_like(node),
         };
         let mut category = self.categorizer.categorize(&info, &self.symbols);
         let mut kind = if callee.member {
             "method_call"
-        } else if callee.name.chars().next().is_some_and(char::is_uppercase) {
+        } else if callee.name.chars().next().is_some_and(char::is_uppercase)
+            && !matches!(category, "internal_helper" | "global_helper")
+        {
             "new"
         } else {
             "func_call"
@@ -251,4 +259,47 @@ impl SwiftVisitor<'_, '_> {
             .collect();
         (!args.is_empty()).then_some(args)
     }
+}
+
+/// A hívás zárójeles argumentumlistája (`value_arguments`) és hogy van-e trailing closure-je.
+fn arguments_of(node: Node<'_>) -> (Option<Node<'_>>, bool) {
+    let Some(suffix) = named_children(node)
+        .into_iter()
+        .find(|c| c.kind() == "call_suffix")
+    else {
+        return (None, false);
+    };
+    let parts = named_children(suffix);
+    let trailing = parts.iter().any(|c| c.kind() == "lambda_literal");
+    let arguments = parts.into_iter().find(|c| c.kind() == "value_arguments");
+    (arguments, trailing)
+}
+
+/// Indexelés (`all[0]`, `cache[key]`): a tree-sitter-swift `call_expression`-ként adja, `[`-rel nyíló
+/// argumentumlistával.
+fn is_subscript(node: Node<'_>) -> bool {
+    arguments_of(node)
+        .0
+        .and_then(|arguments| arguments.child(0))
+        .is_some_and(|open| open.kind() == "[")
+}
+
+/// Függvényszerű hívás (`Text(L("key"))`): egy másik hívás címke nélküli argumentuma, legalább egy, csupa címke
+/// nélküli argumentummal és trailing closure nélkül. A nézet-példányosítás (`Row(item: x)`,
+/// `NavigationLink(destination: Detail(item: x))`, `Card { … }`) nem ilyen.
+fn function_like(node: Node<'_>) -> bool {
+    let unlabeled_argument = node
+        .parent()
+        .is_some_and(|p| p.kind() == "value_argument" && p.child_by_field_name("name").is_none());
+    if !unlabeled_argument {
+        return false;
+    }
+    let (Some(arguments), false) = arguments_of(node) else {
+        return false;
+    };
+    let args: Vec<Node<'_>> = named_children(arguments)
+        .into_iter()
+        .filter(|c| c.kind() == "value_argument")
+        .collect();
+    !args.is_empty() && args.iter().all(|a| a.child_by_field_name("name").is_none())
 }
