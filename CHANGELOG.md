@@ -5,6 +5,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+## [1.6.1] — 2026-12-11
+
+### Changed
+
+- **The update notice reaches you sooner and in more places:** the background check now runs every 6 hours instead of
+  once a day, so a new release is noticed the same day. On a dev build it also reports a newer dev build
+  (`callgraph.sh update --dev`); `CALLGRAPH_UPDATE_DEV_CHECK=0` turns that off. The notice now also appears in MCP
+  tool results (also with `--auto-update`) and in the opt-in PreToolUse hook (as a message to you), about every
+  4 hours per channel. It is worded so the agent passes it on to you. It never appears in machine output
+  (`--format json`, jsonl, mermaid, dot).
+
+### Fixed
+
+- **Swift outlines are cleaner:** a computed property (`var body: some View { … }`) shows as a property with `[get]`,
+  not as a `body()` method. A capitalized function call such as `L("key")` stays a function call and is no longer
+  taken for a SwiftUI view. Local `let` bindings, nested functions and subscripts (`all[0]`) inside a body are no
+  longer reported as global helpers.
+
 ## [1.6.0] — 2026-12-10
 
 ### Added
@@ -1885,7 +1903,8 @@ First release.
 - Built-in update: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Prebuilt packages for macOS (arm64, x86_64), Linux (x86_64, ARM64, static musl) and Windows.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.6.0...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.6.1...develop
+[1.6.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.6.1
 [1.6.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.6.0
 [1.5.2]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.2
 [1.5.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.1
