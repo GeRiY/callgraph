@@ -8,6 +8,18 @@ Minden kiadás dátummal, a legújabb elöl: mi új, mi változott és mi javult
 
 [A legújabb verzió telepítése](https://callgraph.eu/hu/#install)[Legfrissebb kiadás a GitHubon](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.6.1 — 2026-12-11
+
+[Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.6.1)
+
+### Változás
+
+- **A frissítési értesítés hamarabb és több helyen ér el:** a háttér-ellenőrzés most 6 óránként fut a napi egy helyett, így az új kiadást még aznap észreveszi. Dev buildről az újabb dev buildet is jelzi (`callgraph.sh update --dev`); a `CALLGRAPH_UPDATE_DEV_CHECK=0` kikapcsolja. Az értesítés megjelenik az MCP-eszközök eredményében is (`--auto-update` mellett is), és az opt-in PreToolUse hookban (üzenetként neked), csatornánként nagyjából 4 óránként. Úgy van megfogalmazva, hogy az agent továbbadja neked. Gépi kimenetben (`--format json`, jsonl, mermaid, dot) soha nem jelenik meg.
+
+### Javítás
+
+- **A Swift outline tisztább:** a számított property (`var body: some View { … }`) property-ként látszik `[get]` jelöléssel, nem `body()` metódusként. A nagybetűs függvényhívás, például az `L("key")`, függvényhívás marad, és nem veszi SwiftUI nézetnek. A törzsön belüli lokális `let` kötések, beágyazott függvények és subscriptek (`all[0]`) már nem kerülnek globális helperként a jelentésbe.
+
 ## v1.6.0 — 2026-12-10
 
 [Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.6.0)

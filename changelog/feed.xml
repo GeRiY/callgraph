@@ -5,9 +5,18 @@
   <link rel="self" type="application/atom+xml" href="https://callgraph.eu/changelog/feed.xml"/>
   <link rel="alternate" type="text/html" href="https://callgraph.eu/changelog/"/>
   <id>https://callgraph.eu/changelog/</id>
-  <updated>2026-12-10T00:00:00Z</updated>
+  <updated>2026-12-11T00:00:00Z</updated>
   <author><name>Gergő Makra</name></author>
   <icon>https://callgraph.eu/assets/favicon.svg</icon>
+  <entry>
+    <title>callgraph v1.6.1</title>
+    <link rel="alternate" type="text/html" href="https://callgraph.eu/changelog/#v1.6.1"/>
+    <link rel="related" type="text/html" href="https://github.com/GeRiY/callgraph/releases/tag/v1.6.1"/>
+    <id>https://github.com/GeRiY/callgraph/releases/tag/v1.6.1</id>
+    <updated>2026-12-11T00:00:00Z</updated>
+    <published>2026-12-11T00:00:00Z</published>
+    <content type="html">&lt;h3&gt;Changed&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;&lt;b&gt;The update notice reaches you sooner and in more places:&lt;/b&gt; the background check now runs every 6 hours instead of once a day, so a new release is noticed the same day. On a dev build it also reports a newer dev build (&lt;code&gt;callgraph.sh update --dev&lt;/code&gt;); &lt;code&gt;CALLGRAPH_UPDATE_DEV_CHECK=0&lt;/code&gt; turns that off. The notice now also appears in MCP tool results (also with &lt;code&gt;--auto-update&lt;/code&gt;) and in the opt-in PreToolUse hook (as a message to you), about every 4 hours per channel. It is worded so the agent passes it on to you. It never appears in machine output (&lt;code&gt;--format json&lt;/code&gt;, jsonl, mermaid, dot).&lt;/li&gt;&lt;/ul&gt;&lt;h3&gt;Fixed&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;&lt;b&gt;Swift outlines are cleaner:&lt;/b&gt; a computed property (&lt;code&gt;var body: some View { … }&lt;/code&gt;) shows as a property with &lt;code&gt;[get]&lt;/code&gt;, not as a &lt;code&gt;body()&lt;/code&gt; method. A capitalized function call such as &lt;code&gt;L(&quot;key&quot;)&lt;/code&gt; stays a function call and is no longer taken for a SwiftUI view. Local &lt;code&gt;let&lt;/code&gt; bindings, nested functions and subscripts (&lt;code&gt;all[0]&lt;/code&gt;) inside a body are no longer reported as global helpers.&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
   <entry>
     <title>callgraph v1.6.0</title>
     <link rel="alternate" type="text/html" href="https://callgraph.eu/changelog/#v1.6.0"/>

@@ -8,6 +8,18 @@ Every release with its date, newest first: what was added, changed and fixed. Do
 
 [Install the latest version](https://callgraph.eu/#install)[Latest release on GitHub](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.6.1 — 2026-12-11
+
+[Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.6.1)
+
+### Changed
+
+- **The update notice reaches you sooner and in more places:** the background check now runs every 6 hours instead of once a day, so a new release is noticed the same day. On a dev build it also reports a newer dev build (`callgraph.sh update --dev`); `CALLGRAPH_UPDATE_DEV_CHECK=0` turns that off. The notice now also appears in MCP tool results (also with `--auto-update`) and in the opt-in PreToolUse hook (as a message to you), about every 4 hours per channel. It is worded so the agent passes it on to you. It never appears in machine output (`--format json`, jsonl, mermaid, dot).
+
+### Fixed
+
+- **Swift outlines are cleaner:** a computed property (`var body: some View { … }`) shows as a property with `[get]`, not as a `body()` method. A capitalized function call such as `L("key")` stays a function call and is no longer taken for a SwiftUI view. Local `let` bindings, nested functions and subscripts (`all[0]`) inside a body are no longer reported as global helpers.
+
 ## v1.6.0 — 2026-12-10
 
 [Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.6.0)
