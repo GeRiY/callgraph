@@ -1,6 +1,7 @@
 //! A háttér-ellenőrzés állapota: `<skill>/update-check.json` (felhasználói adat, a csomagban nincs, a frissítés
 //! nem írja felül). Hiányzó vagy sérült fájl = üres állapot (azonnal esedékes ellenőrzés).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -16,12 +17,22 @@ pub(crate) struct CheckState {
     pub(crate) checked_at: u64,
     /// A legutóbbi stabil kiadás verziója (`x.y.z`); `null`, ha nincs / ismeretlen.
     pub(crate) latest: Option<String>,
-    /// Az utolsó értesítés ideje.
-    pub(crate) notified_at: Option<u64>,
-    /// Melyik verzióról szólt az utolsó értesítés.
-    pub(crate) notified_version: Option<String>,
+    /// A gördülő dev-kiadás verziója (`X.Y.Z-dev.<sha7>`); csak dev-buildről nézzük, különben `null`.
+    pub(crate) dev_latest: Option<String>,
+    /// Csatornánként (`cli` / `mcp` / `hook`, lásd `Channel`) az utolsó értesítés ideje és verziója.
+    pub(crate) notices: BTreeMap<String, Notified>,
     /// Az MCP-szerver utolsó automatikus frissítési kísérlete (`callgraph mcp --auto-update`), unix-másodperc.
     pub(crate) auto_update_at: Option<u64>,
+}
+
+/// Egy csatorna utolsó értesítése.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Notified {
+    /// Unix-másodperc.
+    pub(crate) at: u64,
+    /// Melyik verzióról szólt.
+    pub(crate) version: String,
 }
 
 impl CheckState {
@@ -60,17 +71,28 @@ mod tests {
         let state = CheckState {
             checked_at: 100,
             latest: Some("0.2.0".into()),
-            notified_at: None,
-            notified_version: None,
+            dev_latest: None,
+            notices: BTreeMap::from([(
+                "mcp".to_owned(),
+                Notified {
+                    at: 90,
+                    version: "0.2.0".into(),
+                },
+            )]),
             auto_update_at: None,
         };
         state.save(&file).unwrap();
         assert_eq!(CheckState::load(&file), state);
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\"checked_at\": 100") && text.contains("\"notified_at\": null"));
+        assert!(text.contains("\"checked_at\": 100") && text.contains("\"dev_latest\": null"));
         std::fs::write(&file, "{ broken").unwrap();
         assert_eq!(CheckState::load(&file), CheckState::default());
-        std::fs::write(&file, r#"{"latest": "0.3.0"}"#).unwrap();
+        // a régi (1.6.0 előtti) mezők nem zavarnak
+        std::fs::write(
+            &file,
+            r#"{"latest": "0.3.0", "notified_at": 5, "notified_version": "0.3.0"}"#,
+        )
+        .unwrap();
         assert_eq!(CheckState::load(&file).latest.as_deref(), Some("0.3.0"));
         let _ = std::fs::remove_dir_all(dir);
     }

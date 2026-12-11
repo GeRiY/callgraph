@@ -183,16 +183,17 @@ Update (from GitHub Releases; projects.json, lang, errors.jsonl, feedback.jsonl,
   bash ~/.claude/skills/callgraph/callgraph.sh update --from <zip>    install from a local zip / URL (callgraph-<os>-<arch>.zip)
   bash ~/.claude/skills/callgraph/callgraph.sh update --dev           install the newest dev build of the develop branch
   bash ~/.claude/skills/callgraph/callgraph.sh update --check --dev   is there a newer dev build? (X.Y.Z-dev.<commit>)
-  Dev builds may be unstable; a plain update goes back to the latest stable release. The automatic check and
-  --auto-update stay on stable releases (on a dev build only a newer stable version counts).
+  Dev builds may be unstable; a plain update goes back to the latest stable release. --auto-update stays on stable
+  releases; on a dev build the automatic check also reports a newer dev build (off: CALLGRAPH_UPDATE_DEV_CHECK=0).
   The download is verified against the release's SHA256SUMS (nothing is installed on a mismatch or if it is missing);
   --insecure-skip-checksum skips this. --from: verified by --sha256 <hex> or a SHA256SUMS next to the zip, else a warning.
-  Automatic check: at most once a day, in the background; a newer release adds one "ℹ callgraph X is available" line
-  to the end of the output. Off: CALLGRAPH_UPDATE_CHECK=0 (also off when CI is set or outside a skill installation).
-  MCP server: "args": ["mcp", "--auto-update"] (recommended) installs a newer release at server start (at most once a
-  day, SHA256SUMS required, same files as update) and restarts itself; on any failure it runs the current version and
-  writes one line to stderr. Without the flag the first tool result of a session gets the "ℹ callgraph X is available"
-  line. Both only write into the skill dir; CALLGRAPH_UPDATE_CHECK=0 turns off all network access.
+  Automatic check: in the background, at most every 6 hours; a newer release adds one "ℹ callgraph X is available"
+  line to the end of the output (at most every 4 hours each in CLI output, MCP results and hooks; never in json,
+  jsonl, mermaid or dot). Off: CALLGRAPH_UPDATE_CHECK=0 (also off when CI is set or outside a skill installation).
+  MCP server: "args": ["mcp", "--auto-update"] (recommended) installs a newer release at server start (at most every
+  6 hours, SHA256SUMS required, same files as update) and restarts itself; on any failure it runs the current version
+  and writes one line to stderr. During a session a tool result gets the "ℹ callgraph X is available" line, with or
+  without the flag. Both only write into the skill dir; CALLGRAPH_UPDATE_CHECK=0 turns off all network access.
   Anonymous daily count: once a day, on first use, the version, platform and three yes/no flags go to
   check.callgraph.eu (no ID, no IP stored). Off: CALLGRAPH_COUNT=0 or DO_NOT_TRACK=1 (also with CALLGRAPH_UPDATE_CHECK=0);
   DO_NOT_TRACK=1 also stops the opt-in telemetry. CALLGRAPH_COUNT=1 turns the daily count back on despite

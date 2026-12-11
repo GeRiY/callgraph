@@ -219,8 +219,25 @@ impl HookCommand {
         }
     }
 
-    /// A hook kimenete a bemeneti JSON-ra (`None`: nincs tipp). Munkamenetenként egy minta egyszer.
+    /// A frissítés-ellenőrzés a hookok csatornáján (`SessionStart` és a `PreToolUse` tipp közösen).
+    fn update_check(&self) -> crate::update::check::UpdateCheck {
+        crate::update::check::UpdateCheck::from_env(&self.home)
+            .with_channel(crate::update::check::Channel::Hook)
+    }
+
+    /// A hook kimenete a bemeneti JSON-ra (`None`: nincs mit mondani): a tipp, és / vagy a frissítés-értesítés
+    /// (a hook-csatornán legfeljebb 4 óránként; a felhasználónak `systemMessage`, az agentnek `additionalContext`),
+    /// így egy napokig futó session is megtudja az új kiadást.
     pub(crate) fn nudge_output(&self, json: &str) -> Option<String> {
+        let check = self.update_check();
+        let update = check
+            .poll(crate::update::check::now_secs(), true)
+            .map(|notice| check.line(&notice));
+        pre_nudge::render_with_update(self.nudge_context(json), update)
+    }
+
+    /// A tipp szövege (`None`: nincs tipp). Munkamenetenként egy minta egyszer.
+    fn nudge_context(&self, json: &str) -> Option<String> {
         let registered: Vec<PathBuf> = ProjectRegistry::load(self.home.registry_file())
             .map(|registry| registry.roots())
             .unwrap_or_default()
@@ -265,7 +282,7 @@ impl HookCommand {
                 .ok()?;
             let _ = handle.write_all(line.as_bytes());
         }
-        Some(pre_nudge::render(&nudge.context))
+        Some(nudge.context)
     }
 
     /// Minden saját hook kivétele, egy írással.
@@ -404,16 +421,8 @@ impl HookCommand {
             && crate::stats::telemetry::Telemetry::from_env(&self.home)
                 .consent()
                 .open();
-        // a meglévő napi frissítés-ellenőrzés: szükség esetén háttérben indul; ha újabbról szólni kell, a sor nem üres
-        let mut notice = Vec::new();
-        crate::update::check::UpdateCheck::from_env(&self.home).after_command(
-            now,
-            true,
-            &mut notice,
-        );
-        let update = (!notice.is_empty())
-            .then(|| crate::update::check::CheckState::load(&self.home.update_check_file()).latest)
-            .flatten();
+        // a frissítés-ellenőrzés hook-csatornája: szükség esetén háttérben indul; értesítés, ha most szólni kell
+        let update = self.update_check().poll(now, true);
         let facts = Facts {
             hook_installed,
             mcp,

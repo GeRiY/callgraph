@@ -1,6 +1,6 @@
 //! Frissítés az MCP-szerverből, két módon (a stdout a protokollé: ide soha semmi nem kerül, csak a stderr-re).
 //!
-//! 1. `callgraph mcp --auto-update` (opt-in): a kézfogás ELŐTT, naponta legfeljebb egyszer (`update-check.json`,
+//! 1. `callgraph mcp --auto-update` (opt-in): a kézfogás ELŐTT, 6 óránként legfeljebb egyszer (`update-check.json`,
 //!    `decide_auto`) megnézi a legutóbbi kiadást; ha újabb, letölti, a `SHA256SUMS` szerint ellenőrzi (kötelező) és
 //!    telepíti — pontosan mint a `self-update` (bináris + skill-fájlok, a felhasználói adat marad) —, majd az új
 //!    binárissal indítja újra magát, ugyanazokkal az argumentumokkal. Az újraindított folyamat a
@@ -8,9 +8,10 @@
 //!    ugyanaz a stdio); Windowson nincs `exec`: az új exe (a telepítő átnevezése után már az eredeti úton) gyerekként
 //!    indul az örökölt stdio-val, a régi folyamat megvárja és a kilépési kódját továbbadja. Bármilyen hibánál
 //!    (offline, rate limit, eltérő összeg, jogosultság) egy sor a stderr-re, és a szerver a jelenlegi verzióval indul.
-//! 2. Kapcsoló nélkül: naponta legfeljebb egy háttér-lekérdezés (szál, rövid időkorláttal; a kérést nem várja meg
-//!    semmi), és ha újabb verzió van, az első sikeres eszköz-eredmény végére egy egysoros értesítés kerül
-//!    (munkamenetenként legfeljebb egyszer; verziónként 24 óránként, közösen a `callgraph.sh` értesítésével).
+//! 2. Mindkét módban: ha a gyorsítótár 6 óránál régebbi, egy eszközhívás leválasztott háttér-ellenőrzést indít (mint a
+//!    `callgraph.sh`; a kérést nem várja meg semmi), és ha újabb verzió van (dev-buildről újabb dev-build is), a
+//!    következő sikeres eszköz-eredmény végére egy egysoros, az agentnek címzett értesítés kerül — verziónként
+//!    legfeljebb 4 óránként, a `callgraph.sh` és a hookok értesítésétől függetlenül (`update::check::Channel::Mcp`).
 //!
 //! Mindkettő kikapcsolva: `CALLGRAPH_UPDATE_CHECK=0`, `CI`, illetve skill-telepítésen kívül (`CheckEnv`).
 //! Csak a skill-mappába ír (állapotfájl, telepítés), projekt-fájlokba soha.
@@ -18,7 +19,6 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::params::{GenerateParams, RenameParams, UndoParams};
@@ -26,8 +26,8 @@ use super::request::ShowQuery;
 use super::runner::QueryRunner;
 use crate::cli::commands::SelfUpdateCommand;
 use crate::skill::SkillHome;
-use crate::update::check::{CheckEnv, CheckState, decide, decide_auto, now_secs, record_latest};
-use crate::update::{BACKGROUND_TIMEOUT, HttpFetcher, Platform, Version, default_source};
+use crate::update::Version;
+use crate::update::check::{Channel, CheckEnv, CheckState, UpdateCheck, decide_auto, now_secs};
 
 /// A kapcsoló az MCP-kliens konfigurációjában: `"args": ["mcp", "--auto-update"]`.
 pub(crate) const AUTO_UPDATE_FLAG: &str = "--auto-update";
@@ -98,8 +98,8 @@ impl AutoUpdate {
         self
     }
 
-    /// A lépés: újraindított folyamatban és kikapcsolt ellenőrzésnél semmi (hálózat sem); különben naponta egyszer
-    /// a frissítés. A kísérlet idejét a hálózat ELŐTT menti; ha nem tudja menteni, nem próbálkozik (különben minden
+    /// A lépés: újraindított folyamatban és kikapcsolt ellenőrzésnél semmi (hálózat sem); különben 6 óránként
+    /// legfeljebb egyszer a frissítés. A kísérlet idejét a hálózat ELŐTT menti; ha nem tudja menteni, nem próbálkozik (különben minden
     /// indítás próbálkozna — és a telepítés sem sikerülne).
     pub(crate) fn run(&self, now: u64, updater: &dyn Updater) -> Outcome {
         if self.reexec || !self.env.enabled() {
@@ -207,123 +207,35 @@ fn restart(binary: &Path) -> std::io::Error {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// 2. Értesítés kapcsoló nélkül
+// 2. Értesítés (mindkét módban)
 
-/// A háttér-lekérdezés: a legutóbbi stabil kiadás verziója (`None`: nincs kiadás; `Err`: hiba).
-type Lookup = Box<dyn FnOnce() -> Result<Option<Version>, ()> + Send>;
-
-/// Az éles háttér-lekérdezés (rövid időkorláttal, mint a `callgraph.sh` háttér-ellenőrzése).
-fn background_lookup() -> Result<Option<Version>, ()> {
-    let fetcher = HttpFetcher::new(BACKGROUND_TIMEOUT);
-    default_source(&Platform::current())
-        .latest(&fetcher)
-        .map(|release| release.map(|r| r.version))
-        .map_err(|_| ())
-}
-
-/// Az „újabb verzió érhető el” értesítés egy MCP-munkamenetre.
+/// Az „újabb verzió érhető el” értesítés egy MCP-munkamenetre: az `update::check` MCP-csatornája. Minden eszközhívás
+/// csak az állapotfájlt olvassa (hálózat soha); ha a gyorsítótár 6 óránál régebbi, leválasztott háttér-ellenőrzést
+/// indít (mint a `callgraph.sh`), így egy napokig futó munkamenet is megtudja az új kiadást. Ugyanarról a verzióról
+/// legfeljebb 4 óránként szól (`NOTICE_REPEAT_SECS`), a CLI-től és a hooktól függetlenül.
 pub(crate) struct UpdateNotice {
-    file: PathBuf,
-    current: Version,
-    update_cmd: String,
-    /// Igaz, amíg ebben a munkamenetben még szólhatunk (legfeljebb egyszer).
-    pending: Mutex<bool>,
-    /// Befejeződött-e (vagy el sem indult) a háttér-lekérdezés; utána már nem várunk értesítésre.
-    lookup_done: Arc<AtomicBool>,
+    check: UpdateCheck,
+    /// Egyszerre egy hívás döntsön (a párhuzamos eszközhívások ne szóljanak kétszer).
+    lock: Mutex<()>,
 }
 
 impl UpdateNotice {
-    /// Indítás: ha esedékes (naponta egyszer, `decide`), a lekérdezés egy háttérszálon fut, az eredményt az
-    /// állapotfájlba írja. Kikapcsolt ellenőrzésnél `None` (semmi nem fut, semmi nem íródik).
-    fn start(
-        home: &SkillHome,
-        env: &CheckEnv,
-        now: u64,
-        current: Version,
-        lookup: Lookup,
-    ) -> Option<Self> {
-        if !env.enabled() {
-            return None;
-        }
-        let file = home.update_check_file();
-        let state = CheckState::load(&file);
-        let lookup_done = Arc::new(AtomicBool::new(true));
-        // a `checked_at` azonnal beírva, hogy a párhuzamos futások ne kérdezzenek le még egyszer
-        let stamped = CheckState {
-            checked_at: now,
-            ..state.clone()
-        };
-        if decide(&state, now, &current, true).spawn && stamped.save(&file).is_ok() {
-            lookup_done.store(false, Ordering::Release);
-            let done = Arc::clone(&lookup_done);
-            let home = home.clone();
-            let spawned = std::thread::Builder::new()
-                .name("callgraph-update-check".into())
-                .spawn(move || {
-                    record_latest(&home, now_secs(), lookup());
-                    done.store(true, Ordering::Release);
-                });
-            if spawned.is_err() {
-                lookup_done.store(true, Ordering::Release);
-            }
-        }
-        Some(Self {
-            file,
-            current,
-            update_cmd: home.script("callgraph.sh"),
-            pending: Mutex::new(true),
-            lookup_done,
+    /// Kikapcsolt ellenőrzésnél `None` (semmi nem fut, semmi nem íródik).
+    fn new(check: UpdateCheck) -> Option<Self> {
+        check.enabled().then(|| Self {
+            check: check.with_channel(Channel::Mcp),
+            lock: Mutex::new(()),
         })
     }
 
-    /// Az értesítő sor, ha most kell szólni (csak fájl-olvasás, hálózat soha). Munkamenetenként legfeljebb egyszer;
-    /// ha nincs mit mondani és a háttér-lekérdezés már véget ért, többé nem is néz.
+    /// Az értesítő sor, ha most kell szólni.
     pub(crate) fn take(&self, now: u64) -> Option<String> {
-        let mut pending = self.pending.lock().ok()?;
-        if !*pending {
-            return None;
-        }
-        // előbb a jelző, aztán az állapot: egy közben befejeződő lekérdezés eredménye így nem vész el
-        let finished = self.lookup_done.load(Ordering::Acquire);
-        let state = CheckState::load(&self.file);
-        let Some(latest) = decide(&state, now, &self.current, true).notice else {
-            if finished {
-                *pending = false;
-            }
-            return None;
-        };
-        *pending = false;
-        let next = CheckState {
-            notified_at: Some(now),
-            notified_version: Some(latest.to_string()),
-            ..state
-        };
-        let _ = next.save(&self.file);
-        Some(notice_line(&latest, &self.current, &self.update_cmd))
-    }
-
-    #[cfg(test)]
-    fn wait_for_lookup(&self) {
-        for _ in 0..500 {
-            if self.lookup_done.load(Ordering::Acquire) {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        panic!("the background lookup did not finish");
+        let _guard = self.lock.lock().ok()?;
+        self.check.poll_line(now, true)
     }
 }
 
-/// Az MCP-értesítés: `ℹ callgraph X is available (installed: Y) — update: <skill>/callgraph.sh update, or add
-/// --auto-update to the MCP config`.
-fn notice_line(latest: &Version, current: &Version, update_cmd: &str) -> String {
-    crate::tf!(
-        "ℹ callgraph {latest} is available (installed: {current}) — update: {update_cmd} update, or add --auto-update to the MCP config",
-        "ℹ callgraph {latest} elérhető (telepítve: {current}) — frissítés: {update_cmd} update, vagy add hozzá a --auto-update-et az MCP-konfighoz"
-    )
-}
-
-/// A lekérdezés-végrehajtó csomagolása: az első sikeres eredmény végére kerül az értesítés (ha van).
+/// A lekérdezés-végrehajtó csomagolása: a sikeres eredmény végére kerül az értesítés, ha most esedékes.
 struct NoticeRunner {
     inner: Arc<dyn QueryRunner>,
     notice: UpdateNotice,
@@ -394,25 +306,14 @@ impl QueryRunner for NoticeRunner {
     }
 }
 
-/// A szerver végrehajtója az értesítéssel (kapcsoló nélküli mód); kikapcsolt ellenőrzésnél változatlan.
+/// A szerver végrehajtója az értesítéssel (mindkét módban: `--auto-update` mellett is, hiszen az csak indításkor
+/// frissít); kikapcsolt ellenőrzésnél változatlan.
 pub(crate) fn with_notice(runner: Arc<dyn QueryRunner>, home: &SkillHome) -> Arc<dyn QueryRunner> {
-    with_notice_from(
-        runner,
-        home,
-        &CheckEnv::from_process(),
-        Version::current(),
-        Box::new(background_lookup),
-    )
+    with_notice_from(runner, UpdateCheck::from_env(home))
 }
 
-fn with_notice_from(
-    runner: Arc<dyn QueryRunner>,
-    home: &SkillHome,
-    env: &CheckEnv,
-    current: Version,
-    lookup: Lookup,
-) -> Arc<dyn QueryRunner> {
-    match UpdateNotice::start(home, env, now_secs(), current, lookup) {
+fn with_notice_from(runner: Arc<dyn QueryRunner>, check: UpdateCheck) -> Arc<dyn QueryRunner> {
+    match UpdateNotice::new(check) {
         Some(notice) => Arc::new(NoticeRunner {
             inner: runner,
             notice,

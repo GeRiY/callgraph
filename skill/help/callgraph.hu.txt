@@ -186,16 +186,18 @@ Frissítés (a GitHub Releases-ből; a projects.json, a lang, az errors.jsonl, a
   bash ~/.claude/skills/callgraph/callgraph.sh update --from <zip>    telepítés helyi zipből / címről (callgraph-<os>-<arch>.zip)
   bash ~/.claude/skills/callgraph/callgraph.sh update --dev           a develop ág legújabb dev-buildjének telepítése
   bash ~/.claude/skills/callgraph/callgraph.sh update --check --dev   van-e újabb dev-build? (X.Y.Z-dev.<commit>)
-  A dev-build lehet instabil; a sima update visszavisz a legutóbbi stabil kiadásra. Az automatikus ellenőrzés és az
-  --auto-update a stabil kiadásoknál marad (dev-buildről csak egy újabb stabil verzió számít).
+  A dev-build lehet instabil; a sima update visszavisz a legutóbbi stabil kiadásra. Az --auto-update a stabil
+  kiadásoknál marad; dev-buildről az automatikus ellenőrzés egy újabb dev-buildről is szól (ki: CALLGRAPH_UPDATE_DEV_CHECK=0).
   A letöltést a kiadás SHA256SUMS fájlja szerint ellenőrzi (eltérésnél vagy ha hiányzik, semmit nem telepít);
   --insecure-skip-checksum kihagyja. --from: a --sha256 <hex> vagy a zip melletti SHA256SUMS szerint, különben figyelmeztet.
-  Automatikus ellenőrzés: naponta legfeljebb egyszer, a háttérben; újabb kiadásnál egy „ℹ callgraph X elérhető” sor
-  kerül a kimenet végére. Kikapcsolás: CALLGRAPH_UPDATE_CHECK=0 (CI mellett és skill-telepítésen kívül magától ki van kapcsolva).
-  MCP-szerver: a "args": ["mcp", "--auto-update"] (ajánlott) a szerver indításakor telepíti az újabb kiadást (naponta
-  legfeljebb egyszer, kötelező SHA256SUMS-szal, ugyanazokat a fájlokat, mint az update), és újraindul; bármilyen hibánál
-  a jelenlegi verzió fut, és egy sor megy a stderr-re. Kapcsoló nélkül a munkamenet első eszköz-eredménye kapja meg a
-  „ℹ callgraph X elérhető” sort. Mindkettő csak a skill-mappába ír; CALLGRAPH_UPDATE_CHECK=0: semmi hálózat.
+  Automatikus ellenőrzés: a háttérben, legfeljebb 6 óránként; újabb kiadásnál egy „ℹ elérhető a callgraph X” sor kerül
+  a kimenet végére (a CLI-kimenetben, az MCP-eredményekben és a hookokban külön-külön legfeljebb 4 óránként; json,
+  jsonl, mermaid és dot kimenetbe soha). Kikapcsolás: CALLGRAPH_UPDATE_CHECK=0 (CI mellett és skill-telepítésen kívül
+  magától ki van kapcsolva).
+  MCP-szerver: a "args": ["mcp", "--auto-update"] (ajánlott) a szerver indításakor telepíti az újabb kiadást (legfeljebb
+  6 óránként, kötelező SHA256SUMS-szal, ugyanazokat a fájlokat, mint az update), és újraindul; bármilyen hibánál a
+  jelenlegi verzió fut, és egy sor megy a stderr-re. Munkamenet közben egy eszköz-eredmény kapja meg a „ℹ elérhető a
+  callgraph X” sort, kapcsolóval és anélkül is. Mindkettő csak a skill-mappába ír; CALLGRAPH_UPDATE_CHECK=0: semmi hálózat.
   Névtelen napi számlálás: naponta egyszer, az első használatkor a verzió, a platform és három igen/nem jelző megy a
   check.callgraph.eu-ra (azonosító és IP nélkül). Kikapcsolás: CALLGRAPH_COUNT=0 vagy DO_NOT_TRACK=1 (a CALLGRAPH_UPDATE_CHECK=0 is);
   a DO_NOT_TRACK=1 az opt-in telemetriát is leállítja. A CALLGRAPH_COUNT=1 a DO_NOT_TRACK ellenére visszakapcsolja a

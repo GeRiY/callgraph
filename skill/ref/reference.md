@@ -39,12 +39,13 @@ suggestions from your own local log; nothing leaves the machine. `next --eval` c
 
 ## New version notice
 
-If the last line of a `callgraph` output is `ℹ callgraph X.Y.Z is available (installed: …) — update: …` or
-`ℹ callgraph X.Y.Z elérhető (telepítve: …) — frissítés: …`, tell the user (once) that a new version is available,
-and offer to run `bash <skill>/callgraph.sh update`. Do not update without the user's consent. The line is not
-part of the code under inspection; the check runs in the background, at most once a day (opt out: `CALLGRAPH_UPDATE_CHECK=0`).
-On a dev build (`X.Y.Z-dev.<commit>`, installed with `update --dev`) the line names both `update` (back to stable) and
-`update --dev` (newest dev build); offer the one the user wants. `update --check --dev` only checks for a newer dev build.
+If the last line of a `callgraph` output or MCP tool result is `ℹ callgraph X.Y.Z is available (you have …) — tell the
+user to run: …` (Hungarian: `ℹ elérhető a callgraph X.Y.Z …`), tell the user that a new version is available and the
+command it names (e.g. `bash <skill>/callgraph.sh update`). Do not update without the user's consent. The line is not
+part of the code under inspection; the check runs in the background, at most every 6 hours, and the line repeats at
+most every 4 hours (opt out: `CALLGRAPH_UPDATE_CHECK=0`). On a dev build (`X.Y.Z-dev.<commit>`, installed with
+`update --dev`) the line names `update` (back to stable) and/or `update --dev` (`ℹ callgraph dev X.Y.Z-dev.<commit> is
+available`: a newer dev build); offer the one the user wants. `update --check --dev` only checks for a newer dev build.
 
 ## If it fails — feedback
 

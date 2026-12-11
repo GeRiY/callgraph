@@ -66,6 +66,12 @@ impl Version {
         self > current
     }
 
+    /// A háttér-értesítés dev-csatornája: a gördülő dev-kiadás (`self`) frissítés-e a futó dev-buildhez — más commit,
+    /// legalább ugyanazzal az alapverzióval. Stabil (vagy rc) telepítésnél soha: oda csak kifejezett `update --dev`.
+    pub(crate) fn dev_supersedes(&self, current: &Version) -> bool {
+        current.is_dev() && self.is_dev() && self != current && self.core >= current.core
+    }
+
     /// A dev-csatorna döntése: a `self` dev-build újabb-e a telepített `current`-nél. Dev-buildről: ha más a
     /// commit (vagy az alapverzió); stabil (vagy rc) verzióról: ha az alapverziója legfeljebb a dev-build alapja.
     pub(crate) fn dev_is_newer(&self, current: &Version) -> bool {
@@ -192,5 +198,13 @@ mod tests {
         assert!(v("0.5.1").supersedes(&v("0.5.0")));
         assert!(!v("0.5.1").supersedes(&v("0.5.1")));
         assert!(!v("0.6.0-rc.1").supersedes(&v("0.5.1")));
+
+        // háttér-értesítés dev-buildről: más commit, legalább azonos alap; stabil telepítésnél soha
+        assert!(v("0.6.0-dev.def5678").dev_supersedes(&dev));
+        assert!(v("0.5.1-dev.def5678").dev_supersedes(&dev));
+        assert!(!dev.dev_supersedes(&dev));
+        assert!(!v("0.5.0-dev.def5678").dev_supersedes(&dev));
+        assert!(!v("0.6.0").dev_supersedes(&dev));
+        assert!(!v("0.6.0-dev.def5678").dev_supersedes(&v("0.5.1")));
     }
 }

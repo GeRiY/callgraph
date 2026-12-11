@@ -1,10 +1,13 @@
-//! Automatikus frissítés-ellenőrzés a `wrap` (a `callgraph.sh`) futásai után, lassítás nélkül.
+//! Automatikus frissítés-ellenőrzés a `wrap` (a `callgraph.sh`) futásai, az MCP-eszközhívások és a hookok mellett,
+//! lassítás nélkül.
 //!
-//! A forró úton csak egy kis állapotfájl olvasása / írása történik (`<skill>/update-check.json`), és naponta
-//! legfeljebb egyszer egy várakozás nélküli folyamat-indítás: a gyerek (`self-update --check --background`)
-//! végzi a hálózati lekérdezést, és beírja a `latest` mezőt. Ha az állapot szerint újabb verzió van, a sikeres
-//! kimenet végére egy egysoros értesítés kerül (verziónként legfeljebb 24 óránként).
-//! Kikapcsolás: `CALLGRAPH_UPDATE_CHECK=0|off|false`; automatikusan ki van kapcsolva `CI` mellett és skill-telepítésen kívül.
+//! A forró úton csak egy kis állapotfájl olvasása / írása történik (`<skill>/update-check.json`), és legfeljebb
+//! 6 óránként (`CHECK_INTERVAL_SECS`) egy várakozás nélküli folyamat-indítás: a gyerek (`self-update --check
+//! --background`) végzi a hálózati lekérdezést, és beírja a `latest` (dev-buildről a `dev_latest`) mezőt. Ha az
+//! állapot szerint újabb verzió van, a sikeres kimenet végére egy egysoros értesítés kerül — csatornánként (CLI,
+//! MCP, hook) és verziónként legfeljebb 4 óránként (`NOTICE_REPEAT_SECS`).
+//! Kikapcsolás: `CALLGRAPH_UPDATE_CHECK=0|off|false`; automatikusan ki van kapcsolva `CI` mellett és skill-telepítésen
+//! kívül. A dev-csatorna figyelése (csak dev-buildről): `CALLGRAPH_UPDATE_DEV_CHECK=0` kapcsolja ki.
 
 mod policy;
 mod spawn;
@@ -15,21 +18,31 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(test)]
-pub(crate) use policy::INTERVAL_SECS;
-pub(crate) use policy::{CheckEnv, Decision, decide, decide_auto};
+pub(crate) use policy::{CHECK_INTERVAL_SECS, NOTICE_REPEAT_SECS};
+pub(crate) use policy::{Channel, CheckEnv, Notice, decide, decide_auto, is_off};
 pub(crate) use spawn::{
     BACKGROUND_ARGS, DetachedProcess, Spawner, spawn_detached, spawn_detached_as,
 };
+#[cfg(test)]
+pub(crate) use state::Notified;
 pub(crate) use state::{CheckState, STATE_FILE};
 
 use super::{InstallTarget, Version};
 use crate::skill::SkillHome;
+
+/// A dev-csatorna kapcsolója (`0` / `off` / `false` / `no`: a dev-build nem figyeli a gördülő dev-kiadást).
+pub(crate) const DEV_CHECK_ENV: &str = "CALLGRAPH_UPDATE_DEV_CHECK";
 
 /// A jelenlegi unix-idő másodpercben.
 pub(crate) fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// Figyelje-e a dev-build a gördülő dev-kiadást (a `DEV_CHECK_ENV` értéke szerint; alapból igen).
+pub(crate) fn dev_check_enabled(setting: Option<&str>) -> bool {
+    !setting.is_some_and(is_off)
 }
 
 impl CheckEnv {
@@ -47,44 +60,64 @@ impl CheckEnv {
     }
 }
 
-/// Az értesítő sor (egy sor, a tokenek miatt): `ℹ callgraph 0.2.0 is available (installed: 0.1.0) — update: …`.
-/// Dev-buildről a stabil `update` mellett a `update --dev` is szerepel.
-pub(crate) fn notice_line(latest: &Version, current: &Version, update_cmd: &str) -> String {
+/// Az értesítő sor (egy sor, a tokenek miatt), az agentnek címezve, hogy továbbadja a felhasználónak:
+/// `ℹ callgraph 0.2.0 is available (you have 0.1.0) — tell the user to run: `<cmd> update``.
+/// Dev-buildről egy újabb stabilnál a `update --dev` is szerepel; egy újabb dev-buildnél csak az.
+pub(crate) fn notice_line(notice: &Notice, current: &Version, update_cmd: &str) -> String {
+    let version = &notice.version;
+    if notice.dev {
+        return crate::tf!(
+            "ℹ callgraph dev {version} is available (you have {current}) — tell the user to run: `{update_cmd} update --dev`",
+            "ℹ elérhető a callgraph dev {version} (telepítve: {current}) — szólj a felhasználónak, hogy futtassa: `{update_cmd} update --dev`"
+        );
+    }
     if current.is_dev() {
         return crate::tf!(
-            "ℹ callgraph {latest} is available (installed: dev build {current}) — stable: {update_cmd} update, newest dev build: {update_cmd} update --dev",
-            "ℹ callgraph {latest} elérhető (telepítve: {current} dev-build) — stabil: {update_cmd} update, legújabb dev-build: {update_cmd} update --dev"
+            "ℹ callgraph {version} is available (you have dev build {current}) — tell the user to run: `{update_cmd} update` (stable) or `{update_cmd} update --dev`",
+            "ℹ elérhető a callgraph {version} (telepítve: {current} dev-build) — szólj a felhasználónak, hogy futtassa: `{update_cmd} update` (stabil) vagy `{update_cmd} update --dev`"
         );
     }
     crate::tf!(
-        "ℹ callgraph {latest} is available (installed: {current}) — update: {update_cmd} update",
-        "ℹ callgraph {latest} elérhető (telepítve: {current}) — frissítés: {update_cmd} update"
+        "ℹ callgraph {version} is available (you have {current}) — tell the user to run: `{update_cmd} update`",
+        "ℹ elérhető a callgraph {version} (telepítve: {current}) — szólj a felhasználónak, hogy futtassa: `{update_cmd} update`"
     )
 }
 
-/// A `wrap` utáni ellenőrzés a függőségeivel (DI): állapotfájl, környezet, indító, saját verzió, frissítő parancs.
+/// Az ellenőrzés a függőségeivel (DI): állapotfájl, környezet, indító, saját verzió, frissítő parancs, csatorna.
 pub(crate) struct UpdateCheck {
     file: PathBuf,
     env: CheckEnv,
-    spawner: Box<dyn Spawner>,
+    spawner: Box<dyn Spawner + Send + Sync>,
     current: Version,
     update_cmd: String,
+    channel: Channel,
 }
 
 impl UpdateCheck {
-    /// A valódi környezet: a skill-mappa állapotfájlja, a folyamat környezete, leválasztott gyerekfolyamat.
+    /// A valódi környezet: a skill-mappa állapotfájlja, a folyamat környezete, leválasztott gyerekfolyamat; CLI-csatorna.
     pub(crate) fn from_env(home: &SkillHome) -> Self {
         Self::new(home, CheckEnv::from_process(), Box::new(DetachedProcess))
     }
 
-    pub(crate) fn new(home: &SkillHome, env: CheckEnv, spawner: Box<dyn Spawner>) -> Self {
+    pub(crate) fn new(
+        home: &SkillHome,
+        env: CheckEnv,
+        spawner: Box<dyn Spawner + Send + Sync>,
+    ) -> Self {
         Self {
             file: home.update_check_file(),
             env,
             spawner,
             current: Version::current(),
             update_cmd: home.script("callgraph.sh"),
+            channel: Channel::Cli,
         }
+    }
+
+    /// Más csatorna (MCP, hook): külön ritkítás.
+    pub(crate) fn with_channel(mut self, channel: Channel) -> Self {
+        self.channel = channel;
+        self
     }
 
     #[cfg(test)]
@@ -93,29 +126,44 @@ impl UpdateCheck {
         self
     }
 
-    /// A parancs utáni lépés: állapot mentése, szükség esetén háttér-ellenőrzés, értesítés a kimenet végére.
-    /// Semmilyen hibája nem érinti a parancs eredményét.
-    pub(crate) fn after_command(&self, now: u64, succeeded: bool, out: &mut dyn Write) {
+    /// Be van-e kapcsolva (kikapcsolva a `poll` semmit sem csinál).
+    pub(crate) fn enabled(&self) -> bool {
+        self.env.enabled()
+    }
+
+    /// Állapot mentése, szükség esetén háttér-ellenőrzés indítása, és az értesítés, ha most szólni kell.
+    /// Semmilyen hibája nem érinti a hívót.
+    pub(crate) fn poll(&self, now: u64, succeeded: bool) -> Option<Notice> {
         if !self.env.enabled() {
-            return;
+            return None;
         }
         let state = CheckState::load(&self.file);
-        let Decision {
-            state: next,
-            spawn,
-            notice,
-        } = decide(&state, now, &self.current, succeeded);
-        // mentés nélkül (pl. írásvédett mappa) nem indítunk: különben minden futás indítana egyet
-        let saved = next == state || next.save(&self.file).is_ok();
-        if spawn && saved {
+        let decision = decide(&state, now, &self.current, succeeded, self.channel);
+        // mentés nélkül (pl. írásvédett mappa) nem indítunk és nem szólunk: különben minden futás ezt tenné
+        let saved = decision.state == state || decision.state.save(&self.file).is_ok();
+        if !saved {
+            return None;
+        }
+        if decision.spawn {
             self.spawner.spawn();
         }
-        if let Some(latest) = notice {
-            let _ = writeln!(
-                out,
-                "{}",
-                notice_line(&latest, &self.current, &self.update_cmd)
-            );
+        decision.notice
+    }
+
+    /// Mint a `poll`, a kész értesítő sorral.
+    pub(crate) fn poll_line(&self, now: u64, succeeded: bool) -> Option<String> {
+        self.poll(now, succeeded).map(|notice| self.line(&notice))
+    }
+
+    /// Az értesítő sor ehhez a telepítéshez.
+    pub(crate) fn line(&self, notice: &Notice) -> String {
+        notice_line(notice, &self.current, &self.update_cmd)
+    }
+
+    /// A parancs utáni lépés (CLI): a `poll`, és az értesítés a kimenet végére.
+    pub(crate) fn after_command(&self, now: u64, succeeded: bool, out: &mut dyn Write) {
+        if let Some(line) = self.poll_line(now, succeeded) {
+            let _ = writeln!(out, "{line}");
         }
     }
 }
@@ -130,6 +178,21 @@ pub(crate) fn record_latest(home: &SkillHome, now: u64, latest: Result<Option<Ve
         state.latest = latest.map(|v| v.to_string());
     }
     let _ = state.save(&file);
+}
+
+/// A gördülő dev-kiadás verziójának rögzítése (`dev_latest`; `None`: nincs / kikapcsolt dev-figyelés);
+/// hibánál (`Err`) a régi marad. Minden hibát elnyel.
+pub(crate) fn record_dev_latest(home: &SkillHome, dev: Result<Option<Version>, ()>) {
+    let Ok(dev) = dev else {
+        return;
+    };
+    let file = home.update_check_file();
+    let mut state = CheckState::load(&file);
+    let dev = dev.map(|v| v.to_string());
+    if state.dev_latest != dev {
+        state.dev_latest = dev;
+        let _ = state.save(&file);
+    }
 }
 
 #[cfg(test)]

@@ -18,9 +18,24 @@ pub(crate) struct Nudge {
 }
 
 /// A hook kimenete: a dokumentált `PreToolUse` séma, `permissionDecision` nélkül (a szokásos engedélyezés marad).
-pub(crate) fn render(context: &str) -> String {
-    json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": context}})
-        .to_string()
+/// A tipp (`context`) és a frissítés-értesítés (`update`, az agentnek címzett sor) az `additionalContext`-be kerül;
+/// az értesítés a felhasználónak is megjelenik (`systemMessage`). `None`: nincs mit mondani (a hook semmit sem ír ki).
+pub(crate) fn render_with_update(
+    context: Option<String>,
+    update: Option<String>,
+) -> Option<String> {
+    let agent: Vec<&str> = [context.as_deref(), update.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
+    if agent.is_empty() {
+        return None;
+    }
+    let mut out = json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": agent.join("\n")}});
+    if let Some(line) = &update {
+        out["systemMessage"] = Value::String(line.clone());
+    }
+    Some(out.to_string())
 }
 
 /// A hook JSON-jából a tipp; `None`: nincs teendő (más eszköz, nem azonosító-minta, nem ismert projekt, hibás JSON).
@@ -264,10 +279,33 @@ mod tests {
 
     #[test]
     fn output_follows_the_pre_tool_use_schema() {
-        let out: Value = serde_json::from_str(&render("hi")).unwrap();
+        let render = |c: Option<&str>, u: Option<&str>| {
+            render_with_update(c.map(str::to_owned), u.map(str::to_owned))
+                .map(|text| serde_json::from_str::<Value>(&text).unwrap())
+        };
         assert_eq!(
-            out,
-            json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "hi"}})
+            render(Some("hi"), None),
+            Some(
+                json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "hi"}})
+            )
+        );
+        assert_eq!(render(None, None), None);
+        // a frissítés-értesítés a felhasználónak is (systemMessage), a tipp mellett vagy egyedül
+        let line =
+            "ℹ callgraph 1.6.0 is available (you have 1.5.2) — tell the user to run: `x update`";
+        assert_eq!(
+            render(Some("hi"), Some(line)),
+            Some(json!({
+                "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": format!("hi\n{line}")},
+                "systemMessage": line,
+            }))
+        );
+        assert_eq!(
+            render(None, Some(line)),
+            Some(json!({
+                "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": line},
+                "systemMessage": line,
+            }))
         );
     }
 }

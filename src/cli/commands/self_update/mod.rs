@@ -22,7 +22,9 @@ use crate::cli::Command;
 use crate::error::Result;
 use crate::skill::{SkillFailure, SkillHome, finish};
 use crate::tf;
-use crate::update::check::{BACKGROUND_ARGS, now_secs, record_latest};
+use crate::update::check::{
+    BACKGROUND_ARGS, DEV_CHECK_ENV, dev_check_enabled, now_secs, record_dev_latest, record_latest,
+};
 use crate::update::checksum::normalize_hex;
 use crate::update::{
     API_LIMIT, ASSET_LIMIT, AUTO_UPDATE_CONNECT_TIMEOUT, AUTO_UPDATE_TIMEOUT, BACKGROUND_TIMEOUT,
@@ -47,6 +49,8 @@ pub(crate) struct UpdateEnv {
     pub(crate) recent: Option<String>,
     /// A dev-kiadás API-címe (`--dev`).
     pub(crate) dev_api: String,
+    /// Nézze-e a háttér-ellenőrzés dev-buildről a gördülő dev-kiadást is (`CALLGRAPH_UPDATE_DEV_CHECK`).
+    pub(crate) dev_check: bool,
 }
 
 impl UpdateEnv {
@@ -72,6 +76,7 @@ impl UpdateEnv {
             current: Version::current(),
             recent: (!mirror).then(|| DEFAULT_LIST.to_owned()),
             dev_api,
+            dev_check: dev_check_enabled(std::env::var(DEV_CHECK_ENV).ok().as_deref()),
         }
     }
 }
@@ -257,7 +262,7 @@ impl SelfUpdateCommand {
     }
 
     /// `--dev`: a develop-ág legújabb dev-buildje (`releases/tags/dev`, `Version::dev_is_newer`); `--check`: csak
-    /// összevet. A háttér-ellenőrzés állapotfájlja (stabil csatorna) nem változik.
+    /// összevet. A háttér-ellenőrzés állapotfájljából csak a `dev_latest` változik (dev-buildről), a stabil nem.
     fn run_dev(
         &self,
         o: &Options,
@@ -278,6 +283,10 @@ impl SelfUpdateCommand {
             return Ok(());
         };
         let dev = &build.release.version;
+        if self.env.target.is_some() && current.is_dev() {
+            // a háttér-értesítés dev-csatornája is lássa (ne szóljon egy már ismert / telepített buildről tévesen)
+            record_dev_latest(&self.home, Ok(Some(dev.clone())));
+        }
         let date = build
             .date
             .as_deref()
@@ -418,9 +427,21 @@ impl SelfUpdateCommand {
     }
 
     /// A háttér-ellenőrzés (`--check --background`): az eredmény az állapotfájlba, kimenet és hibanapló nélkül.
+    /// Dev-buildről a gördülő dev-kiadást is megnézi (`dev_latest`), hacsak a `CALLGRAPH_UPDATE_DEV_CHECK` ki nem
+    /// kapcsolja (akkor a `dev_latest` törlődik, hogy ne szóljon egy régi eredményről).
     fn run_background(&self) {
         let latest = self.latest().map(|r| r.map(|r| r.version)).map_err(|_| ());
         record_latest(&self.home, now_secs(), latest);
+        if self.env.current.is_dev() {
+            let dev = if self.env.dev_check {
+                self.dev_build()
+                    .map(|b| b.map(|b| b.release.version))
+                    .map_err(|_| ())
+            } else {
+                Ok(None)
+            };
+            record_dev_latest(&self.home, dev);
+        }
     }
 
     /// A zip letöltése; ha a saját (számláló) letöltési cím hibázik, közvetlenül a GitHubról próbálja újra.

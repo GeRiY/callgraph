@@ -31,11 +31,11 @@ pub(crate) fn serving() -> bool {
     SERVING.load(Ordering::Relaxed)
 }
 
-/// Elindítja a szervert a folyamat stdin/stdout-ján, és a kliens bontásáig fut. `auto_update` nélkül a napi
-/// háttér-ellenőrzés az első eszköz-eredmény végén szól, ha újabb verzió van (`autoupdate`).
+/// Elindítja a szervert a folyamat stdin/stdout-ján, és a kliens bontásáig fut. Ha újabb verzió van, egy
+/// eszköz-eredmény végén egysoros értesítés jelenik meg (legfeljebb 4 óránként; `autoupdate`) — `--auto-update`
+/// mellett is, mert az csak indításkor frissít, egy hosszú munkamenet közben nem.
 pub(crate) fn serve_stdio(
     home: SkillHome,
-    auto_update: bool,
     allow: &[String],
     err: &mut dyn std::io::Write,
 ) -> Result<()> {
@@ -50,9 +50,7 @@ pub(crate) fn serve_stdio(
     runtime.block_on(async move {
         let mut runner: Arc<dyn runner::QueryRunner> =
             Arc::new(runner::ShowRunner::new(home.clone(), cwd).with_allowed(allowed));
-        if !auto_update {
-            runner = autoupdate::with_notice(runner, &home);
-        }
+        runner = autoupdate::with_notice(runner, &home);
         // a beküldés-tipp (ritka, a felhasználónak) és az opt-in beküldés óránkénti vizsgálata
         runner = hint::with_hint(runner, &home);
         let stats = crate::stats::McpStats::from_env(&home);

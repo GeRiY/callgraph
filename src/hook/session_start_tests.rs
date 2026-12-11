@@ -146,7 +146,10 @@ fn only_missing_things_are_recommended() {
 #[test]
 fn update_notice_is_shown_without_items_and_without_state() {
     let mut f = all_good();
-    f.update = Some("0.9.5".into());
+    f.update = Some(crate::update::check::Notice {
+        version: crate::update::Version::parse("0.9.5").unwrap(),
+        dev: false,
+    });
     let (items, next) = decide(&State::default(), &f, 1);
     assert!(items.is_empty());
     assert_eq!(next, State::default());
@@ -228,4 +231,20 @@ fn item_keys_round_trip() {
         assert_eq!(Item::parse(item.key()), Some(item));
     }
     assert_eq!(Item::parse("other"), None);
+}
+
+#[test]
+fn dev_update_notice_points_to_update_dev() {
+    let mut f = all_good();
+    f.update = Some(crate::update::check::Notice {
+        version: crate::update::Version::parse("1.6.0-dev.def5678").unwrap(),
+        dev: true,
+    });
+    let out = render(&[], &f, &commands()).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let message = v["systemMessage"].as_str().unwrap();
+    assert!(
+        message.contains("dev 1.6.0-dev.def5678") && message.contains("callgraph.sh update --dev"),
+        "{message}"
+    );
 }

@@ -2,14 +2,14 @@
 //! folyamat-indítás nélkül.
 
 use std::cell::Cell;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
 use crate::mcp::params::OutlineParams;
-use crate::update::check::STATE_FILE;
+use crate::update::check::{NOTICE_REPEAT_SECS, STATE_FILE, Spawner};
 
 const NOW: u64 = 1_800_000_000;
-const DAY: u64 = crate::update::check::INTERVAL_SECS;
+const DAY: u64 = crate::update::check::CHECK_INTERVAL_SECS;
 
 fn v(text: &str) -> Version {
     Version::parse(text).unwrap()
@@ -205,41 +205,85 @@ fn query() -> ShowQuery {
     .unwrap()
 }
 
-/// Lekérdezés, amelynek nem szabad lefutnia.
-fn no_lookup() -> Lookup {
-    Box::new(|| -> Result<Option<Version>, ()> { panic!("no lookup expected") })
+/// Csak megszámolja a háttér-ellenőrzés indításait (valódi folyamat nélkül).
+struct CountingSpawner(Arc<AtomicU32>);
+
+impl Spawner for CountingSpawner {
+    fn spawn(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// Az MCP-értesítés a hamis indítóval és a megadott saját verzióval; a számláló a háttér-indításoké.
+fn noticed(dir: &Path, env: CheckEnv, current: &str) -> (Arc<dyn QueryRunner>, Arc<AtomicU32>) {
+    let spawned = Arc::new(AtomicU32::new(0));
+    let check = UpdateCheck::new(
+        &home(dir),
+        env,
+        Box::new(CountingSpawner(Arc::clone(&spawned))),
+    )
+    .with_current(v(current));
+    (with_notice_from(Arc::new(Echo), check), spawned)
+}
+
+fn save(dir: &Path, state: &CheckState) {
+    state.save(&dir.join(STATE_FILE)).unwrap();
 }
 
 #[test]
-fn first_tool_result_carries_the_notice_and_later_ones_do_not() {
+fn notice_rides_on_one_tool_result_then_repeats_after_four_hours() {
     let dir = temp_skill("notice");
-    let fresh = CheckState {
-        checked_at: now_secs(),
-        latest: Some("0.2.0".into()),
-        ..CheckState::default()
-    };
-    fresh.save(&dir.join(STATE_FILE)).unwrap();
-    let runner = with_notice_from(Arc::new(Echo), &home(&dir), &on(), v("0.1.0"), no_lookup());
+    save(
+        &dir,
+        &CheckState {
+            checked_at: now_secs(),
+            latest: Some("0.2.0".into()),
+            ..CheckState::default()
+        },
+    );
+    let (runner, spawned) = noticed(&dir, on(), "0.1.0");
 
     let first = runner.run(&query()).unwrap();
     assert!(first.starts_with("outline\n"), "{first}");
     let notice = first.strip_prefix("outline\n").unwrap();
     assert_eq!(notice.lines().count(), 1, "{first}");
     assert!(
-        notice.starts_with("ℹ callgraph 0.2.0") && notice.contains("0.1.0"),
+        notice.starts_with("ℹ callgraph 0.2.0 is available (you have 0.1.0) — tell the user"),
         "{notice}"
     );
     assert!(
-        notice.contains("bash /skill/callgraph.sh update") && notice.contains("--auto-update"),
+        notice.contains("`bash /skill/callgraph.sh update`"),
         "{notice}"
     );
-    // a többi eredmény változatlan
+    // a többi eredmény változatlan (és egy új munkamenet sem szól 4 órán belül)
     assert_eq!(runner.run(&query()).unwrap(), "outline\n");
     assert_eq!(runner.projects().unwrap(), "app\t/srv/app\n");
-    // az értesítés rögzítve (közös a callgraph.sh értesítésével: 24 óráig egy új munkamenet sem szól)
-    assert_eq!(load(&dir).notified_version.as_deref(), Some("0.2.0"));
-    let next = with_notice_from(Arc::new(Echo), &home(&dir), &on(), v("0.1.0"), no_lookup());
+    let (next, _) = noticed(&dir, on(), "0.1.0");
     assert_eq!(next.projects().unwrap(), "app\t/srv/app\n");
+    // friss gyorsítótár: nincs háttér-ellenőrzés
+    assert_eq!(spawned.load(Ordering::SeqCst), 0);
+
+    // az MCP-csatorna rögzítve; a CLI-csatornát nem fogyasztja el
+    let state = load(&dir);
+    let mcp_at = state.notices["mcp"].at;
+    assert_eq!(state.notices["mcp"].version, "0.2.0");
+    assert!(!state.notices.contains_key("cli"));
+
+    // 4 óra múlva (pl. egy napokig futó munkamenetben) újra szól
+    let stale = CheckState {
+        notices: [(
+            "mcp".to_owned(),
+            crate::update::check::Notified {
+                at: mcp_at - NOTICE_REPEAT_SECS,
+                version: "0.2.0".into(),
+            },
+        )]
+        .into(),
+        ..state
+    };
+    save(&dir, &stale);
+    let again = runner.run(&query()).unwrap();
+    assert!(again.contains("ℹ callgraph 0.2.0"), "{again}");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -251,48 +295,71 @@ fn no_notice_when_up_to_date_or_disabled() {
         latest: Some("0.1.0".into()),
         ..CheckState::default()
     };
-    state.save(&dir.join(STATE_FILE)).unwrap();
-    let runner = with_notice_from(Arc::new(Echo), &home(&dir), &on(), v("0.1.0"), no_lookup());
+    save(&dir, &state);
+    let (runner, _) = noticed(&dir, on(), "0.1.0");
     assert_eq!(runner.run(&query()).unwrap(), "outline\n");
 
     let newer = CheckState {
         latest: Some("0.2.0".into()),
         ..state
     };
-    newer.save(&dir.join(STATE_FILE)).unwrap();
+    save(&dir, &newer);
     let off = CheckEnv {
         setting: Some("off".into()),
         ..on()
     };
-    let runner = with_notice_from(Arc::new(Echo), &home(&dir), &off, v("0.1.0"), no_lookup());
+    let (runner, spawned) = noticed(&dir, off, "0.1.0");
     assert_eq!(runner.run(&query()).unwrap(), "outline\n");
-    assert_eq!(CheckState::load(&dir.join(STATE_FILE)), newer);
+    assert_eq!(load(&dir), newer);
+    assert_eq!(spawned.load(Ordering::SeqCst), 0);
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
-fn due_lookup_runs_in_the_background_once() {
+fn stale_cache_starts_one_background_check_from_a_tool_call() {
     let dir = temp_skill("lookup");
-    // valódi idő: a háttérszál a `record_latest`-tel a valódi időt írja be
-    let now = now_secs();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let counter = Arc::clone(&calls);
-    let lookup: Lookup = Box::new(move || -> Result<Option<Version>, ()> {
-        counter.fetch_add(1, Ordering::SeqCst);
-        Ok(Some(Version::parse("0.2.0").unwrap()))
-    });
-    let notice = UpdateNotice::start(&home(&dir), &on(), now, v("0.1.0"), lookup).unwrap();
-    // a checked_at azonnal beírva (a párhuzamos indulások ne kérdezzenek le újra)
-    assert!(load(&dir).checked_at >= now);
-    notice.wait_for_lookup();
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(load(&dir).latest.as_deref(), Some("0.2.0"));
-    let line = notice.take(now + 1).unwrap();
-    assert!(line.starts_with("ℹ callgraph 0.2.0"), "{line}");
-    assert_eq!(notice.take(now + 2), None);
+    let old = now_secs() - DAY;
+    save(
+        &dir,
+        &CheckState {
+            checked_at: old,
+            ..CheckState::default()
+        },
+    );
+    let (runner, spawned) = noticed(&dir, on(), "0.1.0");
+    assert_eq!(runner.run(&query()).unwrap(), "outline\n");
+    assert_eq!(spawned.load(Ordering::SeqCst), 1);
+    // a checked_at azonnal beírva: a következő hívás (és a párhuzamos munkamenetek) nem indítanak újat
+    assert!(load(&dir).checked_at > old);
+    assert_eq!(runner.run(&query()).unwrap(), "outline\n");
+    assert_eq!(spawned.load(Ordering::SeqCst), 1);
 
-    // friss állapot: nincs újabb lekérdezés, és már szóltunk
-    let again = UpdateNotice::start(&home(&dir), &on(), now + 3, v("0.1.0"), no_lookup()).unwrap();
-    assert_eq!(again.take(now + 4), None);
+    // a háttér-gyerek beírja az eredményt: a következő eszközhívás szól
+    crate::update::check::record_latest(&home(&dir), now_secs(), Ok(Some(v("0.2.0"))));
+    let line = runner.run(&query()).unwrap();
+    assert!(line.contains("ℹ callgraph 0.2.0"), "{line}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn dev_build_hears_about_a_newer_dev_build() {
+    let dir = temp_skill("devnotice");
+    save(
+        &dir,
+        &CheckState {
+            checked_at: now_secs(),
+            latest: Some("1.5.1".into()),
+            dev_latest: Some("1.6.0-dev.def5678".into()),
+            ..CheckState::default()
+        },
+    );
+    let (runner, _) = noticed(&dir, on(), "1.5.2-dev.abc1234");
+    let text = runner.run(&query()).unwrap();
+    assert!(
+        text.contains(
+            "ℹ callgraph dev 1.6.0-dev.def5678 is available (you have 1.5.2-dev.abc1234)"
+        ) && text.trim_end().ends_with("update --dev`"),
+        "{text}"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

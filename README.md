@@ -459,10 +459,10 @@ claude mcp add -s user callgraph -- "$env:USERPROFILE\.claude\skills\callgraph\b
 ```
 
 Claude Desktop, Cursor and VS Code use a JSON entry with `"command": "<absolute path to the binary>", "args": ["mcp", "--auto-update"]`.
-**Recommended: `--auto-update`** — at start (at most once a day) the server installs a newer release exactly like
+**Recommended: `--auto-update`** — at start (at most every 6 hours) the server installs a newer release exactly like
 `callgraph.sh update` (SHA-256 checked, your settings kept) and restarts itself, so the client always talks to the
-latest version; if anything fails it just starts the current one. Without the flag it only adds a one-line
-"newer version available" note to the first answer of the session. It writes only into callgraph's own folder; opt
+latest version; if anything fails it just starts the current one. During a session (with or without the flag) a
+one-line "newer version available" note is added to a tool answer, at most every 4 hours. It writes only into callgraph's own folder; opt
 out of all update checks with `CALLGRAPH_UPDATE_CHECK=0`.
 Recipes, tool parameters and safety notes (Hungarian): [`docs/MCP.md`](docs/MCP.md).
 While it runs, the MCP server watches the projects it has loaded and refreshes changed files by itself.

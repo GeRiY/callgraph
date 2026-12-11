@@ -31,7 +31,7 @@ impl Command for McpCommand {
             // sikeres frissítésnél nem tér vissza: az új binárissal indul újra (a stdout-ra itt sem ír)
             crate::mcp::auto_update(&self.home, err);
         }
-        crate::mcp::serve_stdio(self.home.clone(), self.auto_update, &self.allow, err)?;
+        crate::mcp::serve_stdio(self.home.clone(), &self.allow, err)?;
         Ok(0)
     }
 }

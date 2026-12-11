@@ -52,9 +52,11 @@ Dev-csatorna: `update --dev` / `update --check --dev` — a `develop` ág görd�
 dev-buildről a legutóbbi stabilra vált; a háttér-ellenőrzés és az MCP `--auto-update` csak stabil kiadást ajánl / telepít
 (dev-buildről csak újabb alapverziót).
 
-Automatikus ellenőrzés: a `callgraph.sh` naponta legfeljebb egyszer, várakozás nélkül egy háttérfolyamatot indít, ami
-megnézi a legutóbbi kiadást (állapot: `update-check.json` a skill-mappában); ha újabb van, a kimenet végére egy sor
-kerül (`ℹ callgraph X is available … — update: bash …/callgraph.sh update`), verziónként legfeljebb naponta egyszer.
+Automatikus ellenőrzés: a `callgraph.sh`, az MCP-szerver és a hookok legfeljebb 6 óránként, várakozás nélkül egy
+háttérfolyamatot indítanak, ami megnézi a legutóbbi kiadást (dev-buildről a gördülő dev-kiadást is; állapot:
+`update-check.json` a skill-mappában); ha újabb van, a kimenet végére egy sor kerül (``ℹ callgraph X is available (you
+have …) — tell the user to run: `bash …/callgraph.sh update` ``), csatornánként (CLI, MCP, hook) legfeljebb 4 óránként,
+gépi formátumba (json, jsonl, mermaid, dot) soha.
 Kikapcsolás: `CALLGRAPH_UPDATE_CHECK=0`; `CI` mellett és skill-telepítésen kívül magától nem fut.
 
 ## Környezeti változók

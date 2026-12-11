@@ -8,7 +8,8 @@
 //! - az MCP-szerver regisztrálása `--auto-update`-tel (ha van `claude` CLI),
 //! - a telemetria (opt-in) — ezt **csak a felhasználó kapcsolhatja be, terminálban** (`telemetry on`, y/N); az agent
 //!   nem kapcsolhatja be helyette (a hozzájárulásnak a felhasználótól kell jönnie),
-//! - frissítés-értesítés (a meglévő napi háttér-ellenőrzés eredménye, `update::check`).
+//! - frissítés-értesítés (a háttér-ellenőrzés eredménye, `update::check`; a hook-csatornán 4 óránként legfeljebb
+//!   egyszer — a `PreToolUse` tipp-hook is ezen a csatornán szól, így egy hosszú session is megtudja).
 //!
 //! Ritkítás: egy tétel legfeljebb 2 naponta egyszer, összesen legfeljebb 3-szor (a telemetria 10-szer, és csak amíg
 //! a döntés nyitott: nem döntött / „most nem”; `Never` / `Off` után soha); a `hook never <tétel>` után soha.
@@ -77,8 +78,9 @@ pub(crate) struct Facts {
     pub(crate) mcp: McpState,
     /// A telemetria-döntés nyitott (még nem döntött, vagy „később”).
     pub(crate) telemetry_open: bool,
-    /// Újabb kiadás (a napi ellenőrzés szerint), ha erről most szólni kell.
-    pub(crate) update: Option<String>,
+    /// Újabb kiadás (dev-buildről újabb dev-build is) a háttér-ellenőrzés szerint, ha erről most szólni kell
+    /// (a hook-csatorna 4 órás ritkításával, `update::check`).
+    pub(crate) update: Option<crate::update::check::Notice>,
 }
 
 /// Egy tétel számlálója.
@@ -173,17 +175,17 @@ pub(crate) fn render(items: &[Item], facts: &Facts, commands: &Commands) -> Opti
     }
     let mut user = Vec::new();
     let mut agent = Vec::new();
-    if let Some(latest) = &facts.update {
+    if let Some(notice) = &facts.update {
+        let (latest, update) = update_parts(notice, commands);
         user.push(crate::tf!(
-            "• callgraph {latest} is available (installed: {}) — update: {}",
-            "• elérhető a callgraph {latest} (telepítve: {}) — frissítés: {}",
-            commands.current,
-            commands.update
+            "• callgraph {latest} is available (installed: {}) — update: {update}",
+            "• elérhető a callgraph {latest} (telepítve: {}) — frissítés: {update}",
+            commands.current
         ));
         agent.push(format!(
             "- update: callgraph {latest} is available (installed {}). Ask the user whether to update; only if they \
-             agree, run `{}`.",
-            commands.current, commands.update
+             agree, run `{update}`.",
+            commands.current
         ));
     }
     for item in items {
@@ -253,6 +255,19 @@ pub(crate) fn render(items: &[Item], facts: &Facts, commands: &Commands) -> Opti
         },
     });
     Some(out.to_string())
+}
+
+/// Az értesítés megnevezése (`1.6.0`, dev-buildnél `dev 1.6.0-dev.abc1234`) és a frissítő parancs (`update`,
+/// dev-buildnél `update --dev`).
+fn update_parts(notice: &crate::update::check::Notice, commands: &Commands) -> (String, String) {
+    if notice.dev {
+        (
+            format!("dev {}", notice.version),
+            format!("{} --dev", commands.update),
+        )
+    } else {
+        (notice.version.to_string(), commands.update.clone())
+    }
 }
 
 /// A felhasználónak / agentnek mutatott parancsok (a valódi bináris- és skill-utakkal).

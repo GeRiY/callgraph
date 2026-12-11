@@ -1,7 +1,8 @@
 //! `callgraph wrap …` — a `callgraph.sh` burok logikája: projekt-alias feloldása, `show` futtatása,
 //! belső hibánál error-id-s naplózás (a felhasználói hiba — hibás kapcsoló, rétegnév, nem létező fájl — csak az
-//! üzenet), utána az automatikus frissítés-ellenőrzés (`update::check`: naponta legfeljebb
-//! egy háttérfolyamat, újabb verziónál egysoros értesítés a kimenet végén) és a napi névtelen check (`update::usage`).
+//! üzenet), utána az automatikus frissítés-ellenőrzés (`update::check`: 6 óránként legfeljebb egy háttérfolyamat,
+//! újabb verziónál 4 óránként legfeljebb egy egysoros értesítés a kimenet végén, gépi formátumnál soha) és a napi
+//! névtelen check (`update::usage`).
 //! A burok csak a súgót írja ki és ide továbbít.
 
 use std::io::Write;
@@ -77,6 +78,14 @@ fn parse(args: &[String]) -> Parsed {
         }
     }
     p
+}
+
+/// Gépi formátumot kér-e a hívás (`--format json|jsonl|mermaid|dot`): a kimenetét program olvassa.
+fn machine_output(args: &[String]) -> bool {
+    parse(args)
+        .forward
+        .windows(2)
+        .any(|w| w[0] == "--format" && crate::query::format::is_machine_format(&w[1]))
 }
 
 fn is_env_assignment(a: &str) -> bool {
@@ -210,8 +219,10 @@ impl WrapCommand {
 impl Command for WrapCommand {
     fn run(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32> {
         let result = self.exec(out);
+        // gépi formátum (json, jsonl, mermaid, dot) kimenetébe soha nem kerül értesítés; az ellenőrzés azért fut
+        let machine = machine_output(&self.args);
         self.update_check
-            .after_command(now_secs(), result.is_ok(), out);
+            .after_command(now_secs(), result.is_ok() && !machine, out);
         // a napi névtelen check (naponta legfeljebb egyszer, háttérben; lásd update::usage)
         self.usage.after_use(now_secs(), Via::Cli);
         let code = result.as_ref().map_or(0, |code| *code);
@@ -226,6 +237,23 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| (*x).to_owned()).collect()
+    }
+
+    #[test]
+    fn machine_formats_get_no_update_notice() {
+        for format in ["json", "jsonl", "mermaid", "dot"] {
+            assert!(
+                machine_output(&s(&["a.php", "--format", format])),
+                "{format}"
+            );
+        }
+        for plain in [
+            &["a.php"][..],
+            &["a.php", "--format", "flow"],
+            &["--grep", "json", "a.php"],
+        ] {
+            assert!(!machine_output(&s(plain)), "{plain:?}");
+        }
     }
 
     #[test]

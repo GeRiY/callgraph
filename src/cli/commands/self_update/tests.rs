@@ -112,6 +112,7 @@ fn test_env(responses: Responses, current: &str) -> UpdateEnv {
         current: Version::parse(current).unwrap(),
         recent: None,
         dev_api: DEV_API.to_owned(),
+        dev_check: true,
     }
 }
 
@@ -437,9 +438,14 @@ fn manual_check_refreshes_the_background_state() {
     let old = CheckState {
         checked_at: 5,
         latest: Some("0.1.0".into()),
-        notified_at: Some(7),
-        notified_version: Some("0.1.0".into()),
-        auto_update_at: None,
+        notices: std::collections::BTreeMap::from([(
+            "cli".to_owned(),
+            crate::update::check::Notified {
+                at: 7,
+                version: "0.1.0".into(),
+            },
+        )]),
+        ..CheckState::default()
     };
     old.save(&file).unwrap();
     let (code, _, _) = run(
@@ -452,10 +458,7 @@ fn manual_check_refreshes_the_background_state() {
     let state = CheckState::load(&file);
     assert_eq!(state.latest.as_deref(), Some("0.2.0"));
     assert!(state.checked_at > 5);
-    assert_eq!(
-        (state.notified_at, state.notified_version.as_deref()),
-        (Some(7), Some("0.1.0"))
-    );
+    assert_eq!(state.notices, old.notices);
 
     // nincs kiadás: latest = null; hálózati hiba: nem ír
     let (code, _, _) = run(&["--check"], &skill, vec![], true);
@@ -756,4 +759,52 @@ fn newer_of_prefers_the_higher_version_then_the_source() {
         newer_of(Some(r("v0.2.0")), Some(r("v0.1.0"))),
         Some(r("v0.2.0"))
     );
+}
+
+#[test]
+fn background_check_on_a_dev_build_records_the_dev_release() {
+    let skill = fake_skill("cmd-background-dev");
+    let args = ["--check", "--background"];
+    let file = skill.join("update-check.json");
+    let responses = || {
+        vec![
+            (API, Ok(release_json("v1.5.1"))),
+            (DEV_API, Ok(dev_json("1.6.0-dev.def5678"))),
+        ]
+    };
+    let (code, out, err) = run_as(&args, &skill, responses(), "1.5.2-dev.abc1234", None);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""));
+    let state = CheckState::load(&file);
+    assert_eq!(state.latest.as_deref(), Some("1.5.1"));
+    assert_eq!(state.dev_latest.as_deref(), Some("1.6.0-dev.def5678"));
+
+    // hálózati hiba a dev-kiadásnál: a régi dev_latest marad
+    let broken = vec![
+        (API, Ok(release_json("v1.5.1"))),
+        (DEV_API, Err(FetchError::Status(500))),
+    ];
+    run_as(&args, &skill, broken, "1.5.2-dev.abc1234", None);
+    assert_eq!(
+        CheckState::load(&file).dev_latest.as_deref(),
+        Some("1.6.0-dev.def5678")
+    );
+
+    // kikapcsolt dev-figyelés: törli (nem szól egy régi eredményről)
+    let mut env = test_env(responses(), "1.5.2-dev.abc1234");
+    env.target = Some(target_of(&skill));
+    env.dev_check = false;
+    run_env(&args, &skill, env);
+    assert_eq!(CheckState::load(&file).dev_latest, None);
+
+    // stabil telepítésnél a dev-kiadást meg sem nézi
+    let (code, _, _) = run_as(
+        &args,
+        &skill,
+        vec![(API, Ok(release_json("v1.5.1")))],
+        "1.5.1",
+        None,
+    );
+    assert_eq!(code, 0);
+    assert_eq!(CheckState::load(&file).dev_latest, None);
+    let _ = std::fs::remove_dir_all(skill);
 }
