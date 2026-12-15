@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>callgraph: call graph és kód-térkép AI kódoló agenteknek</title>
-<meta name="description" content="Call graph és kód-térkép Claude Code-hoz és más AI kódoló agentekhez: fájlok, metódusok, hívók fájlolvasás nélkül, kevesebb token. Ingyenes, MIT.">
+<meta name="description" content="Call graph generátor PHP, JS/TS, Python, Go, Rust és Swift kódhoz: ki mit hív, vázlat és hatáselemzés parancssorból vagy MCP-n át. Ingyenes, MIT.">
 <meta name="keywords" content="callgraph, call graph, hívás-gráf, kód-térkép, AI agent, Claude Code skill, MCP-szerver, token-hatékony, statikus elemzés, AST, PHP, Laravel, JavaScript, TypeScript, Vue, Rust, Swift, SwiftUI, Python, Go, hatáselemzés, ki hívja">
 <link rel="canonical" href="https://callgraph.eu/hu/">
 <link rel="alternate" hreflang="en" href="https://callgraph.eu/">
@@ -21,7 +21,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="callgraph">
 <meta property="og:title" content="callgraph: call graph és kód-térkép AI kódoló agenteknek">
-<meta property="og:description" content="Call graph és kód-térkép Claude Code-hoz és más AI kódoló agentekhez: fájlok, metódusok, hívók fájlolvasás nélkül, kevesebb token. Ingyenes, MIT.">
+<meta property="og:description" content="Call graph generátor PHP, JS/TS, Python, Go, Rust és Swift kódhoz: ki mit hív, vázlat és hatáselemzés parancssorból vagy MCP-n át. Ingyenes, MIT.">
 <meta property="og:url" content="https://callgraph.eu/hu/">
 <meta property="og:image" content="https://callgraph.eu/assets/og-image.png">
 <meta property="og:image:width" content="1200">
@@ -31,7 +31,7 @@
 <meta property="og:locale:alternate" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="callgraph: call graph és kód-térkép AI kódoló agenteknek">
-<meta name="twitter:description" content="Call graph és kód-térkép Claude Code-hoz és más AI kódoló agentekhez: fájlok, metódusok, hívók fájlolvasás nélkül, kevesebb token. Ingyenes, MIT.">
+<meta name="twitter:description" content="Call graph generátor PHP, JS/TS, Python, Go, Rust és Swift kódhoz: ki mit hív, vázlat és hatáselemzés parancssorból vagy MCP-n át. Ingyenes, MIT.">
 <meta name="twitter:image" content="https://callgraph.eu/assets/og-image.png">
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://callgraph.eu/#org", "name": "callgraph", "url": "https://callgraph.eu/", "logo": "https://callgraph.eu/assets/og-image.png", "sameAs": ["https://github.com/GeRiY/callgraph"]}, {"@type": "WebSite", "@id": "https://callgraph.eu/hu/#website", "name": "callgraph", "url": "https://callgraph.eu/hu/", "inLanguage": "hu", "publisher": {"@id": "https://callgraph.eu/#org"}}]}
@@ -67,7 +67,7 @@
 <section class="hero" aria-labelledby="title">
   <div>
     <a class="badge" href="/hu/changelog/">v1.6.1 — újdonságok →</a>
-    <h1 id="title">Értsd meg a kódot, olvasás nélkül.</h1>
+    <h1 id="title">Call graph AI agenteknek: értsd meg a kódot, olvasás nélkül.</h1>
     <p class="lead">A <b>callgraph</b> token-hatékony kód-térkép AI kódoló agenteknek. Megmutatja a szerkezetet,
       a kategorizált hívás-gráfot, egy-egy metódus törzsét, hogy <i>„ki hívja?”</i>, és a hatáselemzést —
       pár tucat sorban, a teljes fájlok helyett. Call graph generátorként a Claude Code-nak és más AI kódoló agenteknek segít megtalálni a megfelelő kódot, és <a href="/hu/tokens/">tokent spórolni</a>.</p>
@@ -299,12 +299,12 @@ callgraph.sh set-lang hu        # magyar kimenet (vissza: set-lang en)</code></p
   <p class="sub">Útmutatók nyelvenként és funkciónként.</p>
   <div class="grid">
     <a class="card" href="/hu/mcp/"><h3>MCP-szerver beállítása</h3><p>Claude Code, Claude Desktop, Cursor és VS Code beállítás, <code>--auto-update</code>, a tíz eszköz.</p></a>
-    <a class="card" href="/hu/php/"><h3>PHP, Laravel és Yii</h3><p>Osztályok, kategorizált hívások, hívók interfészen és traiten át, framework-nézetek.</p></a>
-    <a class="card" href="/hu/rust/"><h3>Rust</h3><p>Structok, traitek, <code>impl</code>-blokkok, makróhívások, framework a <code>Cargo.toml</code>-ból.</p></a>
-    <a class="card" href="/hu/typescript/"><h3>JavaScript, TypeScript és Vue</h3><p>Importok alias-feloldással, Vue SFC-k, típusos fogadók, route- és i18n-kulcsok.</p></a>
-    <a class="card" href="/hu/swift/"><h3>Swift és SwiftUI</h3><p>View-típusok komponensként, property wrapperek, SwiftUI view-k és modifierek.</p></a>
-    <a class="card" href="/hu/python/"><h3>Python</h3><p>Osztályok, dekorátorok, szignatúrák, Django / Flask / FastAPI felismerés.</p></a>
-    <a class="card" href="/hu/go/"><h3>Go</h3><p>Structok, interfészek, receiveres metódusok, több visszatérési érték.</p></a>
+    <a class="card" href="/hu/php/"><h3>PHP call graph: Laravel, Yii</h3><p>Osztályok, kategorizált hívások, hívók interfészen és traiten át, framework-nézetek.</p></a>
+    <a class="card" href="/hu/rust/"><h3>Rust call graph</h3><p>Structok, traitek, <code>impl</code>-blokkok, makróhívások, framework a <code>Cargo.toml</code>-ból.</p></a>
+    <a class="card" href="/hu/typescript/"><h3>JS, TypeScript és Vue call graph</h3><p>Importok alias-feloldással, Vue SFC-k, típusos fogadók, route- és i18n-kulcsok.</p></a>
+    <a class="card" href="/hu/swift/"><h3>Swift és SwiftUI call graph</h3><p>View-típusok komponensként, property wrapperek, SwiftUI view-k és modifierek.</p></a>
+    <a class="card" href="/hu/python/"><h3>Python call graph</h3><p>Osztályok, dekorátorok, szignatúrák, Django / Flask / FastAPI felismerés.</p></a>
+    <a class="card" href="/hu/go/"><h3>Go call graph</h3><p>Structok, interfészek, receiveres metódusok, több visszatérési érték.</p></a>
     <a class="card" href="/hu/laravel/"><h3>Laravel és Inertia</h3><p>Route-ok, űrlapok, modellek és Inertia-oldalak összekötve az outline-ban.</p></a>
     <a class="card" href="/hu/gen/"><h3>Generátor és rename</h3><p>Kód írása rövid kifejezésből, átnevezés az egész projektben, undo.</p></a>
     <a class="card" href="/hu/locate/"><h3>locate</h3><p>Az a pár fájl, amit egy feladatnál először érdemes megnyitni, indoklással.</p></a>

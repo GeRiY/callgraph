@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>callgraph: call graph & code map for AI coding agents</title>
-<meta name="description" content="A call graph and code map for Claude Code and other AI coding agents: find files, methods and callers without reading whole files. Saves tokens. Free, MIT.">
+<meta name="description" content="Call graph generator for PHP, JS/TS, Python, Go, Rust and Swift: who calls what, outlines and impact, from the CLI or Claude Code via MCP. Free, MIT.">
 <meta name="keywords" content="callgraph, call graph, code map, AI coding agent, Claude Code skill, MCP server, token efficient, static analysis, AST, PHP, Laravel, JavaScript, TypeScript, Vue, Rust, Swift, SwiftUI, Python, Go, impact analysis, who calls this">
 <link rel="canonical" href="https://callgraph.eu/">
 <link rel="alternate" hreflang="en" href="https://callgraph.eu/">
@@ -21,7 +21,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="callgraph">
 <meta property="og:title" content="callgraph: call graph & code map for AI coding agents">
-<meta property="og:description" content="A call graph and code map for Claude Code and other AI coding agents: find files, methods and callers without reading whole files. Saves tokens. Free, MIT.">
+<meta property="og:description" content="Call graph generator for PHP, JS/TS, Python, Go, Rust and Swift: who calls what, outlines and impact, from the CLI or Claude Code via MCP. Free, MIT.">
 <meta property="og:url" content="https://callgraph.eu/">
 <meta property="og:image" content="https://callgraph.eu/assets/og-image.png">
 <meta property="og:image:width" content="1200">
@@ -31,7 +31,7 @@
 <meta property="og:locale:alternate" content="hu_HU">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="callgraph: call graph & code map for AI coding agents">
-<meta name="twitter:description" content="A call graph and code map for Claude Code and other AI coding agents: find files, methods and callers without reading whole files. Saves tokens. Free, MIT.">
+<meta name="twitter:description" content="Call graph generator for PHP, JS/TS, Python, Go, Rust and Swift: who calls what, outlines and impact, from the CLI or Claude Code via MCP. Free, MIT.">
 <meta name="twitter:image" content="https://callgraph.eu/assets/og-image.png">
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://callgraph.eu/#org", "name": "callgraph", "url": "https://callgraph.eu/", "logo": "https://callgraph.eu/assets/og-image.png", "sameAs": ["https://github.com/GeRiY/callgraph"]}, {"@type": "WebSite", "@id": "https://callgraph.eu/#website", "name": "callgraph", "url": "https://callgraph.eu/", "inLanguage": "en", "publisher": {"@id": "https://callgraph.eu/#org"}}]}
@@ -67,7 +67,7 @@
 <section class="hero" aria-labelledby="title">
   <div>
     <a class="badge" href="/changelog/">v1.6.1 — what's new →</a>
-    <h1 id="title">Understand code without reading it.</h1>
+    <h1 id="title">A call graph for AI agents: understand code without reading it.</h1>
     <p class="lead"><b>callgraph</b> is a token-efficient code map for AI coding agents. It shows the structure,
       a categorized call graph, single method bodies, <i>“who calls this?”</i> and impact analysis —
       in a few dozen lines instead of whole files. As a call graph generator for Claude Code and other AI coding agents,
@@ -301,12 +301,12 @@ callgraph.sh set-lang hu        # Hungarian output (back: set-lang en)</code></p
   <p class="sub">Guides for each language and feature.</p>
   <div class="grid">
     <a class="card" href="/mcp/"><h3>MCP server setup</h3><p>Claude Code, Claude Desktop, Cursor and VS Code configs, <code>--auto-update</code>, the ten tools.</p></a>
-    <a class="card" href="/php/"><h3>PHP, Laravel and Yii</h3><p>Classes, categorized calls, callers through interfaces and traits, framework views.</p></a>
-    <a class="card" href="/rust/"><h3>Rust</h3><p>Structs, traits, <code>impl</code> blocks, macro calls, frameworks from <code>Cargo.toml</code>.</p></a>
-    <a class="card" href="/typescript/"><h3>JavaScript, TypeScript and Vue</h3><p>Imports with alias resolution, Vue SFCs, typed receivers, route and i18n keys.</p></a>
-    <a class="card" href="/swift/"><h3>Swift and SwiftUI</h3><p>View types as components, property wrappers, SwiftUI views and modifiers.</p></a>
-    <a class="card" href="/python/"><h3>Python</h3><p>Classes, decorators, signatures, Django / Flask / FastAPI detection.</p></a>
-    <a class="card" href="/go/"><h3>Go</h3><p>Structs, interfaces, receiver methods, several return values.</p></a>
+    <a class="card" href="/php/"><h3>PHP call graph: Laravel, Yii</h3><p>Classes, categorized calls, callers through interfaces and traits, framework views.</p></a>
+    <a class="card" href="/rust/"><h3>Rust call graph</h3><p>Structs, traits, <code>impl</code> blocks, macro calls, frameworks from <code>Cargo.toml</code>.</p></a>
+    <a class="card" href="/typescript/"><h3>JS, TypeScript and Vue call graph</h3><p>Imports with alias resolution, Vue SFCs, typed receivers, route and i18n keys.</p></a>
+    <a class="card" href="/swift/"><h3>Swift and SwiftUI call graph</h3><p>View types as components, property wrappers, SwiftUI views and modifiers.</p></a>
+    <a class="card" href="/python/"><h3>Python call graph</h3><p>Classes, decorators, signatures, Django / Flask / FastAPI detection.</p></a>
+    <a class="card" href="/go/"><h3>Go call graph</h3><p>Structs, interfaces, receiver methods, several return values.</p></a>
     <a class="card" href="/laravel/"><h3>Laravel and Inertia</h3><p>Routes, forms, models and Inertia pages linked in the outline.</p></a>
     <a class="card" href="/gen/"><h3>Generator and rename</h3><p>Write code from a short expression, rename across the project, undo.</p></a>
     <a class="card" href="/locate/"><h3>locate</h3><p>The few files worth opening first for a task, each with the reason.</p></a>

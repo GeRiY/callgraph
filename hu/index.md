@@ -1,10 +1,10 @@
-> Call graph és kód-térkép Claude Code-hoz és más AI kódoló agentekhez: fájlok, metódusok, hívók fájlolvasás nélkül, kevesebb token. Ingyenes, MIT.
+> Call graph generátor PHP, JS/TS, Python, Go, Rust és Swift kódhoz: ki mit hív, vázlat és hatáselemzés parancssorból vagy MCP-n át. Ingyenes, MIT.
 
 Source: https://callgraph.eu/hu/
 
 [v1.6.1 — újdonságok →](https://callgraph.eu/hu/changelog/)
 
-# Értsd meg a kódot, olvasás nélkül.
+# Call graph AI agenteknek: értsd meg a kódot, olvasás nélkül.
 
 A **callgraph** token-hatékony kód-térkép AI kódoló agenteknek. Megmutatja a szerkezetet, a kategorizált hívás-gráfot, egy-egy metódus törzsét, hogy *„ki hívja?”*, és a hatáselemzést — pár tucat sorban, a teljes fájlok helyett. Call graph generátorként a Claude Code-nak és más AI kódoló agenteknek segít megtalálni a megfelelő kódot, és [tokent spórolni](https://callgraph.eu/hu/tokens/).
 
