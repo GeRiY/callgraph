@@ -8,7 +8,7 @@ use mago_syntax::walker;
 
 use super::FileVisitor;
 use crate::lang::php::analysis::AnalysisContext;
-use crate::lang::php::analysis::docblock::doc_for;
+use crate::lang::php::analysis::docblock::{class_type, doc_comment_before, doc_for, var_tags};
 use crate::lang::php::parser::ParsedFile;
 use crate::model::{FileGraphBuilder, Property as PropertyRow};
 
@@ -141,13 +141,30 @@ fn property(parsed: &ParsedFile<'_>, container: &str, p: &Property<'_>, b: &mut 
     let (visibility, is_static, readonly) = flags(mods.iter());
     let (line, _) = parsed.lines_of(&span);
     let type_hint = hint.as_ref().map(|h| type_text(parsed, h));
+    // natív típus nélkül a `/** @var Mailer */` egyértelmű osztálya (a lánc-feloldás másik fájlból is követi)
+    let doc_vars = type_hint
+        .is_none()
+        .then(|| doc_comment_before(parsed, span.start.offset))
+        .flatten()
+        .map(|raw| var_tags(&raw))
+        .unwrap_or_default();
     for v in vars {
+        let name = var_name(v);
+        let type_hint = type_hint.clone().or_else(|| {
+            doc_vars
+                .iter()
+                .find(|(_, var)| {
+                    var.as_deref()
+                        .is_none_or(|var| var.trim_start_matches('$') == name)
+                })
+                .and_then(|(ty, _)| class_type(ty))
+        });
         b.property(PropertyRow {
             js: false,
             container: Some(container.to_string()),
-            name: var_name(v),
+            name,
             line,
-            type_hint: type_hint.clone(),
+            type_hint,
             visibility: visibility.to_string(),
             is_static,
             readonly,
@@ -177,4 +194,38 @@ fn promoted(
         doc: doc_for(parsed, p.span()),
         default: None,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::lang::php::PhpBackend;
+
+    fn types(src: &str) -> Vec<(String, Option<String>)> {
+        PhpBackend::with_defaults()
+            .analyze_source("a.php", src.as_bytes())
+            .graph
+            .properties
+            .into_iter()
+            .map(|p| (p.name, p.type_hint))
+            .collect()
+    }
+
+    #[test]
+    fn a_var_docblock_class_types_an_untyped_property() {
+        let src = "<?php\nclass D {\n  /** @var Mailer */\n  public $one;\n  /** @var Mailer[] */\n  public $many;\n  /** @var int */\n  public $n;\n  /** @var Other */\n  public Mailer $typed;\n  /** @var Mailer $b */\n  public $a, $b;\n  public function __construct(public Clock $clock) {}\n}\n";
+        let mut got = types(src);
+        got.sort();
+        let ty = |t: &str| Some(t.to_owned());
+        let mut want = vec![
+            ("one".to_owned(), ty("Mailer")),
+            ("many".to_owned(), None),
+            ("n".to_owned(), None),
+            ("typed".to_owned(), ty("Mailer")),
+            ("a".to_owned(), None),
+            ("b".to_owned(), ty("Mailer")),
+            ("clock".to_owned(), ty("Clock")),
+        ];
+        want.sort();
+        assert_eq!(got, want);
+    }
 }
