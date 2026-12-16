@@ -717,7 +717,7 @@ mod tests {
         let child = file(
             "/p/src/Child.php",
             "App",
-            container("Child", Some("Base")),
+            container("Child", Some("App\\Base")),
             vec![],
             &[],
         );
