@@ -1,0 +1,1055 @@
+//! A `modify` tesztjei: az értelmező, a behúzás, az őrök, és a teljes folyamat memóriabeli fájlrendszeren (minden
+//! címzés és művelet, több fájl, verzió, szintaxis-őr, próba / diff, undo, sorvég / BOM, és egy véletlenszerű
+//! alkalmaz → visszavon tulajdonság-teszt). A szövegeket nyelvfüggetlen részekre ellenőrizzük (sorszám, kód).
+
+use std::cell::Cell;
+use std::path::Path;
+
+use super::dsl::{self, Action, Addr, Subst};
+use super::guard::{self, overlaps};
+use super::indent;
+use super::{Modifier, ModifyRequest};
+use crate::generate::error::Kind;
+use crate::generate::fs::Env;
+use crate::generate::testing::{FixedClock, MemFs, ROOT};
+
+const PAY: &str = "<?php
+
+namespace App;
+
+use App\\Models\\Order;
+
+class Pay
+{
+    private string $currency = 'EUR';
+
+    /**
+     * Charge it.
+     */
+    public function charge(Order $order): void
+    {
+        $amount = $order->total;
+        $this->gateway->send($amount, 'EUR');
+    }
+
+    public function refund(Order $order): void
+    {
+        $this->gateway->refund($order->id);
+    }
+}
+";
+
+fn lines(text: &str) -> Vec<String> {
+    text.split('\n').map(str::to_owned).collect()
+}
+
+fn line_of(text: &str, n: usize) -> String {
+    text.split('\n').nth(n - 1).unwrap_or_default().to_owned()
+}
+
+struct Fixture {
+    fs: MemFs,
+    clock: FixedClock,
+}
+
+impl Fixture {
+    fn new(files: &[(&str, &str)]) -> Self {
+        Self {
+            fs: MemFs::with(files),
+            clock: FixedClock(Cell::new(1_000)),
+        }
+    }
+
+    fn pay() -> Self {
+        Self::new(&[("app/Pay.php", PAY)])
+    }
+
+    fn env(&self) -> Env<'_> {
+        Env {
+            root: Path::new(ROOT),
+            fs: &self.fs,
+            clock: &self.clock,
+        }
+    }
+
+    fn request(&self, file: Option<&str>, edits: &str) -> ModifyRequest {
+        ModifyRequest {
+            file: file.map(str::to_owned),
+            edits: edits.to_owned(),
+            ..ModifyRequest::default()
+        }
+    }
+
+    /// Végrehajtja a kérést; az óra lép, hogy a mentések neve különbözzön.
+    fn run_request(
+        &self,
+        request: &ModifyRequest,
+    ) -> Result<Vec<String>, crate::generate::GenError> {
+        self.clock.0.set(self.clock.0.get() + 1);
+        Modifier::new(self.env()).run(request)
+    }
+
+    fn run(&self, file: &str, edits: &str) -> Vec<String> {
+        self.run_request(&self.request(Some(file), edits))
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn fail(&self, file: &str, edits: &str) -> crate::generate::GenError {
+        match self.run_request(&self.request(Some(file), edits)) {
+            Ok(out) => panic!("expected an error, got {out:?}"),
+            Err(e) => e,
+        }
+    }
+
+    fn get(&self, rel: &str) -> String {
+        self.fs.get(rel).unwrap()
+    }
+
+    fn undo(&self) {
+        self.clock.0.set(self.clock.0.get() + 1);
+        crate::generate::undo(self.env(), None).unwrap();
+    }
+}
+
+// ───────────────────────────── értelmező ─────────────────────────────
+
+fn parse_one(text: &str) -> Vec<dsl::Edit> {
+    let files = dsl::parse(text, Some("a.php")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(files.len(), 1);
+    files.into_iter().next().unwrap().edits
+}
+
+fn parse_err(text: &str) -> String {
+    dsl::parse(text, Some("a.php")).unwrap_err().0
+}
+
+#[test]
+fn an_inline_replace_is_one_edit() {
+    let edits = parse_one("@@ 42 = $a = 1;");
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].addr, Addr::Lines(42, 42));
+    assert_eq!(edits[0].action, Action::Replace(vec!["$a = 1;".to_owned()]));
+    assert_eq!(edits[0].input_line, 1);
+}
+
+#[test]
+fn multi_line_content_runs_until_the_next_command() {
+    let edits = parse_one("@@ 3-4 =\n  one\n\n  two\n@@ 9 -\n");
+    assert_eq!(
+        edits[0].action,
+        Action::Replace(vec!["  one".into(), String::new(), "  two".into()])
+    );
+    assert_eq!(edits[1].addr, Addr::Lines(9, 9));
+    assert_eq!(edits[1].action, Action::Delete);
+    assert_eq!(edits[1].input_line, 5);
+}
+
+#[test]
+fn trailing_blank_content_lines_are_dropped_but_inner_ones_stay() {
+    let edits = parse_one("@@ 1 >\na\n\nb\n\n\n");
+    assert_eq!(
+        edits[0].action,
+        Action::After(vec!["a".into(), String::new(), "b".into()])
+    );
+}
+
+#[test]
+fn an_escaped_marker_is_content() {
+    let edits = parse_one("@@ 1 >\n\\@@ not a command\n\\x stays");
+    assert_eq!(
+        edits[0].action,
+        Action::After(vec!["@@ not a command".into(), "\\x stays".into()])
+    );
+}
+
+#[test]
+fn crlf_input_is_accepted() {
+    let edits = parse_one("@@ 2 =\r\nnew\r\n@@ 5 -\r\n");
+    assert_eq!(edits[0].action, Action::Replace(vec!["new".into()]));
+    assert_eq!(edits[1].action, Action::Delete);
+}
+
+#[test]
+fn every_operation_parses() {
+    let edits = parse_one(
+        "@@ 1 = x\n@@ 2 > y\n@@ 3 < z\n@@ 4 -\n@@ 5 s/a/b/\n@@ 6 s|x/y|z|g\n@@ 7 s/a/b/ s/c/d/g",
+    );
+    assert_eq!(edits[0].action, Action::Replace(vec!["x".into()]));
+    assert_eq!(edits[1].action, Action::After(vec!["y".into()]));
+    assert_eq!(edits[2].action, Action::Before(vec!["z".into()]));
+    assert_eq!(edits[3].action, Action::Delete);
+    let s = |old: &str, new: &str, all| Subst {
+        old: old.into(),
+        new: new.into(),
+        all,
+    };
+    assert_eq!(edits[4].action, Action::Subst(vec![s("a", "b", false)]));
+    assert_eq!(edits[5].action, Action::Subst(vec![s("x/y", "z", true)]));
+    assert_eq!(
+        edits[6].action,
+        Action::Subst(vec![s("a", "b", false), s("c", "d", true)])
+    );
+}
+
+#[test]
+fn a_substitution_may_replace_with_nothing_and_keep_spaces() {
+    let edits = parse_one("@@ 1 s/ , 'EUR'//");
+    assert_eq!(
+        edits[0].action,
+        Action::Subst(vec![Subst {
+            old: " , 'EUR'".into(),
+            new: String::new(),
+            all: false
+        }])
+    );
+}
+
+#[test]
+fn every_address_form_parses() {
+    let addr = |text: &str| parse_one(&format!("@@ {text} > x"))[0].addr.clone();
+    assert_eq!(addr("0"), Addr::Start);
+    assert_eq!(addr("$"), Addr::End);
+    assert_eq!(addr("7"), Addr::Lines(7, 7));
+    assert_eq!(addr("7-9"), Addr::Lines(7, 9));
+    assert_eq!(addr("charge"), Addr::Method("charge".into()));
+    assert_eq!(addr("Pay::charge"), Addr::Method("Pay::charge".into()));
+    assert_eq!(addr("charge{}"), Addr::Body("charge".into()));
+    assert_eq!(addr("charge:3"), Addr::MethodLines("charge".into(), 3, 3));
+    assert_eq!(
+        addr("Pay::charge:2-4"),
+        Addr::MethodLines("Pay::charge".into(), 2, 4)
+    );
+    assert_eq!(addr("Pay$"), Addr::ClassEnd("Pay".into()));
+}
+
+#[test]
+fn bad_ranges_and_mismatched_operations_are_errors() {
+    for text in ["@@ 5-3 = x", "@@ 0-2 = x", "@@ charge:0 = x", "@@ 1x = y"] {
+        assert!(parse_err(text).contains("L1"), "{text}");
+    }
+    for text in ["@@ 0 = x", "@@ $ -", "@@ Pay$ s/a/b/"] {
+        assert!(parse_err(text).contains("L1"), "{text}");
+    }
+}
+
+#[test]
+fn malformed_substitutions_are_errors() {
+    assert!(parse_err("@@ 1 s/a/b").contains("L1"));
+    assert!(parse_err("@@ 1 s//b/").contains("L1"));
+    assert!(parse_err("@@ 1 s/a/b/ x").contains("L1"));
+}
+
+#[test]
+fn unknown_operations_and_missing_addresses_are_errors() {
+    assert!(parse_err("@@ 1 ~ x").contains("L1"));
+    assert!(parse_err("@@").contains("L1"));
+    assert!(parse_err("@@ 1 = a\n@@ what? = b").contains("L2"));
+}
+
+#[test]
+fn a_stray_line_is_an_error_but_blank_lines_are_not() {
+    assert!(parse_err("hello").contains("L1"));
+    assert!(parse_err("@@ 1 -\nstray").contains("L2"));
+    assert_eq!(parse_one("\n@@ 1 -\n\n").len(), 1);
+}
+
+#[test]
+fn no_edits_and_no_file_are_errors() {
+    assert!(dsl::parse("", Some("a.php")).is_err());
+    assert!(dsl::parse("\n\n", Some("a.php")).is_err());
+    assert!(dsl::parse("@@ 1 = x", None).is_err());
+}
+
+#[test]
+fn file_headers_split_the_edits_and_carry_the_revision() {
+    let files = dsl::parse(
+        "@@ file a.php@7F3A\n@@ 1 = x\n@@ file src/b.ts\n@@ 2 -\n@@ 3 -",
+        None,
+    )
+    .unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(
+        (files[0].path.as_str(), files[0].rev.as_deref()),
+        ("a.php", Some("7f3a"))
+    );
+    assert_eq!(
+        (files[1].path.as_str(), files[1].rev.as_deref()),
+        ("src/b.ts", None)
+    );
+    assert_eq!(files[1].edits.len(), 2);
+}
+
+#[test]
+fn a_header_replaces_the_unused_default_file_and_keeps_its_revision() {
+    let files = dsl::parse("@@ file b.php\n@@ 1 -", Some("a.php@abcd")).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        (files[0].path.as_str(), files[0].rev.as_deref()),
+        ("b.php", None)
+    );
+    let files = dsl::parse("@@ file a.php\n@@ 1 -", Some("a.php@abcd")).unwrap();
+    assert_eq!(files[0].rev.as_deref(), Some("abcd"));
+}
+
+#[test]
+fn the_same_file_twice_is_an_error() {
+    assert!(dsl::parse("@@ file a.php\n@@ 1 -\n@@ file a.php\n@@ 2 -", None).is_err());
+}
+
+#[test]
+fn revisions_need_four_to_sixty_four_hex_digits() {
+    assert_eq!(
+        dsl::split_rev("a.php@7f3a"),
+        ("a.php".into(), Some("7f3a".into()))
+    );
+    assert_eq!(dsl::split_rev("a.php@7f3"), ("a.php@7f3".into(), None));
+    assert_eq!(dsl::split_rev("a.php@zzzz"), ("a.php@zzzz".into(), None));
+    assert_eq!(
+        dsl::split_rev("@scope/pkg.ts"),
+        ("@scope/pkg.ts".into(), None)
+    );
+}
+
+// ───────────────────────────── behúzás ─────────────────────────────
+
+#[test]
+fn the_indent_unit_is_detected() {
+    assert_eq!(indent::unit(&lines("a\n    b\n        c")), "    ");
+    assert_eq!(indent::unit(&lines("a\n  b\n    c")), "  ");
+    assert_eq!(indent::unit(&lines("a\n\tb\n\t\tc")), "\t");
+    assert_eq!(indent::unit(&lines("a\nb")), "    ");
+}
+
+#[test]
+fn reindent_keeps_relative_indentation_and_empty_lines() {
+    let content = lines("    if (x) {\n        y();\n\n    }");
+    assert_eq!(
+        indent::reindent(&content, "\t"),
+        lines("\tif (x) {\n\t    y();\n\n\t}")
+    );
+    assert_eq!(
+        indent::reindent(&lines("a\n  b"), "  "),
+        lines("  a\n    b")
+    );
+}
+
+#[test]
+fn block_openers_are_recognised() {
+    assert!(indent::opens_block("if (x) {"));
+    assert!(indent::opens_block("def f(a):"));
+    assert!(indent::opens_block("foo(  // comment"));
+    assert!(!indent::opens_block("x = 1;"));
+    assert!(!indent::opens_block("}"));
+}
+
+// ───────────────────────────── őrök ─────────────────────────────
+
+#[test]
+fn overlap_rules() {
+    assert!(overlaps((2, 5), (4, 6)));
+    assert!(overlaps((2, 5), (3, 3)));
+    assert!(!overlaps((2, 5), (5, 5)));
+    assert!(!overlaps((2, 5), (2, 2)));
+    assert!(!overlaps((2, 5), (5, 8)));
+    assert!(!overlaps((3, 3), (3, 3)));
+}
+
+#[test]
+fn the_revision_is_four_hex_digits_of_the_content() {
+    let rev = guard::revision("abc");
+    assert_eq!(rev.len(), 4);
+    assert!(rev.chars().all(|c| c.is_ascii_hexdigit()));
+    assert_ne!(rev, guard::revision("abd"));
+}
+
+// ───────────────────────────── sor-címek ─────────────────────────────
+
+#[test]
+fn a_line_replace_takes_the_line_indentation() {
+    let f = Fixture::pay();
+    let out = f.run("app/Pay.php", "@@ 16 = $amount = $order->total * 2;");
+    let text = f.get("app/Pay.php");
+    assert_eq!(line_of(&text, 16), "        $amount = $order->total * 2;");
+    assert_eq!(text.lines().count(), PAY.lines().count());
+    assert!(
+        out.iter()
+            .any(|l| l.contains("16|        $amount = $order->total * 2;")),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_substitution_changes_only_the_matched_text() {
+    let f = Fixture::pay();
+    f.run("app/Pay.php", "@@ 17 s/'EUR'/$this->currency/");
+    let text = f.get("app/Pay.php");
+    assert_eq!(
+        line_of(&text, 17),
+        "        $this->gateway->send($amount, $this->currency);"
+    );
+    assert_eq!(line_of(&text, 9), "    private string $currency = 'EUR';");
+}
+
+#[test]
+fn a_missing_substitution_text_fails_and_shows_the_line() {
+    let f = Fixture::pay();
+    let e = f.fail("app/Pay.php", "@@ 16 s/'USD'/x/");
+    assert_eq!(e.kind(), Kind::Changed);
+    assert!(
+        e.to_string()
+            .contains("16|        $amount = $order->total;"),
+        "{e}"
+    );
+    assert_eq!(f.get("app/Pay.php"), PAY);
+}
+
+#[test]
+fn an_ambiguous_substitution_needs_g() {
+    let f = Fixture::pay();
+    let e = f.fail("app/Pay.php", "@@ 9-17 s/'EUR'/'USD'/");
+    assert_eq!(e.kind(), Kind::Changed);
+    assert_eq!(f.get("app/Pay.php"), PAY);
+    f.run("app/Pay.php", "@@ 9-17 s/'EUR'/'USD'/g");
+    let text = f.get("app/Pay.php");
+    assert_eq!(text.matches("'USD'").count(), 2);
+    assert!(!text.contains("'EUR'"));
+}
+
+#[test]
+fn several_substitutions_on_one_line_apply_in_order() {
+    let f = Fixture::pay();
+    f.run("app/Pay.php", "@@ 17 s/send/charge/ s/'EUR'/'HUF'/");
+    assert_eq!(
+        line_of(&f.get("app/Pay.php"), 17),
+        "        $this->gateway->charge($amount, 'HUF');"
+    );
+}
+
+#[test]
+fn insert_after_a_line_keeps_its_indentation() {
+    let f = Fixture::pay();
+    f.run("app/Pay.php", "@@ 16 > $amount += 1;");
+    let text = f.get("app/Pay.php");
+    assert_eq!(line_of(&text, 17), "        $amount += 1;");
+    assert_eq!(
+        line_of(&text, 18),
+        "        $this->gateway->send($amount, 'EUR');"
+    );
+}
+
+#[test]
+fn insert_after_a_block_opener_goes_one_level_deeper() {
+    let f = Fixture::pay();
+    f.run("app/Pay.php", "@@ 15 > $this->log('charge');");
+    assert_eq!(
+        line_of(&f.get("app/Pay.php"), 16),
+        "        $this->log('charge');"
+    );
+}
+
+#[test]
+fn insert_before_a_line_takes_that_line_indentation() {
+    let f = Fixture::pay();
+    f.run("app/Pay.php", "@@ 14 < #[Logged]");
+    let text = f.get("app/Pay.php");
+    assert_eq!(line_of(&text, 14), "    #[Logged]");
+    assert_eq!(
+        line_of(&text, 15),
+        "    public function charge(Order $order): void"
+    );
+}
+
+#[test]
+fn multi_line_content_keeps_its_relative_indentation() {
+    let f = Fixture::pay();
+    f.run(
+        "app/Pay.php",
+        "@@ 16 >\nif ($amount <= 0) {\n    return;\n}",
+    );
+    let text = f.get("app/Pay.php");
+    assert_eq!(line_of(&text, 17), "        if ($amount <= 0) {");
+    assert_eq!(line_of(&text, 18), "            return;");
+    assert_eq!(line_of(&text, 19), "        }");
+}
+
+#[test]
+fn a_line_range_delete_removes_exactly_those_lines() {
+    let f = Fixture::pay();
+    f.run("app/Pay.php", "@@ 9-10 -");
+    let text = f.get("app/Pay.php");
+    assert_eq!(text.lines().count(), PAY.lines().count() - 2);
+    assert_eq!(line_of(&text, 9), "    /**");
+}
+
+#[test]
+fn an_empty_replace_deletes() {
+    let f = Fixture::pay();
+    f.run("app/Pay.php", "@@ 9 =");
+    assert!(!f.get("app/Pay.php").contains("private string $currency"));
+}
+
+#[test]
+fn all_line_numbers_refer_to_the_file_as_read() {
+    let f = Fixture::pay();
+    f.run(
+        "app/Pay.php",
+        "@@ 5 > use App\\Money;\n@@ 9-10 -\n@@ 16 >\n$a = 1;\n$b = 2;\n@@ 22 s/->id/->uuid/",
+    );
+    let text = f.get("app/Pay.php");
+    assert!(text.contains("use App\\Models\\Order;\nuse App\\Money;\n"));
+    assert!(!text.contains("private string"));
+    assert!(text.contains("        $amount = $order->total;\n        $a = 1;\n        $b = 2;\n"));
+    assert!(text.contains("refund($order->uuid);"));
+}
+
+#[test]
+fn inserts_at_the_same_point_keep_the_input_order() {
+    let f = Fixture::pay();
+    f.run(
+        "app/Pay.php",
+        "@@ 16 > $first = 1;\n@@ 16 > $second = 2;\n@@ 17 < $third = 3;",
+    );
+    let text = f.get("app/Pay.php");
+    assert_eq!(line_of(&text, 17), "        $first = 1;");
+    assert_eq!(line_of(&text, 18), "        $second = 2;");
+    assert_eq!(line_of(&text, 19), "        $third = 3;");
+}
+
+#[test]
+fn an_insert_next_to_a_replaced_range_is_allowed() {
+    let f = Fixture::pay();
+    f.run("app/Pay.php", "@@ 16 = $amount = 0;\n@@ 16 > $amount++;");
+    let text = f.get("app/Pay.php");
+    assert_eq!(line_of(&text, 16), "        $amount = 0;");
+    assert_eq!(line_of(&text, 17), "        $amount++;");
+}
+
+#[test]
+fn overlapping_edits_are_rejected_and_nothing_is_written() {
+    let f = Fixture::pay();
+    let e = f.fail("app/Pay.php", "@@ 16-17 = x\n@@ 17 s/send/y/");
+    assert!(
+        e.to_string().contains("L1") && e.to_string().contains("L2"),
+        "{e}"
+    );
+    assert_eq!(f.get("app/Pay.php"), PAY);
+}
+
+#[test]
+fn an_insert_inside_a_replaced_range_is_rejected() {
+    let f = Fixture::pay();
+    f.fail("app/Pay.php", "@@ 15-18 -\n@@ 16 > x");
+    assert_eq!(f.get("app/Pay.php"), PAY);
+}
+
+#[test]
+fn a_line_past_the_end_is_an_error() {
+    let f = Fixture::pay();
+    let e = f.fail("app/Pay.php", "@@ 99 = x");
+    assert_eq!(e.kind(), Kind::NotFound);
+    assert!(e.to_string().contains("99"));
+    // a záró újsor utáni üres elem nem sor
+    f.fail("app/Pay.php", "@@ 25 = x");
+    f.run("app/Pay.php", "@@ 24 = }");
+}
+
+// ───────────────────────────── fájl eleje / vége ─────────────────────────────
+
+#[test]
+fn start_and_end_inserts_keep_the_final_newline() {
+    let f = Fixture::new(&[("notes.txt", "b\nc\n")]);
+    f.run("notes.txt", "@@ 0 > a\n@@ $ > d");
+    assert_eq!(f.get("notes.txt"), "a\nb\nc\nd\n");
+}
+
+#[test]
+fn a_file_without_a_final_newline_stays_so() {
+    let f = Fixture::new(&[("notes.txt", "a\nb")]);
+    f.run("notes.txt", "@@ $ > c\n@@ 1 = A");
+    assert_eq!(f.get("notes.txt"), "A\nb\nc");
+}
+
+#[test]
+fn an_empty_file_can_be_filled() {
+    let f = Fixture::new(&[("notes.txt", "")]);
+    f.run("notes.txt", "@@ 0 >\nfirst\nsecond");
+    assert_eq!(f.get("notes.txt"), "first\nsecond\n");
+}
+
+#[test]
+fn crlf_line_endings_are_kept() {
+    let f = Fixture::new(&[("w.txt", "a\r\nb\r\nc\r\n")]);
+    f.run("w.txt", "@@ 2 = B\n@@ 3 > d");
+    assert_eq!(f.get("w.txt"), "a\r\nB\r\nc\r\nd\r\n");
+}
+
+#[test]
+fn a_byte_order_mark_is_kept() {
+    let f = Fixture::new(&[("b.txt", "\u{feff}a\nb\n")]);
+    f.run("b.txt", "@@ 1 = A");
+    assert_eq!(f.get("b.txt"), "\u{feff}A\nb\n");
+}
+
+#[test]
+fn tab_indented_files_get_tabs() {
+    let f = Fixture::new(&[("t.txt", "a {\n\tb\n}\n")]);
+    f.run("t.txt", "@@ 1 > x\n@@ 2 > y");
+    assert_eq!(f.get("t.txt"), "a {\n\tx\n\tb\n\ty\n}\n");
+}
+
+// ───────────────────────────── metódus-címek ─────────────────────────────
+
+#[test]
+fn a_method_is_replaced_whole_with_its_indentation() {
+    let f = Fixture::pay();
+    let out = f.run(
+        "app/Pay.php",
+        "@@ refund =\npublic function refund(Order $order): void\n{\n    $this->gateway->refund($order->id, 'full');\n}",
+    );
+    let text = f.get("app/Pay.php");
+    assert_eq!(
+        line_of(&text, 20),
+        "    public function refund(Order $order): void"
+    );
+    assert_eq!(
+        line_of(&text, 22),
+        "        $this->gateway->refund($order->id, 'full');"
+    );
+    assert_eq!(line_of(&text, 23), "    }");
+    assert!(out.iter().any(|l| l.contains("Pay::refund()")), "{out:?}");
+}
+
+#[test]
+fn a_method_body_is_replaced_inside_the_braces() {
+    let f = Fixture::pay();
+    f.run(
+        "app/Pay.php",
+        "@@ charge{} =\n$this->gateway->send($order->total, $this->currency);",
+    );
+    let text = f.get("app/Pay.php");
+    assert_eq!(line_of(&text, 15), "    {");
+    assert_eq!(
+        line_of(&text, 16),
+        "        $this->gateway->send($order->total, $this->currency);"
+    );
+    assert_eq!(line_of(&text, 17), "    }");
+}
+
+#[test]
+fn a_method_body_can_take_an_insert_at_its_start_or_end() {
+    let f = Fixture::pay();
+    f.run(
+        "app/Pay.php",
+        "@@ charge{} < $this->guard();\n@@ refund{} > $this->log();",
+    );
+    let text = f.get("app/Pay.php");
+    assert_eq!(line_of(&text, 16), "        $this->guard();");
+    assert_eq!(line_of(&text, 24), "        $this->log();");
+    assert_eq!(line_of(&text, 25), "    }");
+}
+
+#[test]
+fn method_relative_lines_count_from_the_signature() {
+    let f = Fixture::pay();
+    f.run(
+        "app/Pay.php",
+        "@@ charge:3 s/total/subtotal/\n@@ Pay::refund:3 s/id/uuid/",
+    );
+    let text = f.get("app/Pay.php");
+    assert_eq!(line_of(&text, 16), "        $amount = $order->subtotal;");
+    assert_eq!(
+        line_of(&text, 22),
+        "        $this->gateway->refund($order->uuid);"
+    );
+}
+
+#[test]
+fn method_relative_lines_past_the_method_are_an_error() {
+    let f = Fixture::pay();
+    let e = f.fail("app/Pay.php", "@@ refund:9 = x");
+    assert_eq!(e.kind(), Kind::NotFound);
+}
+
+#[test]
+fn deleting_a_method_takes_its_docblock_and_one_blank_line() {
+    let f = Fixture::pay();
+    f.run("app/Pay.php", "@@ charge -");
+    let text = f.get("app/Pay.php");
+    assert!(!text.contains("Charge it") && !text.contains("function charge"));
+    assert!(
+        text.contains("    private string $currency = 'EUR';\n\n    public function refund"),
+        "{text}"
+    );
+}
+
+#[test]
+fn deleting_the_last_method_leaves_no_blank_line_before_the_brace() {
+    let f = Fixture::pay();
+    f.run("app/Pay.php", "@@ refund -");
+    let text = f.get("app/Pay.php");
+    assert!(
+        text.ends_with("        $this->gateway->send($amount, 'EUR');\n    }\n}\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_new_method_goes_after_another_with_a_blank_line() {
+    let f = Fixture::pay();
+    f.run(
+        "app/Pay.php",
+        "@@ charge >\npublic function void(): void\n{\n}",
+    );
+    let text = f.get("app/Pay.php");
+    assert!(
+        text.contains(
+            "    }\n\n    public function void(): void\n    {\n    }\n\n    public function refund"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_new_method_before_another_goes_above_its_docblock() {
+    let f = Fixture::pay();
+    f.run(
+        "app/Pay.php",
+        "@@ charge <\npublic function first(): void {}",
+    );
+    let text = f.get("app/Pay.php");
+    assert!(
+        text.contains("    public function first(): void {}\n\n    /**\n     * Charge it."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_member_goes_to_the_end_of_the_class() {
+    let f = Fixture::pay();
+    f.run(
+        "app/Pay.php",
+        "@@ Pay$ >\npublic function last(): void\n{\n}",
+    );
+    let text = f.get("app/Pay.php");
+    assert!(
+        text.ends_with("    }\n\n    public function last(): void\n    {\n    }\n}\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_unknown_method_suggests_close_names() {
+    let f = Fixture::pay();
+    let e = f.fail("app/Pay.php", "@@ charg{} = x");
+    assert_eq!(e.kind(), Kind::NotFound);
+    assert!(e.to_string().contains("Pay::charge"), "{e}");
+    let e = f.fail("app/Pay.php", "@@ Other::charge = x");
+    assert_eq!(e.kind(), Kind::NotFound);
+}
+
+#[test]
+fn an_ambiguous_method_name_lists_the_classes() {
+    let src = "<?php\nclass A\n{\n    public function run(): void\n    {\n    }\n}\n\nclass B\n{\n    public function run(): void\n    {\n    }\n}\n";
+    let f = Fixture::new(&[("x.php", src)]);
+    let e = f.fail("x.php", "@@ run{} = x();");
+    assert!(
+        e.to_string().contains("A::run") && e.to_string().contains("B::run"),
+        "{e}"
+    );
+    f.run("x.php", "@@ B::run{} = x();");
+    assert_eq!(line_of(&f.get("x.php"), 13), "        x();");
+    assert_eq!(line_of(&f.get("x.php"), 5), "    {");
+}
+
+#[test]
+fn a_file_without_methods_rejects_method_addresses() {
+    let f = Fixture::new(&[("n.txt", "a\n")]);
+    let e = f.fail("n.txt", "@@ charge = x");
+    assert_eq!(e.kind(), Kind::NotFound);
+}
+
+#[test]
+fn python_bodies_are_the_indented_block() {
+    let src = "class Cart:\n    def total(self):\n        s = 0\n        return s\n\n    def empty(self):\n        return True\n";
+    let f = Fixture::new(&[("cart.py", src)]);
+    f.run("cart.py", "@@ total{} =\nreturn sum(self.items)");
+    assert_eq!(
+        f.get("cart.py"),
+        "class Cart:\n    def total(self):\n        return sum(self.items)\n\n    def empty(self):\n        return True\n"
+    );
+}
+
+#[test]
+fn typescript_methods_are_addressable() {
+    let src = "export class Cart {\n  total(): number {\n    return 0;\n  }\n}\n";
+    let f = Fixture::new(&[("cart.ts", src)]);
+    f.run("cart.ts", "@@ total{} =\nreturn this.items.length;");
+    assert_eq!(
+        f.get("cart.ts"),
+        "export class Cart {\n  total(): number {\n    return this.items.length;\n  }\n}\n"
+    );
+}
+
+// ───────────────────────────── őrök a folyamatban ─────────────────────────────
+
+#[test]
+fn a_matching_revision_writes_and_a_stale_one_does_not() {
+    let f = Fixture::pay();
+    let rev = guard::revision(PAY);
+    f.run(&format!("app/Pay.php@{rev}"), "@@ 16 s/total/sum/");
+    assert!(f.get("app/Pay.php").contains("->sum;"));
+    let changed = f.get("app/Pay.php");
+    let e = f.fail(&format!("app/Pay.php@{rev}"), "@@ 17 s/send/post/");
+    assert_eq!(e.kind(), Kind::Changed);
+    assert!(e.to_string().contains(&guard::revision(&changed)), "{e}");
+    assert_eq!(f.get("app/Pay.php"), changed);
+}
+
+#[test]
+fn the_report_header_carries_the_new_revision() {
+    let f = Fixture::pay();
+    let out = f.run("app/Pay.php", "@@ 16 s/total/sum/");
+    let rev = guard::revision(&f.get("app/Pay.php"));
+    assert!(out[0].contains(&format!("app/Pay.php@{rev}")), "{out:?}");
+    // a következő szerkesztés erre a verzióra hivatkozhat
+    f.run(&format!("app/Pay.php@{rev}"), "@@ 17 s/send/post/");
+}
+
+#[test]
+fn a_new_syntax_error_is_refused_unless_forced() {
+    let f = Fixture::pay();
+    let e = f.fail("app/Pay.php", "@@ 17 = $this->gateway->send($amount");
+    assert_eq!(e.kind(), Kind::Syntax);
+    assert_eq!(f.get("app/Pay.php"), PAY);
+    let request = ModifyRequest {
+        force: true,
+        ..f.request(Some("app/Pay.php"), "@@ 17 = $this->gateway->send($amount")
+    };
+    f.run_request(&request).unwrap();
+    assert!(f.get("app/Pay.php").contains("send($amount\n"));
+}
+
+#[test]
+fn an_existing_syntax_error_does_not_block_other_edits() {
+    let broken = PAY.replace("$amount = $order->total;", "$amount = $order->total");
+    let f = Fixture::new(&[("app/Pay.php", &broken)]);
+    f.run("app/Pay.php", "@@ 22 s/->id/->uuid/");
+    assert!(f.get("app/Pay.php").contains("->uuid"));
+}
+
+#[test]
+fn a_missing_file_is_not_found_and_a_path_outside_is_refused() {
+    let f = Fixture::pay();
+    assert_eq!(f.fail("app/None.php", "@@ 1 = x").kind(), Kind::NotFound);
+    f.fail("../etc/passwd", "@@ 1 = x");
+}
+
+#[test]
+fn an_unchanged_result_writes_nothing() {
+    let f = Fixture::pay();
+    let out = f.run("app/Pay.php", "@@ 16 s/total/total/");
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(!f.fs.has_backup_of("app/Pay.php"));
+}
+
+// ───────────────────────────── próba, diff, undo ─────────────────────────────
+
+#[test]
+fn dry_run_shows_but_does_not_write() {
+    let f = Fixture::pay();
+    let request = ModifyRequest {
+        dry: true,
+        ..f.request(Some("app/Pay.php"), "@@ 16 = $amount = 1;")
+    };
+    let out = f.run_request(&request).unwrap();
+    assert_eq!(f.get("app/Pay.php"), PAY);
+    assert!(
+        out.iter().any(|l| l.contains("16|        $amount = 1;")),
+        "{out:?}"
+    );
+    assert!(!f.fs.has_backup_of("app/Pay.php"));
+}
+
+#[test]
+fn diff_shows_old_and_new_lines() {
+    let f = Fixture::pay();
+    let request = ModifyRequest {
+        dry: true,
+        diff: true,
+        ..f.request(Some("app/Pay.php"), "@@ 16 = $amount = 1;\n@@ 22 -")
+    };
+    let out = f.run_request(&request).unwrap();
+    assert!(
+        out.contains(&"-16|        $amount = $order->total;".to_owned()),
+        "{out:?}"
+    );
+    assert!(
+        out.contains(&"+16|        $amount = 1;".to_owned()),
+        "{out:?}"
+    );
+    assert!(
+        out.contains(&"-22|        $this->gateway->refund($order->id);".to_owned()),
+        "{out:?}"
+    );
+    assert_eq!(f.get("app/Pay.php"), PAY);
+}
+
+#[test]
+fn undo_restores_the_file() {
+    let f = Fixture::pay();
+    f.run("app/Pay.php", "@@ 16 = x();\n@@ refund -");
+    assert_ne!(f.get("app/Pay.php"), PAY);
+    f.undo();
+    assert_eq!(f.get("app/Pay.php"), PAY);
+}
+
+#[test]
+fn each_call_is_one_undo_step() {
+    let f = Fixture::pay();
+    f.run("app/Pay.php", "@@ 16 s/total/a/");
+    let after_first = f.get("app/Pay.php");
+    f.run("app/Pay.php", "@@ 17 s/send/b/");
+    f.undo();
+    assert_eq!(f.get("app/Pay.php"), after_first);
+    f.undo();
+    assert_eq!(f.get("app/Pay.php"), PAY);
+}
+
+// ───────────────────────────── több fájl ─────────────────────────────
+
+#[test]
+fn several_files_are_written_together_and_undone_together() {
+    let f = Fixture::new(&[("app/Pay.php", PAY), ("notes.txt", "a\nb\n")]);
+    let request = f.request(
+        None,
+        "@@ file app/Pay.php\n@@ 16 s/total/sum/\n@@ file notes.txt\n@@ 2 = B",
+    );
+    let out = f.run_request(&request).unwrap();
+    assert!(f.get("app/Pay.php").contains("->sum;"));
+    assert_eq!(f.get("notes.txt"), "a\nB\n");
+    assert!(
+        out.iter().filter(|l| l.contains('@')).count() >= 2,
+        "{out:?}"
+    );
+    f.undo();
+    assert_eq!(f.get("app/Pay.php"), PAY);
+    assert_eq!(f.get("notes.txt"), "a\nb\n");
+}
+
+#[test]
+fn an_error_in_any_file_writes_none_of_them() {
+    let f = Fixture::new(&[("app/Pay.php", PAY), ("notes.txt", "a\nb\n")]);
+    let request = f.request(
+        None,
+        "@@ file notes.txt\n@@ 2 = B\n@@ file app/Pay.php\n@@ 99 = x",
+    );
+    let e = f.run_request(&request).unwrap_err();
+    assert!(e.to_string().starts_with("app/Pay.php"), "{e}");
+    assert_eq!(f.get("notes.txt"), "a\nb\n");
+    assert_eq!(f.get("app/Pay.php"), PAY);
+}
+
+#[test]
+fn the_command_line_file_and_headers_mix() {
+    let f = Fixture::new(&[("a.txt", "1\n"), ("b.txt", "2\n")]);
+    f.run("a.txt", "@@ 1 = one\n@@ file b.txt\n@@ 1 = two");
+    assert_eq!(f.get("a.txt"), "one\n");
+    assert_eq!(f.get("b.txt"), "two\n");
+}
+
+// ───────────────────────────── tulajdonság-teszt ─────────────────────────────
+
+/// Egyszerű, determinisztikus álvéletlen (LCG) — külső függőség nélkül.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) as usize) % n.max(1)
+    }
+}
+
+/// A referencia-modell: a szerkesztések alulról felfelé, egyesével alkalmazva (beszúrás: a sor után).
+fn reference(old: &[String], edits: &[(usize, usize, u8, Vec<String>)]) -> Vec<String> {
+    let mut lines = old.to_vec();
+    let mut sorted = edits.to_vec();
+    sorted.sort_by(|a, b| b.0.cmp(&a.0));
+    for (start, end, kind, content) in sorted {
+        match kind {
+            0 => {
+                lines.splice(start - 1..end, content);
+            }
+            1 => {
+                lines.drain(start - 1..end);
+            }
+            _ => {
+                lines.splice(end..end, content);
+            }
+        }
+    }
+    lines
+}
+
+#[test]
+fn random_edits_match_the_reference_and_undo_restores_the_original() {
+    let mut rng = Rng(42);
+    for round in 0..120 {
+        let count = 5 + rng.next(40);
+        let original: Vec<String> = (0..count)
+            .map(|i| format!("line {i} {}", rng.next(1000)))
+            .collect();
+        let text = format!("{}\n", original.join("\n"));
+        let f = Fixture::new(&[("r.txt", &text)]);
+        // nem átfedő tartományok: a sorokat szakaszokra bontjuk, mindegyikre legfeljebb egy szerkesztés
+        let mut edits = Vec::new();
+        let mut at = 1;
+        while at <= count {
+            let len = 1 + rng.next(3);
+            let end = (at + len - 1).min(count);
+            if rng.next(3) > 0 {
+                let kind = rng.next(3) as u8;
+                let content: Vec<String> = (0..1 + rng.next(3))
+                    .map(|i| format!("new {round} {at} {i}"))
+                    .collect();
+                edits.push((at, end, kind, if kind == 1 { Vec::new() } else { content }));
+            }
+            at = end + 1;
+        }
+        if edits.is_empty() {
+            continue;
+        }
+        let mut script = String::new();
+        for (start, end, kind, content) in &edits {
+            let op = match kind {
+                0 => "=",
+                1 => "-",
+                _ => ">",
+            };
+            let addr = if kind == &2 {
+                end.to_string()
+            } else if start == end {
+                start.to_string()
+            } else {
+                format!("{start}-{end}")
+            };
+            script.push_str(&format!("@@ {addr} {op}\n"));
+            for line in content {
+                script.push_str(line);
+                script.push('\n');
+            }
+        }
+        f.run("r.txt", &script);
+        let result = reference(&original, &edits);
+        let expected = if result.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", result.join("\n"))
+        };
+        assert_eq!(f.get("r.txt"), expected, "round {round}\n{script}");
+        f.undo();
+        assert_eq!(f.get("r.txt"), text, "round {round} undo");
+    }
+}

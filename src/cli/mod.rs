@@ -232,6 +232,11 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             project,
             crate::skill::SkillHome::from_env(),
         ))),
+        CliArgs::Modify { request, project } => Ok(Box::new(commands::ModifyCommand::new(
+            request,
+            project,
+            crate::skill::SkillHome::from_env(),
+        ))),
         CliArgs::Undo { file, project } => Ok(Box::new(commands::UndoCommand::new(
             file,
             project,

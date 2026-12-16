@@ -407,6 +407,12 @@ pub enum CliArgs {
         request: crate::rename::RenameRequest,
         project: Option<String>,
     },
+    /// `modify <fájl>[@rev] [szerkesztések]`: címzett sor-szerkesztés (`crate::modify`); szerkesztés-argumentum
+    /// nélkül a stdin-ről.
+    Modify {
+        request: crate::modify::ModifyRequest,
+        project: Option<String>,
+    },
     /// `undo [<fájl>]`: a legutóbbi generátor-módosítás visszavonása a `.callgraph/backups/` mappából.
     Undo {
         file: Option<String>,
@@ -592,6 +598,9 @@ impl CliArgs {
         }
         if args.first().is_some_and(|a| a == "undo") {
             return parse_undo(&args[1..]);
+        }
+        if args.first().is_some_and(|a| a == "modify") {
+            return super::generate_args::parse_modify(&args[1..]);
         }
         if args.first().is_some_and(|a| a == "telemetry") {
             return parse_telemetry(&args[1..]);

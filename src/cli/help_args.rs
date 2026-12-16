@@ -28,6 +28,7 @@ pub(crate) const TOPICS: [&str; 23] = [
     "gen",
     "rename",
     "undo",
+    "modify",
     "note",
     "refresh",
     "hook",
@@ -64,6 +65,7 @@ pub(crate) fn usage_of(command: &str) -> Option<String> {
         "rename" => super::rename_args::rename_usage(),
         "gen" => super::generate_args::gen_usage(),
         "undo" => super::generate_args::undo_usage(),
+        "modify" => super::generate_args::modify_usage(),
         "telemetry" => super::telemetry_args::telemetry_usage(),
         _ => return None,
     })

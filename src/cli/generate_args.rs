@@ -25,10 +25,18 @@ pub(super) fn undo_usage() -> String {
     .to_owned()
 }
 
+pub(super) fn modify_usage() -> String {
+    crate::t!(
+        "callgraph modify <file>[@rev] ['@@ <where> <op> [text]' …] [--dry] [--diff] [--force] [--project alias]  (edits as arguments or on stdin; e.g. modify app/Pay.php '@@ 42 s/EUR/USD/' '@@ charge:3 > $this->log();')",
+        "callgraph modify <fájl>[@rev] ['@@ <hol> <művelet> [szöveg]' …] [--dry] [--diff] [--force] [--project alias]  (a szerkesztések argumentumként vagy a stdin-en; pl. modify app/Pay.php '@@ 42 s/EUR/USD/' '@@ charge:3 > $this->log();')"
+    )
+    .to_owned()
+}
+
 /// A használati hiba szövege az MCP-hez: a záró `gen` / `undo` használati sor nélkül (a séma ismert, a sor ~60 token
 /// minden hibánál). A CLI stderr formátuma változatlan; ha a hiba csak maga a használati sor, az marad.
 pub(crate) fn compact_usage(message: &str) -> String {
-    for usage in [gen_usage(), undo_usage()] {
+    for usage in [gen_usage(), undo_usage(), modify_usage()] {
         if let Some(head) = message.strip_suffix(usage.as_str()) {
             let head = head.trim_end();
             if !head.is_empty() {
@@ -215,6 +223,41 @@ pub(crate) fn parse_undo(args: &[String]) -> Result<CliArgs> {
         file: files.pop(),
         project,
     })
+}
+
+/// `modify [<fájl>[@rev]] [szerkesztés-sorok…] [--dry] [--diff] [--force] [--project alias] [-- sorok…]`: az első
+/// nem `@@`-val kezdődő szabad argumentum a fájl, a többi a szerkesztő-szöveg egy-egy sora (a `--` után minden
+/// argumentum sor, a kapcsolónak látszó is). Ha nincs szerkesztés-argumentum, a parancs a stdin-ről olvas.
+pub(crate) fn parse_modify(args: &[String]) -> Result<CliArgs> {
+    let mut request = crate::modify::ModifyRequest::default();
+    let mut project = None;
+    let mut lines: Vec<String> = Vec::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--project" => project = Some(value(&mut it, &modify_usage)?),
+            "--dry" => request.dry = true,
+            "--diff" => {
+                request.diff = true;
+                request.dry = true;
+            }
+            "--write" => request.dry = false,
+            "--force" => request.force = true,
+            "--" => lines.extend(it.by_ref().cloned()),
+            // ismeretlen kapcsoló: hiba (a `--`-sal kezdődő tartalomsor a `--` után jöhet)
+            _ if arg.starts_with("--") && arg.len() > 2 => return Err(usage_error(modify_usage())),
+            _ if request.file.is_none() && lines.is_empty() && !arg.starts_with("@@") => {
+                request.file = Some(arg.clone());
+            }
+            _ => lines.push(arg.clone()),
+        }
+    }
+    // `--diff --write`: diff és írás együtt
+    if args.iter().any(|a| a == "--write") {
+        request.dry = false;
+    }
+    request.edits = lines.join("\n");
+    Ok(CliArgs::Modify { request, project })
 }
 
 #[cfg(test)]

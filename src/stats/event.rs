@@ -33,6 +33,8 @@ pub(crate) enum CommandKind {
     Generate,
     /// `undo`: a generátor utolsó módosításának visszavonása (a gráfban: generálás után jön-e visszavonás).
     Undo,
+    /// `modify` (CLI) és `modify` (MCP, opt-in): címzett sor-szerkesztés.
+    Modify,
     /// `rename` (CLI) és `rename` (MCP, opt-in): biztonságos átnevezés (route / osztály / metódus) a teljes projekten.
     Rename,
     /// A Claude Code-hookok automatikus hívásai (`hook pre-nudge`: minden Grep / Read / Bash előtt, `hook
@@ -51,7 +53,7 @@ pub(crate) enum CommandKind {
 impl CommandKind {
     /// Minden változat (a tesztekhez).
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 25] = [
+    pub(crate) const ALL: [Self; 26] = [
         Self::Show,
         Self::Outline,
         Self::MethodBody,
@@ -71,6 +73,7 @@ impl CommandKind {
         Self::Deps,
         Self::Generate,
         Self::Undo,
+        Self::Modify,
         Self::Rename,
         Self::Hook,
         Self::Help,
@@ -101,6 +104,7 @@ impl CommandKind {
             Self::Deps => "deps",
             Self::Generate => "generate",
             Self::Undo => "undo",
+            Self::Modify => "modify",
             Self::Rename => "rename",
             Self::Hook => "hook",
             Self::Help => "help",

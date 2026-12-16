@@ -71,6 +71,16 @@ impl Analyzer {
         };
         Ok((result?, source))
     }
+
+    /// Memóriabeli szöveg elemzése a `path` kiterjesztése szerinti nyelvvel (a fájl nem kell, hogy létezzen): a
+    /// `modify` ezzel kapja a látott és az új szöveg gráfját (címek, szintaxis-őr). Nem támogatott nyelvre vagy
+    /// elemző-hibára `None`.
+    pub(crate) fn analyze_text(&self, path: &Path, text: &str) -> Option<Analysis> {
+        let language = self.registry.for_path(path)?;
+        let source = SourceFile::new(path, text.as_bytes().to_vec(), None);
+        let run = std::panic::AssertUnwindSafe(|| language.analyze(&source));
+        std::panic::catch_unwind(run).ok()?.ok()
+    }
 }
 
 #[cfg(test)]

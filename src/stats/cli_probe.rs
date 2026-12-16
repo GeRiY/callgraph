@@ -216,6 +216,7 @@ pub(crate) fn classify(args: &[String], client: Option<&str>) -> Option<(Command
         "deps" => CommandKind::Deps,
         "gen" => CommandKind::Generate,
         "undo" => CommandKind::Undo,
+        "modify" => CommandKind::Modify,
         "rename" => CommandKind::Rename,
         "refresh" => CommandKind::Refresh,
         "callers" => CommandKind::Callers,

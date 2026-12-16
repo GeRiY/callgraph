@@ -18,6 +18,7 @@ pub mod lang;
 pub mod locate;
 pub mod mcp;
 pub mod model;
+pub mod modify;
 pub mod next;
 pub mod notes;
 pub mod packages;

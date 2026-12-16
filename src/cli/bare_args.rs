@@ -34,6 +34,7 @@ const COMMANDS: [&str; 28] = [
     "gen",
     "rename",
     "undo",
+    "modify",
     "telemetry",
     "project",
     "feedback",
