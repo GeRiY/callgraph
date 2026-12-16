@@ -219,7 +219,15 @@ fn dry_and_diff_do_not_write() {
 #[test]
 fn content_lines_that_look_like_options_go_after_a_double_dash() {
     let p = TempProject::new();
-    let out = p.run(&["notes.txt", "--", "@@ 1 =", "--not-an-option"]);
+    // a `--` után minden argumentum tartalomsor, ezért itt a projekt a munkakönyvtár (nincs záró `--project`)
+    let out = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+        .args(["modify", "notes.txt", "--", "@@ 1 =", "--not-an-option"])
+        .env("CALLGRAPH_LANG", "en")
+        .env("CALLGRAPH_SKILL_DIR", p.base.join("skill"))
+        .current_dir(&p.root)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(p.read("notes.txt"), "--not-an-option\nb\n");
     let bad = p.run(&["notes.txt", "@@ 1 = x", "--bogus"]);
