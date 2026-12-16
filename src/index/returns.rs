@@ -40,6 +40,9 @@ pub(crate) struct ReturnTable {
     /// A bejelentkezett felhasználó modellje (`Auth::user()`): a projekt `App\Models\User` / `App\User` osztálya, és
     /// hogy egyértelmű-e (mindkettő létezik: nem az).
     user_model: Option<(String, bool)>,
+    /// A property-k deklarált osztály-típusa: (normalizált osztály, property-név) → a típus teljes neve. A `.név`
+    /// láncszem ezt követi, ha a `név` nem reláció (`$this->effects->mailer->send()`, `Effects::$mailer: Mailer`).
+    properties: HashMap<(String, String), String>,
 }
 
 /// A többes relációk (`hasMany` …): a property egy kollekció, az eleme a célmodell. A többi ismert fajta egy modellt
@@ -83,6 +86,7 @@ impl ReturnTable {
         let mut returns = HashMap::new();
         let mut relations: HashMap<(String, String), (String, bool)> = HashMap::new();
         let mut ambiguous = HashSet::new();
+        let mut properties = HashMap::new();
         let mut users: Vec<&str> = Vec::new();
         for (path, graph) in records {
             if !path.ends_with(".php") {
@@ -152,6 +156,31 @@ impl ReturnTable {
                         .or_insert(ret);
                 }
             }
+            // a property-k (a promotált konstruktor-paraméterek is) natív osztály-típusa
+            for property in &graph.properties {
+                let (Some(container), Some(raw)) = (&property.container, &property.type_hint)
+                else {
+                    continue;
+                };
+                let container = plain_name(container);
+                let in_trait = graph
+                    .containers
+                    .iter()
+                    .any(|c| c.name == container && c.kind == "trait");
+                let owner = qualify(namespace, container);
+                let ty = match class_return(graph, &owner, in_trait, raw) {
+                    Some(Ret::Class(class)) => class,
+                    // `self` / `static` trait-ben: a használó osztály ismeretlen
+                    Some(Ret::This) if !in_trait => owner.clone(),
+                    _ => continue,
+                };
+                properties
+                    .entry((
+                        normalize(&owner),
+                        property.name.trim_start_matches('$').to_owned(),
+                    ))
+                    .or_insert_with(|| ty.trim_start_matches('\\').to_owned());
+            }
         }
         let user_model = USER_MODELS
             .iter()
@@ -162,11 +191,29 @@ impl ReturnTable {
             relations,
             ambiguous,
             user_model,
+            properties,
         }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.returns.is_empty() && self.relations.is_empty() && self.user_model.is_none()
+        self.returns.is_empty()
+            && self.relations.is_empty()
+            && self.user_model.is_none()
+            && self.properties.is_empty()
+    }
+
+    /// A `class` osztály `name` property-jének deklarált osztály-típusa (örökölt property-é is).
+    fn property(&self, hierarchy: &TypeHierarchy, class: &str, name: &str) -> Option<String> {
+        let ty = normalize(class);
+        self.properties
+            .get(&(ty.clone(), name.to_owned()))
+            .or_else(|| {
+                hierarchy
+                    .ancestors(&ty)
+                    .into_iter()
+                    .find_map(|(ancestor, _)| self.properties.get(&(ancestor, name.to_owned())))
+            })
+            .cloned()
     }
 
     /// A `class` modell `name` relációjának célmodellje (örökölt relációé is), ha a reláció többes volta egyezik
@@ -284,7 +331,10 @@ impl ReturnTable {
             return self.relation(hierarchy, class, name, true);
         }
         if let Some(name) = method.strip_prefix('.') {
-            return self.relation(hierarchy, class, name, false);
+            // reláció híján a property deklarált típusa (`Effects::$mailer: Mailer`)
+            return self
+                .relation(hierarchy, class, name, false)
+                .or_else(|| self.property(hierarchy, class, name));
         }
         let ty = normalize(class);
         let name = method.to_ascii_lowercase();
@@ -585,6 +635,107 @@ mod tests {
         assert_eq!(
             returns.chain_target(&hierarchy, &call).as_deref(),
             Some("App\\Child::push")
+        );
+    }
+
+    fn typed_property(class: &str, name: &str, ty: Option<&str>) -> crate::model::Property {
+        crate::model::Property {
+            container: Some(class.to_owned()),
+            name: name.to_owned(),
+            line: 5,
+            type_hint: ty.map(str::to_owned),
+            visibility: "public".to_owned(),
+            is_static: false,
+            readonly: true,
+            doc: None,
+            default: None,
+            js: false,
+        }
+    }
+
+    /// Egy osztály property-kkel: (név, natív típus), a `uses` importokkal.
+    fn holder(
+        name: &str,
+        props: &[(&str, Option<&str>)],
+        uses: &[(&str, &str)],
+    ) -> (String, FileGraph) {
+        let path = format!("/p/src/{name}.php");
+        let mut builder = FileGraphBuilder::new(&path);
+        builder.namespace_if_unset(Some("App".to_owned()));
+        for (alias, full) in uses {
+            builder.import((*alias).to_owned(), (*full).to_owned());
+        }
+        builder.container(container(name, None));
+        for (prop, ty) in props {
+            builder.property(typed_property(name, prop, *ty));
+        }
+        (path, builder.build())
+    }
+
+    #[test]
+    fn a_typed_property_link_resolves_to_the_declared_class_in_another_file() {
+        // `$this->effects->mailer->send()`: `Effects::$mailer: Mailer` (másik fájl, másik névtér)
+        let effects = holder(
+            "Effects",
+            &[("mailer", Some("?Mailer")), ("count", Some("int"))],
+            &[("Mailer", "Infra\\Mail\\Mailer")],
+        );
+        let deps = holder("Deps", &[("effects", Some("\\App\\Effects"))], &[]);
+        let (returns, hierarchy) = table(&[effects, deps]);
+        let call = chain_call("App\\Effects::.mailer", "send");
+        assert_eq!(
+            returns.chain_target(&hierarchy, &call).as_deref(),
+            Some("Infra\\Mail\\Mailer::send")
+        );
+        // két property-szem: `$this->deps->effects->mailer->send()`
+        let call = chain_call("App\\Deps::.effects>.mailer", "send");
+        assert_eq!(
+            returns.chain_target(&hierarchy, &call).as_deref(),
+            Some("Infra\\Mail\\Mailer::send")
+        );
+        // beépített típusú / ismeretlen property: nincs cél
+        for chain in ["App\\Effects::.count", "App\\Effects::.missing"] {
+            assert_eq!(
+                returns.chain_target(&hierarchy, &chain_call(chain, "go")),
+                None,
+                "{chain}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_relation_wins_over_a_property_type_and_inherited_properties_count() {
+        let order = model(
+            "Order",
+            &[("customer", "belongsTo", "App\\Models\\Customer")],
+        );
+        let (path, mut graph) = order;
+        graph
+            .properties
+            .push(typed_property("Order", "customer", Some("Other")));
+        let base = holder("Base", &[("mailer", Some("Mailer"))], &[]);
+        let child = file(
+            "/p/src/Child.php",
+            "App",
+            container("Child", Some("Base")),
+            vec![],
+            &[],
+        );
+        let (returns, hierarchy) = table(&[(path, graph), base, child]);
+        assert_eq!(
+            returns
+                .chain_target(
+                    &hierarchy,
+                    &chain_call("App\\Models\\Order::.customer", "go")
+                )
+                .as_deref(),
+            Some("App\\Models\\Customer::go")
+        );
+        assert_eq!(
+            returns
+                .chain_target(&hierarchy, &chain_call("App\\Child::.mailer", "send"))
+                .as_deref(),
+            Some("App\\Mailer::send")
         );
     }
 

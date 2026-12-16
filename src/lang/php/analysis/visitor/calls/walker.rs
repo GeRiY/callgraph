@@ -123,6 +123,9 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
             .or_else(|| self.var_doc_type(s, n.span().start.offset, &name));
         if let Some(ty) = ty {
             s.tracker.set(name, ty);
+        } else if let Some(chain) = self.relation_chain(s, n.rhs, '.') {
+            // `$m = $this->effects->mailer`: a property (reláció vagy deklarált típusú) késleltetett lánc-típusa
+            s.relation_vars.insert(name, chain);
         }
     }
     fn walk_in_foreach(&self, n: &Foreach<'arena>, s: &mut State) {

@@ -90,6 +90,36 @@ fn relation_property_receivers_get_a_deferred_chain() {
     assert_eq!(on(shadowed, "isInStock"), ["<expr>"]);
 }
 
+/// Másik objektum property-jén át hívott metódus (`$this->effects->mailer->send()`): a fogadó késleltetett lánc-típusa
+/// `Effects::.mailer` (az index a property deklarált típusából oldja fel); a paraméteren át és a property-t tartó helyi
+/// változón át is. A változó újra-értékadása a láncot eldobja.
+#[test]
+fn a_property_of_a_typed_object_gets_a_deferred_chain() {
+    let on = |body: &str, name: &str| -> Vec<String> {
+        calls(body)
+            .into_iter()
+            .filter(|c| c.target == name)
+            .map(|c| c.on.unwrap_or_default())
+            .collect()
+    };
+    let head = "class S {\n  public function __construct(private Ord $effects) {}\n";
+    let two = format!("{head}  function f() {{ $this->effects->mailer->send('b'); }}\n}}\n");
+    assert_eq!(on(&two, "send"), ["<expr>ret:App\\Models\\Order::.mailer"]);
+    let param = "class S { function f(Ord $effects) { $effects->mailer->send('c'); } }\n";
+    assert_eq!(on(param, "send"), ["<expr>ret:App\\Models\\Order::.mailer"]);
+    let local = format!(
+        "{head}  function f() {{\n    $m = $this->effects->mailer;\n    $m->send('d');\n  }}\n}}\n"
+    );
+    assert_eq!(
+        on(&local, "send"),
+        ["<expr>ret:App\\Models\\Order::.mailer"]
+    );
+    let reassigned = format!(
+        "{head}  function f($x) {{\n    $m = $this->effects->mailer;\n    $m = $x;\n    $m->send('e');\n  }}\n}}\n"
+    );
+    assert_eq!(on(&reassigned, "send"), ["$m"]);
+}
+
 #[test]
 fn top_level_function_parameters_are_typed() {
     let native = "function show(Book $b) { $b->coverUrl(); }\n";

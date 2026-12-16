@@ -241,6 +241,10 @@ impl Collector<'_, '_> {
             }
             // `$item->product->isInStock()`: a fogadó egy típusos modell reláció-property-je
             Expression::Access(Access::Property(_)) => self.relation_chain(s, e, '.'),
+            // `$m = $this->effects->mailer; $m->send()`: a változó a property késleltetett lánc-típusát hordozza
+            Expression::Variable(Variable::Direct(v)) => {
+                s.relation_vars.get(&lossy(v.name)).cloned()
+            }
             _ => None,
         }
     }
@@ -312,7 +316,12 @@ impl Collector<'_, '_> {
 
     /// A feloldatlan, kifejezésen hívott metódus (`X::make()->id()`) fogadója: az `on` a késleltetett lánc-típus.
     pub(super) fn defer_chain(&self, s: &mut State, at: usize, object: &Expression<'_>) {
-        if s.calls[at].resolved.is_some() || s.calls[at].on.as_deref() != Some("<expr>") {
+        // a kifejezésen hívott metódus, vagy a lánc-típust hordozó változón (`$m = $this->effects->mailer`) hívott
+        let chained_var = matches!(strip(object), Expression::Variable(Variable::Direct(v))
+            if s.relation_vars.contains_key(&lossy(v.name)));
+        if s.calls[at].resolved.is_some()
+            || (s.calls[at].on.as_deref() != Some("<expr>") && !chained_var)
+        {
             return;
         }
         if let Some(chain) = self.chain_ref(s, object) {
