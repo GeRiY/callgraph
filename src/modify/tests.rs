@@ -976,7 +976,7 @@ impl Rng {
 fn reference(old: &[String], edits: &[(usize, usize, u8, Vec<String>)]) -> Vec<String> {
     let mut lines = old.to_vec();
     let mut sorted = edits.to_vec();
-    sorted.sort_by(|a, b| b.0.cmp(&a.0));
+    sorted.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (start, end, kind, content) in sorted {
         match kind {
             0 => {
