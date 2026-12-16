@@ -94,7 +94,13 @@ impl Report {
         let label = op
             .label
             .as_deref()
-            .map(|l| format!(" {l}()"))
+            .map(|l| {
+                if l.ends_with('$') {
+                    format!(" {l}")
+                } else {
+                    format!(" {l}()")
+                }
+            })
             .unwrap_or_default();
         // a beszúrás határoló üres sorai nem számítanak a helyébe
         let (mut start, mut end) = (op.new_at, op.new_at + op.new_len);

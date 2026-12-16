@@ -91,7 +91,7 @@ impl Operation for Insert {
         self.target.label.as_deref()
     }
     fn summary(&self, new_len: usize) -> String {
-        format!("+{new_len}")
+        format!("+{}", self.content.len().min(new_len))
     }
 }
 

@@ -274,7 +274,10 @@ impl Scope<'_> {
                     pad_before: pad,
                     ..Target::point(at, member)
                 }
-                .labeled(Some(class.name.clone())))
+                .labeled(Some(format!(
+                    "{}$",
+                    class.name.rsplit(['\\', '.']).next().unwrap_or(&class.name)
+                ))))
             }
         }
     }
