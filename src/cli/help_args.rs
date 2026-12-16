@@ -14,7 +14,7 @@ const PASS_LIMIT: usize = 200;
 const BODY_LIMIT: usize = 188;
 
 /// A `callgraph help <téma>` témái: a parancsok, plusz `all` (a teljes súgó) és `json` (a nyers JSON-elemzés).
-pub(crate) const TOPICS: [&str; 23] = [
+pub(crate) const TOPICS: [&str; 24] = [
     "all",
     "show",
     "callers",

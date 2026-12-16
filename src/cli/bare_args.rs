@@ -13,7 +13,7 @@ pub const fn bare_path_is_show() -> bool {
 }
 
 /// A bináris első szavai, amelyek NEM utak: az alparancsok (a `CliArgs::parse` ágai) és a skill-parancsok.
-const COMMANDS: [&str; 28] = [
+const COMMANDS: [&str; 29] = [
     "mcp",
     "setup",
     "prune",
