@@ -6,6 +6,17 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+### Javítás
+
+- **PHP: a másik objektum típusos property-jén át érkező hívások is megvannak:** a `$this->effects->mailer->send()`
+  alakban hívott metódus mostantól biztos hívója a `Mailer::send`-nek a `callers`, `trace`, `impact` és a
+  `--grep 'Mailer::send'` „resolved across files” szakaszában, nem csak név szerinti (`?`) találat, így a
+  `trace --to` megtalálja az utat. Ez érvényes a natív és a konstruktorban promótált property-típusokra (az örököltekre
+  is), a típusos paraméteren át hívott `$effects->mailer->send()`-re, az ilyen property-t tartó lokális változóra
+  (`$m = $this->effects->mailer; $m->send()`), és a típus nélküli property-re, ha az osztálya egy másik fájlban
+  deklarált `/** @var Mailer */` docblockból jön. Az outline-okban az egyetlen osztályt megadó `@var`-ral rendelkező,
+  típus nélküli property mostantól mutatja ezt a típust (`Mailer $mailer`).
+
 ## [1.6.1] — 2026-12-11
 
 ### Változás

@@ -5,6 +5,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+### Fixed
+
+- **PHP: calls through a typed property of another object are found:** a method called as
+  `$this->effects->mailer->send()` is now a certain caller of `Mailer::send` in `callers`, `trace`, `impact` and the
+  "resolved across files" section of `--grep 'Mailer::send'`, no longer only a name-only (`?`) match, so
+  `trace --to` finds the path. This covers native and promoted-constructor property types (also inherited ones),
+  `$effects->mailer->send()` on a typed parameter, a local variable that holds such a property
+  (`$m = $this->effects->mailer; $m->send()`), and an untyped property whose class comes from a `/** @var Mailer */`
+  docblock declared in another file. In outlines, an untyped property with a single-class `@var` now shows that type
+  (`Mailer $mailer`).
+
 ## [1.6.1] — 2026-12-11
 
 ### Changed
