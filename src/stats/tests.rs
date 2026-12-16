@@ -254,7 +254,7 @@ fn report_is_short_and_shows_the_locate_hit_rate() {
     let lang = crate::i18n::lang();
     assert!(text.contains(lang.pick("1 of 2", "1 / 2")), "{text}");
     assert!(text.contains("CALLGRAPH_STATS=0"), "{text}");
-    assert!(text.contains("mcp 25, cli 1"), "{text}");
+    assert!(text.contains("mcp 26, cli 1"), "{text}");
 
     let empty = render(&Default::default(), today, 7, &dir, false);
     assert_eq!(empty.lines().count(), 3, "{empty}");
