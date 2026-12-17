@@ -20,6 +20,21 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   felső szintű kulcsok).
 - **A `modify` dokumentációja kapott egy „Examples: task → one call” részt** (`guide {topic: "modify"}`,
   `skill/ref/modify.md`).
+- **A `gen laravel:X[api]` egy lépésben ír REST API-t és klienst:**
+  `laravel:Contact[api]>index+show+create(name:str,email?:email)+edit+destroy` megírja a FormRequesteket, egy API
+  controllert (`app/Http/Controllers/Api/`, JSON válaszok, 201 / noContent), explicit route-okat a `routes/api.php`-ba
+  (ha nincs, létrehozza; nevek: `api.<ms>.*`, a `prefix=v1` támogatott), a Laravel 11 `bootstrap/app.php`-ban
+  felveszi vagy kikommentezi az `api:` útvonalsort, valamint egy kliens composable-t
+  `resources/js/composables/use<Ms>.ts|js` (TS interfészek `<M>` / `<M>Input`; `items` / `item` / `loading` /
+  `errors`; `load` / `get` / `create` / `update` / `remove`; axios vagy fetch a projekt szerint; a 422 az `errors`-t
+  tölti). A `client=ts|js|none` választja a klienst. A kimenet végén `✓ client ↔ routes` és `✓ payload ↔ rules`
+  ellenőrzés áll, egyetlen `undo` pedig az összes fájlt visszaállítja.
+- **A `modify` létrehozza a hiányzó fájlt:** ha minden szerkesztés beszúrás az elejére vagy a végére (`@@ 0 > …`), a
+  fájl létrejön (a válasz fejléce: `created <path>@<rev> · N lines`), az `undo` pedig újra törli. A
+  `gen 'raw{…}' --write` bármilyen kiterjesztést elfogad, és meglévő fájlt soha nem ír felül.
+- **A `gen` és a `modify` figyelmeztet a route nélküli kliens-hívásra:** ha az új kliens HTTP-kód (`fetch` / `axios`
+  …) olyan API URL-t hív, amit egy route sem szolgál ki, `nincs route ehhez: GET /api/contact (L12) — erre gondoltál:
+  /api/contacts?` sor jelenik meg (rossz metódusnál is). Legfeljebb 3 sor; PHP route nélküli projektben néma.
 
 ### Változás
 
@@ -43,6 +58,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **A `modify` elutasítja a `fn{}`-t kifejezés-törzsű nyílfüggvényen,** ahelyett hogy egy beágyazott callbacket
   szerkesztene.
 - **Egy túlterhelt TS függvény `modify`-jal való törlése a túlterhelés-szignatúráit is törli.**
+- **A `trace` Windowson is követi a composable-t:** egy Vue oldalról a `trace` a composable-on át eljut az API
+  route-ig (az oldal → composable kapcsolat elveszett, ha az import kiterjesztés nélkül oldódott fel).
 
 ## [1.7.0] — 2026-12-17
 

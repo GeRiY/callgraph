@@ -17,6 +17,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   Markdown, Dockerfile, `.txt` …) support `--lines a-b` and `--strings` / `--grep`. A bare `callgraph <file>` prints a
   short header with a small outline (TOML sections, Markdown headings, YAML / JSON top-level keys) instead of an error.
 - **`modify` docs have an "Examples: task → one call" section** (`guide {topic: "modify"}`, `skill/ref/modify.md`).
+- **`gen laravel:X[api]` writes a REST API and its client in one step:**
+  `laravel:Contact[api]>index+show+create(name:str,email?:email)+edit+destroy` writes the FormRequests, an API
+  controller (`app/Http/Controllers/Api/`, JSON responses, 201 / noContent), explicit routes in `routes/api.php`
+  (created if missing, names `api.<ms>.*`, `prefix=v1` is supported), adds or uncomments the `api:` routing line in the
+  Laravel 11 `bootstrap/app.php`, and a client composable `resources/js/composables/use<Ms>.ts|js` (TS interfaces
+  `<M>` / `<M>Input`; `items` / `item` / `loading` / `errors`; `load` / `get` / `create` / `update` / `remove`; axios or
+  fetch as the project uses; a 422 fills `errors`). `client=ts|js|none` picks the client. The output ends with
+  `✓ client ↔ routes` and `✓ payload ↔ rules`, and one `undo` reverts all the files.
+- **`modify` creates a missing file:** when every edit is an insert at the start or end (`@@ 0 > …`), the file is
+  created (the answer header says `created <path>@<rev> · N lines`) and `undo` deletes it again. `gen 'raw{…}' --write`
+  accepts any file extension and never overwrites an existing file.
+- **`gen` and `modify` warn about a client call without a route:** when new client HTTP code (`fetch` / `axios` …)
+  calls an API URL that no route serves, a line like `⚠ no route for GET /api/contact (L12) — did you mean
+  /api/contacts?` appears (a wrong method is reported too). At most 3 lines; silent in projects without PHP routes.
 
 ### Changed
 
@@ -39,6 +53,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   after the last line of a fluent chain (`->name('x');`).
 - **`modify` refuses `fn{}` on an expression-bodied arrow function** instead of editing a nested callback.
 - **Deleting an overloaded TS function with `modify` also removes its overload signatures.**
+- **`trace` follows a composable on Windows:** from a Vue page, `trace` reaches the API route through the composable
+  (the page → composable link was lost when the import resolved without its file extension).
 
 ## [1.7.0] — 2026-12-17
 
