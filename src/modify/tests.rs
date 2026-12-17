@@ -1379,7 +1379,7 @@ fn object_literal_member_resolves_by_bare_name_and_kebab_module() {
         "my-svc::authService.destroy",
     ] {
         let fx = Fixture::new(&[PKG, ("resources/js/my-svc.ts", src)]);
-        fx.run("resources/js/my-svc.ts", &format!("@@ {addr} {{}} < x()"));
+        fx.run("resources/js/my-svc.ts", &format!("@@ {addr}{{}} < x()"));
         assert!(
             fx.get("resources/js/my-svc.ts")
                 .contains("{\n    x()\n    a()"),
