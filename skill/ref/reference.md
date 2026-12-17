@@ -149,7 +149,7 @@ An empty or wrong result comes with a hint (`no call target matches …`, `Did y
   `callgraph.sh <file>::<method> --body` for just the method you need.
 - **Work on a route / page (Laravel, Inertia, Vue, JS server routes):** `callgraph.sh trace route::events.show` first (also
   `Ctrl::method`, a URI, `Pages/X.vue`): the whole chain in <= 30 lines (route, middleware, action, rules, models, page + props).
-  `trace <route|Ctrl::method> --effects [--depth N]` = what side effects it can cause (db, event → listener, queue, mail, http, cache, files, log) with `file:line`; `?` = name-only.
+  `trace <route|Ctrl::method> --effects [--depth N]` = what side effects it can cause (db, event → listener, queue, mail, http, cache, files, log) with `file:line`; `?` = name-only; a client `fetch` / `axios` call shows as `http GET /api/x → Ctrl@action` when it hits an own route. `trace <file>::<fn>` also takes a JS / TS function (`useX.load` or `load`).
   `trace <Ctrl::method|file::method> --budget [N]` = what to read to change it in ~N tokens (default 600): body, callers with call sites, callee signatures, event / job wiring, tests.
   `trace A --to B [--depth N]` = the call path A → B (steps with call-site `file:line`, event → listener hops, `alt:` routes; none: nearest reached methods; ends with `must pass:` = every path goes through these; B may be `"db write"`). `--budget` picks items by graph closeness.
 - **"What does my current change affect":** `callgraph.sh impact` after editing (the git diff → changed symbols, callers, routes, pages, tests to run: `tests (N): file::test (3 hops)`, then `run:` command).

@@ -550,3 +550,87 @@ fn module_functions_resolve_across_files_in_python_go_swift_and_kotlin() {
     assert!(!linked(kt_show, node("/p/kt/C.kt", "twice")));
     assert!(!linked(kt_show, node("/p/kt/D.kt", "twice")));
 }
+
+#[test]
+fn a_composable_member_resolves_to_its_inner_function() {
+    // `return { load, refresh: load }`: a hivatkozás-hívás `args`-ában a kulcs (`refresh`)
+    let alias = file_call("func_call", "load", None, ("useX", "useX"), 9)
+        .reference()
+        .with_args(Some(vec!["refresh".to_owned()]));
+    let files = [
+        source_file(
+            "/p/src/useX.js",
+            Some("src/useX.js"),
+            &[
+                ("useX", "useX"),
+                ("useX", "useX.load"),
+                ("useX", "useX.run"),
+            ],
+            &[],
+            vec![
+                alias,
+                // a saját fájl composable-ja (`::` nélküli feloldás)
+                file_call(
+                    "func_call",
+                    "load",
+                    Some("useX().load"),
+                    ("useX", "useX.run"),
+                    7,
+                ),
+            ],
+        ),
+        source_file(
+            "/p/src/Page.vue",
+            Some("src/Page.vue"),
+            &[("Page", "go")],
+            &[],
+            vec![
+                file_call(
+                    "func_call",
+                    "load",
+                    Some("src/useX.js::useX().load"),
+                    ("Page", "go"),
+                    3,
+                ),
+                file_call(
+                    "func_call",
+                    "refresh",
+                    Some("src/useX.js::useX().refresh"),
+                    ("Page", "go"),
+                    4,
+                ),
+                // feloldatlan alias-os import (nincs jsconfig `paths`): a fájl kulcsa a végével egyezik
+                file_call(
+                    "func_call",
+                    "run",
+                    Some("@/useX::useX().run"),
+                    ("Page", "go"),
+                    5,
+                ),
+                file_call(
+                    "func_call",
+                    "gone",
+                    Some("src/useX.js::useX().gone"),
+                    ("Page", "go"),
+                    6,
+                ),
+            ],
+        ),
+    ];
+    let graph = build_from(&files);
+    assert!(certain(&graph, "Page::go", "useX::useX.load"));
+    assert!(certain(&graph, "Page::go", "useX::useX.run"));
+    assert!(certain(&graph, "useX::useX.run", "useX::useX.load"));
+    let from = graph.node_of("Page::go").unwrap();
+    let load = graph.node_of("useX::useX.load").unwrap();
+    // a `load` és az alias (`refresh`) két hívási helye is ide fut
+    let sites: Vec<u32> = graph
+        .callees(from)
+        .iter()
+        .filter(|edge| edge.to == load)
+        .map(|edge| edge.call_site.1)
+        .collect();
+    assert_eq!(sites, [3, 4]);
+    // ismeretlen tag: `Leaf`
+    assert!(leaf(&graph, "Page::go", "src/useX.js::useX().gone"));
+}

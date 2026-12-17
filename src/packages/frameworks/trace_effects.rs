@@ -270,6 +270,21 @@ fn by_class(graph: &CallGraph, class: &str, method: &str) -> Vec<NodeId> {
 /// nélküli cél (`Refunds/Create`, az Inertia page-neve) a fájl kiterjesztés nélküli útjára illik; a `@/` alias a
 /// JS-gyökér bármely mappája lehet, ezért csak levágjuk.
 fn by_file(graph: &CallGraph, file: &str, method: Option<&str>) -> Vec<NodeId> {
+    let Some(method) = method else {
+        return by_file_where(graph, file, &|_| true);
+    };
+    let exact = by_file_where(graph, file, &|name| name == method);
+    if !exact.is_empty() {
+        return exact;
+    }
+    // JS / TS: a composable belső függvénye (`useContacts.load`) a rövid nevén (`load`), ha a fájlban egyetlen ilyen van
+    let suffix = format!(".{method}");
+    let inner = by_file_where(graph, file, &|name| name.ends_with(&suffix));
+    if inner.len() == 1 { inner } else { Vec::new() }
+}
+
+/// A `by_file` törzse: a fájl definíciói, amelyek neve a `fits` szerint illik.
+fn by_file_where(graph: &CallGraph, file: &str, fits: &dyn Fn(&str) -> bool) -> Vec<NodeId> {
     // Windowson a gráf útjai `\`-esek, a cél `/`-es (vagy fordítva): mindkettőt `/`-re hozzuk
     let file = file.replace('\\', "/");
     let file = file.trim_start_matches("./").trim_start_matches("@/");
@@ -282,10 +297,7 @@ fn by_file(graph: &CallGraph, file: &str, method: Option<&str>) -> Vec<NodeId> {
         .ids()
         .filter(|&id| {
             let node = graph.node(id);
-            if node.is_leaf()
-                || node.has(crate::algo::FLAG_SYNTHETIC)
-                || method.is_some_and(|method| &*node.name != method)
-            {
+            if node.is_leaf() || node.has(crate::algo::FLAG_SYNTHETIC) || !fits(&node.name) {
                 return false;
             }
             let full = graph.node_file(id).replace('\\', "/");

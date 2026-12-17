@@ -16,6 +16,7 @@ mod targeted;
 pub(crate) mod trace;
 pub(crate) mod trace_context;
 pub(crate) mod trace_effects;
+mod trace_function;
 pub(crate) mod trace_path;
 
 use std::path::Path;

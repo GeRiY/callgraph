@@ -582,13 +582,23 @@ impl<'g> Walk<'g> {
                         } else {
                             Source::Call
                         };
-                        let label = label_of(&target.name, family);
+                        let mut label = label_of(&target.name, family);
+                        let mut unsure = unsure || verdict.guess;
+                        // kliens-oldali kérés egy saját route-ra: `GET /api/contacts → ContactsApiController@index`
+                        if verdict.effect == Effect::Http
+                            && family == rules::Family::Js
+                            && let Some((text, sure)) =
+                                http_route_label(graph, edges, edge.call_site)
+                        {
+                            label = text;
+                            unsure |= !sure;
+                        }
                         self.hit(
                             verdict.effect,
                             source,
                             label,
                             edge.call_site,
-                            unsure || verdict.guess,
+                            unsure,
                             edge.in_loop,
                         );
                     }
@@ -874,6 +884,40 @@ fn event_name_at(graph: &CallGraph, edges: &[super::graph::Edge], site: (u32, u3
         }
     }
     "event".to_owned()
+}
+
+/// A HTTP-bekötés (kliens-kérés → route → controller-akció) kategória-indexe.
+const WIRE_HTTP: u8 = FIRST_WIRE + 5;
+
+/// HTTP-bekötés-e az él (kliens-kérés → route).
+pub(crate) fn is_http_wire(edge: &Edge) -> bool {
+    edge.category == WIRE_HTTP
+}
+
+/// A hívási helyen álló kliens-oldali kérés (`fetch('/api/contacts')`) saját route-ra illő címkéje:
+/// `GET /api/contacts → ContactsApiController@index`; a második érték: biztos-e az egyezés. Route nélkül `None`.
+pub(crate) fn http_route_label(
+    graph: &CallGraph,
+    edges: &[Edge],
+    site: (u32, u32),
+) -> Option<(String, bool)> {
+    let wire = edges
+        .iter()
+        .find(|edge| edge.call_site == site && edge.category == WIRE_HTTP)?;
+    let route = graph.node(wire.to);
+    let action = graph
+        .callees(wire.to)
+        .iter()
+        .find(|edge| edge.category == WIRE_HTTP && !graph.node(edge.to).is_leaf())
+        .map(|edge| graph.node(edge.to));
+    let label = match action {
+        Some(action) => match &action.container {
+            Some(class) => format!("{} → {class}@{}", route.name, action.name),
+            None => format!("{} → {}", route.name, action.name),
+        },
+        None => route.name.to_string(),
+    };
+    Some((label, wire.certainty != Certainty::Guess))
 }
 
 /// A definíció `Osztály::metódus` címkéje (konténer nélkül csak a név).

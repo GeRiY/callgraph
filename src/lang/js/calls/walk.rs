@@ -422,16 +422,26 @@ impl<'s> Walker<'s> {
 
     /// Értékként átadott függvény (`Scope::reference`): hivatkozás-él (`handler`), nem hívás.
     fn record_ref(&mut self, e: &Expression<'_>) {
+        self.record_ref_as(e, None);
+    }
+
+    /// Mint a `record_ref`; az `alias` az objektum-literál eltérő kulcsa (`{ refresh: load }`): az első (egyetlen)
+    /// `args` elemben tárolódik, hogy a composable visszaadott tagja (`useX().refresh`) a belső függvényre oldódjon.
+    fn record_ref_as(&mut self, e: &Expression<'_>, alias: Option<String>) {
         let e = strip_ts(e);
         let Some(r) = self.scope.reference(e) else {
             return;
         };
+        let alias = alias
+            .filter(|key| r.kind == "func_call" && !r.target.contains('.') && *key != r.target)
+            .map(|key| vec![key]);
         self.calls.push(
             Call::new(r.kind, r.target, r.category)
                 .at(self.ctx.lines.line_of(e.span().start as usize))
                 .within(Some(self.container.clone()), Some(self.caller.clone()))
                 .resolved(r.resolved)
                 .on(r.on)
+                .with_args(alias)
                 .imported_from(r.from)
                 .reference(),
         );
@@ -722,7 +732,12 @@ impl<'a> Visit<'a> for Walker<'_> {
     }
 
     fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
-        self.record_ref(&it.value);
+        let alias = if it.shorthand {
+            None
+        } else {
+            key_name(&it.key)
+        };
+        self.record_ref_as(&it.value, alias);
         walk::walk_object_property(self, it);
     }
 

@@ -400,6 +400,11 @@ struct Builder<'a> {
     file_keys: Vec<String>,
     /// Nem PHP: `fájl-kulcs::név` (modul-szintű függvény) és `fájl-kulcs::Osztály.név` → definíció.
     by_file: HashMap<String, NodeId>,
+    /// JS / TS / Vue composable: `fájl-kulcs::useX.alias` → `fájl-kulcs::useX.belső` (a `return { alias: belső }`).
+    member_aliases: HashMap<String, String>,
+    /// JS / TS / Vue: a fájl-kulcs kiterjesztés nélküli utolsó szegmense → (kiterjesztés nélküli kulcs, fájl-kulcs);
+    /// a feloldatlan alias-os import (`@/composables/useX`) egyetlen fájljához.
+    js_stems: HashMap<String, Vec<(String, String)>>,
     /// Python / Go / Swift / Kotlin: név → a modul-szintű függvények (a fájlok közti feloldáshoz).
     module_fns: HashMap<String, Vec<NodeId>>,
     /// Az útvonal-csomópontok: (a route-fájl sorszáma, sor, címke) → csomópont.
@@ -477,6 +482,8 @@ impl<'a> Builder<'a> {
                 .map(|&(path, graph)| graph.module.as_deref().unwrap_or(path).replace('\\', "/"))
                 .collect(),
             by_file: HashMap::new(),
+            member_aliases: HashMap::new(),
+            js_stems: HashMap::new(),
             module_fns: HashMap::new(),
             route_nodes: HashMap::new(),
             lower: HashMap::new(),
@@ -527,6 +534,10 @@ impl<'a> Builder<'a> {
                 .map(|c| c.name.as_str())
                 .collect();
             let family = self.families[fi];
+            if family == Family::Js {
+                self.add_js_file(fi);
+                self.add_member_aliases(fi, graph);
+            }
             for method in &graph.methods {
                 let name = plain_name(&method.name);
                 let container = method.container.as_deref().map(plain_name);
@@ -601,6 +612,69 @@ impl<'a> Builder<'a> {
                     .or_insert(id);
             }
         }
+    }
+
+    /// A JS fájl a feloldatlan alias-os importhoz: a kiterjesztés nélküli kulcs utolsó szegmense szerint.
+    fn add_js_file(&mut self, fi: usize) {
+        let key = self.file_keys[fi].clone();
+        let stem = key.rsplit_once('.').map_or(key.as_str(), |(stem, _)| stem);
+        let last = stem.rsplit('/').next().unwrap_or(stem).to_owned();
+        self.js_stems
+            .entry(last)
+            .or_default()
+            .push((stem.to_owned(), key));
+    }
+
+    /// A composable visszaadott, eltérő nevű tagja (`return { refresh: load }`): a frontend a hivatkozás-hívás
+    /// `args`-ában viszi a kulcsot, a hívó a composable függvénye.
+    fn add_member_aliases(&mut self, fi: usize, graph: &FileGraph) {
+        let file = &self.file_keys[fi];
+        for call in &graph.calls {
+            let (Some(owner), Some(alias)) = (
+                call.caller.as_deref(),
+                call.args.as_deref().and_then(<[String]>::first),
+            ) else {
+                continue;
+            };
+            if call.handler != Some(true) || call.kind != "func_call" || call.target.contains('.') {
+                continue;
+            }
+            self.member_aliases.insert(
+                format!("{file}::{owner}.{alias}"),
+                format!("{file}::{owner}.{}", call.target),
+            );
+        }
+    }
+
+    /// A feloldatlan alias-os import (`@/composables/useX`, `~/lib/x`) egyetlen fájl-kulcsa: a fájl kiterjesztés
+    /// nélküli kulcsa a megadott úttal végződik. Több jelölt: nincs találat.
+    fn alias_file(&self, spec: &str) -> Option<&str> {
+        let rest = spec
+            .strip_prefix("@/")
+            .or_else(|| spec.strip_prefix("~/"))?;
+        let rest = rest.trim_end_matches('/');
+        let last = rest.rsplit('/').next()?;
+        let mut found = None;
+        for (stem, key) in self.js_stems.get(last)? {
+            let fits = stem == rest || stem.ends_with(&format!("/{rest}"));
+            if fits {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(key.as_str());
+            }
+        }
+        found
+    }
+
+    /// A composable `useX().tag` tagjának definíciója a `file` fájlban: a belső függvény (`useX.tag`), vagy a
+    /// visszaadott alias szerinti belső függvény.
+    fn composable_member(&self, file: &str, base: &str, member: &str) -> Option<NodeId> {
+        let inner = format!("{file}::{base}.{member}");
+        self.by_file.get(&inner).copied().or_else(|| {
+            let real = self.member_aliases.get(&inner)?;
+            self.by_file.get(real).copied()
+        })
     }
 
     /// A hívó csomópontja; ha a fájl nem definiálja (`__top__`, ismeretlen), fájlonként egy szintetikus csomópont.
@@ -866,18 +940,36 @@ impl<'a> Builder<'a> {
             return None;
         }
         if call.resolved.is_some() {
+            // a saját fájl composable-ja (`useX().tag`, `::` nélkül)
+            if family == Family::Js
+                && !target.contains("::")
+                && let Some((head, member)) = target.rsplit_once('.')
+                && let Some(base) = head.strip_suffix("()")
+            {
+                return self.composable_member(&self.file_keys[fi], base, member);
+            }
             let (file, name) = target.rsplit_once("::")?;
-            if family != Family::Js || !file.contains('.') {
+            if family != Family::Js {
                 return None;
             }
-            let file = file.replace('\\', "/");
+            let file = if file.contains('.') {
+                file.replace('\\', "/")
+            } else {
+                self.alias_file(file)?.to_owned()
+            };
             let key = |name: &str| self.by_file.get(&format!("{file}::{name}")).copied();
             if call.kind == "new" {
                 return key(&format!("{name}.constructor"));
             }
             return key(name).or_else(|| {
-                // `import * as lib` → `lib.sum`; `useStore().send` → a modul `send` függvénye
+                // `import * as lib` → `lib.sum`; `useStore().send` → a composable belső `useStore.send` (vagy a
+                // visszaadott alias szerinti) függvénye, különben a modul `send` függvénye
                 let (head, last) = name.rsplit_once('.')?;
+                if let Some(base) = head.strip_suffix("()")
+                    && let Some(id) = self.composable_member(&file, base, last)
+                {
+                    return Some(id);
+                }
                 let namespace = graph
                     .imports
                     .get(head)

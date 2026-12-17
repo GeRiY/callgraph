@@ -160,6 +160,10 @@ pub(crate) fn run(root: &Path, target: &str, lang: Lang) -> String {
     if let Some(lines) = class_lines {
         return render(finish(root, &base, lines, lang));
     }
+    // egy `fájl::függvény` cél (JS / TS / Vue függvény, composable belső függvénye): a hívásgráf szelete
+    if let Some(text) = super::trace_function::run(root, target, lang) {
+        return text;
+    }
     let mut candidates = chain.candidates();
     candidates.extend(livewire.trace_candidates());
     candidates.extend(filament.trace_candidates());

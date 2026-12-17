@@ -61,13 +61,23 @@ pub(crate) fn unknown_receiver(target: &str, name: &str) -> bool {
 
 /// Illeszkedik-e a minta a hívás-célra. A kicsomagolt használat (`const { site } = usePageChrome(); site.x()` → cél
 /// `usePageChrome().site.x`) a hívás eredményének tagját hívja, nem a `usePageChrome`-ot: ilyen célnál a minta csak
-/// a `().` utáni részre illik (maga a `usePageChrome()` hívás külön él).
+/// a `().` utáni részre illik (maga a `usePageChrome()` hívás külön él). Kivétel: a composable-tagot kereső minta
+/// (`…::useX\(\)\.load`, lásd `anchor::composable_forms`) a közvetlen tag hívására (`…::useX().load`) a teljes
+/// célra is illik.
 pub(crate) fn target_matches(regex: &Regex, target: &str) -> bool {
     match target.split_once("().") {
-        Some((_, rest)) => regex.is_match(rest),
+        Some((_, rest)) => {
+            regex.is_match(rest)
+                || (!rest.contains('.')
+                    && regex.as_str().contains(COMPOSABLE_MEMBER)
+                    && regex.is_match(target))
+        }
         None => regex.is_match(target),
     }
 }
+
+/// A composable-tag keresésére épített minta jele (`useX().load` → `useX\(\)\.load`).
+pub(crate) const COMPOSABLE_MEMBER: &str = r"\(\)\.";
 
 /// Ismert keretrendszer- / könyvtár-névterek első szegmense: az ilyen osztály statikus hívásából induló lánc
 /// (`DB::table(…)->where(…)->update()`) a keretrendszer objektumán hív, nem a projekt egy metódusán.
@@ -178,6 +188,11 @@ mod tests {
         assert!(target_matches(&re, "chrome.ts::usePageChrome"));
         assert!(!target_matches(&re, "chrome.ts::usePageChrome().site.x"));
         assert!(target_matches(&regex("push"), "useRouter().push"));
+        // a composable-tagot kereső minta a közvetlen tag hívására a teljes célra illik, a mélyebb használatra nem
+        let member = regex(r"(?-i)(^|\W)(useX::useX\(\)\.(load|refresh))$");
+        assert!(target_matches(&member, "a/useX.js::useX().refresh"));
+        assert!(target_matches(&member, "@/useX::useX().load"));
+        assert!(!target_matches(&member, "@/useX::useX().load.x"));
         assert!(!target_matches(&re, "other"));
     }
 

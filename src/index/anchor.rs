@@ -63,17 +63,50 @@ pub(crate) fn definition_pattern(graph: &FileGraph, method: &Method) -> String {
     }
     match graph.module.as_deref() {
         Some(module) => {
+            let class = container_kind(graph, raw_container) == Some("class");
+            let composable = if class {
+                String::new()
+            } else {
+                composable_forms(graph, method, &container, &regex::escape(module))
+            };
             let module = regex::escape(module);
-            if container_kind(graph, raw_container) == Some("class") {
+            if class {
                 format!(r"(?-i)(^|\W)({container}::{name}|{module}::{container}\.{name})$")
             } else {
                 format!(
-                    r"(?-i)(^|\W)({container}::{name}|{module}::{name}|{module}::{container}\.{name})$"
+                    r"(?-i)(^|\W)({container}::{name}|{module}::{name}|{module}::{container}\.{name}{composable})$"
                 )
             }
         }
         None => format!(r"(?-i)(^|\W){container}::{name}$"),
     }
+}
+
+/// A composable belső függvényének (`useX.load`) hívási alakjai a `useX().load` hívásokhoz: a modul- és a
+/// konténer-kulcsos (feloldatlan alias-os import), a fájlon belüli alak, és a visszaadott alias-nevek
+/// (`return { refresh: load }` → `useX().refresh`). Más definíciónál üres; a visszatérés `|`-vel kezdődik.
+fn composable_forms(graph: &FileGraph, method: &Method, container: &str, module: &str) -> String {
+    let Some((base, member)) = plain_name(&method.name).split_once('.') else {
+        return String::new();
+    };
+    let mut members = vec![member.to_owned()];
+    for call in &graph.calls {
+        if call.handler == Some(true)
+            && call.kind == "func_call"
+            && call.caller.as_deref() == Some(base)
+            && call.target == member
+            && let Some(alias) = call.args.as_deref().and_then(<[String]>::first)
+            && !members.contains(alias)
+        {
+            members.push(alias.clone());
+        }
+    }
+    let base = regex::escape(base);
+    let members: Vec<String> = members.iter().map(|m| regex::escape(m)).collect();
+    let members = members.join("|");
+    format!(
+        r"|{module}::{base}\(\)\.({members})|{container}::{base}\(\)\.({members})|{base}\(\)\.({members})"
+    )
 }
 
 /// Generált (Wayfinder) mappában áll-e a fájl; az út `\`-es is lehet (Windows).
@@ -713,5 +746,56 @@ mod tests {
         let (probable, uncertain) = split(&classes, &caller, "tidy");
         assert!(probable.is_empty());
         assert_eq!(uncertain, [8]);
+    }
+
+    /// A composable (`useX`) belső `load` függvénye és az alias (`return { refresh: load }`); a hívók a
+    /// `useX().load` / `useX().refresh` tagot hívják, feloldott és feloldatlan (alias-os) import-céllal is.
+    #[test]
+    fn a_composable_member_is_called_through_its_result_and_its_aliases() {
+        let mut builder = FileGraphBuilder::new("/p/src/useX.js");
+        builder.module(Some("src/useX.js".to_owned()));
+        builder.container(container("module", "useX"));
+        builder.method(method("useX", "useX", 2));
+        builder.method(method("useX", "useX.load", 4));
+        builder.call(
+            Call::new("func_call", "load", "internal_helper")
+                .at(9)
+                .within(Some("useX".to_owned()), Some("useX".to_owned()))
+                .reference()
+                .with_args(Some(vec!["refresh".to_owned()])),
+        );
+        let composable = builder.build();
+        let mut builder = FileGraphBuilder::new("/p/src/Page.vue");
+        builder.module(Some("src/Page.vue".to_owned()));
+        builder.container(container("component", "Page"));
+        builder.method(method("Page", "go", 3));
+        builder.call(call("Page", "go", "load", "@/useX::useX().load", 4));
+        builder.call(call(
+            "Page",
+            "go",
+            "refresh",
+            "src/useX.js::useX().refresh",
+            5,
+        ));
+        // a visszaadott érték mélyebb tagja nem a composable hívása
+        builder.call(call("Page", "go", "x", "src/useX.js::useX().load.x", 6));
+        let page = builder.build();
+        let index =
+            CallerIndex::build([("/p/src/useX.js", &composable), ("/p/src/Page.vue", &page)]);
+        let load = composable
+            .methods
+            .iter()
+            .find(|m| m.name == "useX.load")
+            .unwrap();
+        let pattern = definition_pattern(&composable, load);
+        assert!(pattern.contains(r"useX\(\)\.(load|refresh)"), "{pattern}");
+        let found = index
+            .definition_callers("/p/src/useX.js", &composable, load, 1)
+            .unwrap();
+        assert_eq!(
+            found.certain.iter().map(|row| row.line).collect::<Vec<_>>(),
+            [4, 5]
+        );
+        assert!(found.uncertain.is_empty());
     }
 }
