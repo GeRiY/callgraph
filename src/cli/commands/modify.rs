@@ -50,7 +50,8 @@ impl Command for ModifyCommand {
             fs: &RealFs,
             clock: &SystemClock,
         };
-        match Modifier::new(env).run(&request) {
+        let callers = super::callers_of::ProjectCallers { root: root.clone() };
+        match Modifier::new(env).with_callers(&callers).run(&request) {
             Ok(lines) => {
                 for line in lines {
                     writeln!(out, "{line}")?;

@@ -59,14 +59,39 @@ struct Prepared {
     report: FileReport,
 }
 
+/// Egy metódus közvetlen hívói `fájl:sor` alakban (Strategy: a CLI / MCP a projekt hívó-indexét adja, a tesztek egy
+/// rögzített listát; alapból nincs keresés). Csak szignatúra-változásnál hívódik.
+pub trait CallerLookup {
+    fn callers(&self, rel: &str, container: Option<&str>, name: &str) -> Vec<String>;
+}
+
+/// Nincs hívó-keresés.
+pub struct NoCallers;
+
+impl CallerLookup for NoCallers {
+    fn callers(&self, _rel: &str, _container: Option<&str>, _name: &str) -> Vec<String> {
+        Vec::new()
+    }
+}
+
 /// A Facade.
 pub struct Modifier<'a> {
     env: Env<'a>,
+    callers: &'a dyn CallerLookup,
 }
 
 impl<'a> Modifier<'a> {
     pub fn new(env: Env<'a>) -> Self {
-        Self { env }
+        Self {
+            env,
+            callers: &NoCallers,
+        }
+    }
+
+    /// A szignatúra-változásnál a hívók listája ezzel készül (Strategy).
+    pub fn with_callers(mut self, callers: &'a dyn CallerLookup) -> Self {
+        self.callers = callers;
+        self
     }
 
     /// A kérés végrehajtása (Template Method): minden fájl előkészül és átmegy az őrökön, és csak ha mind rendben,
@@ -194,6 +219,21 @@ impl<'a> Modifier<'a> {
             (Some(_), Some(_)) => report::Syntax::Ok,
             _ => report::Syntax::Unchecked,
         };
+        // szignatúra-változás (paraméterek / visszatérési típus): a meglévő hívók listája, hogy egyik se maradjon ki
+        let signatures = match (&old_analysis, &new_analysis) {
+            (Some(old), Some(new)) => changed_signatures(&old.graph, &new.graph)
+                .into_iter()
+                .map(|(container, name)| {
+                    let callers = self.callers.callers(&rel, container.as_deref(), &name);
+                    let label = match container.as_deref() {
+                        Some(class) => format!("{}::{name}", short_name(class)),
+                        None => name.clone(),
+                    };
+                    report::Signature { label, callers }
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         let op_lines = ops
             .iter()
             .zip(&applied.placed)
@@ -213,6 +253,7 @@ impl<'a> Modifier<'a> {
                 changed,
                 syntax,
                 ops: op_lines,
+                signatures,
             },
             rel,
             old_lines,
@@ -220,6 +261,34 @@ impl<'a> Modifier<'a> {
             new_lines,
         })
     }
+}
+
+/// Az osztály rövid neve (névtér nélkül).
+fn short_name(name: &str) -> &str {
+    name.rsplit(['\\', '.']).next().unwrap_or(name)
+}
+
+/// A régi és az új gráf metódusai közül azok, amelyeknek megváltozott a paraméter-listája vagy a visszatérési típusa
+/// (`(konténer, név)`); az új és a törölt metódus nem számít.
+fn changed_signatures(
+    old: &crate::model::FileGraph,
+    new: &crate::model::FileGraph,
+) -> Vec<(Option<String>, String)> {
+    let mut out = Vec::new();
+    for before in &old.methods {
+        let Some(after) = new
+            .methods
+            .iter()
+            .find(|m| m.name == before.name && m.container == before.container)
+        else {
+            continue;
+        };
+        if after.params != before.params || after.return_type != before.return_type {
+            out.push((before.container.clone(), before.name.clone()));
+        }
+    }
+    out.dedup();
+    out
 }
 
 /// A hibaüzenet elé a fájl neve (több fájlos szerkesztésnél tudni kell, melyikben hibázott).

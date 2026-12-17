@@ -747,6 +747,65 @@ fn an_unknown_method_suggests_close_names() {
     assert_eq!(e.kind(), Kind::NotFound);
 }
 
+/// Rögzített hívó-lista (a projekt hívó-indexe helyett) és a kérdezett metódusok naplója.
+struct StubCallers {
+    rows: Vec<String>,
+    asked: std::cell::RefCell<Vec<String>>,
+}
+
+impl super::CallerLookup for StubCallers {
+    fn callers(&self, rel: &str, container: Option<&str>, name: &str) -> Vec<String> {
+        self.asked
+            .borrow_mut()
+            .push(format!("{rel} {} {name}", container.unwrap_or("-")));
+        self.rows.clone()
+    }
+}
+
+#[test]
+fn a_signature_change_lists_the_callers() {
+    let f = Fixture::pay();
+    let stub = StubCallers {
+        rows: (1..=7).map(|i| format!("app/C{i}.php:{i}")).collect(),
+        asked: Default::default(),
+    };
+    let out = Modifier::new(f.env())
+        .with_callers(&stub)
+        .run(&f.request(
+            Some("app/Pay.php"),
+            "@@ 14 s/Order $order/Order $order, string $currency/",
+        ))
+        .unwrap();
+    let line = out
+        .iter()
+        .find(|l| l.contains("Pay::charge()") && l.contains("C1.php:1"))
+        .unwrap_or_else(|| panic!("{out:?}"));
+    assert!(line.contains("7"), "{line}");
+    assert!(line.contains("app/C5.php:5 · +2"), "{line}");
+    assert!(!line.contains("C6.php"), "{line}");
+    assert_eq!(stub.asked.borrow().len(), 1);
+    assert!(
+        stub.asked.borrow()[0].ends_with(" charge"),
+        "{:?}",
+        stub.asked.borrow()
+    );
+}
+
+#[test]
+fn a_body_edit_does_not_look_for_callers() {
+    let f = Fixture::pay();
+    let stub = StubCallers {
+        rows: vec!["app/C.php:1".to_owned()],
+        asked: Default::default(),
+    };
+    let out = Modifier::new(f.env())
+        .with_callers(&stub)
+        .run(&f.request(Some("app/Pay.php"), "@@ charge{} = return;"))
+        .unwrap();
+    assert!(stub.asked.borrow().is_empty(), "{out:?}");
+    assert!(!out.iter().any(|l| l.contains("C.php")), "{out:?}");
+}
+
 #[test]
 fn an_ambiguous_method_name_lists_the_classes() {
     let src = "<?php\nclass A\n{\n    public function run(): void\n    {\n    }\n}\n\nclass B\n{\n    public function run(): void\n    {\n    }\n}\n";

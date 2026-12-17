@@ -1394,6 +1394,61 @@ fn name_only_sections(view: &View<'_>, out: &mut String) {
     }
 }
 
+/// A `modify` hívó-keresése (szignatúra-változásnál): a projekt hívó-indexéből egy definíció közvetlen, biztos hívói
+/// `fájl:sor` alakban, a projekt-gyökérhez képest. Hiba (nem projekt, nem indexelt fájl) esetén üres lista: a
+/// szerkesztést ez nem akasztja meg.
+pub(crate) struct ProjectCallers {
+    pub root: PathBuf,
+}
+
+impl crate::modify::CallerLookup for ProjectCallers {
+    fn callers(&self, rel: &str, container: Option<&str>, name: &str) -> Vec<String> {
+        let file = self.root.join(rel);
+        let start = std::path::absolute(&file).unwrap_or(file);
+        let project = ProjectLocator::default().locate(&start);
+        let root = project.root().to_path_buf();
+        let found = with_graph(&project, |graph| {
+            let base = root.canonicalize().unwrap_or_else(|_| root.clone());
+            let real = start.canonicalize().unwrap_or_else(|_| start.clone());
+            let key = real
+                .strip_prefix(&base)
+                .map(|relative| root.join(relative))
+                .unwrap_or(real)
+                .to_string_lossy()
+                .into_owned();
+            let Some(file_graph) = graph.slim_graph(&key) else {
+                return Ok(Vec::new());
+            };
+            let Some(method) = file_graph
+                .methods
+                .iter()
+                .find(|m| m.name == name && m.container.as_deref() == container)
+            else {
+                return Ok(Vec::new());
+            };
+            let rows = graph
+                .caller_index()
+                .definition_callers(&key, file_graph, method, 1)?;
+            let mut out: Vec<String> = rows
+                .certain
+                .iter()
+                .chain(&rows.probable)
+                .filter(|row| row.level == 1)
+                .map(|row| {
+                    let shown = Path::new(&row.file)
+                        .strip_prefix(&root)
+                        .map(|p| p.to_string_lossy().replace('\\', "/"))
+                        .unwrap_or_else(|_| row.file.clone());
+                    format!("{shown}:{}", row.line)
+                })
+                .collect();
+            out.dedup();
+            Ok(out)
+        });
+        found.unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

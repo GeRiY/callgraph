@@ -25,6 +25,16 @@ pub struct OpLine {
     pub summary: String,
 }
 
+/// Egy megváltozott szignatúrájú metódus és a (régi szignatúrát hívó) közvetlen hívói.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signature {
+    pub label: String,
+    pub callers: Vec<String>,
+}
+
+/// A szignatúra-sorban legfeljebb ennyi hívó, a többi `+N`.
+const CALLERS_MAX: usize = 5;
+
 /// Egy fájl eredménye.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileReport {
@@ -34,6 +44,7 @@ pub struct FileReport {
     pub changed: bool,
     pub syntax: Syntax,
     pub ops: Vec<OpLine>,
+    pub signatures: Vec<Signature>,
 }
 
 /// A legfeljebb ennyi soros változás új sorait a válasz is mutatja.
@@ -88,6 +99,38 @@ impl Report {
         for op in &ops {
             self.op_line(op, old, new);
         }
+        for signature in &file.signatures {
+            self.signature_line(signature);
+        }
+    }
+
+    /// `Pay::charge(): signature changed → 3 caller(s): Cart.php:41 · Order.php:88 · Job.php:19`
+    fn signature_line(&mut self, signature: &Signature) {
+        let count = signature.callers.len();
+        let mut shown: Vec<String> = signature
+            .callers
+            .iter()
+            .take(CALLERS_MAX)
+            .cloned()
+            .collect();
+        if count > CALLERS_MAX {
+            shown.push(format!("+{}", count - CALLERS_MAX));
+        }
+        self.lines.push(if count == 0 {
+            crate::tf!(
+                "{}(): signature changed · no callers found",
+                "{}(): a szignatúra változott · nincs talált hívó",
+                signature.label
+            )
+        } else {
+            crate::tf!(
+                "{}(): signature changed → {} caller(s): {}",
+                "{}(): a szignatúra változott → {} hívó: {}",
+                signature.label,
+                count,
+                shown.join(" · ")
+            )
+        });
     }
 
     fn op_line(&mut self, op: &OpLine, old: &[String], new: &[String]) {

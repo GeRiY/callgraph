@@ -236,6 +236,34 @@ fn content_lines_that_look_like_options_go_after_a_double_dash() {
 }
 
 #[test]
+fn a_signature_change_lists_the_callers_from_the_project() {
+    let p = TempProject::new();
+    fs::write(
+        p.root.join("app/Cart.php"),
+        "<?php\n\nnamespace App;\n\nclass Cart\n{\n    public function checkout(Pay $pay): void\n    {\n        $pay->charge(10);\n    }\n}\n",
+    )
+    .unwrap();
+    let out = p.run(&[
+        "app/Pay.php",
+        "@@ 7 s/int $amount/int $amount, string $currency/",
+    ]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let report = stdout(&out);
+    assert!(
+        report.contains("Pay::charge(): signature changed → 1 caller(s): app/Cart.php:9"),
+        "{report}"
+    );
+    // törzs-szerkesztés: nincs hívó-sor
+    let body = p.run(&["app/Pay.php", "@@ charge{} < $this->log();"]);
+    assert!(body.status.success(), "{}", stderr(&body));
+    assert!(
+        !stdout(&body).contains("signature changed"),
+        "{}",
+        stdout(&body)
+    );
+}
+
+#[test]
 fn help_shows_the_usage() {
     let out = Command::new(env!("CARGO_BIN_EXE_callgraph"))
         .args(["help", "modify"])
