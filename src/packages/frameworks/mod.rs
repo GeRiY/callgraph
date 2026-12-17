@@ -13,6 +13,7 @@ mod files;
 mod inertia;
 pub(crate) mod laravel;
 mod targeted;
+mod text;
 pub(crate) mod trace;
 pub(crate) mod trace_context;
 pub(crate) mod trace_effects;

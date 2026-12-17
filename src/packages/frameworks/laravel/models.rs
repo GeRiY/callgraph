@@ -13,11 +13,10 @@ use serde::Serialize;
 use serde::ser::SerializeMap;
 
 use super::super::files::ProjectFiles;
-use super::super::inertia::render::{literal, split_top};
+use super::super::text::{literal, method_parts, split_top};
 use super::Laravel;
 use super::cache::SchemaTable;
 use super::routes::{matching, short_class, strip_comments};
-use super::rules::method_parts;
 use super::schema::{self, Column, Schema, snake, table_of_class};
 use crate::i18n::Lang;
 use crate::model::FileGraph;

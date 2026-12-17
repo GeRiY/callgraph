@@ -9,7 +9,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::super::inertia::render::split_top;
+pub(super) use super::super::text::method_parts;
+use super::super::text::split_top;
 use super::routes::{matching, strip_comments};
 
 /// Egy szabály-kulcs tokenei, amelyek az összevetést érdeklik.
@@ -122,21 +123,6 @@ pub(super) fn qualify(
         Some(ns) => format!("{ns}\\{ty}"),
         None => ty.to_owned(),
     })
-}
-
-/// A tisztított szövegből a metódus (paraméter-lista, törzs); nincs ilyen metódus / törzs: `None`.
-pub(super) fn method_parts(clean: &str, name: &str) -> Option<(String, String)> {
-    let pattern = format!(r"(?i)\bfunction\s+&?\s*{}\s*\(", regex::escape(name));
-    let found = Regex::new(&pattern).ok()?.find(clean)?;
-    let open = found.end() - 1;
-    let close = matching(clean, open, clean.len())?;
-    let params = clean.get(open + 1..close)?.to_owned();
-    let brace = close + clean.get(close..)?.find(['{', ';'])?;
-    if clean.as_bytes().get(brace) != Some(&b'{') {
-        return None;
-    }
-    let end = matching(clean, brace, clean.len())?;
-    Some((params, clean.get(brace + 1..end)?.to_owned()))
 }
 
 /// A paraméterek osztály-típusai (a változó előtti típus-token), a sorrendjükben.

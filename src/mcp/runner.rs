@@ -80,6 +80,80 @@ pub(crate) trait QueryRunner: Send + Sync {
     }
 }
 
+/// Egy sor hozzáfűzése a szöveghez: a sortörés előtte pótolva, a sor végén törés.
+pub(crate) fn push_line(text: &mut String, line: &str) {
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(line);
+    text.push('\n');
+}
+
+/// A végrehajtó csomagolása: a szöveges eredményt adó eszközök (`run`, `projects`, `profile`, `uses`, `deps`, `next`)
+/// sikeres kimenetét az `decorate` alakítja (pl. záró sor); a többi hívás változatlanul átmegy.
+pub(crate) struct Decorated<F> {
+    inner: std::sync::Arc<dyn QueryRunner>,
+    decorate: F,
+}
+
+impl<F: Fn(String) -> String + Send + Sync> Decorated<F> {
+    pub(crate) fn new(inner: std::sync::Arc<dyn QueryRunner>, decorate: F) -> Self {
+        Self { inner, decorate }
+    }
+}
+
+impl<F: Fn(String) -> String + Send + Sync> QueryRunner for Decorated<F> {
+    fn run(&self, query: &ShowQuery) -> Result<String, String> {
+        self.inner.run(query).map(&self.decorate)
+    }
+
+    fn projects(&self) -> Result<String, String> {
+        self.inner.projects().map(&self.decorate)
+    }
+
+    fn profile(&self, project: Option<&str>, full: bool, packages: bool) -> Result<String, String> {
+        self.inner
+            .profile(project, full, packages)
+            .map(&self.decorate)
+    }
+
+    fn uses(&self, project: Option<&str>, package: &str, calls: bool) -> Result<String, String> {
+        self.inner.uses(project, package, calls).map(&self.decorate)
+    }
+
+    fn deps(&self, project: Option<&str>) -> Result<String, String> {
+        self.inner.deps(project).map(&self.decorate)
+    }
+
+    fn startup_note(&self) -> String {
+        self.inner.startup_note()
+    }
+
+    fn listing(&self) -> Listing {
+        self.inner.listing()
+    }
+
+    fn next(&self, project: Option<&str>, id: &str, choices: &[usize]) -> Result<String, String> {
+        self.inner.next(project, id, choices).map(&self.decorate)
+    }
+
+    fn generate(&self, params: &GenerateParams) -> Result<String, String> {
+        self.inner.generate(params)
+    }
+
+    fn rename(&self, params: &RenameParams) -> Result<String, String> {
+        self.inner.rename(params)
+    }
+
+    fn undo(&self, params: &UndoParams) -> Result<String, String> {
+        self.inner.undo(params)
+    }
+
+    fn modify(&self, params: &ModifyParams) -> Result<String, String> {
+        self.inner.modify(params)
+    }
+}
+
 /// A helyzettől függő eszközök a `tools/list`-ben: minden munkamenet elején fizetett séma csak akkor, ha az eszköz
 /// most adhat választ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

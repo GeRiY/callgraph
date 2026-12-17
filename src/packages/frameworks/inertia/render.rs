@@ -7,6 +7,8 @@
 use crate::core::srcscan::{self, Dialect};
 use crate::model::{Call, FileGraph, FrameworkFacts, RenderFact};
 
+pub(crate) use super::super::text::{literal, split_top};
+
 /// A forrásbeli argumentum-keresés felső korlátja (bájt): egy lezáratlan hívás se járja be a fájl végéig.
 const MAX_SCAN: usize = 20_000;
 
@@ -230,18 +232,6 @@ fn split_named(arg: &str) -> (Option<&str>, &str) {
     }
 }
 
-/// Sima string-literál értéke (`'X'` / `"X"`, változó-behelyettesítés és levágás nélkül); más: `None`.
-pub(crate) fn literal(arg: &str) -> Option<String> {
-    let t = arg.trim();
-    let quote = t.chars().next().filter(|c| *c == '\'' || *c == '"')?;
-    let inner = t.strip_prefix(quote)?.strip_suffix(quote)?;
-    let plain = !inner.is_empty()
-        && !inner.contains(quote)
-        && !inner.contains('\\')
-        && !(quote == '"' && inner.contains('$'));
-    plain.then(|| inner.to_owned())
-}
-
 /// Egy props-argumentum kulcsai: `['a' => …, "b" => …]` / `array(…)` / `compact('a', 'b')`; ha egy elem nem
 /// literál kulcsú (spread, kulcs nélküli, kifejezés-kulcs), vagy az argumentum nem ilyen alak: `None`.
 pub(crate) fn prop_keys(arg: &str) -> Option<Vec<String>> {
@@ -324,9 +314,4 @@ fn line_start(text: &str, line: u32) -> Option<usize> {
         return Some(0);
     }
     text.match_indices('\n').nth(skip - 1).map(|(i, _)| i + 1)
-}
-
-/// A szöveg darabjai a legfelső szintű (stringeken és zárójeleken kívüli) `sep` mentén (PHP-forrás).
-pub(crate) fn split_top<'a>(text: &'a str, sep: &str) -> Vec<&'a str> {
-    srcscan::split_top(text, sep, Dialect::Php)
 }

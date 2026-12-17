@@ -21,9 +21,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
+#[cfg(test)]
 use super::params::{GenerateParams, ModifyParams, RenameParams, UndoParams};
+#[cfg(test)]
 use super::request::ShowQuery;
-use super::runner::QueryRunner;
+use super::runner::{Decorated, QueryRunner, push_line};
 use crate::cli::commands::SelfUpdateCommand;
 use crate::skill::SkillHome;
 use crate::update::Version;
@@ -235,81 +237,6 @@ impl UpdateNotice {
     }
 }
 
-/// A lekérdezés-végrehajtó csomagolása: a sikeres eredmény végére kerül az értesítés, ha most esedékes.
-struct NoticeRunner {
-    inner: Arc<dyn QueryRunner>,
-    notice: UpdateNotice,
-}
-
-impl NoticeRunner {
-    fn append(&self, mut text: String) -> String {
-        if let Some(line) = self.notice.take(now_secs()) {
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(&line);
-            text.push('\n');
-        }
-        text
-    }
-}
-
-impl QueryRunner for NoticeRunner {
-    fn run(&self, query: &ShowQuery) -> Result<String, String> {
-        self.inner.run(query).map(|text| self.append(text))
-    }
-
-    fn projects(&self) -> Result<String, String> {
-        self.inner.projects().map(|text| self.append(text))
-    }
-
-    fn profile(&self, project: Option<&str>, full: bool, packages: bool) -> Result<String, String> {
-        self.inner
-            .profile(project, full, packages)
-            .map(|text| self.append(text))
-    }
-
-    fn uses(&self, project: Option<&str>, package: &str, calls: bool) -> Result<String, String> {
-        self.inner
-            .uses(project, package, calls)
-            .map(|text| self.append(text))
-    }
-
-    fn deps(&self, project: Option<&str>) -> Result<String, String> {
-        self.inner.deps(project).map(|text| self.append(text))
-    }
-
-    fn startup_note(&self) -> String {
-        self.inner.startup_note()
-    }
-
-    fn listing(&self) -> super::runner::Listing {
-        self.inner.listing()
-    }
-
-    fn next(&self, project: Option<&str>, id: &str, choices: &[usize]) -> Result<String, String> {
-        self.inner
-            .next(project, id, choices)
-            .map(|text| self.append(text))
-    }
-
-    fn generate(&self, params: &GenerateParams) -> Result<String, String> {
-        self.inner.generate(params)
-    }
-
-    fn rename(&self, params: &RenameParams) -> Result<String, String> {
-        self.inner.rename(params)
-    }
-
-    fn undo(&self, params: &UndoParams) -> Result<String, String> {
-        self.inner.undo(params)
-    }
-
-    fn modify(&self, params: &ModifyParams) -> Result<String, String> {
-        self.inner.modify(params)
-    }
-}
-
 /// A szerver végrehajtója az értesítéssel (mindkét módban: `--auto-update` mellett is, hiszen az csak indításkor
 /// frissít); kikapcsolt ellenőrzésnél változatlan.
 pub(crate) fn with_notice(runner: Arc<dyn QueryRunner>, home: &SkillHome) -> Arc<dyn QueryRunner> {
@@ -318,10 +245,12 @@ pub(crate) fn with_notice(runner: Arc<dyn QueryRunner>, home: &SkillHome) -> Arc
 
 fn with_notice_from(runner: Arc<dyn QueryRunner>, check: UpdateCheck) -> Arc<dyn QueryRunner> {
     match UpdateNotice::new(check) {
-        Some(notice) => Arc::new(NoticeRunner {
-            inner: runner,
-            notice,
-        }),
+        Some(notice) => Arc::new(Decorated::new(runner, move |mut text: String| {
+            if let Some(line) = notice.take(now_secs()) {
+                push_line(&mut text, &line);
+            }
+            text
+        })),
         None => runner,
     }
 }
