@@ -661,7 +661,10 @@ impl<'a> Builder<'a> {
         }
         let mut found = None;
         for (own, key) in candidates {
-            if stem.ends_with(&format!("/{own}")) || own.ends_with(&format!("/{stem}")) {
+            if own == stem
+                || stem.ends_with(&format!("/{own}"))
+                || own.ends_with(&format!("/{stem}"))
+            {
                 if found.is_some() {
                     return None;
                 }
