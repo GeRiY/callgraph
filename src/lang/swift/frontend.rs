@@ -1,76 +1,31 @@
 //! A Swift frontend Facade-ja: parsolás (Adapter), a visitor futtatása, figyelmeztetések.
 
-use std::path::{Path, PathBuf};
-
 use super::categorize::Categorizer;
 use super::parser::{SwiftParser, TreeSitterSwift};
 use super::visitor::SwiftVisitor;
+#[cfg(test)]
 use crate::core::SourceFile;
-use crate::error::Result;
-use crate::lang::{Analysis, Language, LanguageFrontend, LanguageRole, treesitter};
-use crate::model::FileGraphBuilder;
+use crate::lang::treesitter_frontend::tree_sitter_frontend;
+#[cfg(test)]
+use crate::lang::{Analysis, Language};
 
-/// Swift (és SwiftUI) forrásokat a közös fájlgráfba fordító frontend.
-pub struct SwiftFrontend {
-    parser: Box<dyn SwiftParser>,
-    categorizer: Categorizer,
-}
-
-impl SwiftFrontend {
-    /// Összeállítás a megadott parserrel és kategorizálóval (DI).
-    pub(crate) fn new(parser: Box<dyn SwiftParser>, categorizer: Categorizer) -> Self {
-        Self {
-            parser,
-            categorizer,
-        }
-    }
-
-    /// Az alapértelmezett összeállítás: tree-sitter-swift parser, alap kategorizáló lánc.
-    pub fn with_defaults() -> Self {
-        Self::new(Box::new(TreeSitterSwift), Categorizer::default())
-    }
-}
-
-impl Language for SwiftFrontend {
-    fn id(&self) -> &'static str {
-        "swift"
-    }
-
-    fn role(&self) -> LanguageRole {
-        LanguageRole::Frontend
-    }
-
-    fn extensions(&self) -> &'static [&'static str] {
-        &["swift"]
-    }
-
-    fn analyze(&self, file: &SourceFile) -> Result<Analysis> {
-        let text = String::from_utf8_lossy(&file.text);
-        let mut builder = FileGraphBuilder::new(file.path_string());
-        builder.framework(Some("swift".to_string()));
-        let parsed = self.parser.parse(&text);
-        Ok(treesitter::analyze(
-            file,
-            "Swift",
-            builder,
-            parsed,
-            |parsed, stem, builder| {
-                SwiftVisitor::new(parsed, &self.categorizer, stem).run(builder);
-            },
-        ))
-    }
-}
-
-impl LanguageFrontend for SwiftFrontend {
-    /// A Swift `import` modult (nem fájlt) nevez meg, így fájlútra nem oldható fel.
-    fn resolve_module(&self, _spec: &str, _from: &Path) -> Option<PathBuf> {
-        None
+tree_sitter_frontend! {
+    /// Swift (és SwiftUI) forrásokat a közös fájlgráfba fordító frontend.
+    SwiftFrontend, SwiftParser, Categorizer,
+    id: "swift", language: "Swift", extensions: &["swift"],
+    framework: Some("swift"),
+    default_parser: TreeSitterSwift,
+    default_doc: "Az alapértelmezett összeállítás: tree-sitter-swift parser, alap kategorizáló lánc.",
+    resolve_doc: "A Swift `import` modult (nem fájlt) nevez meg, így fájlútra nem oldható fel.",
+    visit: |parsed, categorizer, stem, builder| {
+        SwiftVisitor::new(parsed, categorizer, stem).run(builder);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::treesitter_frontend::testing::{assert_identity, assert_syntax_error_warns};
 
     fn run(text: &str) -> Analysis {
         SwiftFrontend::with_defaults()
@@ -85,12 +40,7 @@ mod tests {
     #[test]
     fn identity_and_role() {
         let f = SwiftFrontend::with_defaults();
-        assert_eq!((f.id(), f.role()), ("swift", LanguageRole::Frontend));
-        assert_eq!(f.extensions(), &["swift"]);
-        assert!(
-            f.resolve_module("SwiftUI", Path::new("/p/A.swift"))
-                .is_none()
-        );
+        assert_identity(&f, "swift", &["swift"], "SwiftUI", "/p/A.swift");
     }
 
     #[test]
@@ -105,8 +55,7 @@ mod tests {
     #[test]
     fn syntax_error_is_a_warning_not_an_error() {
         let a = run("struct A {\n  func (\n");
-        assert_eq!(a.warnings.len(), 1);
-        assert!(!a.graph.parse_errors.is_empty());
+        assert_syntax_error_warns(&a);
     }
 
     #[test]

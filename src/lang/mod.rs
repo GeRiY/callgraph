@@ -23,6 +23,7 @@ pub mod swift;
 #[cfg(test)]
 pub(crate) mod testkit;
 pub(crate) mod treesitter;
+mod treesitter_frontend;
 
 pub use backend::LanguageBackend;
 pub use document::LanguageDocument;

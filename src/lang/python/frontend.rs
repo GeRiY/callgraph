@@ -1,75 +1,31 @@
-//! A Swift frontend Facade-ja: parsolás (Adapter), a visitor futtatása, figyelmeztetések.
-
-use std::path::{Path, PathBuf};
+//! A Python frontend Facade-ja: parsolás (Adapter), a visitor futtatása, figyelmeztetések.
 
 use super::categorize::Categorizer;
 use super::parser::{PythonParser, TreeSitterPython};
 use super::visitor::PythonVisitor;
+#[cfg(test)]
 use crate::core::SourceFile;
-use crate::error::Result;
-use crate::lang::{Analysis, Language, LanguageFrontend, LanguageRole, treesitter};
-use crate::model::FileGraphBuilder;
+use crate::lang::treesitter_frontend::tree_sitter_frontend;
+#[cfg(test)]
+use crate::lang::{Analysis, Language};
 
-/// Python forrásokat a közös fájlgráfba fordító frontend.
-pub struct PythonFrontend {
-    parser: Box<dyn PythonParser>,
-    categorizer: Categorizer,
-}
-
-impl PythonFrontend {
-    /// Összeállítás a megadott parserrel és kategorizálóval (DI).
-    pub(crate) fn new(parser: Box<dyn PythonParser>, categorizer: Categorizer) -> Self {
-        Self {
-            parser,
-            categorizer,
-        }
-    }
-
-    /// Az alapértelmezett összeállítás: tree-sitter-python parser, alap kategorizáló lánc.
-    pub fn with_defaults() -> Self {
-        Self::new(Box::new(TreeSitterPython), Categorizer::default())
-    }
-}
-
-impl Language for PythonFrontend {
-    fn id(&self) -> &'static str {
-        "python"
-    }
-
-    fn role(&self) -> LanguageRole {
-        LanguageRole::Frontend
-    }
-
-    fn extensions(&self) -> &'static [&'static str] {
-        &["py", "pyi"]
-    }
-
-    fn analyze(&self, file: &SourceFile) -> Result<Analysis> {
-        let text = String::from_utf8_lossy(&file.text);
-        let builder = FileGraphBuilder::new(file.path_string());
-        let parsed = self.parser.parse(&text);
-        Ok(treesitter::analyze(
-            file,
-            "Python",
-            builder,
-            parsed,
-            |parsed, stem, builder| {
-                PythonVisitor::new(parsed, &self.categorizer, stem).run(builder);
-            },
-        ))
-    }
-}
-
-impl LanguageFrontend for PythonFrontend {
-    /// A Python `import` modult nevez meg (a csomag-útvonal a gyökértől függ), így itt nem oldható fel.
-    fn resolve_module(&self, _spec: &str, _from: &Path) -> Option<PathBuf> {
-        None
+tree_sitter_frontend! {
+    /// Python forrásokat a közös fájlgráfba fordító frontend.
+    PythonFrontend, PythonParser, Categorizer,
+    id: "python", language: "Python", extensions: &["py", "pyi"],
+    framework: None,
+    default_parser: TreeSitterPython,
+    default_doc: "Az alapértelmezett összeállítás: tree-sitter-python parser, alap kategorizáló lánc.",
+    resolve_doc: "A Python `import` modult nevez meg (a csomag-útvonal a gyökértől függ), így itt nem oldható fel.",
+    visit: |parsed, categorizer, stem, builder| {
+        PythonVisitor::new(parsed, categorizer, stem).run(builder);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::treesitter_frontend::testing::{assert_identity, assert_syntax_error_warns};
 
     fn run(text: &str) -> Analysis {
         PythonFrontend::with_defaults()
@@ -80,9 +36,7 @@ mod tests {
     #[test]
     fn identity_and_role() {
         let f = PythonFrontend::with_defaults();
-        assert_eq!((f.id(), f.role()), ("python", LanguageRole::Frontend));
-        assert_eq!(f.extensions(), &["py", "pyi"]);
-        assert!(f.resolve_module("SwiftUI", Path::new("/p/a.py")).is_none());
+        assert_identity(&f, "python", &["py", "pyi"], "SwiftUI", "/p/a.py");
     }
 
     #[test]
@@ -97,8 +51,7 @@ mod tests {
     #[test]
     fn syntax_error_is_a_warning_not_an_error() {
         let a = run("class A:\n    def (\n");
-        assert_eq!(a.warnings.len(), 1);
-        assert!(!a.graph.parse_errors.is_empty());
+        assert_syntax_error_warns(&a);
     }
 
     #[test]

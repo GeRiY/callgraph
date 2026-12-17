@@ -1,78 +1,33 @@
 //! A Kotlin frontend Facade-ja: parsolás (Adapter), a visitor futtatása, figyelmeztetések.
 
-use std::path::{Path, PathBuf};
-
 use super::categorize::Categorizer;
 use super::parser::{KotlinParser, TreeSitterKotlin};
 use super::visitor::KotlinVisitor;
+#[cfg(test)]
 use crate::core::SourceFile;
-use crate::error::Result;
-use crate::lang::{Analysis, Language, LanguageFrontend, LanguageRole, treesitter};
-use crate::model::FileGraphBuilder;
+use crate::lang::treesitter_frontend::tree_sitter_frontend;
+#[cfg(test)]
+use crate::lang::{Analysis, Language};
 
-/// Kotlin (Android / Jetpack Compose) forrásokat a közös fájlgráfba fordító frontend.
-pub struct KotlinFrontend {
-    parser: Box<dyn KotlinParser>,
-    categorizer: Categorizer,
-}
-
-impl KotlinFrontend {
-    /// Összeállítás a megadott parserrel és kategorizálóval (DI).
-    pub(crate) fn new(parser: Box<dyn KotlinParser>, categorizer: Categorizer) -> Self {
-        Self {
-            parser,
-            categorizer,
-        }
-    }
-
-    /// Az alapértelmezett összeállítás: tree-sitter-kotlin-ng parser, alap kategorizáló lánc.
-    pub fn with_defaults() -> Self {
-        Self::new(Box::new(TreeSitterKotlin), Categorizer::default())
-    }
-}
-
-impl Language for KotlinFrontend {
-    fn id(&self) -> &'static str {
-        "kotlin"
-    }
-
-    fn role(&self) -> LanguageRole {
-        LanguageRole::Frontend
-    }
-
-    fn extensions(&self) -> &'static [&'static str] {
-        &["kt", "kts"]
-    }
-
-    fn analyze(&self, file: &SourceFile) -> Result<Analysis> {
-        let text = String::from_utf8_lossy(&file.text);
-        let mut builder = FileGraphBuilder::new(file.path_string());
-        builder.framework(Some("kotlin".to_string()));
-        let parsed = self.parser.parse(&text);
-        Ok(treesitter::analyze(
-            file,
-            "Kotlin",
-            builder,
-            parsed,
-            |parsed, stem, builder| {
-                // a `*.gradle.kts` build-szkript: ugyanúgy elemezzük, de `gradle` jelölést kap (nem alkalmazás-kód)
-                let gradle = stem.to_ascii_lowercase().ends_with(".gradle.kts");
-                KotlinVisitor::new(parsed, &self.categorizer, stem, gradle).run(builder);
-            },
-        ))
-    }
-}
-
-impl LanguageFrontend for KotlinFrontend {
-    /// A Kotlin `import` csomagot / osztályt (nem fájlt) nevez meg, így fájlútra nem oldható fel.
-    fn resolve_module(&self, _spec: &str, _from: &Path) -> Option<PathBuf> {
-        None
+tree_sitter_frontend! {
+    /// Kotlin (Android / Jetpack Compose) forrásokat a közös fájlgráfba fordító frontend.
+    KotlinFrontend, KotlinParser, Categorizer,
+    id: "kotlin", language: "Kotlin", extensions: &["kt", "kts"],
+    framework: Some("kotlin"),
+    default_parser: TreeSitterKotlin,
+    default_doc: "Az alapértelmezett összeállítás: tree-sitter-kotlin-ng parser, alap kategorizáló lánc.",
+    resolve_doc: "A Kotlin `import` csomagot / osztályt (nem fájlt) nevez meg, így fájlútra nem oldható fel.",
+    visit: |parsed, categorizer, stem, builder| {
+        // a `*.gradle.kts` build-szkript: ugyanúgy elemezzük, de `gradle` jelölést kap (nem alkalmazás-kód)
+        let gradle = stem.to_ascii_lowercase().ends_with(".gradle.kts");
+        KotlinVisitor::new(parsed, categorizer, stem, gradle).run(builder);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::treesitter_frontend::testing::{assert_identity, assert_syntax_error_warns};
 
     fn run(text: &str) -> Analysis {
         KotlinFrontend::with_defaults()
@@ -83,12 +38,7 @@ mod tests {
     #[test]
     fn identity_and_role() {
         let f = KotlinFrontend::with_defaults();
-        assert_eq!((f.id(), f.role()), ("kotlin", LanguageRole::Frontend));
-        assert_eq!(f.extensions(), &["kt", "kts"]);
-        assert!(
-            f.resolve_module("androidx.compose", Path::new("/p/A.kt"))
-                .is_none()
-        );
+        assert_identity(&f, "kotlin", &["kt", "kts"], "androidx.compose", "/p/A.kt");
     }
 
     #[test]
@@ -105,8 +55,7 @@ mod tests {
     #[test]
     fn syntax_error_is_a_warning_not_an_error() {
         let a = run("class A {\n  fun (\n");
-        assert_eq!(a.warnings.len(), 1);
-        assert!(!a.graph.parse_errors.is_empty());
+        assert_syntax_error_warns(&a);
     }
 
     #[test]

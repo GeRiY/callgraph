@@ -1,75 +1,31 @@
 //! A Go frontend Facade-ja: parsolás (Adapter), a visitor futtatása, figyelmeztetések.
 
-use std::path::{Path, PathBuf};
-
 use super::categorize::Categorizer;
 use super::parser::{GoParser, TreeSitterGo};
 use super::visitor::GoVisitor;
+#[cfg(test)]
 use crate::core::SourceFile;
-use crate::error::Result;
-use crate::lang::{Analysis, Language, LanguageFrontend, LanguageRole, treesitter};
-use crate::model::FileGraphBuilder;
+use crate::lang::treesitter_frontend::tree_sitter_frontend;
+#[cfg(test)]
+use crate::lang::{Analysis, Language};
 
-/// Go forrásokat a közös fájlgráfba fordító frontend.
-pub struct GoFrontend {
-    parser: Box<dyn GoParser>,
-    categorizer: Categorizer,
-}
-
-impl GoFrontend {
-    /// Összeállítás a megadott parserrel és kategorizálóval (DI).
-    pub(crate) fn new(parser: Box<dyn GoParser>, categorizer: Categorizer) -> Self {
-        Self {
-            parser,
-            categorizer,
-        }
-    }
-
-    /// Az alapértelmezett összeállítás: tree-sitter-go parser, alap kategorizáló lánc.
-    pub fn with_defaults() -> Self {
-        Self::new(Box::new(TreeSitterGo), Categorizer::default())
-    }
-}
-
-impl Language for GoFrontend {
-    fn id(&self) -> &'static str {
-        "go"
-    }
-
-    fn role(&self) -> LanguageRole {
-        LanguageRole::Frontend
-    }
-
-    fn extensions(&self) -> &'static [&'static str] {
-        &["go"]
-    }
-
-    fn analyze(&self, file: &SourceFile) -> Result<Analysis> {
-        let text = String::from_utf8_lossy(&file.text);
-        let builder = FileGraphBuilder::new(file.path_string());
-        let parsed = self.parser.parse(&text);
-        Ok(treesitter::analyze(
-            file,
-            "Go",
-            builder,
-            parsed,
-            |parsed, stem, builder| {
-                GoVisitor::new(parsed, &self.categorizer, stem).run(builder);
-            },
-        ))
-    }
-}
-
-impl LanguageFrontend for GoFrontend {
-    /// A Go `import` csomag-útvonalat nevez meg (a `go.mod` modulútvonalától függ), így itt nem oldható fel.
-    fn resolve_module(&self, _spec: &str, _from: &Path) -> Option<PathBuf> {
-        None
+tree_sitter_frontend! {
+    /// Go forrásokat a közös fájlgráfba fordító frontend.
+    GoFrontend, GoParser, Categorizer,
+    id: "go", language: "Go", extensions: &["go"],
+    framework: None,
+    default_parser: TreeSitterGo,
+    default_doc: "Az alapértelmezett összeállítás: tree-sitter-go parser, alap kategorizáló lánc.",
+    resolve_doc: "A Go `import` csomag-útvonalat nevez meg (a `go.mod` modulútvonalától függ), így itt nem oldható fel.",
+    visit: |parsed, categorizer, stem, builder| {
+        GoVisitor::new(parsed, categorizer, stem).run(builder);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::treesitter_frontend::testing::{assert_identity, assert_syntax_error_warns};
 
     fn run(text: &str) -> Analysis {
         GoFrontend::with_defaults()
@@ -79,10 +35,13 @@ mod tests {
 
     #[test]
     fn identity_and_role() {
-        let f = GoFrontend::with_defaults();
-        assert_eq!((f.id(), f.role()), ("go", LanguageRole::Frontend));
-        assert_eq!(f.extensions(), &["go"]);
-        assert!(f.resolve_module("fmt", Path::new("/p/a.go")).is_none());
+        assert_identity(
+            &GoFrontend::with_defaults(),
+            "go",
+            &["go"],
+            "fmt",
+            "/p/a.go",
+        );
     }
 
     #[test]
@@ -97,8 +56,7 @@ mod tests {
     #[test]
     fn syntax_error_is_a_warning_not_an_error() {
         let a = run("package a\n\nfunc (\n");
-        assert_eq!(a.warnings.len(), 1);
-        assert!(!a.graph.parse_errors.is_empty());
+        assert_syntax_error_warns(&a);
     }
 
     #[test]
