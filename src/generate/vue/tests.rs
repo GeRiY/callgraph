@@ -1751,3 +1751,42 @@ fn a_long_interface_without_semicolons_has_no_separator() {
         "{code}"
     );
 }
+
+const API_ROUTES: &str = "<?php
+
+use Illuminate\\Support\\Facades\\Route;
+
+Route::get('/contacts', [ContactController::class, 'index']);
+";
+
+#[test]
+fn generated_client_code_with_an_unknown_url_gets_a_route_warning() {
+    let mut files = TS_PROJECT.to_vec();
+    files.push(("routes/api.php", API_ROUTES));
+    let fs = MemFs::with(&files);
+    let expr =
+        "mod:api>fn:load():void{ fetch('/api/contact') }+fn:ok():void{ fetch('/api/contacts') }";
+    let out = go(&fs, expr, false, write("src/api.ts")).unwrap();
+    assert_eq!(out.warnings.len(), 1, "{out:?}");
+    assert!(
+        out.warnings[0].contains("GET /api/contact (L")
+            && out.warnings[0].contains("/api/contacts?"),
+        "{out:?}"
+    );
+    // előnézetnél is
+    let dry = go(&fs, expr, true, write("src/api2.ts")).unwrap();
+    assert_eq!(dry.warnings.len(), 1, "{dry:?}");
+}
+
+#[test]
+fn generated_client_code_in_a_project_without_routes_gets_no_warning() {
+    let fs = MemFs::with(TS_PROJECT);
+    let out = go(
+        &fs,
+        "mod:api>fn:load():void{ fetch('/api/contact') }",
+        false,
+        write("src/api.ts"),
+    )
+    .unwrap();
+    assert!(out.warnings.is_empty(), "{out:?}");
+}

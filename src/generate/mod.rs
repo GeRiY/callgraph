@@ -45,6 +45,7 @@ pub mod preset;
 pub mod project;
 pub mod report;
 pub mod resolve;
+pub mod route_check;
 pub mod stmt;
 pub mod target;
 #[cfg(test)]

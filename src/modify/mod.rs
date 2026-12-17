@@ -23,12 +23,14 @@ pub mod report;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::generate::command::{GroupFile, WriteGroup};
 use crate::generate::edit::split_lines;
 use crate::generate::error::{GenError, GenResult, Kind};
 use crate::generate::fs::Env;
+use crate::generate::route_check;
 use crate::generate::target;
 
 use addr::Scope;
@@ -293,6 +295,16 @@ impl<'a> Modifier<'a> {
                 summary: op.summary(len),
             })
             .collect();
+        // az új / megváltozott sorok kliens-hívásai a route-táblával (JS / TS / Vue; route nélküli projektben semmi)
+        let warnings = if changed {
+            let lines: BTreeSet<usize> = placed
+                .iter()
+                .flat_map(|&(at, len)| at + 1..=at + len)
+                .collect();
+            route_check::for_file(self.env, &rel, &new_body, Some(&lines))
+        } else {
+            Vec::new()
+        };
         Ok(Prepared {
             report: FileReport {
                 rel: rel.clone(),
@@ -309,6 +321,7 @@ impl<'a> Modifier<'a> {
                 signatures,
                 imports: added.names,
                 ambiguous: added.ambiguous,
+                warnings,
             },
             rel,
             old_lines,

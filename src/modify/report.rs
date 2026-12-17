@@ -51,6 +51,8 @@ pub struct FileReport {
     pub imports: Vec<String>,
     /// A nem egyértelmű (nem importált) nevek a jelöltjeikkel.
     pub ambiguous: Vec<String>,
+    /// Az új / megváltozott sorok kliens-hívásainak route-figyelmeztetései (kész sorok).
+    pub warnings: Vec<String>,
 }
 
 /// A legfeljebb ennyi soros változás új sorait a válasz is mutatja.
@@ -104,6 +106,7 @@ impl Report {
                 file.rev,
                 crate::tf!("{} lines", "{} sor", count)
             ));
+            self.lines.extend(file.warnings);
             return;
         }
         let verb = if self.dry {
@@ -154,6 +157,7 @@ impl Report {
         for signature in &file.signatures {
             self.signature_line(signature);
         }
+        self.lines.extend(file.warnings);
     }
 
     /// `Pay::charge(): signature changed → 3 caller(s): Cart.php:41 · Order.php:88 · Job.php:19`

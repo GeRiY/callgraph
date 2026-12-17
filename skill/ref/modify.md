@@ -39,6 +39,7 @@ starts with `@@` is written `\@@`).
   checks line-numbered edits automatically.
 - `--dry` previews, `--diff` shows old / new lines (both write nothing), `--force` writes despite a new syntax error,
   `--no-imports` turns off the PHP auto-import.
+- **Route check:** in a Laravel project, a new / changed `fetch` / `axios.get|post|put|patch|delete` call to an own `/…` URL that no route serves (typo, wrong method) gets a `⚠ no route for GET /api/contact (L12) — did you mean /api/contacts?` line (max 3 + `… +N`).
 
 ## Examples: task → one call
 

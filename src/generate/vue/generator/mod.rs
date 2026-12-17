@@ -18,6 +18,7 @@ use super::project::{CodeStyle, VueProject, script_is_ts, uses_semicolons};
 use crate::generate::error::{GenError, GenResult, Kind as ErrorKind};
 use crate::generate::fs::Env;
 use crate::generate::generator::{GenRequest, Output, ReplaceAt, Target};
+use crate::generate::route_check;
 use crate::generate::target::{self, Checker};
 pub(super) use crate::generate::target::{Loaded, check_expect};
 pub(super) use sfc::parse_line_ref;
@@ -143,6 +144,15 @@ impl<'a> VueGenerator<'a> {
 
     /// A kérés végrehajtása.
     pub fn run(&self, request: &GenRequest) -> GenResult<Output> {
+        // a kliens HTTP-hívásainak ellenőrzéséhez a cél régi szövege (a változott sorokhoz)
+        let before = route_check::target_before(self.env, request);
+        let mut output = self.run_inner(request)?;
+        let warnings = route_check::for_gen(self.env, request, before.as_ref(), &output);
+        output.warnings.extend(warnings);
+        Ok(output)
+    }
+
+    fn run_inner(&self, request: &GenRequest) -> GenResult<Output> {
         // HTML: `html:` fejű kifejezés vagy `.html` / `.htm` cél
         if super::html_gen::wants_html(request) {
             return self.run_html(request);

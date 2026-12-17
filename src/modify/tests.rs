@@ -1514,3 +1514,47 @@ fn delete_removes_ts_overload_signatures_too() {
         "{out}"
     );
 }
+
+const API_ROUTES: &str = "<?php
+
+use Illuminate\\Support\\Facades\\Route;
+
+Route::get('/contacts', [ContactController::class, 'index']);
+Route::patch('/contacts/{contact}', [ContactController::class, 'update']);
+";
+
+const CLIENT_JS: &str = "export function load() {
+  return fetch('/api/old');
+}
+";
+
+#[test]
+fn a_client_call_without_a_route_is_warned_about() {
+    let f = Fixture::new(&[("routes/api.php", API_ROUTES), ("src/api.js", CLIENT_JS)]);
+    let out = f.run(
+        "src/api.js",
+        "@@ $ >\nexport const one = () => fetch('/api/contact');\nexport const ok = () => fetch('/api/contacts');\nexport const put = (id) => axios.put(`/api/contacts/${id}`, {});",
+    );
+    let warnings: Vec<&String> = out.iter().filter(|l| l.starts_with("⚠")).collect();
+    assert_eq!(warnings.len(), 2, "{out:?}");
+    assert!(
+        warnings[0].contains("GET /api/contact (L4)") && warnings[0].contains("/api/contacts?"),
+        "{out:?}"
+    );
+    assert!(
+        warnings[1].contains("PUT /api/contacts/{id}") && warnings[1].contains("PATCH"),
+        "{out:?}"
+    );
+    // a régi, route nélküli hívás nem az új kód: nem jelenik meg
+    assert!(!out.iter().any(|l| l.contains("/api/old")), "{out:?}");
+}
+
+#[test]
+fn a_project_without_php_routes_gets_no_route_warning() {
+    let f = Fixture::new(&[("src/api.js", CLIENT_JS)]);
+    let out = f.run(
+        "src/api.js",
+        "@@ $ >\nexport const one = () => fetch('/api/contact');",
+    );
+    assert!(!out.iter().any(|l| l.starts_with("⚠")), "{out:?}");
+}
