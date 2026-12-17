@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>modify: kódsorok módosítása cím alapján — callgraph</title>
+<meta name="description" content="Az AI agent sorszám vagy metódusnév alapján módosít, szúr be vagy töröl sorokat, régi/új blokk nélkül. Behúzás, verzió- és szintaxis-ellenőrzés, undo.">
+<link rel="canonical" href="https://callgraph.eu/hu/modify/">
+<link rel="alternate" hreflang="en" href="https://callgraph.eu/modify/">
+<link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/modify/">
+<link rel="alternate" hreflang="x-default" href="https://callgraph.eu/modify/">
+<meta name="author" content="Makra Gergő">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#0c152a">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css">
+<script>document.documentElement.className += ' js';</script>
+<link rel="alternate" type="text/markdown" href="/hu/modify/index.md" title="Az oldal Markdown-változata">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="callgraph">
+<meta property="og:title" content="modify: kódsorok módosítása cím alapján — callgraph">
+<meta property="og:description" content="Az AI agent sorszám vagy metódusnév alapján módosít, szúr be vagy töröl sorokat, régi/új blokk nélkül. Behúzás, verzió- és szintaxis-ellenőrzés, undo.">
+<meta property="og:url" content="https://callgraph.eu/hu/modify/">
+<meta property="og:image" content="https://callgraph.eu/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="callgraph terminál-kimenet: osztály-outline sortartománnyal és kategorizált hívásokkal">
+<meta property="og:locale" content="hu_HU">
+<meta property="og:locale:alternate" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="modify: kódsorok módosítása cím alapján — callgraph">
+<meta name="twitter:description" content="Az AI agent sorszám vagy metódusnév alapján módosít, szúr be vagy töröl sorokat, régi/új blokk nélkül. Behúzás, verzió- és szintaxis-ellenőrzés, undo.">
+<meta name="twitter:image" content="https://callgraph.eu/assets/og-image.png">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Kezdőlap", "item": "https://callgraph.eu/hu/"}, {"@type": "ListItem", "position": 2, "name": "modify", "item": "https://callgraph.eu/hu/modify/"}]}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Ugrás a tartalomra</a>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="/hu/"><img src="/assets/favicon.svg" alt="" width="32" height="32">callgraph</a>
+  <nav class="links" aria-label="Fő navigáció">
+    <details class="menu"><summary class="current">Használat</summary><div class="menu-list"><a href="/hu/#usage">Minden parancs</a><a href="/hu/locate/">locate</a><a href="/hu/profile/">Profil</a><a href="/hu/laravel/">Laravel &amp; Inertia</a><a href="/hu/gen/">Generátor</a><a href="/hu/modify/" aria-current="page">Szerkesztés (modify)</a><a href="/hu/tokens/">Tokenspórolás</a></div></details>
+    <details class="menu"><summary>Nyelvek</summary><div class="menu-list"><a href="/hu/php/">PHP</a><a href="/hu/rust/">Rust</a><a href="/hu/typescript/">TS / Vue</a><a href="/hu/swift/">Swift</a><a href="/hu/python/">Python</a><a href="/hu/go/">Go</a><a href="/hu/#languages">Minden nyelv</a></div></details>
+    <a href="/hu/mcp/">MCP</a>
+    <a href="/hu/changelog/">Változásnapló</a>
+    <a href="https://github.com/GeRiY/callgraph">GitHub</a>
+    <a class="lang" href="/modify/" hreflang="en" lang="en">English</a>
+  </nav>
+</header>
+<main id="main">
+<nav class="crumbs" aria-label="Morzsamenü"><ol><li><a href="/hu/">Kezdőlap</a></li><li aria-current="page">modify</li></ol></nav>
+<section class="hero page" aria-labelledby="title">
+  <div>
+    <h1 id="title">modify: kódsorok módosítása régi/új blokk nélkül</h1>
+    <p class="lead">A <code>modify</code>-jal az AI agent egy fájl egy vagy több sorát cím alapján módosítja – sorszámmal, sortartománnyal vagy metódusnévvel –, nem kell a régi szöveget megismételnie, hogy megtalálja. A sorszámok arra a fájlra vonatkoznak, amelyet az agent olvasott, a behúzást a callgraph pótolja, új szintaxishibát nem ír ki, és egy paranccsal visszavonható.</p>
+    <div class="cta">
+      <a class="btn primary" href="/hu/#install">Telepítés</a>
+      <a class="btn" href="/hu/gen/">Generátor és rename</a>
+    </div>
+  </div>
+</section>
+
+<section id="example" aria-labelledby="h-example">
+  <h2 id="h-example">Példa</h2>
+  <p>Két szerkesztés egy hívásban: szövegcsere a 9. sorban, és egy új sor a <code>charge</code> metódus törzsének elején.</p>
+<pre class="code"><code>bash ~/.claude/skills/callgraph/callgraph.sh modify app/Pay.php '@@ 9 s/EUR/USD/' '@@ charge{} &lt; $this-&gt;guard();'</code></pre>
+  <p class="label">Kimenet</p>
+<pre class="code out"><code>modified app/Pay.php@d4af · 2 edits · syntax ok
+L9 Pay::charge() +1
+  9|        $this-&gt;guard();
+L10 s EUR→USD
+  10|        $this-&gt;send($amount, 'USD');
+undo: callgraph undo</code></pre>
+  <p>A válasz az új sorszámokkal mutatja a módosított sorokat, így az agentnek nem kell újra beolvasnia a fájlt. A <code>@d4af</code> a fájl új verziója (lásd lent). Magyar nyelvi beállításnál a kimenet magyar.</p>
+</section>
+
+<section id="syntax" aria-labelledby="h-syntax">
+  <h2 id="h-syntax">Egy szerkesztés felépítése</h2>
+  <p>Minden szerkesztés egy <code>@@ &lt;hol&gt; &lt;művelet&gt;</code> parancssorral kezdődik. Rövid tartalom ugyanabban a sorban jöhet; hosszabb tartalom a következő sorokban, a következő <code>@@</code>-ig:</p>
+<pre class="code"><code>@@ 42 = $total = $order-&gt;total;
+@@ 50-53 -
+@@ refund{} =
+$this-&gt;gateway-&gt;refund($order-&gt;id);
+$this-&gt;log('refund', $order-&gt;id);
+@@ Pay$ &gt;
+public function void(Order $order): void
+{
+    $this-&gt;gateway-&gt;void($order-&gt;id);
+}</code></pre>
+  <p>A szerkesztések jöhetnek argumentumként (argumentumonként egy) vagy a standard bemeneten. A tartalom <code>@@</code>-vel kezdődő sorát <code>\@@</code>-ként kell írni.</p>
+</section>
+
+<section id="where" aria-labelledby="h-where">
+  <h2 id="h-where">Hol: címek</h2>
+  <ul> <li><code>42</code>, <code>42-45</code> – egy sor vagy sortartomány.</li> <li><code>charge</code>, <code>Pay::charge</code> – egy teljes metódus (a szignatúrától a záró kapcsos zárójelig). Ha a név nem egyértelmű, a válasz felsorolja az osztályokat; ha nincs ilyen, hasonló neveket javasol.</li> <li><code>charge{}</code> – a metódus törzse, a kapcsos zárójelek között (Pythonban: a behúzott blokk).</li> <li><code>charge:3</code>, <code>charge:3-5</code> – a metódus első sorától számolt sorok.</li> <li><code>Pay$</code> – az osztály vége, a záró kapcsos zárójel előtt: ide kerül egy új metódus.</li> <li><code>0</code> és <code>$</code> – a fájl eleje és vége.</li> </ul>
+  <p>A metódus- és osztálycímek minden nyelven működnek, amelyet a callgraph olvas (PHP, JS / TS, Vue, Python, Rust, Go, Swift, Kotlin). Más szövegfájlban sorszámot használj.</p>
+</section>
+
+<section id="ops" aria-labelledby="h-ops">
+  <h2 id="h-ops">Mit: műveletek</h2>
+  <ul> <li><code>= szöveg</code> – a címzett sorok cseréje (üres tartalom: törlés).</li> <li><code>&gt; szöveg</code> és <code>&lt; szöveg</code> – beszúrás utána vagy elé.</li> <li><code>-</code> – törlés. Metódus törlésekor a docblock és egy üres sor is megy.</li> <li><code>s/régi/új/</code> – szövegrész cseréje a címzett sorokban. Szó szerinti egyezés (nem reguláris kifejezés). Ha többször szerepel, <code>g</code>-vel mindegyik cserélődik, vagy egyetlen sort kell címezni. Bármilyen határoló jó (<code>s|a/b|c|</code>), és több is jöhet egymás után: <code>s/a/b/ s/c/d/</code>.</li> </ul>
+</section>
+
+<section id="numbers" aria-labelledby="h-numbers">
+  <h2 id="h-numbers">Sorszámok és behúzás</h2>
+  <p>Minden cím arra a fájlra vonatkozik, amelyet az agent utoljára olvasott. Egy hívás szerkesztései együtt, alulról felfelé hajtódnak végre, így beszúrás vagy törlés után sem kell újraszámolni a sorokat. Két szerkesztés, amely ugyanazokat a sorokat érinti, hibát ad – ezeket egy szerkesztésbe kell összevonni.</p>
+  <p>A tartalmat behúzás nélkül kell írni: a <code>modify</code> a célhely behúzását teszi elé (szóközzel vagy tabbal, ahogy a fájlban van), és megtartja a tartalmon belüli relatív behúzást. Blokkot nyitó sor (<code>{</code>, <code>(</code>, <code>[</code>, <code>:</code>) után a beszúrás egy szinttel beljebb kerül. Egy másik metódus után vagy az osztály végére írt új metódus elé üres sor kerül.</p>
+</section>
+
+<section id="safety" aria-labelledby="h-safety">
+  <h2 id="h-safety">Alapból biztonságos</h2>
+  <ul> <li><b>Verzió-ellenőrzés.</b> A válasz minden fájlnév után egy rövid verziót ír: <code>app/Pay.php@d4af</code>. Ezt a következő hívásban visszaadva (<code>modify app/Pay.php@d4af …</code>), ha a fájl közben megváltozott, semmi nem íródik, és a válasz megmondja a mostani verziót.</li> <li><b>Szintaxis-ellenőrzés.</b> Ha az eredményben olyan szintaxishiba van, amely a fájlban korábban nem volt, semmi nem íródik; a válasz megmutatja a sort és az elemző üzenetét. <code>--force</code>-szal mégis íródik.</li> <li><b>Mindent vagy semmit.</b> Egy hívásban több fájl is módosítható (mindegyik egy <code>@@ file &lt;út&gt;</code> sor alatt). Ha bármelyik szerkesztés hibás, egyik fájl sem íródik.</li> <li><b>A fájl formátuma megmarad.</b> A sorvég (LF vagy CRLF), a BOM és a fájl végi újsor (vagy annak hiánya) változatlan. Csak UTF-8 szövegfájlt szerkeszt.</li> <li><b>Előnézet.</b> A <code>--dry</code> megmutatja az eredményt írás nélkül; a <code>--diff</code> a régi és az új sorokat.</li> </ul>
+</section>
+
+<section id="undo" aria-labelledby="h-undo">
+  <h2 id="h-undo">Visszavonás</h2>
+  <p>Írás előtt a callgraph minden fájlt elment a <code>.callgraph/backups/</code> mappába. Egy <code>undo</code> egy <code>modify</code>-hívást von vissza – az összes fájljával együtt. Újra hívva még egy lépést lép vissza.</p>
+<pre class="code"><code>bash ~/.claude/skills/callgraph/callgraph.sh undo</code></pre>
+</section>
+
+<section id="several" aria-labelledby="h-several">
+  <h2 id="h-several">Több fájl egy hívásban</h2>
+<pre class="code"><code>bash ~/.claude/skills/callgraph/callgraph.sh modify &lt;&lt;'EOF'
+@@ file app/Models/Contact.php
+@@ scopeOrderByName s/scopeOrderByName/scopeOrderByLastName/
+@@ file app/Http/Controllers/ContactsController.php
+@@ 22 s/orderByName/orderByLastName/
+EOF</code></pre>
+</section>
+
+<section id="mcp" aria-labelledby="h-mcp">
+  <h2 id="h-mcp">MCP-n: bekapcsolásra</h2>
+  <p>MCP-n a <code>modify</code> egy eszköz, két fő mezővel: <code>file</code> és <code>edits</code> (a fenti szöveg). Mivel fájlt ír, alapból ki van kapcsolva, mint a <code>generate</code> és a <code>rename</code>: csak akkor jelenik meg az eszközlistában, ha a szerver <code>--generate</code>-tel (vagy <code>CALLGRAPH_GENERATE=1</code>-gyel) fut. MCP-n a kapcsos zárójeles, idézőjeles kód egyszerű paraméterként megy, shell-idézés nélkül.</p>
+<pre class="code"><code>claude mcp add -s user callgraph -- ~/.claude/skills/callgraph/bin/$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)/callgraph mcp --auto-update --generate</code></pre>
+<pre class="code out"><code>{"file": "app/Pay.php", "edits": "@@ Pay$ &gt;\npublic function label(): string\n{\n    return 'pay';\n}"}</code></pre>
+  <p>A többi kliens beállítása: <a href="/hu/mcp/">MCP-szerver</a>.</p>
+</section>
+
+<section id="when" aria-labelledby="h-when">
+  <h2 id="h-when">Mikor melyik</h2>
+  <ul> <li><b>modify</b> – sorok módosítása, beszúrása vagy törlése egy meglévő fájlban.</li> <li><b><a href="/hu/gen/">gen</a></b> – új osztály, komponens vagy Laravel-funkció írása rövid kifejezésből.</li> <li><b><a href="/hu/gen/#rename">rename</a></b> – route, osztály vagy metódus átnevezése mindenhol, ahol használják.</li> </ul>
+</section>
+
+<section id="related" aria-labelledby="h-related">
+  <h2 id="h-related">Kapcsolódó</h2>
+  <div class="grid">
+    <a class="card" href="/hu/gen/"><h3>Generátor és rename</h3><p>Új kód rövid kifejezésből; átnevezés az egész projektben.</p></a>
+    <a class="card" href="/hu/locate/"><h3>locate</h3><p>Először a módosítandó fájl és metódus megtalálása.</p></a>
+    <a class="card" href="/hu/mcp/"><h3>MCP-szerver</h3><p>A bekapcsolható <code>modify</code>, <code>generate</code> és <code>rename</code> eszközök.</p></a>
+    <a class="card" href="/hu/tokens/"><h3>Tokenspórolás</h3><p>Miért kerül kevesebb tokenbe a címzett szerkesztés.</p></a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <nav class="foot" aria-label="Oldalak"><a href="/hu/">Kezdőlap</a> · <a href="/hu/mcp/">MCP</a> · <a href="/hu/php/">PHP</a> · <a href="/hu/rust/">Rust</a> · <a href="/hu/typescript/">TypeScript / Vue</a> · <a href="/hu/swift/">Swift</a> · <a href="/hu/python/">Python</a> · <a href="/hu/go/">Go</a> · <a href="/hu/locate/">locate</a> · <a href="/hu/profile/">Profil</a> · <a href="/hu/laravel/">Laravel &amp; Inertia</a> · <a href="/hu/gen/">Generátor</a> · <a href="/hu/modify/">Szerkesztés (modify)</a> · <a href="/hu/tokens/">Tokenspórolás</a> · <a href="/hu/changelog/">Változásnapló</a></nav>
+  <div>callgraph · készítette: <a href="https://www.linkedin.com/in/gergomakra/" rel="author me">Makra Gergő</a> · MIT licenc · <a href="https://github.com/GeRiY/callgraph">GitHub</a> · <a href="https://github.com/GeRiY/callgraph/releases/latest">Kiadások</a> · <a href="/modify/" hreflang="en" lang="en">English</a></div>
+  <div class="sub" id="privacy">Adatvédelem: a saját látogatásszámlálónk süti nélküli — az oldalmegtekintéseket napi számként rögzítjük (oldal, hivatkozó oldal, letöltés-kattintás), IP-cím és azonosító nélkül. A Google Analytics 4 (Google Ireland Ltd., adatfeldolgozó) csak akkor fut, ha elfogadod: sütit helyez el, IP-címet nem tárol, az adatokat 2 hónapig őrzi; <a href="#" data-consent>süti-beállítások</a>. A callgraph eszköz naponta egy névtelen jelzést küld (verzió, platform, három igen/nem jelző; azonosító és IP nélkül; kikapcsolás: CALLGRAPH_COUNT=0 vagy DO_NOT_TRACK=1). Adatkezelő: Makra Gergő, mgeri1993@gmail.com.</div>
+</footer>
+</div>
+<script>
+// nyelv-menü: kívül kattintásra / Escape-re bezárul (JS nélkül is működik)
+document.addEventListener('click', function (e) {
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { d.open = false; d.querySelector('summary').focus(); });
+});
+</script>
+<script>
+(function(){try{var u="https://telemetry.callgraph.eu/hit",r="";
+try{var h=new URL(document.referrer).hostname;if(h&&h.indexOf("callgraph.eu")<0)r=h.toLowerCase()}catch(e){}
+try{var q=new URLSearchParams(location.search),t=q.get("ref")||q.get("utm_source");if(t)r=t.toLowerCase().replace(/[^a-z0-9.-]/g,"").slice(0,64)}catch(e){}
+function s(e){var d=JSON.stringify({p:location.pathname.toLowerCase().slice(0,80),r:r,e:e});
+if(navigator.sendBeacon)navigator.sendBeacon(u,d);else fetch(u,{method:"POST",body:d,keepalive:true,mode:"no-cors"})}
+s("view");document.addEventListener("click",function(ev){var a=ev.target.closest&&ev.target.closest("a");
+if(a&&/github\.com\/GeRiY\/callgraph\/releases/.test(a.href))s("download")})}catch(e){}})();
+</script>
+<script>
+// másoló gomb a parancs- és konfig-blokkokon (JS nélkül a blokk ugyanúgy olvasható)
+if (navigator.clipboard) document.querySelectorAll('pre.code:not(.out)').forEach(function (pre) {
+  var wrap = document.createElement('div'); wrap.className = 'copywrap';
+  pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+  var b = document.createElement('button'); b.type = 'button'; b.className = 'copy';
+  b.textContent = "M\u00e1sol\u00e1s"; b.setAttribute('aria-label', "K\u00f3d m\u00e1sol\u00e1sa a v\u00e1g\u00f3lapra"); wrap.appendChild(b);
+  b.addEventListener('click', function () {
+    navigator.clipboard.writeText(pre.innerText.replace(/\n$/, '')).then(function () {
+      b.textContent = "M\u00e1solva"; setTimeout(function () { b.textContent = "M\u00e1sol\u00e1s"; }, 1600);
+    });
+  });
+});
+</script>
+<script src="/assets/consent.js" defer></script>
+</body>
+</html>

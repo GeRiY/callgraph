@@ -72,11 +72,27 @@
     <lastmod>2026-11-16</lastmod>
     <priority>0.8</priority>
   </url>
+<url>
+    <loc>https://callgraph.eu/modify/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/modify/"/>
+    <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/modify/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/modify/"/>
+    <lastmod>2026-11-16</lastmod>
+    <priority>0.8</priority>
+  </url>
   <url>
     <loc>https://callgraph.eu/hu/gen/</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/gen/"/>
     <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/gen/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/gen/"/>
+    <lastmod>2026-11-16</lastmod>
+    <priority>0.7</priority>
+  </url>
+<url>
+    <loc>https://callgraph.eu/hu/modify/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/modify/"/>
+    <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/modify/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/modify/"/>
     <lastmod>2026-11-16</lastmod>
     <priority>0.7</priority>
   </url>

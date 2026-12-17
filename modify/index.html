@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>modify: edit lines of code by address — callgraph</title>
+<meta name="description" content="An AI agent changes, inserts or deletes lines by line number or method name, without old/new text blocks. Indentation, version and syntax checks, undo.">
+<link rel="canonical" href="https://callgraph.eu/modify/">
+<link rel="alternate" hreflang="en" href="https://callgraph.eu/modify/">
+<link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/modify/">
+<link rel="alternate" hreflang="x-default" href="https://callgraph.eu/modify/">
+<meta name="author" content="Gergő Makra">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#0c152a">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css">
+<script>document.documentElement.className += ' js';</script>
+<link rel="alternate" type="text/markdown" href="/modify/index.md" title="Markdown version of this page">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="callgraph">
+<meta property="og:title" content="modify: edit lines of code by address — callgraph">
+<meta property="og:description" content="An AI agent changes, inserts or deletes lines by line number or method name, without old/new text blocks. Indentation, version and syntax checks, undo.">
+<meta property="og:url" content="https://callgraph.eu/modify/">
+<meta property="og:image" content="https://callgraph.eu/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="callgraph terminal output: class outline with line ranges and categorized calls">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="hu_HU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="modify: edit lines of code by address — callgraph">
+<meta name="twitter:description" content="An AI agent changes, inserts or deletes lines by line number or method name, without old/new text blocks. Indentation, version and syntax checks, undo.">
+<meta name="twitter:image" content="https://callgraph.eu/assets/og-image.png">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://callgraph.eu/"}, {"@type": "ListItem", "position": 2, "name": "modify", "item": "https://callgraph.eu/modify/"}]}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="/"><img src="/assets/favicon.svg" alt="" width="32" height="32">callgraph</a>
+  <nav class="links" aria-label="Main">
+    <details class="menu"><summary class="current">Usage</summary><div class="menu-list"><a href="/#usage">All commands</a><a href="/locate/">locate</a><a href="/profile/">Profile</a><a href="/laravel/">Laravel &amp; Inertia</a><a href="/gen/">Generator</a><a href="/modify/" aria-current="page">Edit (modify)</a><a href="/tokens/">Save tokens</a></div></details>
+    <details class="menu"><summary>Languages</summary><div class="menu-list"><a href="/php/">PHP</a><a href="/rust/">Rust</a><a href="/typescript/">TS / Vue</a><a href="/swift/">Swift</a><a href="/python/">Python</a><a href="/go/">Go</a><a href="/#languages">All languages</a></div></details>
+    <a href="/mcp/">MCP</a>
+    <a href="/changelog/">Changelog</a>
+    <a href="https://github.com/GeRiY/callgraph">GitHub</a>
+    <a class="lang" href="/hu/modify/" hreflang="hu" lang="hu">Magyar</a>
+  </nav>
+</header>
+<main id="main">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">modify</li></ol></nav>
+<section class="hero page" aria-labelledby="title">
+  <div>
+    <h1 id="title">modify: change lines of code without old/new blocks</h1>
+    <p class="lead"><code>modify</code> lets an AI agent change one or more lines of a file by address — a line number, a line range or a method name — instead of repeating the old text to find it. Line numbers refer to the file as the agent read it, indentation is filled in, a new syntax error is refused, and one command undoes the change.</p>
+    <div class="cta">
+      <a class="btn primary" href="/#install">Install</a>
+      <a class="btn" href="/gen/">Generator &amp; rename</a>
+    </div>
+  </div>
+</section>
+
+<section id="example" aria-labelledby="h-example">
+  <h2 id="h-example">Example</h2>
+  <p>Two edits in one call: replace text on line 9, and add a line at the start of the <code>charge</code> method's body.</p>
+<pre class="code"><code>bash ~/.claude/skills/callgraph/callgraph.sh modify app/Pay.php '@@ 9 s/EUR/USD/' '@@ charge{} &lt; $this-&gt;guard();'</code></pre>
+  <p class="label">Output</p>
+<pre class="code out"><code>modified app/Pay.php@d4af · 2 edits · syntax ok
+L9 Pay::charge() +1
+  9|        $this-&gt;guard();
+L10 s EUR→USD
+  10|        $this-&gt;send($amount, 'USD');
+undo: callgraph undo</code></pre>
+  <p>The answer shows the changed lines with their new line numbers, so the agent does not need to read the file again. <code>@d4af</code> is the file's new version (see below).</p>
+</section>
+
+<section id="syntax" aria-labelledby="h-syntax">
+  <h2 id="h-syntax">How an edit looks</h2>
+  <p>Each edit starts with a command line <code>@@ &lt;where&gt; &lt;op&gt;</code>. Short content can follow on the same line; longer content follows on the next lines, up to the next <code>@@</code>:</p>
+<pre class="code"><code>@@ 42 = $total = $order-&gt;total;
+@@ 50-53 -
+@@ refund{} =
+$this-&gt;gateway-&gt;refund($order-&gt;id);
+$this-&gt;log('refund', $order-&gt;id);
+@@ Pay$ &gt;
+public function void(Order $order): void
+{
+    $this-&gt;gateway-&gt;void($order-&gt;id);
+}</code></pre>
+  <p>Edits can be given as arguments (one per argument) or on standard input. A content line that itself starts with <code>@@</code> is written as <code>\@@</code>.</p>
+</section>
+
+<section id="where" aria-labelledby="h-where">
+  <h2 id="h-where">Where: addresses</h2>
+  <ul> <li><code>42</code>, <code>42-45</code> — a line or a line range.</li> <li><code>charge</code>, <code>Pay::charge</code> — a whole method (signature to closing brace). If the name is ambiguous, the answer lists the classes; if it does not exist, it suggests close names.</li> <li><code>charge{}</code> — the method's body, between the braces (in Python: the indented block).</li> <li><code>charge:3</code>, <code>charge:3-5</code> — lines counted from the method's first line.</li> <li><code>Pay$</code> — the end of the class, before its closing brace: the place for a new method.</li> <li><code>0</code> and <code>$</code> — the start and the end of the file.</li> </ul>
+  <p>Method and class addresses work in every language callgraph reads (PHP, JS / TS, Vue, Python, Rust, Go, Swift, Kotlin). In other text files, use line numbers.</p>
+</section>
+
+<section id="ops" aria-labelledby="h-ops">
+  <h2 id="h-ops">What: operations</h2>
+  <ul> <li><code>= text</code> — replace the addressed lines (empty content deletes them).</li> <li><code>&gt; text</code> and <code>&lt; text</code> — insert after or before.</li> <li><code>-</code> — delete. Deleting a method also removes its docblock and one blank line.</li> <li><code>s/old/new/</code> — replace a piece of text in the addressed lines. The text is matched literally (no regular expressions). If it occurs more than once, add <code>g</code> to replace every occurrence, or address a single line. Any delimiter works (<code>s|a/b|c|</code>), and several can follow each other: <code>s/a/b/ s/c/d/</code>.</li> </ul>
+</section>
+
+<section id="numbers" aria-labelledby="h-numbers">
+  <h2 id="h-numbers">Line numbers and indentation</h2>
+  <p>Every address refers to the file as the agent last read it. Several edits in one call are applied together, from the bottom up, so the agent never has to recount lines after an insert or a delete. Two edits that touch the same lines are refused — they should be one edit.</p>
+  <p>Content is written without its leading indentation: <code>modify</code> adds the indentation of the place it goes to (spaces or tabs, as in the file) and keeps the relative indentation inside the content. After a line that opens a block (<code>{</code>, <code>(</code>, <code>[</code>, <code>:</code>), an insert goes one level deeper. A new method after another one, or at the end of a class, gets a blank line before it.</p>
+</section>
+
+<section id="safety" aria-labelledby="h-safety">
+  <h2 id="h-safety">Safe by default</h2>
+  <ul> <li><b>Version check.</b> The answer ends each file name with a short version: <code>app/Pay.php@d4af</code>. Give it back on the next call (<code>modify app/Pay.php@d4af …</code>): if the file changed in the meantime, nothing is written and the answer says so, with the current version.</li> <li><b>Syntax check.</b> If the result has a syntax error that the file did not have before, nothing is written; the answer shows the line and the parser's message. <code>--force</code> writes anyway.</li> <li><b>All or nothing.</b> Several files can be changed in one call (each under a <code>@@ file &lt;path&gt;</code> line). If any edit fails, no file is written.</li> <li><b>File format kept.</b> Line endings (LF or CRLF), a byte-order mark and the presence or absence of the final newline stay as they were. Only UTF-8 text files are edited.</li> <li><b>Preview.</b> <code>--dry</code> shows the result without writing; <code>--diff</code> shows the old and the new lines.</li> </ul>
+</section>
+
+<section id="undo" aria-labelledby="h-undo">
+  <h2 id="h-undo">Undo</h2>
+  <p>Before writing, callgraph saves each file under <code>.callgraph/backups/</code>. One <code>undo</code> reverts one <code>modify</code> call — all of its files together. Calling it again goes one more step back.</p>
+<pre class="code"><code>bash ~/.claude/skills/callgraph/callgraph.sh undo</code></pre>
+</section>
+
+<section id="several" aria-labelledby="h-several">
+  <h2 id="h-several">Several files in one call</h2>
+<pre class="code"><code>bash ~/.claude/skills/callgraph/callgraph.sh modify &lt;&lt;'EOF'
+@@ file app/Models/Contact.php
+@@ scopeOrderByName s/scopeOrderByName/scopeOrderByLastName/
+@@ file app/Http/Controllers/ContactsController.php
+@@ 22 s/orderByName/orderByLastName/
+EOF</code></pre>
+</section>
+
+<section id="mcp" aria-labelledby="h-mcp">
+  <h2 id="h-mcp">Over MCP: opt-in</h2>
+  <p>Over MCP, <code>modify</code> is a tool with two main fields: <code>file</code> and <code>edits</code> (the same text as above). As it writes files, it is off by default, like <code>generate</code> and <code>rename</code>: it appears in the tool list only when the server runs with <code>--generate</code> (or <code>CALLGRAPH_GENERATE=1</code>). Through MCP, code with braces and quotes goes in as a plain parameter, with no shell quoting at all.</p>
+<pre class="code"><code>claude mcp add -s user callgraph -- ~/.claude/skills/callgraph/bin/$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)/callgraph mcp --auto-update --generate</code></pre>
+<pre class="code out"><code>{"file": "app/Pay.php", "edits": "@@ Pay$ &gt;\npublic function label(): string\n{\n    return 'pay';\n}"}</code></pre>
+  <p>Setup for the other clients: <a href="/mcp/">MCP server</a>.</p>
+</section>
+
+<section id="when" aria-labelledby="h-when">
+  <h2 id="h-when">When to use what</h2>
+  <ul> <li><b>modify</b> — change, add or delete lines in an existing file.</li> <li><b><a href="/gen/">gen</a></b> — write a new class, component or Laravel feature from a short expression.</li> <li><b><a href="/gen/#rename">rename</a></b> — rename a route, class or method everywhere it is used.</li> </ul>
+</section>
+
+<section id="related" aria-labelledby="h-related">
+  <h2 id="h-related">Related</h2>
+  <div class="grid">
+    <a class="card" href="/gen/"><h3>Generator &amp; rename</h3><p>New code from a short expression; project-wide rename.</p></a>
+    <a class="card" href="/locate/"><h3>locate</h3><p>Find the file and method to change first.</p></a>
+    <a class="card" href="/mcp/"><h3>MCP server</h3><p>The opt-in <code>modify</code>, <code>generate</code> and <code>rename</code> tools.</p></a>
+    <a class="card" href="/tokens/"><h3>Save tokens</h3><p>Why addressed edits cost fewer tokens.</p></a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <nav class="foot" aria-label="Pages"><a href="/">Home</a> · <a href="/mcp/">MCP</a> · <a href="/php/">PHP</a> · <a href="/rust/">Rust</a> · <a href="/typescript/">TypeScript / Vue</a> · <a href="/swift/">Swift</a> · <a href="/python/">Python</a> · <a href="/go/">Go</a> · <a href="/locate/">locate</a> · <a href="/profile/">Profile</a> · <a href="/laravel/">Laravel &amp; Inertia</a> · <a href="/gen/">Generator</a> · <a href="/modify/">Edit (modify)</a> · <a href="/tokens/">Save tokens</a> · <a href="/changelog/">Changelog</a></nav>
+  <div>callgraph · made by <a href="https://www.linkedin.com/in/gergomakra/" rel="author me">Gergő Makra</a> · MIT license · <a href="https://github.com/GeRiY/callgraph">GitHub</a> · <a href="https://github.com/GeRiY/callgraph/releases/latest">Releases</a> · <a href="/hu/modify/" hreflang="hu" lang="hu">Magyar</a></div>
+  <div class="sub" id="privacy">Privacy: our own page counter uses no cookies — page views are counted per day (page, referring site, download clicks), no IP address, no identifiers. Google Analytics 4 (Google Ireland Ltd., data processor) runs only if you accept it: it sets cookies, IP addresses are not stored, data is kept for 2 months; <a href="#" data-consent>cookie settings</a>. The callgraph tool sends one anonymous count a day (version, platform, three yes/no flags; no ID, no IP stored; off: CALLGRAPH_COUNT=0 or DO_NOT_TRACK=1). Controller: Makra Gergő, mgeri1993@gmail.com.</div>
+</footer>
+</div>
+<script>
+// nyelv-menü: kívül kattintásra / Escape-re bezárul (JS nélkül is működik)
+document.addEventListener('click', function (e) {
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { d.open = false; d.querySelector('summary').focus(); });
+});
+</script>
+<script>
+(function(){try{var u="https://telemetry.callgraph.eu/hit",r="";
+try{var h=new URL(document.referrer).hostname;if(h&&h.indexOf("callgraph.eu")<0)r=h.toLowerCase()}catch(e){}
+try{var q=new URLSearchParams(location.search),t=q.get("ref")||q.get("utm_source");if(t)r=t.toLowerCase().replace(/[^a-z0-9.-]/g,"").slice(0,64)}catch(e){}
+function s(e){var d=JSON.stringify({p:location.pathname.toLowerCase().slice(0,80),r:r,e:e});
+if(navigator.sendBeacon)navigator.sendBeacon(u,d);else fetch(u,{method:"POST",body:d,keepalive:true,mode:"no-cors"})}
+s("view");document.addEventListener("click",function(ev){var a=ev.target.closest&&ev.target.closest("a");
+if(a&&/github\.com\/GeRiY\/callgraph\/releases/.test(a.href))s("download")})}catch(e){}})();
+</script>
+<script>
+// másoló gomb a parancs- és konfig-blokkokon (JS nélkül a blokk ugyanúgy olvasható)
+if (navigator.clipboard) document.querySelectorAll('pre.code:not(.out)').forEach(function (pre) {
+  var wrap = document.createElement('div'); wrap.className = 'copywrap';
+  pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+  var b = document.createElement('button'); b.type = 'button'; b.className = 'copy';
+  b.textContent = "Copy"; b.setAttribute('aria-label', "Copy code to clipboard"); wrap.appendChild(b);
+  b.addEventListener('click', function () {
+    navigator.clipboard.writeText(pre.innerText.replace(/\n$/, '')).then(function () {
+      b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1600);
+    });
+  });
+});
+</script>
+<script src="/assets/consent.js" defer></script>
+</body>
+</html>

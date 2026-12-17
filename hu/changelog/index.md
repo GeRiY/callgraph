@@ -8,6 +8,28 @@ Minden kiadás dátummal, a legújabb elöl: mi új, mi változott és mi javult
 
 [A legújabb verzió telepítése](https://callgraph.eu/hu/#install)[Legfrissebb kiadás a GitHubon](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.7.0 — 2026-12-17
+
+[Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.7.0)
+
+### Új
+
+- **A `callgraph.sh modify` sorcímek alapján szerkeszti a fájlokat:** meglévő fájlt módosíthatsz a régi szöveg idézése nélkül. A szerkesztések alakja `@@ <hol> <művelet> [szöveg]`, argumentumként vagy stdin-en adhatók meg; a szöveg a következő `@@`-ig tart. Címek: egy sor (`42`), tartomány (`42-45`), metódus (`method`, `Class::method`), metódus törzse (`method{}`), a metódus egy sora (`method:3`), az osztály vége (`Class$`), a fájl eleje és vége (`0`, `$`). Műveletek: `=` csere, `>` beszúrás utána, `<` beszúrás elé, `-` törlés (a metódus a docblockjával együtt törlődik), `s/régi/új/[g]` szó szerinti csere. A sorszámok mindig a beolvasott fájlra vonatkoznak, így több szerkesztés fér egy hívásba újraszámolás nélkül; a behúzást a program adja hozzá; a `@@ file <path>` több fájlt szerkeszt egy hívásban (vagy mind, vagy egyik sem). A válasz a fájlnevet `@rev`-vel zárja (`app/Pay.php@d4af`): add vissza, és ha közben változott a fájl, semmi nem íródik ki. Az új szintaktikai hibát elutasítja (a `--force` mégis kiírja); a `--dry` és a `--diff` csak előnézet. A CRLF sorvégeket, a BOM-ot és a záró újsort megtartja. Minden változásról mentés készül, és egyetlen `undo` az egész hívást visszaállítja. PHP-ban az új kódban használt osztályokat automatikusan importálja, ha a név egyértelmű (a `--no-imports` kikapcsolja; a nem egyértelmű neveket listázza). Ha egy szerkesztés egy metódus paramétereit vagy visszatérési típusát változtatja, a válasz felsorolja a hívóit.
+
+- **`modify` MCP-n át:** opt-in `modify` eszköz a `file`, `edits`, `dry`, `force`, `imports` és `project` mezőkkel. Csak akkor érhető el, ha a szerver `--generate`-tel (vagy `CALLGRAPH_GENERATE=1`-gyel) fut, a `generate`, `rename` és `undo` mintájára. A szerver megjegyzi, a fájl melyik változatát mutatta, és elutasítja a sorszámos szerkesztést, ha a fájl azóta változott. Az `undo` a `modify`-t is visszaállítja. A használati útmutató: `guide {topic: "modify"}` (`skill/ref/modify.md`).
+
+### Változás
+
+- **A `gen`, `rename` és `modify` atomikusan írja a fájlokat:** az új tartalom egy ideiglenes fájlba kerül, ami aztán leváltja az eredetit (a jogosultságok megmaradnak), így a megszakadt írás sosem hagy félig megírt fájlt.
+
+- **A `--uses` megmondja, hogyan látod az egészet:** a „+N in M files” túlcsordulás-sor (MCP `search`, `uses` fajta) mostantól jelzi, hogy a `--full` (`full: true`) mindet listázza.
+
+- **A `--compact` a `--grep`-en kód nélkül listázza a hívókat:** a kifejezetten megadott `--compact` (MCP `find_callers`, `compact: true`) hívónként egy sort ír a sorszámaival (`Many::run() L10, L11, L12`), a hívás helyének kódja nélkül. A könyvtár-grep alapértelmezett compact alakja továbbra is megtartja a kódot.
+
+### Javítás
+
+- **PHP: a másik objektum típusos property-jén át érkező hívások is megvannak:** a `$this->effects->mailer->send()` alakban hívott metódus mostantól biztos hívója a `Mailer::send`-nek a `callers`, `trace`, `impact` és a `--grep 'Mailer::send'` „resolved across files” szakaszában, nem csak név szerinti (`?`) találat, így a `trace --to` megtalálja az utat. Ez érvényes a natív és a konstruktorban promótált property-típusokra (az örököltekre is), a típusos paraméteren át hívott `$effects->mailer->send()`-re, az ilyen property-t tartó lokális változóra (`$m = $this->effects->mailer; $m->send()`), és a típus nélküli property-re, ha az osztálya egy másik fájlban deklarált `/** @var Mailer */` docblockból jön. Az outline-okban az egyetlen osztályt megadó `@var`-ral rendelkező, típus nélküli property mostantól mutatja ezt a típust (`Mailer $mailer`).
+
 ## v1.6.1 — 2026-12-11
 
 [Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.6.1)
