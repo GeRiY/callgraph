@@ -927,12 +927,11 @@ mod plain_text {
                 }
                 "yml" | "yaml" => {
                     let first = line.chars().next();
-                    if first.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '"' | '\'')) {
-                        if let Some((key, rest)) = line.split_once(':') {
-                            if rest.is_empty() || rest.starts_with(' ') {
-                                out.push((number, format!("{}:", key.trim_matches(['"', '\'']))));
-                            }
-                        }
+                    if first.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '"' | '\''))
+                        && let Some((key, rest)) = line.split_once(':')
+                        && (rest.is_empty() || rest.starts_with(' '))
+                    {
+                        out.push((number, format!("{}:", key.trim_matches(['"', '\'']))));
                     }
                 }
                 "md" | "markdown" | "mdx" => {
@@ -948,12 +947,11 @@ mod plain_text {
                 }
                 "json" | "jsonc" | "json5" => {
                     let indented = line.strip_prefix("  ").or_else(|| line.strip_prefix('\t'));
-                    if let Some(rest) = indented.and_then(|rest| rest.strip_prefix('"')) {
-                        if let Some((key, after)) = rest.split_once('"') {
-                            if after.trim_start().starts_with(':') {
-                                out.push((number, format!("{key}:")));
-                            }
-                        }
+                    if let Some(rest) = indented.and_then(|rest| rest.strip_prefix('"'))
+                        && let Some((key, after)) = rest.split_once('"')
+                        && after.trim_start().starts_with(':')
+                    {
+                        out.push((number, format!("{key}:")));
                     }
                 }
                 _ => {
