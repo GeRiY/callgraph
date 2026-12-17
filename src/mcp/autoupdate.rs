@@ -22,8 +22,6 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
-use super::params::{GenerateParams, ModifyParams, RenameParams, UndoParams};
-#[cfg(test)]
 use super::request::ShowQuery;
 use super::runner::{Decorated, QueryRunner, push_line};
 use crate::cli::commands::SelfUpdateCommand;
