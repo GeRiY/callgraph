@@ -1,21 +1,11 @@
 //! A dinamikus (`dynamic_call`) hívás-jelölés tesztjei Python forráson: a pozitív minták, a literál (nem
 //! dinamikus) esetek és a közönséges hívások változatlansága.
 
-use crate::core::SourceFile;
-use crate::lang::Language;
 use crate::lang::python::PythonFrontend;
 use crate::model::Call;
 
 fn calls_of(src: &str) -> Vec<Call> {
-    PythonFrontend::with_defaults()
-        .analyze(&SourceFile::new(
-            "/p/sample.py",
-            src.as_bytes().to_vec(),
-            None,
-        ))
-        .unwrap()
-        .graph
-        .calls
+    crate::lang::testkit::graph(&PythonFrontend::with_defaults(), "/p/sample.py", src).calls
 }
 
 /// A `dynamic_call` jelölések céljai egy `def f(obj, name, expr):` törzsében.

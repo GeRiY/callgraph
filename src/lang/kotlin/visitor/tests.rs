@@ -1,26 +1,11 @@
 //! A Kotlin-visitor tesztjei a teljes frontenden át.
 
-use crate::core::SourceFile;
-use crate::lang::Language;
 use crate::lang::kotlin::KotlinFrontend;
+use crate::lang::testkit::call;
 use crate::model::FileGraph;
 
 fn graph(text: &str) -> FileGraph {
-    KotlinFrontend::with_defaults()
-        .analyze(&SourceFile::new(
-            "/p/Sample.kt",
-            text.as_bytes().to_vec(),
-            None,
-        ))
-        .unwrap()
-        .graph
-}
-
-fn call<'g>(g: &'g FileGraph, target: &str) -> &'g crate::model::Call {
-    g.calls
-        .iter()
-        .find(|c| c.target == target)
-        .unwrap_or_else(|| panic!("no call {target}: {:?}", g.calls))
+    crate::lang::testkit::graph(&KotlinFrontend::with_defaults(), "/p/Sample.kt", text)
 }
 
 fn container<'g>(g: &'g FileGraph, name: &str) -> &'g crate::model::Container {

@@ -1,33 +1,11 @@
 //! A Go-visitor tesztjei a teljes frontenden át.
 
-use crate::core::SourceFile;
-use crate::lang::Language;
 use crate::lang::go::GoFrontend;
-use crate::model::{Call, FileGraph, Method};
+use crate::lang::testkit::{call, method_in};
+use crate::model::FileGraph;
 
 fn graph(text: &str) -> FileGraph {
-    GoFrontend::with_defaults()
-        .analyze(&SourceFile::new(
-            "/p/sample.go",
-            text.as_bytes().to_vec(),
-            None,
-        ))
-        .unwrap()
-        .graph
-}
-
-fn method_in<'g>(g: &'g FileGraph, container: &str, name: &str) -> &'g Method {
-    g.methods
-        .iter()
-        .find(|m| m.name == name && m.container.as_deref() == Some(container))
-        .unwrap_or_else(|| panic!("no method {container}.{name}: {:?}", g.methods))
-}
-
-fn call<'g>(g: &'g FileGraph, target: &str) -> &'g Call {
-    g.calls
-        .iter()
-        .find(|c| c.target == target)
-        .unwrap_or_else(|| panic!("no call {target}: {:?}", g.calls))
+    crate::lang::testkit::graph(&GoFrontend::with_defaults(), "/p/sample.go", text)
 }
 
 const SAMPLE: &str = r#"// Package shop contains the shop services.

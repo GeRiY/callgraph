@@ -1,14 +1,10 @@
 use super::*;
-use crate::core::SourceFile;
-use crate::lang::Language;
 use crate::lang::js::JsFrontend;
 
 /// (component, `name*` list, flags) of the facts of one file.
 fn facts(path: &str, text: &str) -> Vec<(String, Vec<String>, String)> {
-    let a = JsFrontend::with_defaults()
-        .analyze(&SourceFile::new(path, text.as_bytes().to_vec(), None))
-        .unwrap();
-    let c = &a.graph.constants;
+    let g = crate::lang::testkit::graph(&JsFrontend::with_defaults(), path, text);
+    let c = &g.constants;
     c.iter()
         .filter(|k| k.kind == COMP_KIND)
         .map(|k| {

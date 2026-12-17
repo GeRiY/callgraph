@@ -1,24 +1,13 @@
 //! A kapcsolatok tesztjei: metódus-hivatkozás, fogadó-típus feloldás, closure-bekötés, protokoll ↔ implementáció,
 //! `.environment(…)` befecskendezés és navigációs célpontok — a teljes frontenden és a hívó-indexen át.
 
-use crate::core::SourceFile;
 use crate::index::CallerIndex;
-use crate::lang::Language;
 use crate::lang::swift::SwiftFrontend;
-use crate::model::{Call, FileGraph};
+use crate::lang::testkit::call;
+use crate::model::FileGraph;
 
 fn graph_of(path: &str, text: &str) -> FileGraph {
-    SwiftFrontend::with_defaults()
-        .analyze(&SourceFile::new(path, text.as_bytes().to_vec(), None))
-        .unwrap()
-        .graph
-}
-
-fn call<'g>(g: &'g FileGraph, target: &str) -> &'g Call {
-    g.calls
-        .iter()
-        .find(|c| c.target == target)
-        .unwrap_or_else(|| panic!("no call {target}: {:?}", g.calls))
+    crate::lang::testkit::graph(&SwiftFrontend::with_defaults(), path, text)
 }
 
 const SCREEN: &str = r#"import SwiftUI

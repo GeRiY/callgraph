@@ -1,16 +1,12 @@
 //! A modul-szintű konstansok olvasása (`const_fetch`): mikor rögzítjük, és mikor nem.
 
-use crate::core::SourceFile;
-use crate::lang::{Language, js::JsFrontend};
+use crate::lang::js::JsFrontend;
 
 /// (konténer, hívó, cél, kategória, feloldott, sor) a `const_fetch` hívásokból.
 type Read = (String, String, String, String, Option<String>, u32);
 
 fn reads(path: &str, src: &str) -> Vec<Read> {
-    let a = JsFrontend::with_defaults()
-        .analyze(&SourceFile::new(path, src.as_bytes().to_vec(), None))
-        .unwrap();
-    a.graph
+    crate::lang::testkit::graph(&JsFrontend::with_defaults(), path, src)
         .calls
         .into_iter()
         .filter(|c| c.kind == "const_fetch")

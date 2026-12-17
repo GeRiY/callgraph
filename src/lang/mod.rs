@@ -20,6 +20,8 @@ pub mod rs;
 pub mod scss;
 pub(crate) mod stylesheet;
 pub mod swift;
+#[cfg(test)]
+pub(crate) mod testkit;
 pub(crate) mod treesitter;
 
 pub use backend::LanguageBackend;

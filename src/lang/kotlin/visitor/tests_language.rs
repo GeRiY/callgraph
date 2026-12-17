@@ -2,10 +2,9 @@
 //! `inline` / `reified`, `typealias`, `operator fun`, infix hívás, scope-függvények, safe call, elvis, `!!`,
 //! string-sablonok kifejezéssel.
 
-use crate::core::SourceFile;
-use crate::lang::Language;
 use crate::lang::kotlin::KotlinFrontend;
-use crate::model::{Call, FileGraph};
+use crate::lang::testkit::call;
+use crate::model::FileGraph;
 
 const SOURCE: &str = r#"package com.example.edge
 
@@ -59,21 +58,7 @@ class Dispatcher(private val repo: Repo, private val handler: Handler) {
 "#;
 
 fn graph() -> FileGraph {
-    KotlinFrontend::with_defaults()
-        .analyze(&SourceFile::new(
-            "/p/Edge.kt",
-            SOURCE.as_bytes().to_vec(),
-            None,
-        ))
-        .unwrap()
-        .graph
-}
-
-fn call<'g>(g: &'g FileGraph, target: &str) -> &'g Call {
-    g.calls
-        .iter()
-        .find(|c| c.target == target)
-        .unwrap_or_else(|| panic!("no call {target}: {:?}", g.calls))
+    crate::lang::testkit::graph(&KotlinFrontend::with_defaults(), "/p/Edge.kt", SOURCE)
 }
 
 #[test]

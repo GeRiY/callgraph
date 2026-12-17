@@ -1,33 +1,11 @@
 //! A Python-visitor tesztjei a teljes frontenden át.
 
-use crate::core::SourceFile;
-use crate::lang::Language;
 use crate::lang::python::PythonFrontend;
-use crate::model::{Call, FileGraph, Method};
+use crate::lang::testkit::{call, method};
+use crate::model::FileGraph;
 
 fn graph(text: &str) -> FileGraph {
-    PythonFrontend::with_defaults()
-        .analyze(&SourceFile::new(
-            "/p/sample.py",
-            text.as_bytes().to_vec(),
-            None,
-        ))
-        .unwrap()
-        .graph
-}
-
-fn method<'g>(g: &'g FileGraph, name: &str) -> &'g Method {
-    g.methods
-        .iter()
-        .find(|m| m.name == name)
-        .unwrap_or_else(|| panic!("no method {name}: {:?}", g.methods))
-}
-
-fn call<'g>(g: &'g FileGraph, target: &str) -> &'g Call {
-    g.calls
-        .iter()
-        .find(|c| c.target == target)
-        .unwrap_or_else(|| panic!("no call {target}: {:?}", g.calls))
+    crate::lang::testkit::graph(&PythonFrontend::with_defaults(), "/p/sample.py", text)
 }
 
 const SAMPLE: &str = r#""""Sample module."""

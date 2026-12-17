@@ -1,21 +1,12 @@
 //! Receiver typing of Go calls through the caller index: the receiver parameter, locals from multi-value calls
 //! (by position) and method chains resolve to `Type::method`.
 
-use crate::core::SourceFile;
 use crate::index::CallerIndex;
-use crate::lang::Language;
 use crate::lang::go::GoFrontend;
 use crate::model::FileGraph;
 
 fn graph(text: &str) -> FileGraph {
-    GoFrontend::with_defaults()
-        .analyze(&SourceFile::new(
-            "/p/cmd.go",
-            text.as_bytes().to_vec(),
-            None,
-        ))
-        .unwrap()
-        .graph
+    crate::lang::testkit::graph(&GoFrontend::with_defaults(), "/p/cmd.go", text)
 }
 
 const SRC: &str = r#"package cobra

@@ -1,19 +1,11 @@
 //! Template expressions through the script analyser (`script::ExprAnalyzer`).
 
-use crate::core::SourceFile;
-use crate::lang::{Language, js::JsFrontend};
+use crate::lang::js::JsFrontend;
 use crate::model::{Call, DYNAMIC_CALL, DYNAMIC_KIND};
 
 /// The `caller: "template"` calls of a `Box.vue` file.
 fn template_calls(src: &str) -> Vec<Call> {
-    let a = JsFrontend::with_defaults()
-        .analyze(&SourceFile::new(
-            "/p/Box.vue",
-            src.as_bytes().to_vec(),
-            None,
-        ))
-        .unwrap();
-    a.graph
+    crate::lang::testkit::graph(&JsFrontend::with_defaults(), "/p/Box.vue", src)
         .calls
         .into_iter()
         .filter(|c| c.caller.as_deref() == Some("template"))

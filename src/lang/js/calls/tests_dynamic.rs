@@ -1,16 +1,11 @@
 //! A dinamikus (`dynamic_call`) hívás-jelölés tesztjei JS / TS / Vue forráson: a pozitív minták, a literál
 //! (nem dinamikus) esetek és a közönséges hívások változatlansága.
 
-use crate::core::SourceFile;
-use crate::lang::{Language, js::JsFrontend};
+use crate::lang::js::JsFrontend;
 use crate::model::Call;
 
 fn analyze(path: &str, src: &str) -> Vec<Call> {
-    JsFrontend::with_defaults()
-        .analyze(&SourceFile::new(path, src.as_bytes().to_vec(), None))
-        .unwrap()
-        .graph
-        .calls
+    crate::lang::testkit::graph(&JsFrontend::with_defaults(), path, src).calls
 }
 
 /// A `dynamic_call` jelölések céljai (egy TS fájl `function f(obj, k, p) { <body> }` törzsében).

@@ -1,16 +1,11 @@
 //! `self.` / `cls.` calls through the caller index: the `Type::method` search and the second `--depth` level.
 
-use crate::core::SourceFile;
 use crate::index::CallerIndex;
-use crate::lang::Language;
 use crate::lang::python::PythonFrontend;
 use crate::model::FileGraph;
 
 fn graph(path: &str, text: &str) -> FileGraph {
-    PythonFrontend::with_defaults()
-        .analyze(&SourceFile::new(path, text.as_bytes().to_vec(), None))
-        .unwrap()
-        .graph
+    crate::lang::testkit::graph(&PythonFrontend::with_defaults(), path, text)
 }
 
 const APP: &str = r#"class Flask:

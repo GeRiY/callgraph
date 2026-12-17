@@ -1,20 +1,15 @@
 //! Módosító kulcsszavak azonosítóként (`var open = false`, `fun open()`, `open = true`), a fogadó típusa a
 //! függvény-paraméterből és a `remember { Foo() }` helyi változóból, és a property-getter jelölése.
 
-use crate::core::SourceFile;
-use crate::lang::Language;
 use crate::lang::kotlin::{GETTER_KIND, KotlinFrontend};
 use crate::model::FileGraph;
 
 fn graph_of(name: &str, source: &str) -> FileGraph {
-    KotlinFrontend::with_defaults()
-        .analyze(&SourceFile::new(
-            format!("/p/{name}"),
-            source.as_bytes().to_vec(),
-            None,
-        ))
-        .unwrap()
-        .graph
+    crate::lang::testkit::graph(
+        &KotlinFrontend::with_defaults(),
+        &format!("/p/{name}"),
+        source,
+    )
 }
 
 fn method_names(g: &FileGraph) -> Vec<&str> {

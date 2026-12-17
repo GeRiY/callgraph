@@ -1,26 +1,11 @@
 //! A Swift-visitor tesztjei a teljes frontenden át.
 
-use crate::core::SourceFile;
-use crate::lang::Language;
 use crate::lang::swift::SwiftFrontend;
+use crate::lang::testkit::call;
 use crate::model::FileGraph;
 
 fn graph(text: &str) -> FileGraph {
-    SwiftFrontend::with_defaults()
-        .analyze(&SourceFile::new(
-            "/p/Sample.swift",
-            text.as_bytes().to_vec(),
-            None,
-        ))
-        .unwrap()
-        .graph
-}
-
-fn call<'g>(g: &'g FileGraph, target: &str) -> &'g crate::model::Call {
-    g.calls
-        .iter()
-        .find(|c| c.target == target)
-        .unwrap_or_else(|| panic!("no call {target}: {:?}", g.calls))
+    crate::lang::testkit::graph(&SwiftFrontend::with_defaults(), "/p/Sample.swift", text)
 }
 
 const VIEW: &str = r#"import SwiftUI

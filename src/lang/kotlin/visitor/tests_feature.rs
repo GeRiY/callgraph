@@ -1,11 +1,10 @@
 //! Egy valósághű, többfájlos Android-feature (`feature/todo`): képernyő + navigáció, ViewModel, repository
 //! (interfész + implementáció), Room DAO és Hilt-modul — vázlat, inject / provide / nav élek és hívó-index.
 
-use crate::core::SourceFile;
 use crate::index::CallerIndex;
-use crate::lang::Language;
 use crate::lang::kotlin::KotlinFrontend;
-use crate::model::{Call, FileGraph};
+use crate::lang::testkit::call;
+use crate::model::FileGraph;
 
 const SCREEN_PATH: &str = "/app/feature/todo/TodoScreen.kt";
 const VIEW_MODEL_PATH: &str = "/app/feature/todo/TodoViewModel.kt";
@@ -153,17 +152,7 @@ abstract class TodoModule {
 "#;
 
 fn graph_of(path: &str, text: &str) -> FileGraph {
-    KotlinFrontend::with_defaults()
-        .analyze(&SourceFile::new(path, text.as_bytes().to_vec(), None))
-        .unwrap()
-        .graph
-}
-
-fn call<'g>(g: &'g FileGraph, target: &str) -> &'g Call {
-    g.calls
-        .iter()
-        .find(|c| c.target == target)
-        .unwrap_or_else(|| panic!("no call {target}: {:?}", g.calls))
+    crate::lang::testkit::graph(&KotlinFrontend::with_defaults(), path, text)
 }
 
 /// A container metódusainak nevei sorrendben.
