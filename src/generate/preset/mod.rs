@@ -44,6 +44,7 @@
 //! - `resources/js/composables/use<Ms>.ts|js`: `<M>` / `<M>Input` típus (TS interface, JS JSDoc), `items` / `item` /
 //!   `loading` / `errors` és `load` / `get` / `create` / `update` / `remove` (axios, ha a `package.json`-ban van, különben
 //!   `fetch`; 422 → `errors`); a Vue-generátor composable-emitterén, a projekt stílusában (TS: `tsconfig.json` / `lang="ts"`).
+//!
 //! Ellenőrzés: `✓ client ↔ routes (N calls)` (a kliens minden hívása egy route) és `✓ payload ↔ rules (N fields)`.
 //!
 //! # Tranzakció és undo
