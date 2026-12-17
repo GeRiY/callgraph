@@ -24,6 +24,7 @@
 # a közös agentek és parancsok verziózva (pl. changelog-writer)
 !/.claude/agents/
 !/.claude/commands/
+!/.claude/hooks/
 
 # a skill futásidejű adatai (projekt-aliasok, hibanapló, visszajelzések, nyelv, frissítés-ellenőrzés)
 /skill/projects.json

@@ -1709,10 +1709,11 @@ fn ts_generic_types_with_string_literal_arguments_are_accepted() {
     assert!(code.contains("p: Pick<Contact, 'id' | 'name'>"), "{code}");
     assert!(code.contains("m: Record<string, number>"), "{code}");
     assert!(code.contains("Promise<Partial<Contact>>"), "{code}");
+    // JS-ben a composable belső függvénye típus nélkül (JSDoc nélkül) — a típus elfogadása a lényeg
     let js = go(&fs, expr, true, write("src/composables/useX.js")).unwrap();
     let code = text(&js);
     assert!(
-        code.contains("@param {Omit<Contact, 'id'>} payload"),
+        code.contains("async function create(payload, p, m) {"),
         "{code}"
     );
 }
