@@ -640,26 +640,29 @@ fn a_composable_member_resolves_through_a_windows_style_import_path() {
     // Windowson a feloldott import-út előtagja / elválasztója eltérhet a fájl kulcsától
     let files = [
         source_file(
-            "C:\\p\\src\\useX.js",
-            Some("src\\useX.js"),
-            &[("useX", "useX"), ("useX", "useX.load")],
+            "C:\\p\\resources\\js\\composables\\useContacts.js",
+            Some("resources\\js\\composables\\useContacts.js"),
+            &[
+                ("useContacts", "useContacts"),
+                ("useContacts", "useContacts.load"),
+            ],
             &[],
             vec![],
         ),
         source_file(
-            "C:\\p\\src\\Page.vue",
-            Some("src\\Page.vue"),
-            &[("Page", "go")],
+            "C:\\p\\resources\\js\\pages\\Api.vue",
+            Some("resources\\js\\pages\\Api.vue"),
+            &[("Api", "go")],
             &[],
             vec![file_call(
                 "func_call",
                 "load",
-                Some("C:\\p\\src\\useX.js::useX().load"),
-                ("Page", "go"),
+                Some("resources/js/composables/useContacts::useContacts().load"),
+                ("Api", "go"),
                 3,
             )],
         ),
     ];
     let graph = build_from(&files);
-    assert!(certain(&graph, "Page::go", "useX::useX.load"));
+    assert!(certain(&graph, "Api::go", "useContacts::useContacts.load"));
 }

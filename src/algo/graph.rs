@@ -649,7 +649,11 @@ impl<'a> Builder<'a> {
     /// A feloldott import-út (`C:/p/src/useX.js`, `../x/useX.js`) a fájl kulcsára: ha nem pontosan kulcs (Windowson
     /// az előtag eltérhet), az egyetlen, útvonal-végződéssel egyező JS fájl kulcsa.
     fn known_file(&self, file: &str) -> Option<String> {
-        let stem = file.rsplit_once('.')?.0;
+        // a kiterjesztés csak az utolsó szakaszban lehet; nélküle a teljes út a törzs
+        let stem = match file.rsplit_once('.') {
+            Some((stem, ext)) if !ext.contains('/') => stem,
+            _ => file,
+        };
         let last = stem.rsplit('/').next()?;
         let candidates = self.js_stems.get(last)?;
         if candidates.iter().any(|(_, key)| key == file) {
@@ -972,11 +976,12 @@ impl<'a> Builder<'a> {
             if family != Family::Js {
                 return None;
             }
-            let file = if file.contains('.') {
+            // `@/…` / `~/…` alias, különben fájl-út: kiterjesztéssel vagy anélkül (`a/b/useX`), `\` és `/` vegyesen
+            let file = if file.starts_with("@/") || file.starts_with("~/") {
+                self.alias_file(file)?.to_owned()
+            } else {
                 let file = file.replace('\\', "/");
                 self.known_file(&file).unwrap_or(file)
-            } else {
-                self.alias_file(file)?.to_owned()
             };
             let key = |name: &str| self.by_file.get(&format!("{file}::{name}")).copied();
             if call.kind == "new" {
