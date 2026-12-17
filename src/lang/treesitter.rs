@@ -1,6 +1,7 @@
 //! Közös tree-sitter réteg a tree-sitter alapú frontendekhez (Go, Python, Swift, Kotlin): a parse-olt fájl
 //! nézete ([`Parsed`]), a node-segédek és az `analyze` közös váza. A nyelvfüggő rész (a grammar betöltése, a
 //! visitor) a nyelv-modulokban marad.
+pub(crate) mod visit;
 
 use tree_sitter::{Node, Tree};
 

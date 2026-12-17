@@ -6,20 +6,19 @@ use tree_sitter::Node;
 use super::super::categorize::{CallInfo, is_stdlib};
 use super::super::parser::{end_line, line, named_children};
 use super::{GoVisitor, Scope, clip};
-use crate::model::{Call, FileGraphBuilder, StringLit};
+use crate::lang::treesitter::visit::{self, Callee, ChainKinds};
+use crate::model::{Call, FileGraphBuilder};
 
-/// A hívott kifejezés felbontása.
-struct Callee<'t> {
-    name_node: Node<'t>,
-    name: String,
-    member: bool,
-    /// A fogadó pontozott útja, ha csak azonosítókból áll (`r.repo`, `http`).
-    path: Option<String>,
-    /// A lánc bal szélső azonosítója.
-    root: Option<String>,
-    /// A fogadó maga is hívás (`a().b()`).
-    chained: bool,
-}
+/// A Go node-nevei az út / lánc-gyökér felbontásához.
+const CHAIN: ChainKinds = ChainKinds {
+    ident: "identifier",
+    member: "selector_expression",
+    object: "operand",
+    field: "field",
+    through: &["selector_expression", "index_expression"],
+    call: "call_expression",
+    paren: Some("parenthesized_expression"),
+};
 
 impl GoVisitor<'_, '_> {
     /// A node és a leszármazottai bejárása a `scope` hívóval.
@@ -181,48 +180,17 @@ impl GoVisitor<'_, '_> {
 
     /// `a.b.c` alakú út (csak azonosítók).
     fn path_of(&self, node: Node<'_>) -> Option<String> {
-        match node.kind() {
-            "identifier" => Some(self.text(node).to_string()),
-            "selector_expression" => {
-                let operand = self.path_of(node.child_by_field_name("operand")?)?;
-                let field = node.child_by_field_name("field")?;
-                Some(format!("{operand}.{}", self.text(field)))
-            }
-            _ => None,
-        }
+        visit::path_of(&CHAIN, &|n| self.text(n), node)
     }
 
     /// A lánc bal szélső azonosítója, és hogy hívás(oka)n át értük-e el.
     fn root_of(&self, node: Node<'_>) -> (Option<String>, bool) {
-        match node.kind() {
-            "identifier" => (Some(self.text(node).to_string()), false),
-            "selector_expression" | "index_expression" => {
-                match node.child_by_field_name("operand") {
-                    Some(o) => self.root_of(o),
-                    None => (None, false),
-                }
-            }
-            "call_expression" => match node.child_by_field_name("function") {
-                Some(f) => (self.root_of(f).0, true),
-                None => (None, true),
-            },
-            "parenthesized_expression" => named_children(node)
-                .first()
-                .map_or((None, false), |inner| self.root_of(*inner)),
-            _ => (None, false),
-        }
+        visit::root_of(&CHAIN, &|n| self.text(n), node)
     }
 
     /// Az első ≤4 argumentum forrása (≤60 kar.); `None`, ha nincs argumentum.
     fn args(&self, node: Node<'_>) -> Option<Vec<String>> {
-        let arguments = node.child_by_field_name("arguments")?;
-        let args: Vec<String> = named_children(arguments)
-            .into_iter()
-            .filter(|c| c.kind() != "comment")
-            .take(4)
-            .map(|a| clip(self.text(a), 60))
-            .collect();
-        (!args.is_empty()).then_some(args)
+        visit::args(&|n| self.text(n), node)
     }
 
     /// Struct-literál (`Repo{…}`, `&pkg.Config{…}`): példányosítás `new` hívásként; a slice / map / tömb
@@ -291,14 +259,12 @@ impl GoVisitor<'_, '_> {
         if inner.trim().is_empty() {
             return;
         }
-        let end = end_line(node);
-        b.string(StringLit {
-            inline: false,
-            container: scope.container.clone(),
-            caller: Some(scope.caller.clone()),
-            line: line(node),
-            end_line: (end > line(node)).then_some(end),
-            value: inner.chars().take(300).collect(),
-        });
+        visit::push_string(
+            b,
+            node,
+            scope.container.clone(),
+            scope.caller.clone(),
+            inner,
+        );
     }
 }

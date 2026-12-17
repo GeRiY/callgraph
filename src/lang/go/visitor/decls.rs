@@ -7,6 +7,7 @@ use tree_sitter::Node;
 
 use super::super::parser::{end_line, line, named_children};
 use super::{GoVisitor, Scope, clip, visibility};
+use crate::lang::treesitter::visit::module_method;
 use crate::model::{Constant, Container, FileGraphBuilder, Method, Property};
 
 impl<'s> GoVisitor<'_, 's> {
@@ -314,22 +315,7 @@ impl<'s> GoVisitor<'_, 's> {
         let (Some(first), Some(last)) = (pending.first(), pending.last()) else {
             return;
         };
-        let (start, end) = (line(*first), end_line(*last));
-        b.method(Method {
-            container: Some(self.file_name.clone()),
-            name: "__module__".to_string(),
-            line: start,
-            end_line: Some(end),
-            visibility: Some("public".to_string()),
-            is_static: false,
-            is_abstract: false,
-            kind: Some("top-level".to_string()),
-            params: Vec::new(),
-            return_type: None,
-            doc_types: None,
-            doc: None,
-            body: None,
-        });
+        module_method(b, self.file_name.clone(), *first, *last);
         let scope = Scope {
             container: Some(self.file_name.clone()),
             caller: "__module__".to_string(),

@@ -6,20 +6,19 @@ use tree_sitter::Node;
 use super::super::categorize::CallInfo;
 use super::super::parser::{end_line, line, named_children};
 use super::{PythonVisitor, Scope, clip};
-use crate::model::{Call, DYNAMIC_CALL, DYNAMIC_KIND, FileGraphBuilder, StringLit};
+use crate::lang::treesitter::visit::{self, Callee, ChainKinds};
+use crate::model::{Call, DYNAMIC_CALL, DYNAMIC_KIND, FileGraphBuilder};
 
-/// A hívott kifejezés felbontása.
-struct Callee<'t> {
-    name_node: Node<'t>,
-    name: String,
-    member: bool,
-    /// A fogadó pontozott útja, ha csak azonosítókból áll (`self.repo`, `os.path`).
-    path: Option<String>,
-    /// A lánc bal szélső azonosítója.
-    root: Option<String>,
-    /// A fogadó maga is hívás (`super().f()`, `a().b()`).
-    chained: bool,
-}
+/// A Python node-nevei az út / lánc-gyökér felbontásához.
+const CHAIN: ChainKinds = ChainKinds {
+    ident: "identifier",
+    member: "attribute",
+    object: "object",
+    field: "attribute",
+    through: &["attribute"],
+    call: "call",
+    paren: None,
+};
 
 impl PythonVisitor<'_, '_> {
     /// A node és a leszármazottai bejárása a `scope` hívóval.
@@ -210,43 +209,17 @@ impl PythonVisitor<'_, '_> {
 
     /// `a.b.c` alakú út (csak azonosítók).
     fn path_of(&self, node: Node<'_>) -> Option<String> {
-        match node.kind() {
-            "identifier" => Some(self.text(node).to_string()),
-            "attribute" => {
-                let object = self.path_of(node.child_by_field_name("object")?)?;
-                let attr = node.child_by_field_name("attribute")?;
-                Some(format!("{object}.{}", self.text(attr)))
-            }
-            _ => None,
-        }
+        visit::path_of(&CHAIN, &|n| self.text(n), node)
     }
 
     /// A lánc bal szélső azonosítója, és hogy hívás(oka)n át értük-e el.
     fn root_of(&self, node: Node<'_>) -> (Option<String>, bool) {
-        match node.kind() {
-            "identifier" => (Some(self.text(node).to_string()), false),
-            "attribute" => match node.child_by_field_name("object") {
-                Some(o) => self.root_of(o),
-                None => (None, false),
-            },
-            "call" => match node.child_by_field_name("function") {
-                Some(f) => (self.root_of(f).0, true),
-                None => (None, true),
-            },
-            _ => (None, false),
-        }
+        visit::root_of(&CHAIN, &|n| self.text(n), node)
     }
 
     /// Az első ≤4 argumentum forrása (≤60 kar.); `None`, ha nincs argumentum.
     fn args(&self, node: Node<'_>) -> Option<Vec<String>> {
-        let arguments = node.child_by_field_name("arguments")?;
-        let args: Vec<String> = named_children(arguments)
-            .into_iter()
-            .filter(|c| c.kind() != "comment")
-            .take(4)
-            .map(|a| clip(self.text(a), 60))
-            .collect();
-        (!args.is_empty()).then_some(args)
+        visit::args(&|n| self.text(n), node)
     }
 
     /// String-literál: a szövegrészek, az f-string kifejezések `{…}`-ként (üres / csak szóköz kimarad).
@@ -262,14 +235,12 @@ impl PythonVisitor<'_, '_> {
         if value.trim().is_empty() {
             return;
         }
-        let end = end_line(node);
-        b.string(StringLit {
-            inline: false,
-            container: scope.container.clone(),
-            caller: Some(scope.caller.clone()),
-            line: line(node),
-            end_line: (end > line(node)).then_some(end),
-            value: value.chars().take(300).collect(),
-        });
+        visit::push_string(
+            b,
+            node,
+            scope.container.clone(),
+            scope.caller.clone(),
+            &value,
+        );
     }
 }

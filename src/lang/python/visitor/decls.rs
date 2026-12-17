@@ -4,7 +4,8 @@ use tree_sitter::Node;
 
 use super::super::parser::{end_line, line, named_children};
 use super::{Ctx, PythonVisitor, Scope, clip};
-use crate::model::{Container, FileGraphBuilder, Method};
+use crate::lang::treesitter::visit::module_method;
+use crate::model::{Container, FileGraphBuilder};
 
 /// Összetett utasítások: a belsejükben is lehet deklaráció (`if TYPE_CHECKING:`, `try:`, `if __name__…`).
 const COMPOUND: &[&str] = &[
@@ -172,22 +173,7 @@ impl<'s> PythonVisitor<'_, 's> {
         let (Some(first), Some(last)) = (pending.first(), pending.last()) else {
             return;
         };
-        let (start, end) = (line(*first), end_line(*last));
-        b.method(Method {
-            container: Some(ctx.container.clone()),
-            name: "__module__".to_string(),
-            line: start,
-            end_line: Some(end),
-            visibility: Some("public".to_string()),
-            is_static: false,
-            is_abstract: false,
-            kind: Some("top-level".to_string()),
-            params: Vec::new(),
-            return_type: None,
-            doc_types: None,
-            doc: None,
-            body: None,
-        });
+        module_method(b, ctx.container.clone(), *first, *last);
         let scope = Scope {
             container: Some(ctx.container.clone()),
             caller: "__module__".to_string(),
