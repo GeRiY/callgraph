@@ -5,7 +5,8 @@ use tree_sitter::Node;
 
 use super::super::parser::{line, named_children};
 use super::{Scope, SwiftVisitor, clip};
-use crate::model::{Comment, FileGraphBuilder, StringLit};
+use crate::lang::treesitter::visit;
+use crate::model::{Comment, FileGraphBuilder};
 
 const VISIBILITY: &[&str] = &["private", "fileprivate", "internal", "public", "open"];
 
@@ -99,15 +100,13 @@ impl SwiftVisitor<'_, '_> {
         if value.trim().is_empty() {
             return;
         }
-        let end = super::super::parser::end_line(node);
-        b.string(StringLit {
-            inline: false,
-            container: scope.container.clone(),
-            caller: Some(scope.caller.clone()),
-            line: line(node),
-            end_line: (end > line(node)).then_some(end),
-            value: value.chars().take(300).collect(),
-        });
+        visit::push_string(
+            b,
+            node,
+            scope.container.clone(),
+            scope.caller.clone(),
+            &value,
+        );
     }
 
     /// A nem docblock kommentek: `TODO|FIXME|XXX|HACK` címke vagy ≥15 karakter; a legszűkebb metódushoz.

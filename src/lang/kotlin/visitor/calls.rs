@@ -10,18 +10,8 @@ use super::util::{
     IDENTS, base_type, declared_type_around, is_comment, is_injector, type_argument,
 };
 use super::{KotlinVisitor, Scope, clip};
+use crate::lang::treesitter::visit::Callee;
 use crate::model::{Call, FileGraphBuilder};
-
-/// A hívott kifejezés felbontása.
-struct Callee<'t> {
-    name_node: Node<'t>,
-    name: String,
-    member: bool,
-    /// A fogadó pontozott útja, ha csak azonosítókból áll (`this.repo`, `Log`, `viewModel`).
-    path: Option<String>,
-    root: Option<String>,
-    chained: bool,
-}
 
 /// A nevesített, nem komment gyerekek.
 fn operands(node: Node<'_>) -> Vec<Node<'_>> {

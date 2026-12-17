@@ -8,7 +8,8 @@ use super::util::{
     is_framework_annotation,
 };
 use super::{KotlinVisitor, Scope, clip};
-use crate::model::{Call, Comment, FileGraphBuilder, StringLit};
+use crate::lang::treesitter::visit;
+use crate::model::{Call, Comment, FileGraphBuilder};
 
 const VISIBILITY: &[&str] = &["private", "protected", "internal", "public"];
 
@@ -106,15 +107,13 @@ impl KotlinVisitor<'_, '_> {
         if value.trim().is_empty() {
             return;
         }
-        let end = end_line(node);
-        b.string(StringLit {
-            inline: false,
-            container: scope.container.clone(),
-            caller: Some(scope.caller.clone()),
-            line: line(node),
-            end_line: (end > line(node)).then_some(end),
-            value: value.chars().take(300).collect(),
-        });
+        visit::push_string(
+            b,
+            node,
+            scope.container.clone(),
+            scope.caller.clone(),
+            &value,
+        );
     }
 
     /// A nem KDoc kommentek: `TODO|FIXME|XXX|HACK` címke vagy ≥15 karakter; a legszűkebb metódushoz.

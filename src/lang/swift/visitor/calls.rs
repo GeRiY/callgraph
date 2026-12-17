@@ -7,18 +7,8 @@ use super::super::categorize::CallInfo;
 use super::super::parser::{end_line, line, named_children};
 use super::links::Receiver;
 use super::{Scope, SwiftVisitor, clip};
+use crate::lang::treesitter::visit::Callee;
 use crate::model::{Call, FileGraphBuilder};
-
-/// A hívott kifejezés felbontása.
-pub(super) struct Callee<'t> {
-    pub(super) name_node: Node<'t>,
-    pub(super) name: String,
-    pub(super) member: bool,
-    /// A fogadó pontozott útja, ha csak azonosítókból áll (`self.store`, `DispatchQueue.main`).
-    pub(super) path: Option<String>,
-    pub(super) root: Option<String>,
-    pub(super) chained: bool,
-}
 
 impl SwiftVisitor<'_, '_> {
     /// Egy `call_expression` felvétele `Call`-ként.
