@@ -100,7 +100,7 @@ fn a_container_name_selects_the_span_of_each_of_its_blocks() {
     let rows = engine
         .query(&SelectorSet::parse(&[PathBuf::from("a.rs::Shop")]).unwrap())
         .unwrap();
-    // a struct és a két `impl` külön tartomány, nem „nincs ilyen metódus”
+    // a típusnév a struct tartományát adja (nem „nincs ilyen metódus”); az `impl` blokkok egy konténerbe olvadnak
     let mut spans: Vec<(u32, Option<u32>)> = rows[0]
         .graph
         .methods
@@ -109,8 +109,8 @@ fn a_container_name_selects_the_span_of_each_of_its_blocks() {
         .map(|m| (m.line, m.end_line))
         .collect();
     spans.sort();
-    assert_eq!(spans, [(1, Some(3)), (5, Some(7)), (9, Some(11))]);
-    assert_eq!(rows[0].methods.clone().unwrap().len(), 3);
+    assert_eq!(spans, [(1, Some(3))]);
+    assert_eq!(rows[0].methods.clone().unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

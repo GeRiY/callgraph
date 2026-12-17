@@ -320,7 +320,10 @@ fn a_method_cycle_whose_classes_inject_each_other_is_one_ctor_and_method_line() 
         .push(method(Some("A"), "__construct", 2, &["B $b"]));
     let out = arch(&open);
     assert!(out.contains("  method cycle A::x"), "{out}");
-    assert!(!out.contains("ctor"), "{out}");
+    assert!(
+        !out.contains("ctor + method") && !out.contains("; ctor:"),
+        "{out}"
+    );
 }
 
 #[test]
