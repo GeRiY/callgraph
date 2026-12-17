@@ -90,6 +90,10 @@ impl Command for ShowCommand {
             plain.body = false;
             return plain.run(out, _err);
         }
+        // regisztrált nyelv nélküli szövegfájl (TOML, YAML, .env, Dockerfile, …): `--lines`, `--strings` / `--grep`, fejléc
+        if let Some(code) = self.plain_text(out, _err)? {
+            return Ok(code);
+        }
         let selectors = match SelectorSet::parse(&self.paths) {
             Ok(value) => value,
             Err(error) => return Self::report(_err, error),
@@ -553,6 +557,44 @@ impl ShowCommand {
         (!paths.is_empty()).then_some(paths)
     }
 
+    /// Regisztrált nyelv nélküli, kifejezetten megadott szövegfájl(ok): `--lines a-b`, `--strings` / `--grep`, különben
+    /// fejléc (név, sorszám, minimális outline) és `--lines` tipp. `None`: nem ilyen kérés — a szokásos út megy tovább.
+    fn plain_text(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<Option<i32>> {
+        let wanted = self.lines.is_some()
+            || self.strings.is_some()
+            || self.grep.is_some()
+            || (!self.body && self.format == "outline" && self.category.is_none());
+        if !wanted || self.const_filter.is_some() {
+            return Ok(None);
+        }
+        let Some(found) = plain_text::resolve(&self.paths, self.project.as_deref()) else {
+            return Ok(None);
+        };
+        let mut files = Vec::with_capacity(found.len());
+        for (name, path) in &found {
+            match plain_text::read(name, path) {
+                Ok(file) => files.push(file),
+                Err(error) => return Self::report(err, error).map(Some),
+            }
+        }
+        let text = if let Some(value) = &self.lines {
+            let Some(range) = parse_lines(value) else {
+                let error = crate::error::CallgraphError::Usage(lines_error(value));
+                return Self::report(err, error).map(Some);
+            };
+            plain_text::lines(&files, range)
+        } else if let Some(filter) = self.strings.as_deref().or(self.grep.as_deref()) {
+            plain_text::search(&files, filter, self.full)
+        } else {
+            files
+                .iter()
+                .map(|file| plain_text::header(file, self.full))
+                .collect()
+        };
+        write!(out, "{text}")?;
+        Ok(Some(0))
+    }
+
     /// `show <cél>... --notes <minta>`: a célok alatti, a mintára illeszkedő jegyzetek (`root:` konvencióval).
     fn search_notes(&self, pattern: &str, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32> {
         let engine = QueryEngine::new(self.project.as_deref(), self.label.clone());
@@ -689,4 +731,347 @@ fn lines_error(value: &str) -> String {
         "--lines takes <n>-<m>, <n> or <n>- (got: {value}), e.g. --lines 120-140",
         "A --lines alakja: <n>-<m>, <n> vagy <n>- (kaptam: {value}), pl. --lines 120-140"
     )
+}
+
+/// Regisztrált nyelv nélküli szövegfájlok (TOML, YAML, `.env`, Dockerfile, …): a `--lines`, a `--strings` /
+/// `--grep` és a fejléc + minimális outline — gráf nélkül, közvetlenül a fájlból (csak kifejezetten megadott fájlra).
+mod plain_text {
+    use std::fmt::Write as _;
+    use std::path::{Path, PathBuf};
+
+    use crate::error::{CallgraphError, Result};
+
+    /// Ennyi találat / outline-sornál vág a kimenet (`--full`: nincs vágás).
+    const CAP: usize = 100;
+    /// Egy találat- vagy outline-sor legfeljebb ennyi karakter.
+    const LINE_CAP: usize = 160;
+
+    /// Egy beolvasott szövegfájl: a megadott név és a tartalom.
+    pub(super) struct TextFile {
+        pub name: String,
+        pub text: String,
+    }
+
+    /// A megadott utak (név, valódi út), ha mindegyik létező fájl regisztrált nyelv nélkül (a `<projekt>/<út>` is
+    /// jó); különben `None`: a szokásos út megy tovább.
+    pub(super) fn resolve(
+        paths: &[PathBuf],
+        project: Option<&Path>,
+    ) -> Option<Vec<(String, PathBuf)>> {
+        if paths.is_empty() {
+            return None;
+        }
+        let registry = crate::lang::LanguageRegistry::with_defaults();
+        let mut found = Vec::with_capacity(paths.len());
+        for path in paths {
+            let real = if path.is_file() {
+                path.clone()
+            } else {
+                project
+                    .map(|root| root.join(path))
+                    .filter(|joined| joined.is_file())?
+            };
+            if registry.for_path(&real).is_some() {
+                return None;
+            }
+            found.push((path.to_string_lossy().into_owned(), real));
+        }
+        Some(found)
+    }
+
+    /// A fájl beolvasása: bináris tartalomra `Binary`, nem UTF-8 szövegre rövid olvasási hiba.
+    pub(super) fn read(name: &str, path: &Path) -> Result<TextFile> {
+        let bytes = std::fs::read(path).map_err(|source| CallgraphError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        if crate::lang::filetype::looks_binary(&bytes) {
+            return Err(CallgraphError::Binary(path.to_path_buf()));
+        }
+        let text = String::from_utf8(bytes).map_err(|_| CallgraphError::Read {
+            path: path.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                crate::t!("not UTF-8 text", "nem UTF-8 szöveg"),
+            ),
+        })?;
+        Ok(TextFile {
+            name: name.to_owned(),
+            text,
+        })
+    }
+
+    /// `--lines a-b`: a számozott sorok, mint a kód-fájlok `--lines` kimenete (`a-` = a fájl végéig).
+    pub(super) fn lines(files: &[TextFile], (start, end): (u32, u32)) -> String {
+        let mut out = String::new();
+        for file in files {
+            let all: Vec<&str> = file.text.lines().collect();
+            let count = u32::try_from(all.len()).unwrap_or(u32::MAX);
+            let end = if end == u32::MAX {
+                count.max(start)
+            } else {
+                end
+            };
+            writeln!(
+                out,
+                "FILE  {}  L{start}-{end}{}",
+                file.name,
+                crate::io::protect_mark(&file.name)
+            )
+            .unwrap();
+            for number in start..=end.min(count) {
+                if let Some(line) = all.get(number as usize - 1) {
+                    writeln!(out, "{number:>6}  {line}").unwrap();
+                }
+            }
+        }
+        out
+    }
+
+    /// `--strings` / `--grep`: a mintát tartalmazó sorok (kis-/nagybetűtől függetlenül; regex-jelű mintánál regex is).
+    pub(super) fn search(files: &[TextFile], pattern: &str, full: bool) -> String {
+        let needle = pattern.to_lowercase();
+        let regex = pattern
+            .contains(['|', '^', '$', '(', ')', '[', ']', '\\', '*', '+', '?', '{'])
+            .then(|| {
+                regex::RegexBuilder::new(pattern)
+                    .case_insensitive(true)
+                    .build()
+                    .ok()
+            })
+            .flatten();
+        let (mut hits, mut shown) = (0usize, 0usize);
+        let mut out = String::new();
+        for file in files {
+            let mut titled = false;
+            for (index, line) in file.text.lines().enumerate() {
+                let hit = line.to_lowercase().contains(&needle)
+                    || regex.as_ref().is_some_and(|re| re.is_match(line));
+                if !hit {
+                    continue;
+                }
+                hits += 1;
+                if !full && shown >= CAP {
+                    continue;
+                }
+                shown += 1;
+                if !titled {
+                    writeln!(
+                        out,
+                        "FILE  {}{}",
+                        file.name,
+                        crate::io::protect_mark(&file.name)
+                    )
+                    .unwrap();
+                    titled = true;
+                }
+                writeln!(out, "  L{} {}", index + 1, clip(line.trim())).unwrap();
+            }
+        }
+        if hits == 0 {
+            return crate::t!("(no matches)\n", "(nincs találat)\n").to_owned();
+        }
+        if hits > shown {
+            let more = hits - shown;
+            out.push_str(&crate::tf!(
+                "  … +{more} more (--full shows all)\n",
+                "  … még {more} (a --full mindet kiírja)\n"
+            ));
+        }
+        out
+    }
+
+    /// A fájl fejléce: név, sorszám, a minimális outline (ha van) és a `--lines` tipp.
+    pub(super) fn header(file: &TextFile, full: bool) -> String {
+        let mut out = String::new();
+        writeln!(
+            out,
+            "FILE  {}  {} lines{}",
+            file.name,
+            file.text.lines().count(),
+            crate::io::protect_mark(&file.name)
+        )
+        .unwrap();
+        let entries = outline_entries(&file.name, &file.text);
+        let shown = if full { entries.len() } else { CAP };
+        for (line, label) in entries.iter().take(shown) {
+            writeln!(out, "  L{line} {}", clip(label)).unwrap();
+        }
+        if entries.len() > shown {
+            let more = entries.len() - shown;
+            writeln!(out, "  … +{more}").unwrap();
+        }
+        out.push_str(crate::t!(
+            "(plain text, no language: --lines a-b prints lines, --strings <text> searches)\n",
+            "(sima szöveg, nincs nyelv: a --lines a-b kiírja a sorokat, a --strings <szöveg> keres)\n"
+        ));
+        out
+    }
+
+    /// Minimális outline a fájlnév / kiterjesztés szerint: TOML `[szakasz]`, YAML felső szintű kulcs, Markdown `#`
+    /// címsor, JSON-szerű felső szintű kulcs, Dockerfile `FROM`; más fájlra üres. `(sorszám, felirat)` párok.
+    fn outline_entries(name: &str, text: &str) -> Vec<(usize, String)> {
+        let lower = name.to_ascii_lowercase();
+        let file = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
+        let ext = file.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
+        let mut out = Vec::new();
+        let mut fenced = false;
+        for (index, line) in text.lines().enumerate() {
+            let number = index + 1;
+            match ext {
+                "toml" if line.starts_with('[') => {
+                    let head = line.split(" #").next().unwrap_or(line).trim_end();
+                    if head.ends_with(']') {
+                        out.push((number, head.to_owned()));
+                    }
+                }
+                "yml" | "yaml" => {
+                    let first = line.chars().next();
+                    if first.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '"' | '\'')) {
+                        if let Some((key, rest)) = line.split_once(':') {
+                            if rest.is_empty() || rest.starts_with(' ') {
+                                out.push((number, format!("{}:", key.trim_matches(['"', '\'']))));
+                            }
+                        }
+                    }
+                }
+                "md" | "markdown" | "mdx" => {
+                    if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~")
+                    {
+                        fenced = !fenced;
+                    } else if !fenced {
+                        let hashes = line.chars().take_while(|c| *c == '#').count();
+                        if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
+                            out.push((number, line.trim_end().to_owned()));
+                        }
+                    }
+                }
+                "json" | "jsonc" | "json5" => {
+                    let indented = line.strip_prefix("  ").or_else(|| line.strip_prefix('\t'));
+                    if let Some(rest) = indented.and_then(|rest| rest.strip_prefix('"')) {
+                        if let Some((key, after)) = rest.split_once('"') {
+                            if after.trim_start().starts_with(':') {
+                                out.push((number, format!("{key}:")));
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    if file.starts_with("dockerfile")
+                        && line.len() > 5
+                        && line.is_char_boundary(5)
+                        && line[..5].eq_ignore_ascii_case("from ")
+                    {
+                        out.push((number, line.trim().to_owned()));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// A sor a `LINE_CAP` karakterre vágva.
+    fn clip(line: &str) -> String {
+        if line.chars().count() <= LINE_CAP {
+            return line.to_owned();
+        }
+        let mut cut: String = line.chars().take(LINE_CAP).collect();
+        cut.push('…');
+        cut
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn file(name: &str, text: &str) -> TextFile {
+            TextFile {
+                name: name.to_owned(),
+                text: text.to_owned(),
+            }
+        }
+
+        #[test]
+        fn toml_outline_lists_the_section_headers_with_line_numbers() {
+            let text =
+                "[package]\nname = \"x\"\n\n[[bin]] # main\nlist = [\n  [1],\n]\n[dependencies]\n";
+            let entries = outline_entries("Cargo.toml", text);
+            assert_eq!(
+                entries,
+                vec![
+                    (1, "[package]".to_owned()),
+                    (4, "[[bin]]".to_owned()),
+                    (8, "[dependencies]".to_owned())
+                ]
+            );
+        }
+
+        #[test]
+        fn yaml_outline_lists_only_top_level_keys() {
+            let text = "# c\nname: ci\non:\n  push:\n    - a\njobs:\n  build: {}\n";
+            let keys: Vec<_> = outline_entries("a.yml", text)
+                .into_iter()
+                .map(|(line, label)| format!("{line}{label}"))
+                .collect();
+            assert_eq!(keys, ["2name:", "3on:", "6jobs:"]);
+        }
+
+        #[test]
+        fn markdown_outline_skips_fenced_code() {
+            let text = "# Title\n```\n# not a heading\n```\n## Part\n#nospace\n";
+            let entries = outline_entries("a.mdx", text);
+            assert_eq!(
+                entries,
+                vec![(1, "# Title".to_owned()), (5, "## Part".to_owned())]
+            );
+        }
+
+        #[test]
+        fn json_outline_lists_top_level_keys_and_unknown_files_have_none() {
+            let text = "{\n  \"name\": 1,\n  \"deps\": {\n    \"x\": 2\n  }\n}\n";
+            let keys: Vec<_> = outline_entries("a.jsonc", text)
+                .into_iter()
+                .map(|(line, _)| line)
+                .collect();
+            assert_eq!(keys, [2, 3]);
+            assert!(outline_entries("notes.txt", "[a]\n# b\n").is_empty());
+            assert_eq!(outline_entries("Dockerfile", "FROM rust\nRUN x\n").len(), 1);
+        }
+
+        #[test]
+        fn lines_are_numbered_like_code_files_and_open_ended_ranges_stop_at_the_end() {
+            let files = [file("a.txt", "one\ntwo\nthree\n")];
+            let out = lines(&files, (2, 3));
+            assert!(out.starts_with("FILE  a.txt  L2-3"), "{out}");
+            assert!(out.contains("     2  two\n     3  three\n"), "{out}");
+            assert!(lines(&files, (3, u32::MAX)).contains("L3-3"));
+            assert!(!lines(&files, (1, 4_000_000_000)).contains("four"));
+        }
+
+        #[test]
+        fn search_finds_lines_case_insensitively_and_by_regex() {
+            let files = [file("a.env", "KEY=1\nNeedle=2\nother\n")];
+            let out = search(&files, "needle", false);
+            assert!(
+                out.contains("FILE  a.env") && out.contains("  L2 Needle=2"),
+                "{out}"
+            );
+            assert!(search(&files, "^key=\\d$", false).contains("  L1 KEY=1"));
+            let none = search(&files, "absent", false);
+            assert!(
+                none.contains("no matches") || none.contains("nincs"),
+                "{none}"
+            );
+        }
+
+        #[test]
+        fn header_has_the_line_count_and_the_lines_hint() {
+            let out = header(&file("Cargo.toml", "[package]\nx = 1\n"), false);
+            assert!(out.starts_with("FILE  Cargo.toml  2 lines"), "{out}");
+            assert!(
+                out.contains("  L1 [package]") && out.contains("--lines"),
+                "{out}"
+            );
+        }
+    }
 }

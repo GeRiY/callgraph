@@ -77,6 +77,8 @@ impl Project {
             "assets/image.php",
             b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR needle-binary",
         );
+        // bináris tartalom regisztrált nyelv nélkül
+        project.write_bytes("assets/data.bin", b"needle-binary\0\x01\x02");
         project
     }
 
@@ -183,7 +185,8 @@ fn uppercase_extensions_are_parsed_with_their_language() {
 }
 
 #[test]
-fn explicit_unsupported_generated_and_binary_files_are_refused_with_a_reason() {
+fn explicit_unsupported_text_files_get_a_header_and_generated_and_binary_files_are_refused_with_a_reason()
+ {
     let project = Project::new();
     for graph in [true, false] {
         for name in [
@@ -192,9 +195,15 @@ fn explicit_unsupported_generated_and_binary_files_are_refused_with_a_reason() {
             "src/noext",
             "composer.lock",
         ] {
-            let err = project.fail(&["show", name], graph);
-            assert!(err.contains("no language registered"), "{name}: {err}");
+            let out = project.run(&["show", name], graph);
+            assert!(
+                out.starts_with(&format!("FILE  {name}  1 lines")),
+                "{name}: {out}"
+            );
+            assert!(out.contains("--lines"), "{name}: {out}");
         }
+        let err = project.fail(&["show", "assets/data.bin"], graph);
+        assert!(err.contains("binary file"), "assets/data.bin: {err}");
         for name in [
             "package-lock.json",
             "dist/app.min.js",
@@ -208,6 +217,31 @@ fn explicit_unsupported_generated_and_binary_files_are_refused_with_a_reason() {
             let err = project.fail(&["show", name], graph);
             assert!(err.contains("binary file"), "{name}: {err}");
         }
+    }
+}
+
+#[test]
+fn lines_and_strings_work_on_text_files_without_a_language() {
+    let project = Project::new();
+    project.write(
+        "Cargo.toml",
+        "[package]\nname = \"x\"\n\n[dependencies]\nneedle-toml = 1\n",
+    );
+    for graph in [true, false] {
+        let out = project.run(&["show", "Cargo.toml", "--lines", "4-5"], graph);
+        assert!(out.starts_with("FILE  Cargo.toml  L4-5"), "{out}");
+        assert!(out.contains("     5  needle-toml = 1"), "{out}");
+        let head = project.run(&["show", "Cargo.toml"], graph);
+        assert!(
+            head.contains("5 lines") && head.contains("L4 [dependencies]"),
+            "{head}"
+        );
+        let hits = project.run(&["show", "Cargo.toml", "--strings", "NEEDLE"], graph);
+        assert!(hits.contains("  L5 needle-toml = 1"), "{hits}");
+        let open = project.run(&["show", "docs/notes.txt", "--lines", "1-"], graph);
+        assert!(open.contains("needle-unsupported"), "{open}");
+        let err = project.fail(&["show", "assets/data.bin", "--lines", "1-2"], graph);
+        assert!(err.contains("binary file"), "{err}");
     }
 }
 

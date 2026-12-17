@@ -189,7 +189,7 @@ mod tests {
         assert!(!target_matches(&re, "chrome.ts::usePageChrome().site.x"));
         assert!(target_matches(&regex("push"), "useRouter().push"));
         // a composable-tagot kereső minta a közvetlen tag hívására a teljes célra illik, a mélyebb használatra nem
-        let member = regex(r"(?-i)(^|\W)(useX::useX\(\)\.(load|refresh))$");
+        let member = regex(r"(?-i)(^|\W)((a/useX\.js|@/useX)::useX\(\)\.(load|refresh))$");
         assert!(target_matches(&member, "a/useX.js::useX().refresh"));
         assert!(target_matches(&member, "@/useX::useX().load"));
         assert!(!target_matches(&member, "@/useX::useX().load.x"));
