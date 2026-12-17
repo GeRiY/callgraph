@@ -464,6 +464,9 @@ pub(crate) struct ModifyParams {
     /// Write even if the edit adds a syntax error.
     #[serde(default)]
     pub force: bool,
+    /// PHP: add `use` lines for classes the new code uses (default true; only unambiguous names).
+    #[serde(default)]
+    pub imports: Option<bool>,
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -487,6 +490,9 @@ impl ModifyParams {
         }
         if self.force {
             args.push("--force".to_owned());
+        }
+        if self.imports == Some(false) {
+            args.push("--no-imports".to_owned());
         }
         args.push("--project".to_owned());
         args.push(root.to_owned());

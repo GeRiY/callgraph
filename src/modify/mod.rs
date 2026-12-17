@@ -15,6 +15,7 @@
 pub mod addr;
 pub mod dsl;
 pub mod guard;
+pub mod imports;
 pub mod indent;
 pub mod op;
 pub mod report;
@@ -48,6 +49,8 @@ pub struct ModifyRequest {
     pub diff: bool,
     /// Szintaxishiba esetén is ír.
     pub force: bool,
+    /// Nincs automatikus import (PHP: az új kódban használt osztályok `use` sora).
+    pub no_imports: bool,
 }
 
 /// Egy fájl előkészített (még nem írt) módosítása.
@@ -101,7 +104,7 @@ impl<'a> Modifier<'a> {
             .map_err(|e| GenError::new(e.0).with_kind(Kind::Other))?;
         let mut prepared = Vec::with_capacity(files.len());
         for file in &files {
-            prepared.push(self.prepare(file, request.force)?);
+            prepared.push(self.prepare(file, request)?);
         }
         let changed: Vec<&Prepared> = prepared.iter().filter(|p| p.report.changed).collect();
         let written = !request.dry && !changed.is_empty();
@@ -125,7 +128,8 @@ impl<'a> Modifier<'a> {
     }
 
     /// Egy fájl: beolvas → verzió → címek → parancsok → őrök → alkalmaz → szintaxis.
-    fn prepare(&self, file: &FileEdits, force: bool) -> GenResult<Prepared> {
+    fn prepare(&self, file: &FileEdits, request: &ModifyRequest) -> GenResult<Prepared> {
+        let force = request.force;
         let rel = target::rel(self.env.root, &file.path)?;
         let path = self.env.root.join(&rel);
         if !self.env.fs.exists(&path) {
@@ -189,6 +193,25 @@ impl<'a> Modifier<'a> {
         guard::run(&guard::before_apply(), &check)?;
         let applied = op::apply(&old_lines, &ops).map_err(|e| with_file(e, &rel))?;
         let mut new_lines = applied.lines;
+        let mut placed = applied.placed;
+        // automatikus import (PHP): az új sorokban használt, egyértelmű osztálynevek `use` sora; a jelentés sorszámai
+        // a beszúrt sorokkal eltolódnak
+        let added = if !request.no_imports && rel.ends_with(".php") && !rel.ends_with(".blade.php")
+        {
+            let written: Vec<String> = placed
+                .iter()
+                .flat_map(|&(at, len)| new_lines[at..at + len].iter().cloned())
+                .collect();
+            let added = imports::add(self.env, &mut new_lines, &written, old_graph);
+            for (at, _) in &mut placed {
+                if *at >= added.at {
+                    *at += added.count;
+                }
+            }
+            added
+        } else {
+            imports::Added::default()
+        };
         // a fájl végére írt tartalom után megmarad a záró újsor (ha volt)
         if count < old_lines.len() && new_lines.last().is_some_and(|l| !l.is_empty()) {
             new_lines.push(String::new());
@@ -236,7 +259,7 @@ impl<'a> Modifier<'a> {
         };
         let op_lines = ops
             .iter()
-            .zip(&applied.placed)
+            .zip(&placed)
             .map(|(op, &(at, len))| OpLine {
                 input_line: op.input_line(),
                 old_span: op.span(),
@@ -254,6 +277,8 @@ impl<'a> Modifier<'a> {
                 syntax,
                 ops: op_lines,
                 signatures,
+                imports: added.names,
+                ambiguous: added.ambiguous,
             },
             rel,
             old_lines,

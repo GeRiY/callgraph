@@ -1172,3 +1172,121 @@ fn random_edits_match_the_reference_and_undo_restores_the_original() {
         assert_eq!(f.get("r.txt"), text, "round {round} undo");
     }
 }
+
+// ───────────────────────────── automatikus import ─────────────────────────────
+
+const COMPOSER: &str = r#"{"autoload":{"psr-4":{"App\\":"app/"}}}"#;
+const MONEY: &str = "<?php\n\nnamespace App\\Support;\n\nclass Money\n{\n}\n";
+const GATEWAY: &str = "<?php\n\nnamespace App;\n\nclass Gateway\n{\n}\n";
+
+fn shop() -> Fixture {
+    Fixture::new(&[
+        ("composer.json", COMPOSER),
+        ("app/Pay.php", PAY),
+        ("app/Support/Money.php", MONEY),
+        ("app/Gateway.php", GATEWAY),
+    ])
+}
+
+#[test]
+fn referenced_class_names_are_found_in_the_usual_places() {
+    let names = super::imports::referenced(&lines(
+        "$m = new Money(1);\nMoney::round($x);\nfunction f(Order $o, ?Currency $c, Tax ...$t): Receipt {}\n\
+         if ($e instanceof Problem) {}\n} catch (Failure $e) {\nprivate readonly Clock $clock;\n\
+         \\Fully\\Qualified::x(); self::y(); static::z(); $obj::w(); // Comment::x()\n$a->b::c;",
+    ));
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        [
+            "Clock", "Currency", "Failure", "Money", "Order", "Problem", "Receipt", "Tax"
+        ]
+    );
+}
+
+#[test]
+fn a_project_class_used_in_new_code_is_imported() {
+    let f = shop();
+    let out = f.run("app/Pay.php", "@@ charge{} < Money::round($order->total);");
+    let text = f.get("app/Pay.php");
+    assert!(
+        text.contains("use App\\Models\\Order;\nuse App\\Support\\Money;\n"),
+        "{text}"
+    );
+    assert!(
+        out[0].contains("+1 import") && out[0].contains("(Money)"),
+        "{out:?}"
+    );
+    // a jelentés sorszáma az import-sorral eltolódott: a beszúrt sor a 17. (16 + 1)
+    assert!(
+        out.iter().any(|l| l.contains("17|        Money::round")),
+        "{out:?}"
+    );
+    assert_eq!(line_of(&text, 17), "        Money::round($order->total);");
+}
+
+#[test]
+fn same_namespace_and_already_imported_classes_get_no_import() {
+    let f = shop();
+    let out = f.run(
+        "app/Pay.php",
+        "@@ charge{} < $g = new Gateway();\n@@ refund{} < $o = new Order();",
+    );
+    let text = f.get("app/Pay.php");
+    assert!(!text.contains("use App\\Gateway;"), "{text}");
+    assert_eq!(text.matches("use App\\Models\\Order;").count(), 1, "{text}");
+    assert!(!out[0].contains("import"), "{out:?}");
+}
+
+#[test]
+fn a_global_class_gets_a_plain_use_line() {
+    let f = shop();
+    f.run(
+        "app/Pay.php",
+        "@@ refund{} < throw new RuntimeException('no');",
+    );
+    assert!(f.get("app/Pay.php").contains("use RuntimeException;\n"));
+}
+
+#[test]
+fn an_ambiguous_name_is_reported_not_guessed() {
+    let f = Fixture::new(&[
+        ("composer.json", COMPOSER),
+        ("app/Pay.php", PAY),
+        (
+            "app/Http/Result.php",
+            "<?php\n\nnamespace App\\Http;\n\nclass Result\n{\n}\n",
+        ),
+        (
+            "app/Api/Result.php",
+            "<?php\n\nnamespace App\\Api;\n\nclass Result\n{\n}\n",
+        ),
+    ]);
+    let out = f.run("app/Pay.php", "@@ refund{} < return new Result();");
+    assert!(!f.get("app/Pay.php").contains("use App\\Http\\Result;"));
+    assert!(!f.get("app/Pay.php").contains("use App\\Api\\Result;"));
+    assert!(
+        out.iter()
+            .any(|l| l.contains("App\\Api\\Result") && l.contains("App\\Http\\Result")),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn imports_can_be_turned_off_and_other_files_are_untouched() {
+    let f = shop();
+    let request = ModifyRequest {
+        no_imports: true,
+        ..f.request(Some("app/Pay.php"), "@@ charge{} < Money::round(1);")
+    };
+    f.run_request(&request).unwrap();
+    assert!(!f.get("app/Pay.php").contains("use App\\Support\\Money;"));
+    // nem PHP fájl: nincs import
+    let g = Fixture::new(&[
+        ("composer.json", COMPOSER),
+        ("app/Support/Money.php", MONEY),
+        ("notes.txt", "a\n"),
+    ]);
+    g.run("notes.txt", "@@ 1 = new Money()");
+    assert_eq!(g.get("notes.txt"), "new Money()\n");
+}

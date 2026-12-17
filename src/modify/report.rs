@@ -45,6 +45,10 @@ pub struct FileReport {
     pub syntax: Syntax,
     pub ops: Vec<OpLine>,
     pub signatures: Vec<Signature>,
+    /// Az automatikusan importált osztályok rövid neve.
+    pub imports: Vec<String>,
+    /// A nem egyértelmű (nem importált) nevek a jelöltjeikkel.
+    pub ambiguous: Vec<String>,
 }
 
 /// A legfeljebb ennyi soros változás új sorait a válasz is mutatja.
@@ -90,10 +94,27 @@ impl Report {
             ),
             Syntax::Unchecked => String::new(),
         };
+        let imports = if file.imports.is_empty() {
+            String::new()
+        } else {
+            crate::tf!(
+                " · +{} import(s) ({})",
+                " · +{} import ({})",
+                file.imports.len(),
+                file.imports.join(", ")
+            )
+        };
         self.lines.push(format!(
-            "{verb} {}@{} · {edits}{syntax}",
+            "{verb} {}@{} · {edits}{imports}{syntax}",
             file.rel, file.rev
         ));
+        for name in &file.ambiguous {
+            self.lines.push(crate::tf!(
+                "not imported (ambiguous): {} — add the use line yourself",
+                "nincs importálva (nem egyértelmű): {} — a use sort írd be magad",
+                name
+            ));
+        }
         let mut ops = file.ops;
         ops.sort_by_key(|o| (o.new_at, o.input_line));
         for op in &ops {

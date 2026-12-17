@@ -83,7 +83,7 @@ pub fn insert_at_end(lines: &mut Vec<String>, close_line: usize, block: &[String
 }
 
 /// Egy sima, felső szintű `use X;` / `use X as Y;` sor: `(FQCN, alias)`.
-fn parse_use_line(line: &str) -> Option<(String, Option<String>)> {
+pub(crate) fn parse_use_line(line: &str) -> Option<(String, Option<String>)> {
     let rest = line.strip_prefix("use ")?.strip_suffix(';')?.trim();
     if rest.starts_with("function ") || rest.starts_with("const ") || rest.contains('{') {
         return None;

@@ -27,8 +27,8 @@ pub(super) fn undo_usage() -> String {
 
 pub(super) fn modify_usage() -> String {
     crate::t!(
-        "callgraph modify <file>[@rev] ['@@ <where> <op> [text]' …] [--dry] [--diff] [--force] [--project alias]  (edits as arguments or on stdin; e.g. modify app/Pay.php '@@ 42 s/EUR/USD/' '@@ charge:3 > $this->log();')",
-        "callgraph modify <fájl>[@rev] ['@@ <hol> <művelet> [szöveg]' …] [--dry] [--diff] [--force] [--project alias]  (a szerkesztések argumentumként vagy a stdin-en; pl. modify app/Pay.php '@@ 42 s/EUR/USD/' '@@ charge:3 > $this->log();')"
+        "callgraph modify <file>[@rev] ['@@ <where> <op> [text]' …] [--dry] [--diff] [--force] [--no-imports] [--project alias]  (edits as arguments or on stdin; e.g. modify app/Pay.php '@@ 42 s/EUR/USD/' '@@ charge:3 > $this->log();')",
+        "callgraph modify <fájl>[@rev] ['@@ <hol> <művelet> [szöveg]' …] [--dry] [--diff] [--force] [--no-imports] [--project alias]  (a szerkesztések argumentumként vagy a stdin-en; pl. modify app/Pay.php '@@ 42 s/EUR/USD/' '@@ charge:3 > $this->log();')"
     )
     .to_owned()
 }
@@ -244,6 +244,7 @@ pub(crate) fn parse_modify(args: &[String]) -> Result<CliArgs> {
             }
             "--write" => write = true,
             "--force" => request.force = true,
+            "--no-imports" => request.no_imports = true,
             "--" => lines.extend(it.by_ref().cloned()),
             // ismeretlen kapcsoló: hiba (a `--`-sal kezdődő tartalomsor a `--` után jöhet)
             _ if arg.starts_with("--") && arg.len() > 2 => return Err(usage_error(modify_usage())),
