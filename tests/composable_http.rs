@@ -62,10 +62,10 @@ impl Project {
             ),
             ("resources/js/composables/useContacts.js", COMPOSABLE_JS),
             ("resources/js/composables/useContactApi.ts", COMPOSABLE_TS),
-            ("resources/js/Pages/Contacts/Api.vue", PAGE_DESTRUCTURED),
-            ("resources/js/Pages/Contacts/Direct.vue", PAGE_DIRECT),
-            ("resources/js/Pages/Contacts/Reload.vue", PAGE_ALIAS),
-            ("resources/js/Pages/Contacts/Typed.vue", PAGE_TS),
+            ("resources/js/pages/Contacts/Api.vue", PAGE_DESTRUCTURED),
+            ("resources/js/pages/Contacts/Direct.vue", PAGE_DIRECT),
+            ("resources/js/pages/Contacts/Reload.vue", PAGE_ALIAS),
+            ("resources/js/pages/Contacts/Typed.vue", PAGE_TS),
         ];
         if alias {
             files.push((
@@ -262,13 +262,13 @@ fn callers_of_a_composable_function_include_the_destructured_direct_and_aliased_
         let out = project.callers(LOAD);
         // `const { load } = useContacts(); onMounted(() => load())`
         assert!(
-            out.contains("Pages/Contacts/Api.vue") && out.contains("onMounted"),
+            out.contains("pages/Contacts/Api.vue") && out.contains("onMounted"),
             "alias={alias}\n{out}"
         );
         // `const c = useContacts(); c.load()`
-        assert!(out.contains("Pages/Contacts/Direct.vue"), "{out}");
+        assert!(out.contains("pages/Contacts/Direct.vue"), "{out}");
         // `return { reload: load }` → `const { reload } = useContacts(); reload()`
-        assert!(out.contains("Pages/Contacts/Reload.vue"), "{out}");
+        assert!(out.contains("pages/Contacts/Reload.vue"), "{out}");
         assert!(!out.contains("no certain caller"), "{out}");
     }
 }
@@ -277,9 +277,9 @@ fn callers_of_a_composable_function_include_the_destructured_direct_and_aliased_
 fn callers_of_a_typescript_composable_arrow_function() {
     let project = Project::app(true);
     let out = project.callers("resources/js/composables/useContactApi.ts::useContactApi.add");
-    assert!(out.contains("Pages/Contacts/Typed.vue"), "{out}");
+    assert!(out.contains("pages/Contacts/Typed.vue"), "{out}");
     let all = project.callers("resources/js/composables/useContactApi.ts::useContactApi.fetchAll");
-    assert!(all.contains("Pages/Contacts/Typed.vue"), "{all}");
+    assert!(all.contains("pages/Contacts/Typed.vue"), "{all}");
 }
 
 #[test]
@@ -287,9 +287,9 @@ fn trace_walks_from_the_page_through_the_composable_and_the_route_to_the_control
     for alias in [true, false] {
         let project = Project::app(alias);
         for page in [
-            "resources/js/Pages/Contacts/Api.vue",
-            "resources/js/Pages/Contacts/Direct.vue",
-            "resources/js/Pages/Contacts/Reload.vue",
+            "resources/js/pages/Contacts/Api.vue",
+            "resources/js/pages/Contacts/Direct.vue",
+            "resources/js/pages/Contacts/Reload.vue",
         ] {
             let out = project.trace(&[page, "--to", INDEX]);
             assert!(out.starts_with("path "), "alias={alias} {page}\n{out}");
@@ -300,7 +300,7 @@ fn trace_walks_from_the_page_through_the_composable_and_the_route_to_the_control
     }
     // a TS composable (axios) is ugyanígy
     let project = Project::app(true);
-    let out = project.trace(&["resources/js/Pages/Contacts/Typed.vue", "--to", INDEX]);
+    let out = project.trace(&["resources/js/pages/Contacts/Typed.vue", "--to", INDEX]);
     assert!(out.starts_with("path "), "{out}");
     assert!(out.contains("useContactApi.fetchAll"), "{out}");
 }
@@ -309,7 +309,7 @@ fn trace_walks_from_the_page_through_the_composable_and_the_route_to_the_control
 fn effects_list_the_client_http_call_with_its_route_and_action() {
     for alias in [true, false] {
         let project = Project::app(alias);
-        let out = project.trace(&["resources/js/Pages/Contacts/Api.vue", "--effects"]);
+        let out = project.trace(&["resources/js/pages/Contacts/Api.vue", "--effects"]);
         assert!(!out.contains("no side effects"), "{out}");
         let http = out
             .lines()
@@ -324,7 +324,7 @@ fn effects_list_the_client_http_call_with_its_route_and_action() {
         assert!(out.lines().any(|l| l.starts_with("db read")), "{out}");
     }
     let project = Project::app(true);
-    let ts = project.trace(&["resources/js/Pages/Contacts/Typed.vue", "--effects"]);
+    let ts = project.trace(&["resources/js/pages/Contacts/Typed.vue", "--effects"]);
     assert!(
         ts.lines().any(|l| l.starts_with("http")
             && l.contains("GET /api/contacts → ContactsApiController@index")),
@@ -354,7 +354,7 @@ fn a_javascript_function_is_a_trace_target() {
             "{out}"
         );
         assert!(out.contains("called by"), "{out}");
-        assert!(out.contains("Pages/Contacts/Api.vue"), "{out}");
+        assert!(out.contains("pages/Contacts/Api.vue"), "{out}");
     }
     // ismeretlen függvénynév: továbbra is egy soros útmutató
     let none = project.trace(&["resources/js/composables/useContacts.js::nothing"]);
