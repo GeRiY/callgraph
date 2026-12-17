@@ -450,6 +450,56 @@ impl UndoParams {
     }
 }
 
+// `modify` (opt-in, mint a `generate`): címzett sor-szerkesztés a `crate::modify` szerkesztő-nyelvén.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+pub(crate) struct ModifyParams {
+    /// File to edit, optionally `path@rev` (rev from an earlier answer); omit when edits start with `@@ file <path>`.
+    #[serde(default)]
+    pub file: Option<String>,
+    /// Lines `@@ <where> <op> [text]`; multi-line text follows until the next `@@`.
+    pub edits: String,
+    /// Only show the result, write nothing.
+    #[serde(default)]
+    pub dry: bool,
+    /// Write even if the edit adds a syntax error.
+    #[serde(default)]
+    pub force: bool,
+    #[serde(default)]
+    pub project: Option<String>,
+}
+
+impl ModifyParams {
+    /// A CLI `modify` argumentumai: a kapcsolók és a `--project` a `--` előtt, utána a szerkesztés sorai (így a
+    /// `--`-val kezdődő tartalomsor sem kapcsoló). Üres szerkesztésre hiba (a CLI ilyenkor a stdin-ről olvasna,
+    /// ami az MCP-szerverben a protokoll-csatorna).
+    pub(crate) fn to_args(&self, root: &str) -> Result<Vec<String>, String> {
+        if self.edits.trim().is_empty() {
+            return Err(crate::t!(
+                "edits is empty — give lines like `@@ 42 = new text`",
+                "az edits üres — ilyen sorokat adj meg: `@@ 42 = új szöveg`"
+            )
+            .to_owned());
+        }
+        let mut args = vec!["modify".to_owned()];
+        args.extend(self.file.clone());
+        if self.dry {
+            args.push("--dry".to_owned());
+        }
+        if self.force {
+            args.push("--force".to_owned());
+        }
+        args.push("--project".to_owned());
+        args.push(root.to_owned());
+        args.push("--".to_owned());
+        args.extend(
+            self.edits
+                .split('\n')
+                .map(|l| l.strip_suffix('\r').unwrap_or(l).to_owned()),
+        );
+        Ok(args)
+    }
+}
+
 // `next`: egy korábbi eredmény javasolt következő lépése az azonosítójával.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct NextParams {
@@ -686,6 +736,7 @@ mod tests {
             serde_json::to_string(&schemars::schema_for!(GenerateParams)).unwrap(),
             serde_json::to_string(&schemars::schema_for!(RenameParams)).unwrap(),
             serde_json::to_string(&schemars::schema_for!(UndoParams)).unwrap(),
+            serde_json::to_string(&schemars::schema_for!(ModifyParams)).unwrap(),
         ] {
             for hungarian in ["eszköz", "nézet", "választás", "metódus", "függőség"] {
                 assert!(!schema.contains(hungarian), "{hungarian}: {schema}");
@@ -793,5 +844,39 @@ mod tests {
         let schema = serde_json::to_string(&schemars::schema_for!(MethodBodyParams)).unwrap();
         assert!(schema.contains("anyOf"), "{schema}");
         assert!(schema.contains("\"array\""), "{schema}");
+    }
+
+    /// A `modify` argumentumai: a kapcsolók és a projekt a `--` előtt, a szerkesztés sorai utána (a `--`-val kezdődő
+    /// tartalomsor sem kapcsoló); üres szerkesztés hiba.
+    #[test]
+    fn modify_args_keep_options_before_the_edit_lines() {
+        let params: ModifyParams = serde_json::from_value(serde_json::json!({
+            "file": "a.php@7f3a", "edits": "@@ 1 =\r\n--x\n@@ 2 -", "dry": true, "force": true
+        }))
+        .unwrap();
+        assert_eq!(
+            params.to_args("/p").unwrap(),
+            [
+                "modify",
+                "a.php@7f3a",
+                "--dry",
+                "--force",
+                "--project",
+                "/p",
+                "--",
+                "@@ 1 =",
+                "--x",
+                "@@ 2 -"
+            ]
+        );
+        let only_edits: ModifyParams =
+            serde_json::from_value(serde_json::json!({"edits": "@@ file a.php\n@@ 1 -"})).unwrap();
+        assert_eq!(
+            only_edits.to_args("/p").unwrap(),
+            ["modify", "--project", "/p", "--", "@@ file a.php", "@@ 1 -"]
+        );
+        let empty: ModifyParams =
+            serde_json::from_value(serde_json::json!({"edits": " \n "})).unwrap();
+        assert!(empty.to_args("/p").is_err());
     }
 }

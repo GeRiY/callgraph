@@ -18,8 +18,8 @@ use serde_json::Value;
 
 use super::params::{
     FieldParams, FindCallersParams, FrameworkViewParams, GenerateParams, GuideParams, ImpactParams,
-    LocateParams, MethodBodyParams, NextParams, NotesParams, OutlineParams, PackageUsageParams,
-    ProfileParams, RenameParams, SearchParams, TraceParams, UndoParams,
+    LocateParams, MethodBodyParams, ModifyParams, NextParams, NotesParams, OutlineParams,
+    PackageUsageParams, ProfileParams, RenameParams, SearchParams, TraceParams, UndoParams,
 };
 use super::request::ShowQuery;
 use super::runner::QueryRunner;
@@ -45,6 +45,7 @@ impl CallgraphServer {
             tool_router.remove_route("generate");
             tool_router.remove_route("rename");
             tool_router.remove_route("undo");
+            tool_router.remove_route("modify");
         }
         // a `next` csak a javaslatokkal (`--next` / `CALLGRAPH_NEXT=1`) van értelme: nélkülük nincs a listán (indulási token)
         if !crate::next::enabled() {
@@ -411,7 +412,7 @@ impl CallgraphServer {
             idempotent_hint = false,
             open_world_hint = false
         ),
-        description = "Undo the last change made by generate or rename: a stack, each call goes one write back; without file, a whole group."
+        description = "Undo the last change made by generate, rename or modify: a stack, each call goes one write back; without file, a whole group."
     )]
     async fn undo(&self, Parameters(p): Parameters<UndoParams>) -> CallToolResult {
         let started = Instant::now();
@@ -421,6 +422,26 @@ impl CallgraphServer {
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
         let call = Self::plain(CommandKind::Undo, started, project.as_deref());
+        self.finish(&call, result)
+    }
+
+    #[tool(
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        ),
+        description = "Edit lines of existing files, no old/new text. edits: `@@ <where> <op> [text]`, multi-line text below until the next `@@`. where: 42, 42-45, method, Class::method, method{} (body), method:3, Class$ (class end), 0, $. op: = replace, > insert after, < before, - delete, s/old/new/[g]. Line numbers = the file as read; indentation is added; `@@ file <path>` for more files. A new syntax error is refused; undo reverts."
+    )]
+    async fn modify(&self, Parameters(p): Parameters<ModifyParams>) -> CallToolResult {
+        let started = Instant::now();
+        let project = p.project.clone();
+        let runner = Arc::clone(&self.runner);
+        let result = tokio::task::spawn_blocking(move || runner.modify(&p))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+        let call = Self::plain(CommandKind::Modify, started, project.as_deref());
         self.finish(&call, result)
     }
 
@@ -748,6 +769,7 @@ mod tests {
             schema_for!(GenerateParams),
             schema_for!(RenameParams),
             schema_for!(UndoParams),
+            schema_for!(ModifyParams),
         ] {
             let (_, text) = slimmed(&schema);
             for noise in [

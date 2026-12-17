@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use super::params::{GenerateParams, RenameParams, UndoParams};
+use super::params::{GenerateParams, ModifyParams, RenameParams, UndoParams};
 use super::request::ShowQuery;
 use super::runner::QueryRunner;
 use crate::cli::commands::SelfUpdateCommand;
@@ -303,6 +303,10 @@ impl QueryRunner for NoticeRunner {
 
     fn undo(&self, params: &UndoParams) -> Result<String, String> {
         self.inner.undo(params)
+    }
+
+    fn modify(&self, params: &ModifyParams) -> Result<String, String> {
+        self.inner.modify(params)
     }
 }
 

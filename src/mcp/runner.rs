@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use super::guard::ProjectRoot;
-use super::params::{GenerateParams, RenameParams, UndoParams};
+use super::params::{GenerateParams, ModifyParams, RenameParams, UndoParams};
 use super::request::ShowQuery;
 use crate::cli::{CliArgs, build_command, compact_usage};
 use crate::error::CallgraphError;
@@ -72,6 +72,11 @@ pub(crate) trait QueryRunner: Send + Sync {
     fn undo(&self, params: &UndoParams) -> Result<String, String> {
         let _ = params;
         Err(crate::t!("undo is not available", "az undo nem érhető el").into())
+    }
+    /// Címzett sor-szerkesztés (`modify` eszköz, opt-in, `crate::modify`): a CLI `modify` parancsának kimenete.
+    fn modify(&self, params: &ModifyParams) -> Result<String, String> {
+        let _ = params;
+        Err(crate::t!("modify is not available", "a modify nem érhető el").into())
     }
 }
 
@@ -377,6 +382,12 @@ impl QueryRunner for ShowRunner {
         let mut args = params.to_args();
         args.push("--project".to_owned());
         args.push(root.root().display().to_string());
+        Self::execute_plain(args)
+    }
+
+    fn modify(&self, params: &ModifyParams) -> Result<String, String> {
+        let root = self.root(params.project.as_deref())?;
+        let args = params.to_args(&root.root().display().to_string())?;
         Self::execute_plain(args)
     }
 

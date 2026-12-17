@@ -935,13 +935,14 @@ fn generate_tool_appears_only_when_enabled() {
     assert!(
         tools
             .iter()
-            .all(|t| !["generate", "rename", "undo"].contains(&t["name"].as_str().unwrap()))
+            .all(|t| !["generate", "rename", "undo", "modify"]
+                .contains(&t["name"].as_str().unwrap()))
     );
     drop(off);
 
     let mut on = Session::start_with(&dir, &[("CALLGRAPH_GENERATE", std::ffi::OsStr::new("1"))]);
     let tools = list(&mut on);
-    assert_eq!(tools.len(), 16);
+    assert_eq!(tools.len(), 17);
     let rename = tools.iter().find(|t| t["name"] == "rename").unwrap();
     assert_eq!(
         rename["annotations"]["readOnlyHint"],
@@ -1026,6 +1027,88 @@ fn generate_tool_appears_only_when_enabled() {
         !std::fs::read_to_string(dir.join("app/Pay.php"))
             .unwrap()
             .contains("extra")
+    );
+
+    // `modify`: kapcsos zárójel + idézőjel a tartalomban (a shellen át ez heredoc-gond), automatikus behúzás
+    let modify = tools.iter().find(|t| t["name"] == "modify").unwrap();
+    assert_eq!(
+        modify["annotations"]["readOnlyHint"],
+        json!(false),
+        "{modify}"
+    );
+    assert!(
+        modify["description"].as_str().unwrap().chars().count() <= 480,
+        "{modify}"
+    );
+    let added = on.call(
+        8,
+        "modify",
+        json!({"file": "app/Pay.php", "edits": "@@ Pay$ >\npublic function label(): string\n{\n    return 'pay';\n}"}),
+    );
+    assert_ne!(added["isError"], json!(true), "{added}");
+    assert!(text(&added).starts_with("modified app/Pay.php@"), "{added}");
+    assert!(text(&added).contains("syntax ok"), "{added}");
+    let pay = std::fs::read_to_string(dir.join("app/Pay.php")).unwrap();
+    assert!(
+        pay.contains("    public function label(): string\n    {\n        return 'pay';\n    }\n}"),
+        "{pay}"
+    );
+    // hibás cím: hiba, a fájl változatlan
+    let past = on.call(
+        9,
+        "modify",
+        json!({"file": "app/Pay.php", "edits": "@@ 999 = x();"}),
+    );
+    assert_eq!(past["isError"], json!(true), "{past}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("app/Pay.php")).unwrap(),
+        pay
+    );
+    // üres szerkesztés: hiba (nem olvas a stdin-ről — az itt a protokoll-csatorna)
+    let empty = on.call(
+        10,
+        "modify",
+        json!({"file": "app/Pay.php", "edits": "  \n"}),
+    );
+    assert_eq!(empty["isError"], json!(true), "{empty}");
+    // a `--`-val kezdődő tartalomsor tartalom marad, és a projekt-gyökér sem vész el
+    std::fs::write(dir.join("notes.txt"), "a\nb\n").unwrap();
+    let dashes = on.call(
+        11,
+        "modify",
+        json!({"file": "notes.txt", "edits": "@@ 1 =\n--project\n-- x"}),
+    );
+    assert_ne!(dashes["isError"], json!(true), "{dashes}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("notes.txt")).unwrap(),
+        "--project\n-- x\nb\n"
+    );
+    // több fájl egy hívásban, és a próba nem ír
+    let dry = on.call(
+        12,
+        "modify",
+        json!({"edits": "@@ file notes.txt\n@@ $ > c\n@@ file app/Pay.php\n@@ label{} = return 'x';", "dry": true}),
+    );
+    assert_ne!(dry["isError"], json!(true), "{dry}");
+    assert!(text(&dry).contains("would modify notes.txt@"), "{dry}");
+    assert!(text(&dry).contains("would modify app/Pay.php@"), "{dry}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("notes.txt")).unwrap(),
+        "--project\n-- x\nb\n"
+    );
+    // az undo a `modify` lépéseit is visszaveszi
+    let undone = on.call(13, "undo", json!({}));
+    assert_ne!(undone["isError"], json!(true), "{undone}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("notes.txt")).unwrap(),
+        "a\nb\n"
+    );
+    let undone = on.call(14, "undo", json!({}));
+    assert_ne!(undone["isError"], json!(true), "{undone}");
+    assert!(
+        !std::fs::read_to_string(dir.join("app/Pay.php"))
+            .unwrap()
+            .contains("label")
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

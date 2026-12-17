@@ -232,6 +232,7 @@ pub(crate) fn parse_modify(args: &[String]) -> Result<CliArgs> {
     let mut request = crate::modify::ModifyRequest::default();
     let mut project = None;
     let mut lines: Vec<String> = Vec::new();
+    let mut write = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -241,7 +242,7 @@ pub(crate) fn parse_modify(args: &[String]) -> Result<CliArgs> {
                 request.diff = true;
                 request.dry = true;
             }
-            "--write" => request.dry = false,
+            "--write" => write = true,
             "--force" => request.force = true,
             "--" => lines.extend(it.by_ref().cloned()),
             // ismeretlen kapcsoló: hiba (a `--`-sal kezdődő tartalomsor a `--` után jöhet)
@@ -252,8 +253,8 @@ pub(crate) fn parse_modify(args: &[String]) -> Result<CliArgs> {
             _ => lines.push(arg.clone()),
         }
     }
-    // `--diff --write`: diff és írás együtt
-    if args.iter().any(|a| a == "--write") {
+    // `--diff --write`: diff és írás együtt (csak a kapcsoló, a `--` utáni tartalomsor nem)
+    if write {
         request.dry = false;
     }
     request.edits = lines.join("\n");
@@ -263,6 +264,56 @@ pub(crate) fn parse_modify(args: &[String]) -> Result<CliArgs> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn modify_request(args: &[&str]) -> (crate::modify::ModifyRequest, Option<String>) {
+        let args: Vec<String> = args.iter().map(|x| (*x).to_owned()).collect();
+        match parse_modify(&args).unwrap() {
+            CliArgs::Modify { request, project } => (request, project),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn modify_takes_the_file_then_edit_lines_and_options_anywhere() {
+        let (r, project) = modify_request(&[
+            "a.php@7f3a",
+            "@@ 1 = x",
+            "--dry",
+            "@@ 2 -",
+            "--project",
+            "web",
+        ]);
+        assert_eq!(r.file.as_deref(), Some("a.php@7f3a"));
+        assert_eq!(r.edits, "@@ 1 = x\n@@ 2 -");
+        assert!(r.dry && !r.diff && !r.force);
+        assert_eq!(project.as_deref(), Some("web"));
+        let (r, _) = modify_request(&["@@ file a.php", "@@ 1 -"]);
+        assert_eq!(r.file, None);
+        assert_eq!(r.edits, "@@ file a.php\n@@ 1 -");
+    }
+
+    #[test]
+    fn modify_diff_is_a_dry_run_unless_write_is_given() {
+        let (r, _) = modify_request(&["a.php", "@@ 1 -", "--diff"]);
+        assert!(r.diff && r.dry);
+        let (r, _) = modify_request(&["a.php", "@@ 1 -", "--diff", "--write", "--force"]);
+        assert!(r.diff && !r.dry && r.force);
+    }
+
+    #[test]
+    fn after_a_double_dash_every_argument_is_an_edit_line() {
+        let (r, _) = modify_request(&["a.txt", "--dry", "--", "@@ 1 =", "--write", "--project"]);
+        assert!(
+            r.dry,
+            "a `--write` content line must not switch the dry run off"
+        );
+        assert_eq!(r.edits, "@@ 1 =\n--write\n--project");
+        let args: Vec<String> = ["a.txt", "@@ 1 = x", "--bogus"]
+            .iter()
+            .map(|x| (*x).to_owned())
+            .collect();
+        assert!(parse_modify(&args).is_err());
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| (*x).to_owned()).collect()

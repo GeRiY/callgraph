@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use super::params::{GenerateParams, RenameParams, UndoParams};
+use super::params::{GenerateParams, ModifyParams, RenameParams, UndoParams};
 use super::request::ShowQuery;
 use super::runner::QueryRunner;
 use crate::skill::SkillHome;
@@ -84,6 +84,10 @@ impl QueryRunner for HintRunner {
 
     fn undo(&self, params: &UndoParams) -> Result<String, String> {
         self.inner.undo(params)
+    }
+
+    fn modify(&self, params: &ModifyParams) -> Result<String, String> {
+        self.inner.modify(params)
     }
 }
 
