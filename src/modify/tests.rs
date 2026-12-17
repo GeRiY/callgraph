@@ -1173,6 +1173,21 @@ fn random_edits_match_the_reference_and_undo_restores_the_original() {
     }
 }
 
+/// A próba fejléce a mostani (változatlan) fájl verzióját adja: azt visszaadva a következő hívás ír.
+#[test]
+fn a_dry_run_reports_the_current_version_that_can_be_passed_back() {
+    let f = Fixture::pay();
+    let request = ModifyRequest {
+        dry: true,
+        ..f.request(Some("app/Pay.php"), "@@ 16 s/total/sum/")
+    };
+    let out = f.run_request(&request).unwrap();
+    let rev = guard::revision(PAY);
+    assert!(out[0].contains(&format!("app/Pay.php@{rev}")), "{out:?}");
+    f.run(&format!("app/Pay.php@{rev}"), "@@ 16 s/total/sum/");
+    assert!(f.get("app/Pay.php").contains("->sum;"));
+}
+
 // ───────────────────────────── automatikus import ─────────────────────────────
 
 const COMPOSER: &str = r#"{"autoload":{"psr-4":{"App\\":"app/"}}}"#;

@@ -203,7 +203,7 @@ Frissítés (a GitHub Releases-ből; a projects.json, a lang, az errors.jsonl, a
   a DO_NOT_TRACK=1 az opt-in telemetriát is leállítja. A CALLGRAPH_COUNT=1 a DO_NOT_TRACK ellenére visszakapcsolja a
   napi számlálást (csak a callgraph-ét; a telemetria kikapcsolva marad).
 
-Kódgenerátor (fájlt ír; az MCP `generate`, `rename` és `undo` eszköz alapból ki van, a szervert --generate kapcsolóval vagy CALLGRAPH_GENERATE=1-gyel kell indítani):
+Kódgenerátor (fájlt ír; az MCP `generate`, `rename`, `modify` és `undo` eszköz alapból ki van, a szervert --generate kapcsolóval vagy CALLGRAPH_GENERATE=1-gyel kell indítani):
   bash ~/.claude/skills/callgraph/callgraph.sh gen '<kif>' [--dry] [--write <fájl> | --into <fájl>[::Osztály] [--after <metódus>] | --replace <fájl>(:L<a>-L<b> | ::<metódus>) [--expect <sha256-előtag>]] [--project alias]
     Egy sort ír ki (mi íródott, a mentés, `unresolved: Foo` a nem importálható nevekre); kódot csak a --dry ír ki (cél nélkül
     ez az alap). Fájlt soha nem ír felül (a --write létezőt elutasít); a meglévő fájl minden módosítása előtt mentés készül:
@@ -245,6 +245,13 @@ Kódgenerátor (fájlt ír; az MCP `generate`, `rename` és `undo` eszköz alapb
     route-nevek ('profile.*' = az egész csoport, resource route-ok ->names()-szel), PHP-osztályok (fájl-áthelyezés, use,
     ::class, típusok), PHP-metódusok (feloldott hívások, felülírások, route-akciók) PHP / Blade / JS / Vue fájlokban; a
     dinamikus hivatkozást csak listázza; fájlonként egy sor; egy undo a teljes átnevezést visszavonja
+  bash ~/.claude/skills/callgraph/callgraph.sh modify <fájl>[@rev] '@@ <hol> <művelet> [szöveg]' … [--dry] [--diff] [--force] [--no-imports]
+    sorok szerkesztése cím alapján, régi/új szöveg nélkül; a szerkesztések argumentumként vagy a stdin-en, hosszabb szöveg az `@@` utáni sorokban;
+    hol: 42 | 42-45 | metódus | Osztály::metódus | metódus{} (törzs) | metódus:3 (a metódus 3. sora) | Osztály$ (az osztály vége) | 0 | $
+    művelet: = szöveg (csere; üres = törlés) | > szöveg (utána) | < szöveg (elé) | - (törlés; metódus a docblockkal) | s/régi/új/[g]
+    sorszám = a látott fájl (egy hívásban nincs újraszámolás); a behúzást a callgraph teszi; `@@ file <út>` = több fájl, mind vagy egy sem;
+    új szintaxishiba → semmi nem íródik (--force: mégis); a válasz: új sorszámok, `@rev` (visszaadva: változott fájlnál nem ír),
+    PHP: az egyértelmű osztályok importja, szignatúra-változásnál a hívók listája; egy undo a teljes hívást visszavonja
   bash ~/.claude/skills/callgraph/callgraph.sh undo [<fájl>]    a legutóbbi mentés visszaállítása (a fájlé, vagy a legutóbb módosítotté / csoporté); verem: minden undo egy írással lép vissza (fájlonként az utolsó 20)
 
 Kimenet-korlát: 400 sor fölött a mappás outline summary-ra, az egyfájlos metódus-indexre vált;

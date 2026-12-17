@@ -260,6 +260,7 @@ fn the_wrapper_forwards_every_subcommand_the_help_advertises() {
         "gen",
         "rename",
         "undo",
+        "modify",
         "uses",
         "deps",
         "stats",

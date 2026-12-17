@@ -272,7 +272,12 @@ impl<'a> Modifier<'a> {
         Ok(Prepared {
             report: FileReport {
                 rel: rel.clone(),
-                rev: guard::revision(&new_text),
+                // próbánál a fájl nem változik: a mostani verzió (ezt lehet a következő hívásban visszaadni)
+                rev: if request.dry {
+                    current_rev.clone()
+                } else {
+                    guard::revision(&new_text)
+                },
                 changed,
                 syntax,
                 ops: op_lines,

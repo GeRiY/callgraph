@@ -13,7 +13,7 @@ use crate::i18n::Lang;
 const SKILL: &str = include_str!("../../skill/SKILL.md");
 
 /// A `guide` témái: név → a beágyazott `skill/ref/<név>.md`.
-const TOPICS: [(&str, &str); 17] = [
+const TOPICS: [(&str, &str); 18] = [
     ("php", include_str!("../../skill/ref/php.md")),
     ("blade", include_str!("../../skill/ref/blade.md")),
     ("livewire", include_str!("../../skill/ref/livewire.md")),
@@ -28,6 +28,7 @@ const TOPICS: [(&str, &str); 17] = [
     ("python", include_str!("../../skill/ref/python.md")),
     ("go", include_str!("../../skill/ref/go.md")),
     ("gen", include_str!("../../skill/ref/gen.md")),
+    ("modify", include_str!("../../skill/ref/modify.md")),
     ("mcp", include_str!("../../skill/ref/mcp.md")),
     ("formats", include_str!("../../skill/ref/formats.md")),
     ("reference", include_str!("../../skill/ref/reference.md")),

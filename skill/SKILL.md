@@ -30,6 +30,7 @@ Question → call (each after `bash $CG`; `<dir>` may be `.`):
 - side effects: `trace <file>::<method> --effects`; call path: `trace A --to B`; what to read to change X: `trace X --budget`
 - a known line range: `<file> --lines 40-80`; procedural top-level code: `<file>::__top__ --body`
 - unfamiliar project: `profile`; after editing: `impact` (changed symbols, callers, tests)
+- change lines without old/new text: `modify <file> '@@ 42 = new line' '@@ charge{} < $this->guard();'` (line numbers as read, indentation added, one `undo`; `ref/modify.md`)
 
 <!-- mcp:output -->
 **Output:** paths are relative to the project root (`root:` line); `L12-30` = line range; `?` / `?::name` = receiver unknown, name-only match; `via X` = through an interface / parent. Above 400 lines a result becomes a summary: narrow the path, method or pattern first (`--full` prints everything, often 10k+ characters).
@@ -38,4 +39,4 @@ Question → call (each after `bash $CG`; `<dir>` may be `.`):
 
 ## Read next (only what the task needs)
 
-`ref/<name>.md` in this skill's directory: `php`, `blade`, `livewire`, `filament`, `js`, `jsx`, `vue`, `css`, `rust`, `swift`, `kotlin`, `python`, `go` (language notes), `formats` (every format and view, limits), `reference` (profile, notes, project aliases, recipes), `mcp`, `gen` (code generation).
+`ref/<name>.md` in this skill's directory: `php`, `blade`, `livewire`, `filament`, `js`, `jsx`, `vue`, `css`, `rust`, `swift`, `kotlin`, `python`, `go` (language notes), `formats` (every format and view, limits), `reference` (profile, notes, project aliases, recipes), `mcp`, `gen` (code generation), `modify` (editing lines by address).

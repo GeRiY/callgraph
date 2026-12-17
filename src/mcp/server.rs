@@ -451,7 +451,7 @@ impl CallgraphServer {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "The callgraph manual. `topic` = one reference file instead: php, blade, livewire, filament, js, jsx, vue, css, rust, swift, kotlin, python, go, gen, mcp, formats, reference. Example: {\"topic\": \"php\"}."
+        description = "The callgraph manual. `topic` = one reference file instead: php, blade, livewire, filament, js, jsx, vue, css, rust, swift, kotlin, python, go, gen, modify, mcp, formats, reference. Example: {\"topic\": \"php\"}."
     )]
     async fn guide(&self, Parameters(p): Parameters<GuideParams>) -> CallToolResult {
         let started = Instant::now();

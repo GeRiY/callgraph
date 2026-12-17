@@ -127,8 +127,9 @@ if [[ "${1:-}" == next ]]; then
 fi
 # kódgenerátor: `callgraph.sh gen '<kifejezés>' [--dry|--write|--into|--replace …]` → `callgraph gen …`;
 # biztonságos átnevezés: `callgraph.sh rename route|class|method <régi> <új> [--dry]` → `callgraph rename …`;
+# címzett sor-szerkesztés: `callgraph.sh modify <fájl>[@rev] '@@ <hol> <művelet>' …` → `callgraph modify …`;
 # a legutóbbi módosítás visszavonása (verem, lépésenként): `callgraph.sh undo [<fájl>]` → `callgraph undo …`
-if [[ "${1:-}" == gen || "${1:-}" == rename || "${1:-}" == undo ]]; then
+if [[ "${1:-}" == gen || "${1:-}" == rename || "${1:-}" == undo || "${1:-}" == modify ]]; then
     run_callgraph "$@"
 fi
 # verzió: `callgraph.sh --version|-V|version` → `callgraph --version` + a bináris helye (nem a show-súgó)

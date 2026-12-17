@@ -199,7 +199,7 @@ Update (from GitHub Releases; projects.json, lang, errors.jsonl, feedback.jsonl,
   DO_NOT_TRACK=1 also stops the opt-in telemetry. CALLGRAPH_COUNT=1 turns the daily count back on despite
   DO_NOT_TRACK (callgraph only; telemetry stays off).
 
-Code generator (writes files; the MCP `generate`, `rename` and `undo` tools are off unless the server runs with --generate or CALLGRAPH_GENERATE=1):
+Code generator (writes files; the MCP `generate`, `rename`, `modify` and `undo` tools are off unless the server runs with --generate or CALLGRAPH_GENERATE=1):
   bash ~/.claude/skills/callgraph/callgraph.sh gen '<expr>' [--dry] [--write <file> | --into <file>[::Class] [--after <method>] | --replace <file>(:L<a>-L<b> | ::<method>) [--expect <sha256-prefix>]] [--project alias]
     Prints one line (what was written, the backup, `unresolved: Foo` for names it could not import); code only with --dry
     (the default without a target). Never overwrites a file (--write refuses an existing one); every change to an existing
@@ -241,6 +241,13 @@ Code generator (writes files; the MCP `generate`, `rename` and `undo` tools are 
     route names ('profile.*' = whole group, resource routes via ->names()), PHP classes (file move, use, ::class, types),
     PHP methods (resolved calls, overrides, route actions) across PHP / Blade / JS / Vue; dynamic references are only
     listed; one line per file; one undo reverts the whole rename
+  bash ~/.claude/skills/callgraph/callgraph.sh modify <file>[@rev] '@@ <where> <op> [text]' … [--dry] [--diff] [--force] [--no-imports]
+    edit lines by address, no old/new text; edits as arguments or on stdin, longer text on the lines after `@@` (until the next);
+    where: 42 | 42-45 | method | Class::method | method{} (body) | method:3 (3rd line of the method) | Class$ (end of class) | 0 | $
+    op: = text (replace; empty = delete) | > text (after) | < text (before) | - (delete; a method with its docblock) | s/old/new/[g]
+    line numbers = the file as read (one call: no recounting); indentation added; `@@ file <path>` = several files, all or none;
+    a new syntax error → nothing written (--force: anyway); the answer: new line numbers, `@rev` to pass back (changed → refused),
+    PHP auto-import of unambiguous classes, callers listed when a signature changes; one undo reverts the call
   bash ~/.claude/skills/callgraph/callgraph.sh undo [<file>]    restore the newest backup (of the file, or of the last changed one / group); a stack: each undo steps one write further back (last 20 per file)
 
 Output limit: above 400 lines the directory outline switches to summary, the single-file one to a method index;

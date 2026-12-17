@@ -13,6 +13,7 @@ callgraph — code map for agents (PHP, JS/TS/Vue, Rust, Swift, Kotlin, Python, 
       --effects [--full]                      its side effects (db, event, queue, mail, http …) with file:line
       --to <B> | --budget [N]                 call path to B | what to read to change it in ~N tokens
   callgraph impact [--staged]                 what the git diff affects: callers, routes, pages, tests
+  callgraph modify <file> '@@ 42 = x'         edit lines by number or method
   callgraph profile                           architecture, layers, stack
 Any command: --project <dir|alias>; --full lifts the output cap; <path> --format json = machine output.
 Details: callgraph help <command> (show trace callers locate field impact profile uses deps gen rename note …);
