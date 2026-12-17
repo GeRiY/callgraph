@@ -47,7 +47,7 @@ impl FileSystem for RealFs {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(path, content)
+        write_atomic(path, content)
     }
 
     fn create_new(&self, path: &Path, content: &str) -> io::Result<()> {
@@ -92,6 +92,43 @@ impl FileSystem for RealFs {
 
     fn is_protected(&self, path: &Path) -> bool {
         crate::io::is_protected(path)
+    }
+}
+
+/// Atomikus felülírás: a tartalom egy ideiglenes fájlba kerül ugyanabba a mappába (a jogosultságok a régi fájléi),
+/// majd egy átnevezés cseréli le a régit — megszakadt írás (kill, áramszünet, tele lemez) után a fájl vagy a régi,
+/// vagy az új, sosem félig írt. Szimbolikus linket (a célja maradjon a helyén) és új fájlt közvetlenül ír; ha az
+/// átnevezés nem sikerül (pl. más fájlrendszer), szintén közvetlen írás.
+pub(crate) fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
+    use std::io::Write;
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_file() => meta,
+        _ => return std::fs::write(path, content),
+    };
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return std::fs::write(path, content);
+    };
+    let tmp = dir.join(format!(
+        ".{}.callgraph-{}.tmp",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    let written = (|| -> io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        std::fs::set_permissions(&tmp, meta.permissions())?;
+        std::fs::rename(&tmp, path)
+    })();
+    match written {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            let _ = std::fs::remove_file(&tmp);
+            std::fs::write(path, content)
+        }
     }
 }
 
@@ -206,4 +243,74 @@ pub struct Env<'a> {
     pub root: &'a Path,
     pub fs: &'a dyn FileSystem,
     pub clock: &'a dyn Clock,
+}
+
+#[cfg(test)]
+mod atomic_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("callgraph-atomic-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_existing_file_is_replaced_and_no_temp_file_is_left() {
+        let dir = temp_dir("replace");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "old\n").unwrap();
+        RealFs.write(&file, "new\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new\n");
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["a.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_file_and_its_folders_are_created() {
+        let dir = temp_dir("new");
+        let file = dir.join("x/y/b.txt");
+        RealFs.write(&file, "b").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "b");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permissions_are_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("perm");
+        let file = dir.join("run.sh");
+        std::fs::write(&file, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        RealFs.write(&file, "#!/bin/sh\necho hi\n").unwrap();
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_stays_a_link_and_its_target_changes() {
+        let dir = temp_dir("link");
+        let target = dir.join("real.txt");
+        let link = dir.join("link.txt");
+        std::fs::write(&target, "old").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        RealFs.write(&link, "new").unwrap();
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
