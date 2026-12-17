@@ -26,6 +26,9 @@ use crate::packages::frameworks::laravel::preset as laravel;
 /// A route-fájl, amelybe a preset a route-okat írja.
 const ROUTES_FILE: &str = "routes/web.php";
 
+/// Az API route-fájlja (`[api]`): a Laravel az URI-k elé az `/api` előtagot teszi.
+const API_ROUTES_FILE: &str = "routes/api.php";
+
 /// Hosszú szövegnek szokott mezőnevek (a `str` típusukra a `:text`-et javasoljuk).
 const LONG_TEXT: &[&str] = &[
     "body",
@@ -53,7 +56,7 @@ pub struct Planned {
 }
 
 impl Planned {
-    fn new_file(rel: String, text: String) -> Self {
+    pub(super) fn new_file(rel: String, text: String) -> Self {
         let lines = text.lines().count();
         Self {
             summary: crate::tf!("wrote {} ({} lines)", "írtam: {} ({} sor)", rel, lines),
@@ -80,9 +83,11 @@ pub struct Plan {
     pub model_file: Option<String>,
     /// A modell teljes osztályneve (a névtérből).
     pub model_class: String,
+    /// Az `[api]` kliens-ellenőrzései (`✓ client ↔ routes …`), a végén kiírva.
+    pub checks: Vec<String>,
 }
 
-fn read(env: Env<'_>, rel: &str) -> GenResult<String> {
+pub(super) fn read(env: Env<'_>, rel: &str) -> GenResult<String> {
     env.fs.read(&env.root.join(rel)).map_err(|e| {
         GenError::new(crate::tf!(
             "cannot read {}: {}",
@@ -93,7 +98,7 @@ fn read(env: Env<'_>, rel: &str) -> GenResult<String> {
     })
 }
 
-fn ensure_new(env: Env<'_>, rel: &str) -> GenResult<()> {
+pub(super) fn ensure_new(env: Env<'_>, rel: &str) -> GenResult<()> {
     if env.fs.exists(&env.root.join(rel)) {
         return Err(GenError::new(crate::tf!(
             "{} already exists — the preset never overwrites a file (nothing written)",
@@ -174,6 +179,8 @@ struct RoutesPlan {
     names: BTreeSet<String>,
     verified: BTreeSet<String>,
     skipped: Vec<String>,
+    /// Az érvényes `(ige, URI)` párok a fájlban (a meglévők és az újak): a kliens-ellenőrzés bemenete.
+    table: Vec<(String, String)>,
 }
 
 fn plan_routes(
@@ -183,6 +190,11 @@ fn plan_routes(
     ops: &[Op],
     controller_fqcn: &str,
 ) -> GenResult<RoutesPlan> {
+    let file = if names.api_prefix.is_empty() {
+        ROUTES_FILE
+    } else {
+        API_ROUTES_FILE
+    };
     let mut known: BTreeSet<String> = BTreeSet::new();
     let mut taken: Vec<(String, String)> = Vec::new();
     for path in walk_php(env.fs, env.root.join("routes")) {
@@ -194,7 +206,9 @@ fn plan_routes(
             if let Some(name) = route.name {
                 known.insert(name);
             }
-            taken.push((route.verb, route.uri));
+            if names.api_prefix.is_empty() || rel == file {
+                taken.push((route.verb, route.uri));
+            }
         }
     }
     let mut added: Vec<Op> = Vec::new();
@@ -211,6 +225,12 @@ fn plan_routes(
             added.push(*op);
         }
     }
+    let mut table = taken.clone();
+    table.extend(
+        added
+            .iter()
+            .map(|op| (op.verb().to_owned(), names.route_uri(*op))),
+    );
     let mut all = known.clone();
     all.extend(added.iter().map(|op| names.route_name(*op)));
     if added.is_empty() {
@@ -219,13 +239,14 @@ fn plan_routes(
             verified: known,
             names: all,
             skipped,
+            table,
         });
     }
 
-    let path = env.root.join(ROUTES_FILE);
+    let path = env.root.join(file);
     let existed = env.fs.exists(&path);
     let (mut lines, eol) = if existed {
-        split_lines(&read(env, ROUTES_FILE)?)
+        split_lines(&read(env, file)?)
     } else {
         (vec!["<?php".to_owned(), String::new()], "\n")
     };
@@ -277,7 +298,7 @@ fn plan_routes(
     let text = join_lines(&lines, eol);
     let mut verified = known;
     verified.extend(
-        laravel::routes_of(ROUTES_FILE, &text)
+        laravel::routes_of(file, &text)
             .into_iter()
             .filter_map(|route| route.name),
     );
@@ -294,14 +315,14 @@ fn plan_routes(
     let summary = crate::tf!(
         "{}: +{} routes ({}){}",
         "{}: +{} route ({}){}",
-        ROUTES_FILE,
+        file,
         added.len(),
         shown_names,
         place
     );
     Ok(RoutesPlan {
         file: Some(Planned {
-            rel: ROUTES_FILE.to_owned(),
+            rel: file.to_owned(),
             text,
             shown: block,
             summary,
@@ -309,6 +330,7 @@ fn plan_routes(
         names: all,
         verified,
         skipped,
+        table,
     })
 }
 
@@ -399,8 +421,17 @@ pub fn build(env: Env<'_>, spec: &Spec) -> GenResult<Plan> {
         psr4.namespace_of(rel)
             .unwrap_or_else(|| fallback.to_owned())
     };
-    let controller_rel = format!("app/Http/Controllers/{}.php", names.controller);
-    let controller_ns = ns_of(&controller_rel, "App\\Http\\Controllers");
+    let api = spec.options.api;
+    let controller_rel = format!(
+        "app/Http/Controllers/{}{}.php",
+        if api { "Api/" } else { "" },
+        names.controller
+    );
+    let base_ns = ns_of("app/Http/Controllers/X.php", "App\\Http\\Controllers");
+    let controller_ns = ns_of(
+        &controller_rel,
+        &format!("{base_ns}{}", if api { "\\Api" } else { "" }),
+    );
     let request_ns = ns_of("app/Http/Requests/X.php", "App\\Http\\Requests");
     let model_file = [
         format!("app/Models/{}.php", names.model),
@@ -425,6 +456,7 @@ pub fn build(env: Env<'_>, spec: &Spec) -> GenResult<Plan> {
         names: &names,
         model_ns: &model_ns,
         request_ns: &request_ns,
+        base_ns: &base_ns,
         has_index: routes.names.contains(&names.route_name(Op::Index)),
     };
 
@@ -537,6 +569,23 @@ pub fn build(env: Env<'_>, spec: &Spec) -> GenResult<Plan> {
     plan.route_names = routes.names;
     plan.verified_routes = routes.verified;
 
+    // `[api]`: Inertia-oldalak helyett a bootstrap/app.php és a kliens (composable)
+    if api {
+        super::api::finish(
+            env,
+            spec,
+            &names,
+            &super::api::Inputs {
+                request_texts: &request_texts,
+                table: &routes.table,
+                npm: &npm,
+                facts,
+            },
+            &mut plan,
+        )?;
+        plan.notes.extend(found.notes);
+        return Ok(plan);
+    }
     // 4. oldalak
     let dir = pages_dir(env);
     // az oldalak a Vue-generátor SFC-útján épülnek (modell → script / template emitter → builder)

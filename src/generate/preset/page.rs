@@ -116,7 +116,7 @@ fn default_value(field: &Field, ts: bool) -> String {
 }
 
 /// A mező nyelvfüggetlen típusa (az opcionális `opt<…>`): a TS-típust a közös `vue::types::ts_type` adja.
-fn field_type(field: &Field) -> TypeRef {
+pub(super) fn field_type(field: &Field) -> TypeRef {
     let base = match field.ty {
         FieldType::Int => TypeRef::Int,
         FieldType::Float => TypeRef::Float,

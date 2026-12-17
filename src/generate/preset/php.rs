@@ -168,6 +168,8 @@ pub struct ControllerCtx<'a> {
     pub request_ns: &'a str,
     /// Van-e index route (akkor a mentés után oda irányít, különben `back()`).
     pub has_index: bool,
+    /// Az alap `Controller` névtere (az `Api\` almappás controllernek import kell hozzá).
+    pub base_ns: &'a str,
 }
 
 impl ControllerCtx<'_> {
@@ -193,8 +195,77 @@ impl ControllerCtx<'_> {
         }
     }
 
+    /// `[api]`: JSON-controller (nincs Inertia / átirányítás).
+    fn api(&self) -> bool {
+        !self.names.api_prefix.is_empty()
+    }
+
+    fn api_imports(&self, op: Op) -> Vec<String> {
+        let mut out = vec![
+            if op == Op::Destroy {
+                "Illuminate\\Http\\Response"
+            } else {
+                "Illuminate\\Http\\JsonResponse"
+            }
+            .to_owned(),
+            self.model_fqcn(),
+        ];
+        match op {
+            Op::Store => out.push(qualify(self.request_ns, &self.store_request())),
+            Op::Update => out.push(qualify(self.request_ns, &self.update_request())),
+            _ => {}
+        }
+        out
+    }
+
+    fn api_method(&self, op: Op) -> Member {
+        let n = self.names;
+        let (model, var) = (&n.model, &n.var);
+        let json = named("JsonResponse");
+        match op {
+            Op::Store => method(
+                "store",
+                vec![param("request", &self.store_request())],
+                json,
+                format!(
+                    "${var} = {model}::create($request->validated());\n\nreturn response()->json(${var}, 201);"
+                ),
+            ),
+            Op::Show => method(
+                "show",
+                vec![param(var, model)],
+                json,
+                format!("return response()->json(${var});"),
+            ),
+            Op::Update => method(
+                "update",
+                vec![param("request", &self.update_request()), param(var, model)],
+                json,
+                format!(
+                    "${var}->update($request->validated());\n\nreturn response()->json(${var});"
+                ),
+            ),
+            Op::Destroy => method(
+                "destroy",
+                vec![param(var, model)],
+                named("Response"),
+                format!("${var}->delete();\n\nreturn response()->noContent();"),
+            ),
+            // az API-nak nincs create / edit; az index az alap
+            Op::Index | Op::Create | Op::Edit => method(
+                "index",
+                Vec::new(),
+                json,
+                format!("return response()->json({model}::query()->latest()->paginate(15));"),
+            ),
+        }
+    }
+
     /// Az importok (teljes osztálynevek), amelyeket a művelet kér.
     pub fn imports(&self, op: Op) -> Vec<String> {
+        if self.api() {
+            return self.api_imports(op);
+        }
         let mut out = Vec::new();
         match op {
             Op::Index | Op::Create | Op::Show | Op::Edit => {
@@ -218,6 +289,9 @@ impl ControllerCtx<'_> {
 
     /// A művelet metódusa az AST-ben (a törzs nyers PHP, a kiírást a `PhpEmitter` végzi).
     pub fn method(&self, op: Op) -> Member {
+        if self.api() {
+            return self.api_method(op);
+        }
         let n = self.names;
         let (model, var) = (&n.model, &n.var);
         match op {
@@ -292,7 +366,10 @@ impl ControllerCtx<'_> {
 
     /// A teljes új controller-fájl.
     pub fn file(&self, strict: bool, namespace: &str, ops: &[Op]) -> String {
-        let imports: Vec<String> = ops.iter().flat_map(|op| self.imports(*op)).collect();
+        let mut imports: Vec<String> = ops.iter().flat_map(|op| self.imports(*op)).collect();
+        if self.api() {
+            imports.push(qualify(self.base_ns, "Controller"));
+        }
         let mut decl = TypeDecl::new(TypeKind::Class, &self.names.controller);
         decl.extends = vec![named("Controller")];
         decl.members = self.members(ops);

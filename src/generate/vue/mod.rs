@@ -147,6 +147,9 @@ pub(crate) use check::{Problem, check_script_file, check_vue};
 pub(crate) use html_gen::is_html_file;
 pub(crate) use html_scan::check_html;
 pub(crate) use project::{CodeStyle, VueProject};
+// a preset kliens-composable-jéhez: a script-emitter és a composable-fájl váza
+pub(crate) use builder::composable_file;
+pub(crate) use script::ScriptEmitter;
 
 /// A projekt Vue-stílusa a preset számára: TypeScript-e, pontosvesszős-e, és a behúzás-egység.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

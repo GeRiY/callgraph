@@ -30,6 +30,22 @@
 //! szerint találja (`value` + `onChange` → input, `message` / `error` → hiba, `htmlFor` / `value` → címke, `*Button` → gomb,
 //! `*Layout` → layout), vagy a `gen.toml` `[components]`; fordítás csak akkor, ha egy meglévő oldal `const { t } = useXxx()`-t hív.
 //!
+//! # REST API (`[api]`)
+//! `laravel:Contact[api]>index+show+create(name:str,email?:email)+edit+destroy` (`[api,prefix=v1]` → `/api/v1/contacts`,
+//! route-nevek `api.v1.contacts.*`; `client=ts|js|none`; `auth` még nem). Inertia-oldalak helyett (a `create` = `store`, az
+//! `edit` = `update`, nincs `create` / `edit` route):
+//! - a kérések ugyanazok (`Store<M>Request` / `Update<M>Request`);
+//! - `app/Http/Controllers/Api/<M>Controller.php`: JSON-válaszok (`index` → `paginate(15)`, `store` → 201, `destroy` →
+//!   `noContent()`), az alap `Controller` importjával;
+//! - `routes/api.php`: egy explicit sor akciónként (a fájlban az URI az `/api` nélkül áll, a Laravel teszi elé); a
+//!   meglévő nevű / ige+URI-jú route-ot kihagyja és jelzi; a fájl hiányában létrejön;
+//! - `bootstrap/app.php` (Laravel 11): az `->withRouting(` hívásba `api: __DIR__.'/../routes/api.php',` (a kikommentezett
+//!   sor visszaáll); `bootstrap/app.php` nélkül (Laravel ≤ 10) csak egy sor megjegyzés;
+//! - `resources/js/composables/use<Ms>.ts|js`: `<M>` / `<M>Input` típus (TS interface, JS JSDoc), `items` / `item` /
+//!   `loading` / `errors` és `load` / `get` / `create` / `update` / `remove` (axios, ha a `package.json`-ban van, különben
+//!   `fetch`; 422 → `errors`); a Vue-generátor composable-emitterén, a projekt stílusában (TS: `tsconfig.json` / `lang="ts"`).
+//! Ellenőrzés: `✓ client ↔ routes (N calls)` (a kliens minden hívása egy route) és `✓ payload ↔ rules (N fields)`.
+//!
 //! # Tranzakció és undo
 //! Előbb minden fájl teljes új szövege elkészül és ellenőrződik (PHP: mago, Vue: oxc / tag-egyensúly), és csak ezután
 //! íródik ki mind — egyetlen hiba esetén semmi. A meglévő fájlok előtt mentés készül, és egy napló (`.callgraph/
@@ -42,6 +58,7 @@
 //! figyelmeztetés (nem hiba): nem oszlop a migrációkban, nincs a `$fillable`-ben; hiányzó modellt jelzi (migrációt nem
 //! generál).
 
+mod api;
 mod check;
 mod columns;
 mod page;
@@ -51,6 +68,8 @@ mod spec;
 mod ui;
 mod ui_react;
 
+#[cfg(test)]
+mod api_tests;
 #[cfg(test)]
 mod react_tests;
 #[cfg(test)]
@@ -97,6 +116,7 @@ impl<'a> PresetGenerator<'a> {
         }
         let mut tail = plan.notes.clone();
         tail.extend(check::self_check(&plan));
+        tail.extend(plan.checks.iter().cloned());
         tail.extend(check::model_notes(
             self.env,
             &plan,

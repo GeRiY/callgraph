@@ -114,11 +114,23 @@ pub struct ActionSpec {
     pub fields: Vec<Field>,
 }
 
+/// A `[api]` kliens-kimenete (`client=`): TypeScript, JavaScript, vagy semmi (csak szerver).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Client {
+    Ts,
+    Js,
+    None,
+}
+
 /// A `[..]` kapcsolók.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Options {
     pub auth: bool,
     pub prefix: Option<String>,
+    /// `[api]`: REST API (JSON controller + `routes/api.php` + kliens) Inertia-oldalak helyett.
+    pub api: bool,
+    /// `client=ts|js|none`; `None` = a projekt stílusa szerint.
+    pub client: Option<Client>,
 }
 
 /// A teljes kifejezés.
@@ -179,7 +191,11 @@ impl Spec {
             };
             ops.extend(own.iter().copied());
         }
-        ops.into_iter().collect()
+        // az API-nak nincs create / edit oldala (se route-ja)
+        let api = self.options.api;
+        ops.into_iter()
+            .filter(|op| !(api && matches!(op, Op::Create | Op::Edit)))
+            .collect()
     }
 }
 
@@ -271,6 +287,21 @@ fn parse_options(text: &str) -> GenResult<Options> {
     for item in text.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         match item.split_once('=') {
             None if item == "auth" => options.auth = true,
+            None if item == "api" => options.api = true,
+            Some(("client", value)) => {
+                options.client = Some(match value.trim() {
+                    "ts" => Client::Ts,
+                    "js" => Client::Js,
+                    "none" => Client::None,
+                    other => {
+                        return Err(bad(crate::tf!(
+                            "bad client `{}` (ts, js, none)",
+                            "hibás kliens: `{}` (ts, js, none)",
+                            other
+                        )));
+                    }
+                });
+            }
             Some(("prefix", value)) => {
                 let value = value.trim().trim_matches('/');
                 let ok = !value.is_empty()
@@ -288,12 +319,26 @@ fn parse_options(text: &str) -> GenResult<Options> {
             }
             _ => {
                 return Err(bad(crate::tf!(
-                    "unknown option `{}` (known: auth, prefix=<path>)",
-                    "ismeretlen kapcsoló: `{}` (van: auth, prefix=<út>)",
+                    "unknown option `{}` (known: auth, prefix=<path>, api, client=ts|js|none)",
+                    "ismeretlen kapcsoló: `{}` (van: auth, prefix=<út>, api, client=ts|js|none)",
                     item
                 )));
             }
         }
+    }
+    if options.client.is_some() && !options.api {
+        return Err(bad(crate::t!(
+            "`client=` needs the `api` option",
+            "a `client=` az `api` kapcsolót várja"
+        )
+        .to_owned()));
+    }
+    if options.api && options.auth {
+        return Err(bad(crate::t!(
+            "`auth` is not supported with `api` yet (add the middleware to routes/api.php by hand)",
+            "az `auth` még nem használható az `api`-val (a middleware-t add a routes/api.php-hoz kézzel)"
+        )
+        .to_owned()));
     }
     Ok(options)
 }
@@ -449,6 +494,8 @@ pub struct Names {
     pub uri: String,
     /// `admin.fees` (a route-nevek előtagja)
     pub route: String,
+    /// `/api` az `[api]` presetnél (a Laravel ezt teszi a `routes/api.php` URI-jai elé), különben üres
+    pub api_prefix: String,
 }
 
 fn capitalize(word: &str) -> String {
@@ -478,6 +525,11 @@ impl Names {
             ),
             None => (format!("/{slug}"), slug),
         };
+        let (route, api_prefix) = if spec.options.api {
+            (format!("api.{route}"), "/api".to_owned())
+        } else {
+            (route, String::new())
+        };
         Self {
             model: spec.model.clone(),
             var: lower_first(&spec.model),
@@ -486,6 +538,7 @@ impl Names {
             controller: format!("{}Controller", spec.model),
             uri,
             route,
+            api_prefix,
         }
     }
 
@@ -500,6 +553,7 @@ impl Names {
     }
 
     /// A művelet URI-ja (`/fees/{fee}/edit`).
+    /// A művelet URI-ja a route-fájlban (`/fees/{fee}/edit`; API-nál az `/api` nélkül, ahogy a fájlban áll).
     pub fn route_uri(&self, op: Op) -> String {
         match op {
             Op::Index | Op::Store => self.uri.clone(),
@@ -507,6 +561,11 @@ impl Names {
             Op::Show | Op::Update | Op::Destroy => format!("{}/{{{}}}", self.uri, self.var),
             Op::Edit => format!("{}/{{{}}}/edit", self.uri, self.var),
         }
+    }
+
+    /// A kérhető teljes URI (`/api/v1/fees/{fee}`): az `/api` előtaggal együtt.
+    pub fn full_uri(&self, op: Op) -> String {
+        format!("{}{}", self.api_prefix, self.route_uri(op))
     }
 }
 
