@@ -6,6 +6,40 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+## [1.7.0] — 2026-12-17
+
+### Új
+
+- **A `callgraph.sh modify` sorcímek alapján szerkeszti a fájlokat:** meglévő fájlt módosíthatsz a régi szöveg
+  idézése nélkül. A szerkesztések alakja `@@ <hol> <művelet> [szöveg]`, argumentumként vagy stdin-en adhatók meg; a
+  szöveg a következő `@@`-ig tart. Címek: egy sor (`42`), tartomány (`42-45`), metódus (`method`, `Class::method`),
+  metódus törzse (`method{}`), a metódus egy sora (`method:3`), az osztály vége (`Class$`), a fájl eleje és vége (`0`,
+  `$`). Műveletek: `=` csere, `>` beszúrás utána, `<` beszúrás elé, `-` törlés (a metódus a docblockjával együtt
+  törlődik), `s/régi/új/[g]` szó szerinti csere. A sorszámok mindig a beolvasott fájlra vonatkoznak, így több
+  szerkesztés fér egy hívásba újraszámolás nélkül; a behúzást a program adja hozzá; a `@@ file <path>` több fájlt
+  szerkeszt egy hívásban (vagy mind, vagy egyik sem). A válasz a fájlnevet `@rev`-vel zárja (`app/Pay.php@d4af`):
+  add vissza, és ha közben változott a fájl, semmi nem íródik ki. Az új szintaktikai hibát elutasítja (a `--force`
+  mégis kiírja); a `--dry` és a `--diff` csak előnézet. A CRLF sorvégeket, a BOM-ot és a záró újsort megtartja.
+  Minden változásról mentés készül, és egyetlen `undo` az egész hívást visszaállítja. PHP-ban az új kódban használt
+  osztályokat automatikusan importálja, ha a név egyértelmű (a `--no-imports` kikapcsolja; a nem egyértelmű neveket
+  listázza). Ha egy szerkesztés egy metódus paramétereit vagy visszatérési típusát változtatja, a válasz felsorolja a
+  hívóit.
+- **`modify` MCP-n át:** opt-in `modify` eszköz a `file`, `edits`, `dry`, `force`, `imports` és `project` mezőkkel.
+  Csak akkor érhető el, ha a szerver `--generate`-tel (vagy `CALLGRAPH_GENERATE=1`-gyel) fut, a `generate`, `rename`
+  és `undo` mintájára. A szerver megjegyzi, a fájl melyik változatát mutatta, és elutasítja a sorszámos szerkesztést,
+  ha a fájl azóta változott. Az `undo` a `modify`-t is visszaállítja. A használati útmutató: `guide {topic: "modify"}`
+  (`skill/ref/modify.md`).
+
+### Változás
+
+- **A `gen`, `rename` és `modify` atomikusan írja a fájlokat:** az új tartalom egy ideiglenes fájlba kerül, ami aztán
+  leváltja az eredetit (a jogosultságok megmaradnak), így a megszakadt írás sosem hagy félig megírt fájlt.
+- **A `--uses` megmondja, hogyan látod az egészet:** a „+N in M files” túlcsordulás-sor (MCP `search`, `uses` fajta)
+  mostantól jelzi, hogy a `--full` (`full: true`) mindet listázza.
+- **A `--compact` a `--grep`-en kód nélkül listázza a hívókat:** a kifejezetten megadott `--compact` (MCP
+  `find_callers`, `compact: true`) hívónként egy sort ír a sorszámaival (`Many::run()  L10, L11, L12`), a hívás
+  helyének kódja nélkül. A könyvtár-grep alapértelmezett compact alakja továbbra is megtartja a kódot.
+
 ### Javítás
 
 - **PHP: a másik objektum típusos property-jén át érkező hívások is megvannak:** a `$this->effects->mailer->send()`
@@ -2039,7 +2073,8 @@ Első kiadás.
 - Beépített frissítés: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Előre fordított csomagok macOS-re (arm64, x86_64), Linuxra (x86_64, ARM64, statikus musl) és Windowsra.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.6.1...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.7.0...develop
+[1.7.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.7.0
 [1.6.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.6.1
 [1.6.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.6.0
 [1.5.2]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.2

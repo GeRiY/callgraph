@@ -5,6 +5,38 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+## [1.7.0] — 2026-12-17
+
+### Added
+
+- **`callgraph.sh modify` edits files by line address:** change existing files without quoting the old text. Edits are
+  `@@ <where> <op> [text]`, given as arguments or on stdin; the text runs until the next `@@`. Addresses: a line
+  (`42`), a range (`42-45`), a method (`method`, `Class::method`), a method body (`method{}`), a line of a method
+  (`method:3`), the end of a class (`Class$`), and the start or end of the file (`0`, `$`). Operations: `=` replace,
+  `>` insert after, `<` insert before, `-` delete (a method goes with its docblock), `s/old/new/[g]` literal replace.
+  Line numbers always refer to the file as you read it, so several edits fit in one call without recounting;
+  indentation is added for you; `@@ file <path>` edits several files in one call (all or nothing). The answer ends the
+  file name with `@rev` (`app/Pay.php@d4af`): pass it back and nothing is written if the file changed meanwhile. A new
+  syntax error is refused (`--force` writes anyway); `--dry` and `--diff` only preview. CRLF line endings, a BOM and
+  the final newline are kept. Every change is backed up, and one `undo` reverts the whole call. In PHP, classes used in
+  the new code are imported automatically when the name is unambiguous (`--no-imports` turns it off; ambiguous names
+  are listed). When an edit changes a method's parameters or return type, the answer lists its callers.
+- **`modify` over MCP:** an opt-in `modify` tool with the fields `file`, `edits`, `dry`, `force`, `imports` and
+  `project`. It is only available when the server runs with `--generate` (or `CALLGRAPH_GENERATE=1`), like `generate`,
+  `rename` and `undo`. The server remembers which version of a file it showed you and refuses line-numbered edits if
+  the file changed since. `undo` also reverts `modify`. The usage guide is `guide {topic: "modify"}`
+  (`skill/ref/modify.md`).
+
+### Changed
+
+- **Files written by `gen`, `rename` and `modify` are written atomically:** the new content goes to a temporary file
+  that then replaces the original (permissions are kept), so an interrupted write never leaves a half-written file.
+- **`--uses` tells how to see everything:** the "+N in M files" overflow line (MCP `search` kind `uses`) now says that
+  `--full` (`full: true`) lists all of them.
+- **`--compact` on `--grep` lists callers without code:** an explicit `--compact` (MCP `find_callers` with
+  `compact: true`) prints one line per caller with its line numbers (`Many::run()  L10, L11, L12`), without the
+  call-site code. The default compact form of a directory grep still keeps the code.
+
 ### Fixed
 
 - **PHP: calls through a typed property of another object are found:** a method called as
@@ -1914,7 +1946,8 @@ First release.
 - Built-in update: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Prebuilt packages for macOS (arm64, x86_64), Linux (x86_64, ARM64, static musl) and Windows.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.6.1...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.7.0...develop
+[1.7.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.7.0
 [1.6.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.6.1
 [1.6.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.6.0
 [1.5.2]: https://github.com/GeRiY/callgraph/releases/tag/v1.5.2
