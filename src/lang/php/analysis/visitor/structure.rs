@@ -125,6 +125,16 @@ fn walk_statements(
                 walk_statements(parsed, ns.statements(), &mut inner, b);
             }
             Statement::Use(u) => collect_use(u, resolver, b),
+            // fájl szintű `return new class … { … };` (Laravel-migráció) / kifejezés: a névtelen osztály metódusai
+            Statement::Return(_) | Statement::Expression(_) => {
+                let collector = AnonymousCollector {
+                    parsed,
+                    resolver: resolver.clone(),
+                    closure_depth: AtomicUsize::new(0),
+                    saw_anonymous: AtomicBool::new(false),
+                };
+                walker::walk_statement(&collector, st, b);
+            }
             Statement::Function(_) | Statement::If(_) | Statement::Block(_) => {
                 nested_functions(parsed, st, resolver, b)
             }

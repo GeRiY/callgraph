@@ -61,6 +61,10 @@ impl BodyShape for Braces {
         let open = (sig..end)
             .find(|&i| code_of(&lines[i]).ends_with('{'))
             .or_else(|| (sig..end).find(|&i| lines[i].contains('{')))?;
+        // kifejezés-törzsű nyíl (`const f = () => use(…, (x) => {`): nincs saját `{}` törzse, a beágyazott blokk nem az övé
+        if expression_arrow(&lines[sig..=open.min(end.saturating_sub(1))]) {
+            return None;
+        }
         let close = end.checked_sub(1)?;
         if open >= close {
             return None;
@@ -100,6 +104,28 @@ impl BodyShape for Indented {
     }
 }
 
+/// Az utolsó, nulladik zárójel-mélységű `=>` után nem `{` áll: kifejezés-törzsű nyíl-függvény.
+fn expression_arrow(head: &[String]) -> bool {
+    let mut depth = 0i32;
+    let mut after = String::new();
+    let mut seen = false;
+    let text: Vec<char> = head
+        .iter()
+        .flat_map(|l| code_of(l).chars().chain(std::iter::once(' ')))
+        .collect();
+    for (i, &c) in text.iter().enumerate() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            '=' if depth == 0 && text.get(i + 1) == Some(&'>') => {
+                seen = true;
+                after = text[i + 2..].iter().collect();
+            }
+            _ => {}
+        }
+    }
+    seen && !after.trim_start().starts_with('{')
+}
 /// A sor kódja a záró megjegyzés nélkül, a végéről levágott szóközökkel.
 fn code_of(line: &str) -> &str {
     let trimmed = line.trim_end();
@@ -162,6 +188,8 @@ impl Scope<'_> {
             Addr::Method(name) => {
                 let method = self.method(edit, name)?;
                 let (sig, end) = self.method_span(edit, method)?;
+                // a TS túlterhelés-szignatúrák (`f(a): T;`) a megvalósítással együtt mozognak / törlődnek
+                let sig0 = self.overload_start(sig, &method.name);
                 let label = Some(display(method));
                 Ok(match edit.action {
                     // új tag a metódus után / elé: üres sorral elválasztva, a metódus behúzásával
@@ -172,12 +200,12 @@ impl Scope<'_> {
                     .labeled(label),
                     Action::Before(_) => Target {
                         pad_after: true,
-                        ..Target::point(self.lead_start(sig), leading(&self.lines[sig]).to_owned())
+                        ..Target::point(self.lead_start(sig0), leading(&self.lines[sig]).to_owned())
                     }
                     .labeled(label),
                     // a törléskor a docblock és egy határoló üres sor is megy
                     Action::Delete => {
-                        let mut start = self.lead_start(sig);
+                        let mut start = self.lead_start(sig0);
                         let mut stop = end;
                         // egy határoló üres sor is megy: a mögötte lévő, ha az is üres, különben az előtte lévő
                         // (az osztály utolsó tagjánál a `}` elől) — így nem marad dupla vagy árva üres sor
@@ -190,9 +218,8 @@ impl Scope<'_> {
                         }
                         Target::lines(start, stop, String::new()).labeled(label)
                     }
-                    _ => {
-                        Target::lines(sig, end, leading(&self.lines[sig]).to_owned()).labeled(label)
-                    }
+                    _ => Target::lines(sig0, end, leading(&self.lines[sig]).to_owned())
+                        .labeled(label),
                 })
             }
             Addr::Body(name) => {
@@ -282,15 +309,39 @@ impl Scope<'_> {
         }
     }
 
+    /// Az `after` beszúrás behúzása: az utolsó sor előtti nem üres sor (üres sor után a környező blokké),
+    /// egy fluens lánc (`->x()`, `.x()`) folytatósorai helyett az utasítás első sorának behúzása.
+    fn after_indent(&self, last: usize) -> String {
+        let mut i = last;
+        while i > 0 && self.lines[i].trim().is_empty() {
+            i -= 1;
+        }
+        while i > 0 {
+            let t = self.lines[i].trim_start();
+            let chained = t.starts_with("->")
+                || t.starts_with("?->")
+                || t.starts_with("?.")
+                || (t.starts_with('.') && !t.starts_with(".."));
+            if !chained {
+                break;
+            }
+            match (0..i).rev().find(|&j| !self.lines[j].trim().is_empty()) {
+                Some(j) => i = j,
+                None => break,
+            }
+        }
+        let mut base = leading(&self.lines[i]).to_owned();
+        // a blokkot nyitó sor után (és csak ha a beszúrás közvetlenül utána / üres sor után jön) mélyebben
+        if opens_block(&self.lines[i]) {
+            base.push_str(self.unit);
+        }
+        base
+    }
     /// Sortartomány-cím a művelethez: csere / törlés / csere-szöveg a tartományon; beszúrás utána / elé.
     fn around(&self, edit: &Edit, start: usize, end: usize, label: Option<String>) -> Target {
         match edit.action {
             Action::After(_) => {
-                let last = end - 1;
-                let mut base = leading(&self.lines[last]).to_owned();
-                if opens_block(&self.lines[last]) {
-                    base.push_str(self.unit);
-                }
+                let base = self.after_indent(end - 1);
                 Target::point(end, base).labeled(label)
             }
             Action::Before(_) => {
@@ -309,8 +360,12 @@ impl Scope<'_> {
 
     /// Az osztály első tagjának behúzása (a nyitó sor utáni első nem üres sor), ha van.
     fn first_member_indent(&self, start: usize, at: usize) -> Option<String> {
+        // az osztály fejének behúzása (attribútum / `{` / modifikátor-sorok nem tagok): csak a mélyebb sor tag
+        let head = leading(&self.lines[start]).len();
         (start + 1..at)
-            .find(|&i| !matches!(self.lines[i].trim(), "" | "{"))
+            .find(|&i| {
+                !matches!(self.lines[i].trim(), "" | "{") && leading(&self.lines[i]).len() > head
+            })
             .map(|i| leading(&self.lines[i]).to_owned())
     }
 
@@ -328,6 +383,24 @@ impl Scope<'_> {
             ));
         };
         Ok((sig, end.max(sig + 1)))
+    }
+
+    /// A metódus előtti, azonos nevű, `;`-re végződő szignatúra-sorok (TS túlterhelések) kezdete.
+    fn overload_start(&self, sig: usize, name: &str) -> usize {
+        let base = name.split('@').next().unwrap_or(name);
+        let base = base.rsplit('.').next().unwrap_or(base);
+        let (call, generic) = (format!("{base}("), format!("{base}<"));
+        let mut start = sig;
+        while start > 0 {
+            let t = self.lines[start - 1].trim();
+            let named = t.contains(&call) || t.contains(&generic);
+            if t.ends_with(';') && t.contains("):") && named && !t.contains('{') {
+                start -= 1;
+            } else {
+                break;
+            }
+        }
+        start
     }
 
     /// A metódus előtti docblock / attribútum / dekorátor / megjegyzés-sorok kezdete.
@@ -355,25 +428,66 @@ impl Scope<'_> {
         let Some(graph) = self.graph else {
             return Err(no_symbols(edit));
         };
-        let (class, name) = match spec.rsplit_once("::").or_else(|| spec.rsplit_once('.')) {
-            Some((class, name)) => (
-                Some(class.rsplit(['\\', '.']).next().unwrap_or(class)),
-                name,
-            ),
-            None => (None, spec),
+        let name = spec
+            .rsplit_once("::")
+            .or_else(|| spec.rsplit_once('.'))
+            .map_or(spec, |(_, n)| n);
+        // a név: pontos egyezés (`down`, `authService.destroy`), a modulnévvel (`my-svc::authService.destroy`),
+        // az `Osztály::név` / `Osztály.név` alak, végül a pontozott név utolsó tagja (`destroy`, `handleSubmit`)
+        let plain = |s: &str| s.rsplit(['\\', '.']).next().unwrap_or(s).to_owned();
+        let in_class = |m: &Method, c: &str| {
+            m.container
+                .as_deref()
+                .is_some_and(|own| own == c || plain(own) == c)
         };
-        let candidates: Vec<&Method> = graph
+        let usable: Vec<&Method> = graph
             .methods
             .iter()
-            .filter(|m| !m.name.contains('<') && m.name == name)
-            .filter(|m| {
-                class.is_none_or(|c| {
-                    m.container
-                        .as_deref()
-                        .is_some_and(|own| own == c || own.rsplit(['\\', '.']).next() == Some(c))
-                })
-            })
+            .filter(|m| !m.name.contains('<'))
             .collect();
+        let split = |sep: &str| spec.rsplit_once(sep);
+        let tiers: [Vec<&Method>; 4] = [
+            // `Osztály::név`, a név akár pontozott (`modul::obj.tag`)
+            split("::")
+                .map(|(c, n)| {
+                    usable
+                        .iter()
+                        .copied()
+                        .filter(|m| m.name == n && in_class(m, c))
+                        .collect()
+                })
+                .unwrap_or_else(|| usable.iter().copied().filter(|m| m.name == spec).collect()),
+            // `Osztály.név` régi alak (az osztály a tárolója)
+            if spec.contains("::") {
+                Vec::new()
+            } else {
+                split(".")
+                    .map(|(c, n)| {
+                        usable
+                            .iter()
+                            .copied()
+                            .filter(|m| m.name == n && in_class(m, &plain(c)))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            },
+            // a pontozott név utolsó tagjai: `destroy` ← `authService.destroy`
+            {
+                let (c, n) = split("::").map_or((None, spec), |(c, n)| (Some(c), n));
+                usable
+                    .iter()
+                    .copied()
+                    .filter(|m| {
+                        m.name.ends_with(&format!(".{n}")) && c.is_none_or(|c| in_class(m, c))
+                    })
+                    .collect()
+            },
+            Vec::new(),
+        ];
+        let candidates: Vec<&Method> = tiers
+            .into_iter()
+            .find(|t| !t.is_empty())
+            .unwrap_or_default();
         match candidates.as_slice() {
             [one] => Ok(one),
             [] => {

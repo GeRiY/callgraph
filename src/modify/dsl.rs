@@ -295,9 +295,10 @@ fn range(text: &str, line: usize) -> Result<(usize, usize), ParseError> {
 
 fn symbol_ok(name: &str) -> bool {
     !name.is_empty()
+        && !name.starts_with('-')
         && name
             .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '\\' | '.' | '$'))
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '\\' | '.' | '$' | '-'))
 }
 
 fn parse_addr(text: &str, line: usize) -> Result<Addr, ParseError> {

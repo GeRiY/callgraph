@@ -1364,3 +1364,95 @@ fn a_substitution_on_a_long_body_shows_only_the_changed_lines() {
         "{out:?}"
     );
 }
+
+// ───────────────────── a valós korpusz hibái (A–G) ─────────────────────
+
+const PKG: (&str, &str) = ("package.json", "{\"dependencies\":{\"vue\":\"^3\"}}");
+
+/// A: a lezárásbeli / objektum-literál tag kötőjeles modulnévvel, `Obj.tag` és puszta névvel is címezhető.
+#[test]
+fn object_literal_member_resolves_by_bare_name_and_kebab_module() {
+    let src = "export const authService = {\n  destroy: () => {\n    a()\n    b()\n  },\n}\n";
+    for addr in [
+        "destroy",
+        "authService.destroy",
+        "my-svc::authService.destroy",
+    ] {
+        let fx = Fixture::new(&[PKG, ("resources/js/my-svc.ts", src)]);
+        fx.run("resources/js/my-svc.ts", &format!("@@ {addr} {{}} < x()"));
+        assert!(
+            fx.get("resources/js/my-svc.ts")
+                .contains("{\n    x()\n    a()"),
+            "{addr}"
+        );
+    }
+}
+
+/// B: névtelen osztály (`return new class extends Migration`) metódusai névvel címezhetők.
+#[test]
+fn anonymous_class_methods_are_addressable() {
+    let src = "<?php\nreturn new class extends Migration\n{\n    public function up(): void\n    {\n        a();\n    }\n\n    public function down(): void\n    {\n        b();\n    }\n};\n";
+    let fx = Fixture::new(&[("app/M.php", src)]);
+    fx.run("app/M.php", "@@ down -");
+    let out = fx.get("app/M.php");
+    assert!(
+        !out.contains("down") && out.contains("function up"),
+        "{out}"
+    );
+}
+
+/// C: osztály-szintű attribútum után a `Class$` beszúrás a tag behúzásával ír.
+#[test]
+fn class_end_after_attribute_keeps_member_indent() {
+    let src = "<?php\n#[Attribute(Attribute::TARGET_CLASS)]\nfinal class Audited\n{\n    public function a() {}\n}\n";
+    let fx = Fixture::new(&[("app/E.php", src)]);
+    fx.run(
+        "app/E.php",
+        "@@ Audited$ > public function total(): int { return 1; }",
+    );
+    assert!(
+        fx.get("app/E.php")
+            .contains("\n    public function total(): int { return 1; }\n")
+    );
+}
+
+/// D: üres sor után a környező blokk behúzásával kerül be az új sor.
+#[test]
+fn insert_after_blank_line_uses_block_indent() {
+    let src = "<?php\nclass B\n{\n    public function a(): int\n    {\n        $a = 1;\n\n        return $a;\n    }\n}\n";
+    let fx = Fixture::new(&[("app/B.php", src)]);
+    fx.run("app/B.php", "@@ 7 > $x = 1;");
+    assert_eq!(line_of(&fx.get("app/B.php"), 8), "        $x = 1;");
+}
+
+/// E: fluens lánc utolsó sora után az utasítás kezdősorának behúzása jön.
+#[test]
+fn insert_after_fluent_chain_aligns_with_statement_start() {
+    let src = "<?php\n\nRoute::get(\"a\")\n    ->name(\"a\");\n";
+    let fx = Fixture::new(&[("routes/web.php", src)]);
+    fx.run("routes/web.php", "@@ 4 > Route::get(\"b\");");
+    assert_eq!(line_of(&fx.get("routes/web.php"), 5), "Route::get(\"b\");");
+}
+
+/// F: kifejezés-törzsű nyílra a `{}` cím elutasít, nem a beágyazott callbackbe ír.
+#[test]
+fn body_of_expression_arrow_is_refused() {
+    let src = "export const f = () =>\n  use(a, (x) => {\n    y(x)\n  })\n";
+    let fx = Fixture::new(&[PKG, ("ex.ts", src)]);
+    let e = fx.fail("ex.ts", "@@ f{} < log()");
+    assert!(e.to_string().contains("no multi-line body"), "{e}");
+    assert_eq!(fx.get("ex.ts"), src);
+}
+
+/// G: a TS túlterhelés-szignatúrák a megvalósítással együtt törlődnek.
+#[test]
+fn delete_removes_ts_overload_signatures_too() {
+    let src = "export function keep(): void {\n  k()\n}\n\nexport function parse(a: string): Json;\nexport function parse(a: number): Json;\nexport function parse(a: any): Json {\n  return a\n}\n";
+    let fx = Fixture::new(&[PKG, ("edge.ts", src)]);
+    fx.run("edge.ts", "@@ parse -");
+    let out = fx.get("edge.ts");
+    assert!(
+        !out.contains("parse") && out.contains("function keep"),
+        "{out}"
+    );
+}
