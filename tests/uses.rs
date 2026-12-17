@@ -323,7 +323,10 @@ fn the_per_kind_caps_apply_and_full_lifts_them() {
     );
     assert!(out.contains("read  app/W3.php:5 W3::get\n"), "{out}");
     assert!(!out.contains("read  app/W4.php"), "{out}");
-    assert!(out.contains("      +4 in 4 files\n"), "{out}");
+    assert!(
+        out.contains("      +4 in 4 files (--full / full: true lists all)\n"),
+        "{out}"
+    );
 
     let full = project.run(&["--uses", "flag", "--full"]);
     assert!(full.contains("write app/W7.php:4 W7::run =\n"), "{full}");
