@@ -646,6 +646,26 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// A feloldott import-út (`C:/p/src/useX.js`, `../x/useX.js`) a fájl kulcsára: ha nem pontosan kulcs (Windowson
+    /// az előtag eltérhet), az egyetlen, útvonal-végződéssel egyező JS fájl kulcsa.
+    fn known_file(&self, file: &str) -> Option<String> {
+        let stem = file.rsplit_once('.')?.0;
+        let last = stem.rsplit('/').next()?;
+        let candidates = self.js_stems.get(last)?;
+        if candidates.iter().any(|(_, key)| key == file) {
+            return Some(file.to_owned());
+        }
+        let mut found = None;
+        for (own, key) in candidates {
+            if stem.ends_with(&format!("/{own}")) || own.ends_with(&format!("/{stem}")) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(key.clone());
+            }
+        }
+        found
+    }
     /// A feloldatlan alias-os import (`@/composables/useX`, `~/lib/x`) egyetlen fájl-kulcsa: a fájl kiterjesztés
     /// nélküli kulcsa a megadott úttal végződik. Több jelölt: nincs találat.
     fn alias_file(&self, spec: &str) -> Option<&str> {
@@ -953,7 +973,8 @@ impl<'a> Builder<'a> {
                 return None;
             }
             let file = if file.contains('.') {
-                file.replace('\\', "/")
+                let file = file.replace('\\', "/");
+                self.known_file(&file).unwrap_or(file)
             } else {
                 self.alias_file(file)?.to_owned()
             };

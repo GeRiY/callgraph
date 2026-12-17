@@ -67,9 +67,14 @@ pub(crate) fn definition_pattern(graph: &FileGraph, method: &Method) -> String {
             let composable = if class {
                 String::new()
             } else {
-                composable_forms(graph, method, &container, &regex::escape(module))
+                composable_forms(
+                    graph,
+                    method,
+                    &container,
+                    &regex::escape(&module.replace('\\', "/")),
+                )
             };
-            let module = regex::escape(module);
+            let module = regex::escape(&module.replace('\\', "/"));
             if class {
                 format!(r"(?-i)(^|\W)({container}::{name}|{module}::{container}\.{name})$")
             } else {

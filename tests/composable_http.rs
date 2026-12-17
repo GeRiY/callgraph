@@ -94,7 +94,8 @@ impl Project {
             "{args:?}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        String::from_utf8(out.stdout).unwrap()
+        // Windowson a kimenet útjai visszaperjelesek: az összehasonlítás előtt egységesítjük
+        String::from_utf8(out.stdout).unwrap().replace('\\', "/")
     }
 
     fn trace(&self, args: &[&str]) -> String {
