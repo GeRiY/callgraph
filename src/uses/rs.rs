@@ -32,7 +32,7 @@ struct Walk<'s> {
 }
 
 fn same(ident: &Ident, text: &str) -> bool {
-    ident.to_string() == text
+    ident == text
 }
 
 fn pos(ident: &Ident) -> (usize, usize) {
