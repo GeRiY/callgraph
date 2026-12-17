@@ -629,9 +629,9 @@ fn a_byte_order_mark_is_kept() {
 
 #[test]
 fn tab_indented_files_get_tabs() {
-    let f = Fixture::new(&[("t.txt", "a {\n\tb\n}\n")]);
-    f.run("t.txt", "@@ 1 > x\n@@ 2 > y");
-    assert_eq!(f.get("t.txt"), "a {\n\tx\n\tb\n\ty\n}\n");
+    let f = Fixture::new(&[("t.conf", "a {\n\tb\n}\n")]);
+    f.run("t.conf", "@@ 1 > x\n@@ 2 > y");
+    assert_eq!(f.get("t.conf"), "a {\n\tx\n\tb\n\ty\n}\n");
 }
 
 // ───────────────────────────── metódus-címek ─────────────────────────────

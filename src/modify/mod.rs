@@ -208,8 +208,6 @@ impl<'a> Modifier<'a> {
             let mut target = scope.resolve(edit).map_err(|e| with_file(e, &rel))?;
             target.verbatim =
                 prose && matches!(edit.action, dsl::Action::After(_) | dsl::Action::Before(_));
-            target.verbatim =
-                prose && matches!(edit.action, dsl::Action::After(_) | dsl::Action::Before(_));
             ops.push(op::build(edit, target));
         }
         let check = guard::Check {
