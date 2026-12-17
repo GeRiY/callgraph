@@ -82,10 +82,14 @@ impl FileSystem for RealFs {
 
     fn remove(&self, path: &Path) -> io::Result<()> {
         std::fs::remove_file(path)?;
-        // a generálás által létrehozott, most kiürült mappa (`Pages/Fees/`) is megy; nem üres mappánál a
-        // `remove_dir` hibát ad, azt elnyeljük
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::remove_dir(parent);
+        // a létrehozott fájl által kiürült mappák (`Pages/Fees/`, `src/a/b/`) is mennek; az első nem üres mappánál
+        // a `remove_dir` hibát ad, ott megállunk
+        let mut dir = path.parent();
+        while let Some(d) = dir {
+            if std::fs::remove_dir(d).is_err() {
+                break;
+            }
+            dir = d.parent();
         }
         Ok(())
     }

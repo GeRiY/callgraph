@@ -504,6 +504,26 @@ fn write_creates_a_new_file_and_refuses_an_existing_one() {
 }
 
 #[test]
+fn a_raw_block_writes_any_extension_and_never_overwrites() {
+    let fs = project();
+    let clock = FixedClock(Cell::new(T0));
+    let write = |expr: &str, file: &str| {
+        run(
+            &fs,
+            &clock,
+            &request(expr, false, Target::Write { file: file.into() }),
+        )
+    };
+    write("raw{ pub fn a() {} }", "src/x.rs").unwrap();
+    assert_eq!(fs.get("src/x.rs").unwrap(), "pub fn a() {}\n");
+    write("raw{\n[package]\nname = 1\n}", "Cargo.toml").unwrap();
+    assert_eq!(fs.get("Cargo.toml").unwrap(), "[package]\nname = 1\n");
+    let err = write("raw{ other }", "src/x.rs").unwrap_err();
+    assert!(err.contains("already exists"), "{err}");
+    assert_eq!(fs.get("src/x.rs").unwrap(), "pub fn a() {}\n");
+}
+
+#[test]
 fn write_rejects_members_only_wrong_extension_and_outside_paths() {
     let fs = project();
     let clock = FixedClock(Cell::new(T0));

@@ -1113,6 +1113,64 @@ fn the_command_line_file_and_headers_mix() {
     assert_eq!(f.get("b.txt"), "two\n");
 }
 
+// ───────────────────────────── fájl létrehozása ─────────────────────────────
+
+#[test]
+fn a_start_insert_creates_a_missing_file_and_undo_deletes_it() {
+    let f = Fixture::new(&[("notes.txt", "a\n")]);
+    let out = f.run("src/deep/x.rs", "@@ 0 >\npub fn a() {}\n");
+    assert_eq!(f.get("src/deep/x.rs"), "pub fn a() {}\n");
+    assert!(
+        out[0].starts_with("created src/deep/x.rs@")
+            && out[0].contains("1 lines")
+            && out[0].contains("syntax ok"),
+        "{out:?}"
+    );
+    f.undo();
+    assert!(f.fs.get("src/deep/x.rs").is_none());
+    assert_eq!(f.get("notes.txt"), "a\n");
+}
+
+#[test]
+fn several_files_can_mix_a_create_and_an_edit() {
+    let f = Fixture::new(&[("notes.txt", "a\nb\n")]);
+    let request = f.request(
+        None,
+        "@@ file Cargo.toml\n@@ $ >\n[package]\nname = \"x\"\n@@ file notes.txt\n@@ 2 = B",
+    );
+    f.run_request(&request).unwrap();
+    assert_eq!(f.get("Cargo.toml"), "[package]\nname = \"x\"\n");
+    assert_eq!(f.get("notes.txt"), "a\nB\n");
+    f.undo();
+    assert!(f.fs.get("Cargo.toml").is_none());
+    assert_eq!(f.get("notes.txt"), "a\nb\n");
+}
+
+#[test]
+fn only_start_and_end_inserts_may_create_a_file() {
+    let f = Fixture::new(&[("notes.txt", "a\n")]);
+    for edits in ["@@ 1 = x", "@@ 1 s/a/b/", "@@ 1 > x", "@@ 0 > ok\n@@ 1 = x"] {
+        let e = f.fail("new.txt", edits);
+        assert_eq!(e.kind(), Kind::NotFound, "{edits}");
+        assert!(e.to_string().contains("@@ 0 >"), "{e}");
+        assert!(f.fs.get("new.txt").is_none(), "{edits}");
+    }
+}
+
+#[test]
+fn a_created_file_with_a_syntax_error_is_refused_unless_forced() {
+    let f = Fixture::new(&[("notes.txt", "a\n")]);
+    let e = f.fail("src/x.rs", "@@ 0 > pub fn (");
+    assert_eq!(e.kind(), Kind::Syntax);
+    assert!(f.fs.get("src/x.rs").is_none());
+    let forced = ModifyRequest {
+        force: true,
+        ..f.request(Some("src/x.rs"), "@@ 0 > pub fn (")
+    };
+    f.run_request(&forced).unwrap();
+    assert!(f.fs.get("src/x.rs").is_some());
+}
+
 // ───────────────────────────── tulajdonság-teszt ─────────────────────────────
 
 /// Egyszerű, determinisztikus álvéletlen (LCG) — külső függőség nélkül.

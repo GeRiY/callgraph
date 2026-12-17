@@ -60,6 +60,8 @@ struct Prepared {
     new_text: String,
     new_lines: Vec<String>,
     report: FileReport,
+    /// Új fájl (nem létezett).
+    created: bool,
 }
 
 /// Egy metódus közvetlen hívói `fájl:sor` alakban (Strategy: a CLI / MCP a projekt hívó-indexét adja, a tesztek egy
@@ -107,6 +109,17 @@ impl<'a> Modifier<'a> {
             prepared.push(self.prepare(file, request)?);
         }
         let changed: Vec<&Prepared> = prepared.iter().filter(|p| p.report.changed).collect();
+        // új fájlt soha nem írunk felül: ha közben létrejött, megtagadjuk
+        for p in changed.iter().filter(|p| p.created) {
+            if self.env.fs.exists(&self.env.root.join(&p.rel)) {
+                return Err(GenError::new(crate::tf!(
+                    "{} already exists now — not overwriting it",
+                    "{} időközben létrejött — nem írom felül",
+                    p.rel
+                ))
+                .with_kind(Kind::Exists));
+            }
+        }
         let written = !request.dry && !changed.is_empty();
         if written {
             let group = WriteGroup {
@@ -132,22 +145,33 @@ impl<'a> Modifier<'a> {
         let force = request.force;
         let rel = target::rel(self.env.root, &file.path)?;
         let path = self.env.root.join(&rel);
-        if !self.env.fs.exists(&path) {
+        // hiányzó fájl csak akkor jön létre, ha minden szerkesztése beszúrás a fájl elejére / végére (`@@ 0 >` / `@@ $ >`)
+        let created = !self.env.fs.exists(&path);
+        if created
+            && !file.edits.iter().all(|e| {
+                matches!(e.addr, dsl::Addr::Start | dsl::Addr::End)
+                    && matches!(e.action, dsl::Action::After(_) | dsl::Action::Before(_))
+            })
+        {
             return Err(GenError::new(crate::tf!(
-                "{} does not exist (modify edits existing files; create new ones with gen)",
-                "{} nem létezik (a modify meglévő fájlt szerkeszt; újat a gen hoz létre)",
+                "{} does not exist (to create it, use only `@@ 0 >` / `@@ $ >` inserts)",
+                "{} nem létezik (létrehozáshoz csak `@@ 0 >` / `@@ $ >` beszúrás használható)",
                 rel
             ))
             .with_kind(Kind::NotFound));
         }
-        let raw = self.env.fs.read(&path).map_err(|e| {
-            GenError::new(crate::tf!(
-                "cannot read {} ({}) — modify edits UTF-8 text files only",
-                "nem olvasható: {} ({}) — a modify csak UTF-8 szövegfájlt szerkeszt",
-                rel,
-                e
-            ))
-        })?;
+        let raw = if created {
+            String::new()
+        } else {
+            self.env.fs.read(&path).map_err(|e| {
+                GenError::new(crate::tf!(
+                    "cannot read {} ({}) — modify edits UTF-8 text files only",
+                    "nem olvasható: {} ({}) — a modify csak UTF-8 szövegfájlt szerkeszt",
+                    rel,
+                    e
+                ))
+            })?
+        };
         let current_rev = guard::revision(&raw);
         let (bom, text) = match raw.strip_prefix('\u{feff}') {
             Some(rest) => ("\u{feff}", rest),
@@ -218,7 +242,7 @@ impl<'a> Modifier<'a> {
         }
         let new_body = new_lines.join(eol);
         let new_text = format!("{bom}{new_body}");
-        let changed = new_text != raw;
+        let changed = created || new_text != raw;
         let new_analysis = if changed && old_analysis.is_some() {
             analyzer.analyze_text(Path::new(&rel), &new_body)
         } else {
@@ -279,6 +303,7 @@ impl<'a> Modifier<'a> {
                     guard::revision(&new_text)
                 },
                 changed,
+                created,
                 syntax,
                 ops: op_lines,
                 signatures,
@@ -287,6 +312,7 @@ impl<'a> Modifier<'a> {
             },
             rel,
             old_lines,
+            created,
             new_text,
             new_lines,
         })

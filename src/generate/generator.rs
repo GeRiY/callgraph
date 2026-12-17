@@ -318,7 +318,11 @@ impl<'a, E: Emitter> Generator<'a, E> {
             }
             Target::Write { file } => {
                 let rel = self.rel(file)?;
-                self.check_extension(&rel)?;
+                // a `raw{…}` bármilyen kiterjesztésű új fájlt írhat (a `php{…}` és a `.php` marad PHP-ellenőrzött)
+                let php_file = raw.php || rel.ends_with(".php");
+                if php_file {
+                    self.check_extension(&rel)?;
+                }
                 let (imports, unresolved, warnings) =
                     self.resolve_names(&names, program, None, &[], &psr4, &scan);
                 let mut lines: Vec<String> = Vec::new();
@@ -331,7 +335,17 @@ impl<'a, E: Emitter> Generator<'a, E> {
                 let limit = lines.len();
                 add_imports(&mut lines, limit, &imports);
                 let text = join_lines(&lines, "\n");
-                self.validate(&rel, &text)?;
+                if php_file {
+                    self.validate(&rel, &text)?;
+                } else if let Err(p) = super::target::Checker::for_path(&rel).check(&text) {
+                    return Err(GenError::new(crate::tf!(
+                        "syntax error at L{}: {} (nothing written)",
+                        "szintaktikai hiba az L{}. sorban: {} (nem írtam semmit)",
+                        p.line,
+                        p.message
+                    ))
+                    .with_kind(Kind::Syntax));
+                }
                 if request.mode.dry() {
                     return Ok(Output {
                         lines: text.lines().map(str::to_owned).collect(),

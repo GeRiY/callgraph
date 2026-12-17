@@ -26,6 +26,8 @@ starts with `@@` is written `\@@`).
 - **where:** `42` · `42-45` · `charge` / `Pay::charge` (whole method, signature to closing brace) · `charge{}` (its body)
   · `charge:3` / `charge:3-5` (lines counted from the method's first line) · `Pay$` (end of class: a new member)
   · `0` / `$` (start / end of file).
+- **Create a file:** `@@ 0 > text` (or `@@ $ > text`) on a path that does not exist writes it (parents created, syntax
+  checked, never overwrites; any other address on a missing file is an error); `undo` deletes it again.
 - **op:** `= text` replace (empty = delete) · `> text` insert after · `< text` insert before · `-` delete (a method goes with
   its docblock) · `s/old/new/` literal replace in the addressed lines (`g` = every match; any delimiter `s|a/b|c|`;
   several in a row: `s/a/b/ s/c/d/`).

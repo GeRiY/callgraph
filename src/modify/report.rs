@@ -42,6 +42,8 @@ pub struct FileReport {
     /// Az új (írás utáni) verzió.
     pub rev: String,
     pub changed: bool,
+    /// Új fájl jött létre (nem létezett).
+    pub created: bool,
     pub syntax: Syntax,
     pub ops: Vec<OpLine>,
     pub signatures: Vec<Signature>,
@@ -77,6 +79,31 @@ impl Report {
         if !file.changed {
             self.lines
                 .push(crate::tf!("{}: no change", "{}: nincs változás", file.rel));
+            return;
+        }
+        if file.created {
+            let verb = if self.dry {
+                crate::t!("would create", "létrehozná")
+            } else {
+                crate::t!("created", "létrehozva")
+            };
+            // a záró újsor utáni üres elem nem sor
+            let count = new.len() - usize::from(new.last().is_some_and(String::is_empty));
+            let syntax = match file.syntax {
+                Syntax::Ok => crate::t!(" · syntax ok", " · szintaxis ok").to_owned(),
+                Syntax::Errors(n) => crate::tf!(
+                    " · {} syntax error(s) remain",
+                    " · {} szintaxishiba maradt",
+                    n
+                ),
+                Syntax::Unchecked => String::new(),
+            };
+            self.lines.push(format!(
+                "{verb} {}@{} · {}{syntax}",
+                file.rel,
+                file.rev,
+                crate::tf!("{} lines", "{} sor", count)
+            ));
             return;
         }
         let verb = if self.dry {
