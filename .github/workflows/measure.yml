@@ -1,0 +1,92 @@
+# Méréscsomag a refaktorhoz (`measure/**` ág): build-idő, bináris méret, bloat, tesztszám, nem használt függőségek,
+# holt kód, sorszámok. Csak jelent, soha nem bukik találaton: nincs `-D warnings`, a találatot adó eszközök `|| true`.
+name: measure
+
+on:
+  push:
+    branches: ["measure/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: measure-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    env:
+      TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: measure-x86_64-unknown-linux-musl
+      - name: musl-tools
+        run: |
+          for try in 1 2 3; do
+            sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools && break
+            [ "$try" = 3 ] && exit 1
+            sleep 30
+          done
+          echo "CC_x86_64_unknown_linux_musl=musl-gcc" >> "$GITHUB_ENV"
+      - name: cargo tools (cache)
+        id: tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-bloat
+          key: measure-cargo-bloat-${{ runner.os }}
+      - name: build (release, timings)
+        run: |
+          mkdir -p report
+          start=$(date +%s)
+          cargo build --release --target "$TARGET" --timings
+          end=$(date +%s)
+          echo "build_seconds=$((end - start))" > report/build.txt
+          cp target/cargo-timings/cargo-timing.html report/ || true
+      - name: binary size
+        run: |
+          ls -l "target/$TARGET/release/callgraph" > report/size.txt
+          stat -c %s "target/$TARGET/release/callgraph" >> report/size.txt
+      - name: cargo-bloat
+        run: |
+          command -v cargo-bloat >/dev/null || cargo install cargo-bloat --locked || true
+          cargo bloat --release --target "$TARGET" --crates -n 40 > report/bloat-crates.txt || true
+          cargo bloat --release --target "$TARGET" -n 60 > report/bloat-fns.txt || true
+      - name: test count
+        run: |
+          cargo test --release --target "$TARGET" -- --list 2>/dev/null > report/tests-list.txt || true
+          grep -c ': test$' report/tests-list.txt > report/tests.txt || true
+      - name: cargo-machete
+        run: |
+          cargo install cargo-machete --locked || true
+          cargo machete > report/machete.txt || true
+      - name: dead code (clippy)
+        run: |
+          cargo clippy --release --target "$TARGET" --all-targets -- -W dead_code -W unreachable_pub -W clippy::redundant_pub_crate 2> report/clippy-dead.txt || true
+      - name: lines
+        run: |
+          find src tests -name '*.rs' | xargs wc -l | tail -1 > report/lines.txt
+          find src tests -name '*.rs' | xargs wc -l | grep -v ' total$' | sort -rn | head -40 > report/lines-top40.txt
+      - name: summary
+        run: |
+          {
+            echo "size_bytes=$(stat -c %s "target/$TARGET/release/callgraph")"
+            cat report/build.txt
+            echo "tests=$(cat report/tests.txt)"
+            echo "clippy_warnings=$(grep -c '^warning:' report/clippy-dead.txt || true)"
+            echo "unreachable_pub=$(grep -c 'unreachable_pub' report/clippy-dead.txt || true)"
+            echo "dead_code=$(grep -c 'never used\|never read\|never constructed' report/clippy-dead.txt || true)"
+            echo "machete_unused=$(grep -c '^\s*[a-z0-9_-]* -- ' report/machete.txt || true)"
+            echo "lines: $(cat report/lines.txt)"
+          } > report/summary.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: measure-report
+          path: report/
+          retention-days: 30
+      - name: print summary
+        run: cat report/summary.txt
