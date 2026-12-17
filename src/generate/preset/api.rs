@@ -367,7 +367,7 @@ fn client_file(
             "remove",
             vec![param("id", TypeRef::Int)],
             TypeRef::Bool,
-            &format!("return (await {}) !== null~", one("DELETE", Op::Destroy)),
+            &format!("return (await {})) !== null~", one("DELETE", Op::Destroy)),
             end,
         ));
     }
