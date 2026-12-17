@@ -377,13 +377,10 @@ fn compact_without_depth_prints_one_line_per_hit() {
     let plain = project.run(&["show", "src/Many.php", "--grep", "Repo::find"]);
     let out = project.run(&["show", "src/Many.php", "--grep", "Repo::find", "--compact"]);
     let file = sep("src/Many.php");
+    // kifejezett `--compact`: hívónként egy sor, a sorszámokkal, kód nélkül (Geri seq 2069)
     let expected = format!(
         "← App\\Services\\Repo::find\n\
-         {file}: Many::run()  L10, L12 │ $this->repo->find($id);\n\
-         \x20 L11 │ $this->repo->find(1);\n\
-         \x20 L13 │ $this->repo->find(2);\n\
-         \x20 L14 │ $this->repo->find(3);\n\
-         \x20 L15 │ $this->repo->find(4);\n"
+         {file}: Many::run()  L10, L11, L12, L13, L14, L15\n"
     );
     assert!(out.contains(&expected), "{out}");
     assert!(!out.contains("FILE  "), "{out}");
@@ -412,18 +409,12 @@ fn compact_without_depth_keeps_the_target_and_the_via_mark() {
         .lines()
         .find(|line| line.starts_with(&format!("{file}: Controller::index()  L14")))
         .unwrap_or_else(|| panic!("{out}"));
-    assert!(
-        index.ends_with(" via Resolver │ return $this->resolver->getPlayables($id);"),
-        "{out}"
-    );
+    assert!(index.ends_with(" via Resolver"), "{out}");
     let direct = out
         .lines()
         .find(|line| line.starts_with(&format!("{file}: Controller::direct()  L19")))
         .unwrap_or_else(|| panic!("{out}"));
-    assert!(
-        direct.ends_with(" │ $items = $this->playlists->getPlayables( $id );"),
-        "{out}"
-    );
+    assert!(!direct.contains(" │ "), "{out}");
     assert!(!out.contains("FILE  "), "{out}");
 }
 

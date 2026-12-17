@@ -121,7 +121,8 @@ pub fn parse(text: &str, default_path: Option<&str>) -> Result<Vec<FileEdits>, P
     for (index, raw) in text.split('\n').enumerate() {
         let line_no = index + 1;
         let line = raw.strip_suffix('\r').unwrap_or(raw);
-        if let Some(rest) = line.strip_prefix("@@") {
+        // a parancssor előtt állhat behúzás (behúzott heredoc, JSON-szöveg)
+        if let Some(rest) = line.trim_start().strip_prefix("@@") {
             saw_command = true;
             let rest = rest.trim();
             if let Some(spec) = rest.strip_prefix("file ").map(str::trim) {
@@ -173,12 +174,9 @@ pub fn parse(text: &str, default_path: Option<&str>) -> Result<Vec<FileEdits>, P
             let file = files.len() - 1;
             files[file].edits.push(edit);
             let at = files[file].edits.len() - 1;
+            // a tartalmas művelet nyitva marad a következő `@@`-ig: az egysoros szöveg után jövő sorok is az övéi
             open = match &files[file].edits[at].action {
-                Action::Replace(content) | Action::After(content) | Action::Before(content)
-                    if content.is_empty() =>
-                {
-                    Some((file, at))
-                }
+                Action::Replace(_) | Action::After(_) | Action::Before(_) => Some((file, at)),
                 _ => None,
             };
             continue;

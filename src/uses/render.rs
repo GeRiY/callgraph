@@ -121,12 +121,16 @@ fn overflow(out: &mut String, rest: &[&Item], lang: crate::i18n::Lang) {
         .len();
     let more = rest.len();
     let line = if files == 1 {
-        crate::tfl!(lang, "+{more} in 1 file", "+{more} még, 1 fájlban")
+        crate::tfl!(
+            lang,
+            "+{more} in 1 file (--full / full: true lists all)",
+            "+{more} még, 1 fájlban (--full / full: true: mind)"
+        )
     } else {
         crate::tfl!(
             lang,
-            "+{more} in {files} files",
-            "+{more} még, {files} fájlban"
+            "+{more} in {files} files (--full / full: true lists all)",
+            "+{more} még, {files} fájlban (--full / full: true: mind)"
         )
     };
     let _ = writeln!(out, "{:<6}{line}", "");

@@ -185,7 +185,10 @@ fn a_class_member_is_filtered_to_the_family_and_marks_uncertain_receivers() {
         out.contains("key   app/Http/Controllers/OrderController.php:6 $a = request('status');\n"),
         "{out}"
     );
-    assert!(out.contains("      +1 in 1 file\n"), "{out}");
+    assert!(
+        out.contains("      +1 in 1 file (--full / full: true lists all)\n"),
+        "{out}"
+    );
     assert!(
         out.contains(
             "tpl   resources/views/orders/show.blade.php:1 <span>{{ $order->status }}</span>\n"
@@ -259,7 +262,10 @@ fn a_quoted_name_finds_only_keys_and_caps_the_list() {
     // nem kulcs
     assert!(out.contains("key   app/Models/Order.php:6 "), "{out}");
     assert!(!out.contains("OrderController.php:9"), "{out}");
-    assert!(out.contains("      +1 in 1 file\n"), "{out}");
+    assert!(
+        out.contains("      +1 in 1 file (--full / full: true lists all)\n"),
+        "{out}"
+    );
     assert!(!out.contains("\nwrite"), "{out}");
 
     let full = project.run(&["--uses", "'status'", "--full"]);
@@ -311,7 +317,10 @@ fn the_per_kind_caps_apply_and_full_lifts_them() {
     // write: legfeljebb 6 fájl; read: 4 hely
     assert!(out.contains("write app/W5.php:4 W5::run =\n"), "{out}");
     assert!(!out.contains("write app/W6.php"), "{out}");
-    assert!(out.contains("      +2 in 2 files\n"), "{out}");
+    assert!(
+        out.contains("      +2 in 2 files (--full / full: true lists all)\n"),
+        "{out}"
+    );
     assert!(out.contains("read  app/W3.php:5 W3::get\n"), "{out}");
     assert!(!out.contains("read  app/W4.php"), "{out}");
     assert!(out.contains("      +4 in 4 files\n"), "{out}");
@@ -713,5 +722,8 @@ fn the_cap_takes_one_site_per_file_first_and_a_key_on_an_access_line_is_dropped(
     assert!(out.contains("key   app/B.php:4 "), "{out}");
     assert!(out.contains("key   app/A.php:8 "), "{out}");
     assert!(!out.contains("key   app/A.php:9 "), "{out}");
-    assert!(out.contains("      +1 in 1 file\n"), "{out}");
+    assert!(
+        out.contains("      +1 in 1 file (--full / full: true lists all)\n"),
+        "{out}"
+    );
 }

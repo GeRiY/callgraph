@@ -189,7 +189,7 @@ pub(crate) struct FindCallersParams {
     /// Group callers by layer.
     #[serde(default)]
     pub by_layer: bool,
-    /// With `depth` 2–5: names + lines, no code.
+    /// Names + lines, no call-site code (also at depth 1).
     #[serde(default)]
     pub compact: bool,
     /// No 400-line cap (can be 10k+ chars).
@@ -213,7 +213,7 @@ pub(crate) struct SearchParams {
     /// Only files of this layer.
     #[serde(default)]
     pub layer: Option<String>,
-    /// No 400-line cap (can be 10k+ chars).
+    /// Everything: no per-kind caps (uses) and no 400-line cap (can be 10k+ chars).
     #[serde(default)]
     pub full: bool,
 }

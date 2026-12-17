@@ -162,6 +162,43 @@ fn an_escaped_marker_is_content() {
     );
 }
 
+/// Geri jelentése (4–5. pont): az egysoros szöveg után jövő sorok az adott szerkesztés folytatásai, akkor is, ha a
+/// hívásban más szerkesztés is van; a behúzott `@@` sor is parancs.
+#[test]
+fn inline_text_continues_until_the_next_command() {
+    let edits = parse_one("@@ 2 > first\nsecond\n@@ 4 = one\ntwo\n@@ 9 -");
+    assert_eq!(
+        edits[0].action,
+        Action::After(vec!["first".into(), "second".into()])
+    );
+    assert_eq!(
+        edits[1].action,
+        Action::Replace(vec!["one".into(), "two".into()])
+    );
+    assert_eq!(edits[2].action, Action::Delete);
+    let indented = parse_one("  @@ 2 > a\n    @@ 3 -");
+    assert_eq!(indented.len(), 2);
+    assert_eq!(indented[0].action, Action::After(vec!["a".into()]));
+}
+
+#[test]
+fn several_multi_line_edits_in_one_call_are_applied() {
+    let f = Fixture::pay();
+    f.run(
+        "app/Pay.php",
+        "@@ 16 > $a = 1;\n$b = 2;\n@@ 22 =\n$this->gateway->refund($order->id);\n$this->log($order);",
+    );
+    let text = f.get("app/Pay.php");
+    assert!(
+        text.contains("        $a = 1;\n        $b = 2;\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("        $this->gateway->refund($order->id);\n        $this->log($order);\n"),
+        "{text}"
+    );
+}
+
 #[test]
 fn crlf_input_is_accepted() {
     let edits = parse_one("@@ 2 =\r\nnew\r\n@@ 5 -\r\n");

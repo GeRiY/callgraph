@@ -89,6 +89,8 @@ impl QueryEngine {
                     layers,
                     &marks,
                     compact,
+                    // kifejezetten kért `--compact`: kód nélkül (a mappa-lekérdezés alap-tömör alakja kóddal)
+                    self.compact,
                     &defs,
                     self.root(),
                 )

@@ -29,6 +29,7 @@ pub(super) fn grep_flat(
     layers: Option<&LayerScope>,
     marks: &NoteMarks,
     compact: bool,
+    bare: bool,
     defs: &[String],
     root: &std::path::Path,
 ) -> String {
@@ -37,7 +38,7 @@ pub(super) fn grep_flat(
         // `--full`: nincs sorkorlát
         let max = (!full)
             .then(|| limit.unwrap_or_else(|| crate::query::OutputLimit::from_env(false).limit));
-        let text = compact_lines(rows, source, lang, max, &runs, marks, defs);
+        let text = compact_lines(rows, source, lang, max, &runs, marks, defs, bare);
         // sok hívás-sor (a közös cél és a `def` sorok fölött): fájlonként / mappánként egy sor (`grep_group`);
         // rétegenkénti bontásnál (`--by-layer`) és `--full`-lal a sorok maradnak
         if let Some(max) = max.filter(|_| runs.is_empty()) {
@@ -152,6 +153,8 @@ fn caller_groups(row: &QueryResult) -> Vec<CallerCalls<'_>> {
 /// Ha a cél az egész kimenetben ugyanaz, a `← cél` egyszer áll az elején; a metóduson kívüli
 /// (`__top__`) hívásnál nincs név (`út: L12 │ kód`); egy hívó azonos (cél, `via`, kód) hívásai összevonva
 /// (`L10, L12`). `max` sor után levágva (`--full`: `None`). `runs` (`--by-layer`): a rétegcsoportok fejléce.
+/// `bare` (kifejezett `--compact`): a hívás-sor kódja nélkül — csak fájl, hívó és sorszám.
+#[allow(clippy::too_many_arguments)]
 fn compact_lines(
     rows: &[QueryResult],
     source: &SourceLines,
@@ -160,6 +163,7 @@ fn compact_lines(
     runs: &[LayerRun],
     marks: &NoteMarks,
     defs: &[String],
+    bare: bool,
 ) -> String {
     let mut out = String::new();
     let single = single_target(rows);
@@ -189,6 +193,8 @@ fn compact_lines(
                         source.get(&row.graph.file, line),
                     )
                 }));
+                // kód nélkül (`bare`) a kód nem választja szét a helyeket: kulcsonként egy sor, minden sorszámmal
+                let sites = if bare { merge_bare(sites) } else { sites };
                 (who, sites)
             })
             .collect();
@@ -248,11 +254,31 @@ fn compact_lines(
                     out,
                     "{lead}{lines}{arrow}{}{}{tail}",
                     if reference { snippet::REF_MARK } else { "" },
-                    snippet::marks(lang, via, site.code.as_deref())
+                    snippet::marks(lang, via, site.code.as_deref().filter(|_| !bare))
                 );
                 shown += 1;
             }
         }
+    }
+    out
+}
+
+/// A kód nélküli (`--compact`) alak: az azonos kulcsú helyek egy sorba, a sorszámok sorrendben, kód nélkül.
+fn merge_bare<K: PartialEq>(sites: Vec<snippet::Site<K>>) -> Vec<snippet::Site<K>> {
+    let mut out: Vec<snippet::Site<K>> = Vec::new();
+    for site in sites {
+        match out.iter_mut().find(|known| known.key == site.key) {
+            Some(known) => known.lines.extend(site.lines),
+            None => out.push(snippet::Site {
+                lines: site.lines,
+                key: site.key,
+                code: None,
+            }),
+        }
+    }
+    for site in &mut out {
+        site.lines.sort_unstable();
+        site.lines.dedup();
     }
     out
 }
