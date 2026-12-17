@@ -119,8 +119,8 @@ pub(super) fn section(ctx: &Ctx<'_>) -> Vec<String> {
         }
     }
     let mut members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for module in 0..n {
-        members.entry(group[module]).or_default().push(module);
+    for (module, &g) in group.iter().enumerate().take(n) {
+        members.entry(g).or_default().push(module);
     }
     // szint → (metódusszám, címke) a hatókörbeli csoportokra
     let mut levels: BTreeMap<usize, Vec<(usize, String)>> = BTreeMap::new();

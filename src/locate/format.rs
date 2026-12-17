@@ -231,7 +231,7 @@ impl Report<'_> {
         } else {
             total
         };
-        strong.max(DEFAULT_FILES).min(ALL_CAP).min(total)
+        strong.clamp(DEFAULT_FILES, ALL_CAP).min(total)
     }
     /// A záró sorok: találat nélküli és túl általános kifejezések, további fájlok.
     fn footer(&self, out: &mut String, shown: usize) {
