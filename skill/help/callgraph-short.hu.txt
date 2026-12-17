@@ -16,5 +16,5 @@ callgraph — kódtérkép agenteknek (PHP, JS/TS/Vue, Rust, Swift, Kotlin, Pyth
   callgraph modify <fájl> '@@ 42 = x'         sorok szerkesztése
   callgraph profile                           architektúra, rétegek, stack
 Bármely parancsnál: --project <mappa|alias>; --full leveszi a kimeneti korlátot; <út> --format json = gépi kimenet.
-Részletek: callgraph help <parancs> (show trace callers locate field impact profile uses deps gen rename note …);
+Részletek: callgraph help <parancs> (show trace callers locate impact uses gen modify …);
 minden (hosszú, ~29 ezer karakter): callgraph help all
