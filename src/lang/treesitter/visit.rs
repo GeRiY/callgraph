@@ -9,7 +9,7 @@ use crate::core::text::flat_clip as clip;
 use crate::model::{FileGraphBuilder, Method, StringLit};
 
 /// Node-szöveg lekérése (a visitor `text`-je).
-pub(crate) type TextFn<'a> = dyn Fn(Node<'_>) -> &'a str;
+pub(crate) type TextFn<'a, 'f> = dyn Fn(Node<'_>) -> &'a str + 'f;
 
 /// A hívott kifejezés felbontása.
 pub(crate) struct Callee<'t> {
@@ -43,7 +43,7 @@ pub(crate) struct ChainKinds {
 }
 
 /// `a.b.c` alakú út (csak azonosítók).
-pub(crate) fn path_of(k: &ChainKinds, text: &TextFn<'_>, node: Node<'_>) -> Option<String> {
+pub(crate) fn path_of(k: &ChainKinds, text: &TextFn<'_, '_>, node: Node<'_>) -> Option<String> {
     let kind = node.kind();
     if kind == k.ident {
         Some(text(node).to_string())
@@ -57,7 +57,11 @@ pub(crate) fn path_of(k: &ChainKinds, text: &TextFn<'_>, node: Node<'_>) -> Opti
 }
 
 /// A lánc bal szélső azonosítója, és hogy hívás(oka)n át értük-e el.
-pub(crate) fn root_of(k: &ChainKinds, text: &TextFn<'_>, node: Node<'_>) -> (Option<String>, bool) {
+pub(crate) fn root_of(
+    k: &ChainKinds,
+    text: &TextFn<'_, '_>,
+    node: Node<'_>,
+) -> (Option<String>, bool) {
     let kind = node.kind();
     if kind == k.ident {
         (Some(text(node).to_string()), false)
@@ -81,7 +85,7 @@ pub(crate) fn root_of(k: &ChainKinds, text: &TextFn<'_>, node: Node<'_>) -> (Opt
 }
 
 /// Az első ≤4 argumentum forrása (≤60 kar.); `None`, ha nincs argumentum.
-pub(crate) fn args(text: &TextFn<'_>, node: Node<'_>) -> Option<Vec<String>> {
+pub(crate) fn args(text: &TextFn<'_, '_>, node: Node<'_>) -> Option<Vec<String>> {
     let arguments = node.child_by_field_name("arguments")?;
     let args: Vec<String> = named_children(arguments)
         .into_iter()
