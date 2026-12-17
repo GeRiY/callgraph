@@ -6,7 +6,8 @@
 //! a rangban és a hívószámban is, különben a közös segédmetódusuk kapná a legnagyobb rangot.
 //!
 //! A `show <mappa> --format hotspots` a legfontosabb 15 metódust írja ki: `pr` (0–1000, a legnagyobbhoz
-//! viszonyítva), a biztos és közvetett (`Via`) hívók (`in`) és hívottak (`out`) száma, hely.
+//! viszonyítva), a biztos és közvetett (`Via`) hívók (`in`) és hívottak (`out`) száma, hely. `--limit N` (vagy
+//! `--full`) után a `size` szakasz: a N (alapból 20) leghosszabb függvény és a mappánkénti függvény-sorösszeg.
 //!
 //! A személyre szabott változat (`personalized`: véletlen séta visszatéréssel egy mag-halmazba, mindkét irányú
 //! élekkel) a `trace --budget` sorainak és a `locate` gráf-közelségének mértéke.
@@ -19,6 +20,7 @@ use super::project::{Project, Scope};
 use crate::i18n::Lang;
 
 mod personalized;
+mod size;
 #[cfg(test)]
 mod tests;
 
@@ -30,6 +32,8 @@ const EPSILON: f64 = 1e-6;
 const VIA_WEIGHT: f64 = 0.5;
 /// A kiírt metódusok száma.
 const TOP: usize = 15;
+/// A `--limit` nélküli leghosszabb-függvények lista hossza.
+pub(crate) const DEFAULT_LONGEST: usize = size::DEFAULT;
 
 /// Súlyozott szomszédsági lista: `out[v]` a `v`-ből induló élek (cél, súly).
 pub(crate) type Adjacency = Vec<Vec<(usize, f64)>>;
@@ -216,7 +220,12 @@ pub(crate) fn rank(graph: &CallGraph) -> Vec<Ranked> {
 
 /// A mappa legfontosabb metódusai; `None`, ha nincs egyetlen kapcsolt metódus sem (a hívó a fájl-szintű
 /// kimenetre esik vissza).
-pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang) -> Option<String> {
+pub(crate) fn report(
+    project: &Project<'_>,
+    scope: &Scope,
+    lang: Lang,
+    longest: Option<usize>,
+) -> Option<String> {
     let graph = project.graph;
     // a rangsor csak a gráftól függ: a tárolt gráfnál egyszer számolódik (`Derived`), a hatókör-szűrés hívásonként
     let timed = || {
@@ -264,10 +273,18 @@ pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang) -> Option
             ranked.outgoing
         ));
     }
+    if let Some(limit) = longest {
+        text.push_str(&size::section(project, scope, lang, limit));
+    }
     Some(text)
 }
 
 /// A belépő: a projekt megnyitása és a jelentés.
-pub(crate) fn run(root: &std::path::Path, scope: &Scope, lang: Lang) -> Option<String> {
-    super::project::open(root, &|project| report(project, scope, lang)).flatten()
+pub(crate) fn run(
+    root: &std::path::Path,
+    scope: &Scope,
+    lang: Lang,
+    longest: Option<usize>,
+) -> Option<String> {
+    super::project::open(root, &|project| report(project, scope, lang, longest)).flatten()
 }

@@ -1110,3 +1110,80 @@ fn branch_places_are_merged_per_file_under_the_common_folder() {
         "app/A.php:1, lib/B.php:2"
     );
 }
+
+/// Egy Rust-fájl szabad függvényekkel: (név, láthatóság, sor, kind).
+fn rs_file(path: &str, defs: &[(&str, &str, u32, &str)]) -> (String, FileGraph) {
+    let mut builder = FileGraphBuilder::new(path);
+    for (name, visibility, line, kind) in defs {
+        let mut def = method(Some("m"), name, *line, &[]);
+        def.visibility = Some((*visibility).to_owned());
+        def.kind = Some((*kind).to_owned());
+        builder.method(def);
+    }
+    (path.to_owned(), builder.build())
+}
+
+#[test]
+fn rust_private_and_crate_items_without_callers_are_reported_the_rest_is_skipped() {
+    let out = report_of(
+        &[rs_file(
+            "/p/src/a.rs",
+            &[
+                ("dead_private", "private", 3, "fn"),
+                ("dead_crate", "pub(crate)", 6, "fn"),
+                ("api", "pub", 9, "fn"),
+                ("main", "private", 12, "fn"),
+                ("a_test", "private", 15, "test"),
+            ],
+        )],
+        false,
+    );
+    assert!(out.starts_with("unused in .: 2 high"), "{out}");
+    assert!(
+        out.contains("m::dead_private  src/a.rs:3  (high: private)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("m::dead_crate  src/a.rs:6  (high: pub(crate))"),
+        "{out}"
+    );
+    let rows = body(&out);
+    for skipped in ["api", "main", "a_test"] {
+        assert!(!rows.contains(skipped), "{out}");
+    }
+}
+
+#[test]
+fn rust_items_with_attributes_or_value_references_are_not_reported() {
+    let dir = std::env::temp_dir().join(format!("cg_unused_rs_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.rs");
+    std::fs::write(
+        &path,
+        "fn handler() {}\n#[no_mangle]\nfn exported() {}\nfn dead() {}\nfn run() { items.for_each(handler); }\n",
+    )
+    .unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let out = report_of(
+        &[rs_file(
+            &path,
+            &[
+                ("handler", "private", 1, "fn"),
+                ("exported", "private", 3, "fn"),
+                ("dead", "private", 4, "fn"),
+                ("run", "pub", 5, "fn"),
+            ],
+        )],
+        false,
+    );
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(out.starts_with("unused in .: 1 high"), "{out}");
+    assert!(body(&out).contains("m::dead  "), "{out}");
+    assert!(!body(&out).contains("m::handler"), "{out}");
+    assert!(!body(&out).contains("m::exported"), "{out}");
+    // a kihagyottak a fejsorban, okkal
+    assert!(
+        out.lines().next().unwrap().contains("#[no_mangle]"),
+        "{out}"
+    );
+}

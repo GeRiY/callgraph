@@ -88,6 +88,33 @@ fn partly_missing_method_selection_keeps_the_found_ones_and_warns() {
 }
 
 #[test]
+fn a_container_name_selects_the_span_of_each_of_its_blocks() {
+    let dir = std::env::temp_dir().join(format!("callgraph-containersel-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("a.rs"),
+        "struct Shop {\n    n: u32,\n}\n\nimpl Shop {\n    fn a(&self) {}\n}\n\nimpl Shop {\n    fn b(&self) {}\n}\n",
+    )
+    .unwrap();
+    let engine = callgraph::query::QueryEngine::new(Some(&dir), None);
+    let rows = engine
+        .query(&SelectorSet::parse(&[PathBuf::from("a.rs::Shop")]).unwrap())
+        .unwrap();
+    // a struct és a két `impl` külön tartomány, nem „nincs ilyen metódus”
+    let mut spans: Vec<(u32, Option<u32>)> = rows[0]
+        .graph
+        .methods
+        .iter()
+        .filter(|m| m.name == "Shop")
+        .map(|m| (m.line, m.end_line))
+        .collect();
+    spans.sort();
+    assert_eq!(spans, [(1, Some(3)), (5, Some(7)), (9, Some(11))]);
+    assert_eq!(rows[0].methods.clone().unwrap().len(), 3);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn outline_hides_std_calls_unless_the_engine_is_asked_or_the_rows_are_filtered() {
     use callgraph::i18n::Lang;
     use callgraph::query::format::FormatterRegistry;

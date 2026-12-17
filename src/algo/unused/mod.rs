@@ -17,9 +17,9 @@
 //! név string-literálja nem kétely, ha csak tömbkulcs / összehasonlított érték (a kétely a string helyét is kiírja).
 //! A kihagyott belépési pontokat és dinamikusan hívottakat a fejsor név szerint felsorolja, ha legfeljebb tíz van.
 //!
-//! Csak PHP-forrásra (a nem PHP nyelvek belépési pontjai — export, `pub fn` — túl sok álpozitívot adnának): ha a
-//! hatókörben nincs PHP-forrás, a fejsor ezt mondja (nem `0 high · 0 medium`-ot), vegyes hatókörben a fejsor végén áll
-//! a nem vizsgált, más nyelvű fájlok száma.
+//! PHP-forrásra, és PHP nélküli hatókörben Rust-forrásra (`rust.rs`: hívó nélküli privát / `pub(crate)` elem). A többi
+//! nyelv belépési pontjai (export, `pub fn`) túl sok álpozitívot adnának: ha a hatókörben nincs PHP- és Rust-forrás, a
+//! fejsor ezt mondja (nem `0 high · 0 medium`-ot), vegyes hatókörben a fejsor végén áll a nem vizsgált fájlok száma.
 //!
 //! A soha nem példányosított megvalósítás (`classes::never_instantiated`): konkrét osztály, amelynek minden őse
 //! projektbeli, és semmi sem hivatkozik rá — egy sorban, `fájl:sor`-ral, akkor is, ha a metódusai
@@ -34,6 +34,7 @@
 mod classes;
 mod reach;
 mod rules;
+mod rust;
 mod scan;
 #[cfg(test)]
 mod tests;
@@ -708,6 +709,9 @@ fn branch_of(
 pub(crate) fn report(project: &Project<'_>, scope: &Scope, lang: Lang, full: bool) -> String {
     let graph = project.graph;
     let (php, other) = source_counts(project, scope);
+    if php == 0 && rust::has_source(project, scope) {
+        return rust::report(project, scope, lang, full);
+    }
     if php == 0 {
         let label = scope.label();
         return if other == 0 {

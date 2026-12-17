@@ -506,6 +506,26 @@ fn a_too_general_term_is_capped_and_grouped_by_folder() {
     assert!(!all.contains("by folder:"), "{all}");
 }
 
+/// `--all` sok találatnál: legfeljebb 40 fájl és egy záró sor a le nem írt farokról.
+#[test]
+fn all_is_capped_at_forty_files_with_a_count_of_the_rest() {
+    let project = Project::empty();
+    for i in 0..60 {
+        project.write(
+            &format!("app/Items/Item{i}.php"),
+            &format!(
+                "<?php\nclass Item{i}\n{{\n    public function data()\n    {{\n        return 1;\n    }}\n}}\n"
+            ),
+        );
+    }
+    let all = project.run(&["data", "--all"], true).replace('\\', "/");
+    assert_eq!(ranked(&all).len(), 40, "{all}");
+    assert!(
+        all.contains("… 20 more below score ") && all.contains("(narrow the query)"),
+        "{all}"
+    );
+    assert!(!all.contains("more: --all"), "{all}");
+}
 /// Android-projekt: a tesztfájl (`ChatListStoreTest.kt`, egy mindkét kifejezést egyesítő tesztnévvel) nem előzi
 /// meg a tesztelt forrást, ha az is illik minden kifejezésére; a csak egy hosszabb szó elejére illő string
 /// (`unread` ~ `'unreadable image'`) a leggyengébb jel.

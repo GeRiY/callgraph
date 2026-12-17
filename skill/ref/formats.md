@@ -10,9 +10,9 @@
 | `api` | public contract + docblock, without implementation |
 | `flow` | if/match/switch branches with line ranges (condition → what it calls); narrow with `::method` |
 | `summary` | directory: one line per file |
-| `hotspots` | file: top 20 methods by in/out degree and cyclomatic complexity; directory: top 15 by PageRank (`pr` 0-1000, in/out) |
+| `hotspots` | file: top 20 methods by in/out degree and cyclomatic complexity; directory: top 15 by PageRank (`pr` 0-1000, in/out); directory + `--limit N` (or `--full`): also `longest functions` (`file:Lstart-end name lines`, top N, default 20) and function lines per directory |
 | `unused` | directory: methods no non-test code calls (high / medium, `--full` adds low), skipping framework entry points (routes, listeners, mail / notification hooks, relations, accessors, scopes), interface implementations, dynamic / string / Blade-called names; test-only callers listed apart; `dead branch (N): A::x → B::y` = unreached methods calling each other, header `M unreachable from K entry points` |
-| `arch` | directory: layers + layer-to-layer calls, upward / layer-skipping call violations (also via global helper functions), call cycles with witness path and call sites (method, class, constructor injection) |
+| `arch` | directory: layers + layer-to-layer calls (no named layers recognised: `layers by dependency` — levels from calls between directories, cycles merged, stated in the header), upward / layer-skipping call violations (also via global helper functions), call cycles with witness path and call sites (method, class, constructor injection) |
 | `clusters` | directory: feature slices, files that call each other most (calls, events, jobs, HTTP, Inertia pages); per cluster: name, size, cohesion 0-1, top files, links; `--full` all |
 | `coverage` | undocumented public methods; per file `untested N/M: name L60, …` (no test reaches it) |
 | `stats` | category statistics |
@@ -29,6 +29,8 @@ Above 400 lines the directory outline switches to `summary`, the single-file out
 1 line per match; `--body` / `--lines` / `--strings` / `--depth` stop at 400 lines. Narrow down (`::name`, `--grep`,
 subdirectory); `--full` turns the limit off, only when justified. The threshold: `CALLGRAPH_OUT_LIMIT`. A leading
 `KEY=value` argument is passed on as an environment variable (e.g. `bash $CG CALLGRAPH_OUT_LIMIT=100 …`).
+
+`locate --all` prints at most 40 files (a broad term also drops files below a tenth of the top score) and ends with `… N more below score X (narrow the query)`. `::<Type>` (struct / enum / trait / class name instead of a method) prints the span of the type, one span per Rust `impl` block.
 
 ## Limits
 

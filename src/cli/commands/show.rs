@@ -502,7 +502,12 @@ impl ShowCommand {
                     .iter()
                     .any(|s| s.method.is_none() && root.join(&s.file).is_dir()) =>
             {
-                crate::algo::centrality::run(root, &scope, lang).map(Ok)
+                // `--limit N` / `--full`: a leghosszabb függvények szakasza is
+                let longest = (self.full || self.limit.is_some()).then(|| {
+                    self.limit
+                        .unwrap_or(crate::algo::centrality::DEFAULT_LONGEST)
+                });
+                crate::algo::centrality::run(root, &scope, lang, longest).map(Ok)
             }
             _ => None,
         }

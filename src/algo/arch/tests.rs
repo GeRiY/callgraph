@@ -513,3 +513,35 @@ fn a_php_url_helper_class_is_no_route_layer_and_calling_it_is_no_violation() {
     ));
     assert!(!super::is_route_definition("app\\Helpers\\Route\\Url.php"));
 }
+
+#[test]
+fn without_named_layers_the_levels_come_from_the_calls_between_directories() {
+    let out = arch(&[
+        class("/p/alpha/A.php", "A", &[("x", 3, &[("App\\B::y", 4)])]),
+        class("/p/beta/B.php", "B", &[("y", 3, &[("App\\C::z", 4)])]),
+        class("/p/gamma/C.php", "C", &[("z", 3, &[])]),
+    ]);
+    assert!(out.contains("layers by dependency (3; "), "{out}");
+    assert!(out.contains("  L0  alpha  1 method"), "{out}");
+    assert!(out.contains("  L1  beta  1 method"), "{out}");
+    assert!(out.contains("  L2  gamma  1 method"), "{out}");
+}
+
+#[test]
+fn a_directory_cycle_is_one_level_in_the_dependency_layers() {
+    let out = arch(&[
+        class("/p/alpha/A.php", "A", &[("x", 3, &[("App\\B::y", 4)])]),
+        class(
+            "/p/beta/B.php",
+            "B",
+            &[("y", 3, &[("App\\A::x", 4), ("App\\C::z", 5)])],
+        ),
+        class("/p/gamma/C.php", "C", &[("z", 3, &[])]),
+    ]);
+    assert!(out.contains("layers by dependency (2; "), "{out}");
+    assert!(
+        out.contains("  L0  alpha ↔ beta (cycle)  2 methods"),
+        "{out}"
+    );
+    assert!(out.contains("  L1  gamma  1 method"), "{out}");
+}

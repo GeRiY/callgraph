@@ -1,7 +1,7 @@
 //! A locate szöveges kimenete: fejléc (`locate: N terms · M matches in K files · start here ↓`), a rangsor első
 //! fájljai (alapból 5, `--all`-lal mind) a rangjuk szerinti sorkerettel (`reasons::Budget`: az első fájl 8 sor és
 //! minden pontos definíciója, a ★★★ / ★★ 3, a ★ 1), végül a találat nélküli és a túl általános kifejezések, és hogy
-//! van-e még fájl.
+//! van-e még fájl. A `--all` legfeljebb `ALL_CAP` fájlt ír; sok találatnál a legjobb pontszám tizede alattiakat elhagyja.
 
 use std::collections::HashMap;
 
@@ -14,6 +14,9 @@ use super::terms::{Term, TermKind};
 pub(crate) const DEFAULT_FILES: usize = 5;
 /// Ennyi fájlnál több találat: a kifejezés túl általános.
 pub(crate) const TOO_GENERAL: usize = 30;
+/// `--all`: legfeljebb ennyi fájl, és (`TOO_GENERAL` fölötti találatnál) a legjobb pontszám ezredrészeiben mért küszöb.
+const ALL_CAP: usize = 40;
+const MIN_SCORE_PERMILLE: u64 = 100;
 /// A túl általános kifejezés mappánkénti sorában ennyi mappa.
 const FOLDERS: usize = 4;
 
@@ -78,8 +81,12 @@ impl Report<'_> {
                 "tipp: add meg az angol kódnevet is (pl. a függvény vagy osztály neve) — ezek a szavak csak felületi szövegre illeszkednek\n"
             ));
         }
-        let shown = if self.all { k } else { k.min(DEFAULT_FILES) };
         let top = self.ranked.first().map_or(0, |file| file.score);
+        let shown = if self.all {
+            self.all_shown(top)
+        } else {
+            k.min(DEFAULT_FILES)
+        };
         let general = self.general_terms();
         for (rank, file) in self.ranked.iter().take(shown).enumerate() {
             let notes = self.notes.get(&file.path).copied().unwrap_or(0);
@@ -210,6 +217,22 @@ impl Report<'_> {
         )
     }
 
+    /// `--all` fájlszáma: legfeljebb `ALL_CAP`; sok (`TOO_GENERAL` fölötti) találatnál csak a legerősebb pontszám
+    /// `MIN_SCORE_PERMILLE`-jét elérők (de legalább `DEFAULT_FILES`).
+    fn all_shown(&self, top: u64) -> usize {
+        let total = self.ranked.len();
+        let strong = if total > TOO_GENERAL {
+            self.ranked
+                .iter()
+                .take_while(|file| {
+                    file.score.saturating_mul(1000) >= top.saturating_mul(MIN_SCORE_PERMILLE)
+                })
+                .count()
+        } else {
+            total
+        };
+        strong.max(DEFAULT_FILES).min(ALL_CAP).min(total)
+    }
     /// A záró sorok: találat nélküli és túl általános kifejezések, további fájlok.
     fn footer(&self, out: &mut String, shown: usize) {
         let files_per_term = self.files_per_term();
@@ -258,7 +281,18 @@ impl Report<'_> {
         if !general.is_empty() && shown < total {
             out.push_str(&self.by_folder());
         }
-        if shown < total {
+        if shown < total && self.all {
+            // `--all` is capped: the hidden tail is counted, with the score where the list stops
+            let below = self
+                .ranked
+                .get(shown.saturating_sub(1))
+                .map_or(0, |file| file.score);
+            let more = total - shown;
+            out.push_str(&crate::tf!(
+                "… {more} more below score {below} (narrow the query)\n",
+                "… még {more} fájl a(z) {below} pontszám alatt (szűkítsd a kérdést)\n"
+            ));
+        } else if shown < total {
             out.push_str(&crate::tf!(
                 "more: --all ({total} files)\n",
                 "több: --all ({total} fájl)\n"

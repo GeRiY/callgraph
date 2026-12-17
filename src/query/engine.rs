@@ -18,7 +18,7 @@ use crate::analysis::Analyzer;
 use crate::error::{CallgraphError, Result};
 use crate::index::{TypeHierarchy, ViaMatcher};
 use crate::io::FileWalker;
-use crate::model::{Call, FileGraph};
+use crate::model::{Call, FileGraph, Method};
 use crate::tf;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -318,6 +318,10 @@ impl QueryEngine {
             // (procedurális PHP-nél a PHP-tagek közti HTML is); a `--body` a sávjait írja ki
             if let Some(names) = &methods {
                 add_top_level(&mut graph, &abs, names);
+            }
+            // egy struct / enum / impl / osztály neve metódus helyett: a konténer(ek) sortartománya pszeudo-metódusként
+            if let Some(names) = &methods {
+                add_containers(&mut graph, names);
             }
             let methods = methods.map(|names| {
                 // névegyezés: egy név több metódusra is illeszkedhet (Rust: több impl, PHP/Swift: túlterhelés),
@@ -641,6 +645,40 @@ fn add_top_level(graph: &mut Cow<'_, FileGraph>, abs: &Path, names: &[String]) {
         });
         if let Some(method) = top_level::pseudo_method(graph, name, lines) {
             graph.to_mut().methods.push(method);
+        }
+    }
+}
+
+/// A kért név, ha a fájlban nincs ilyen nevű metódus, de van ilyen nevű konténer (struct, enum, trait, osztály, Rust
+/// `impl`): minden ilyen konténer sortartománya egy pszeudo-metódus (a konténer fajtájával, `kind`), így a `--body`
+/// és az outline úgy írja ki, mint egy metódust; több `impl`-blokkot külön tartományként.
+fn add_containers(graph: &mut Cow<'_, FileGraph>, names: &[String]) {
+    for name in names {
+        if graph.methods.iter().any(|m| &m.name == name) {
+            continue;
+        }
+        let spans: Vec<Method> = graph
+            .containers
+            .iter()
+            .filter(|c| &c.name == name && c.end_line >= c.line)
+            .map(|c| Method {
+                container: None,
+                name: name.clone(),
+                line: c.line,
+                end_line: Some(c.end_line),
+                visibility: None,
+                is_static: false,
+                is_abstract: false,
+                kind: Some(c.kind.clone()),
+                params: Vec::new(),
+                return_type: None,
+                doc_types: None,
+                doc: None,
+                body: None,
+            })
+            .collect();
+        if !spans.is_empty() {
+            graph.to_mut().methods.extend(spans);
         }
     }
 }

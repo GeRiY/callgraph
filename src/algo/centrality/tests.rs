@@ -201,3 +201,24 @@ fn personalized_rank_reaches_two_hops_through_the_callers_too() {
     assert!(at("App\\A::go") > 0.0, "{near:?}");
     assert!(personalized(&graph, &[]).is_empty());
 }
+
+#[test]
+fn the_size_section_lists_at_most_limit_functions_and_a_per_directory_total() {
+    let files = project();
+    let graph = CallGraph::build(borrowed(&files));
+    let facts = borrowed(&files);
+    let project = Project::new(&graph, &facts, std::path::Path::new("/p"));
+    let text = size::section(&project, &Scope::all(), Lang::En, 2);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        lines[0].starts_with("longest functions, top 2 of "),
+        "{text}"
+    );
+    assert_eq!(lines.len(), 4, "{text}");
+    assert!(
+        lines[3].starts_with("function lines per directory (functions): . "),
+        "{text}"
+    );
+    // a tesztek nem számítanak
+    assert!(!text.contains("HubTest"), "{text}");
+}

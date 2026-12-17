@@ -1,7 +1,8 @@
 //! `show <mappa> --format arch`: a projekt szerkezeti képe a hívásgráfból, legfeljebb ~25 sorban.
 //!
 //! 1. `layers`: a felismert rétegek (a `profile` osztályozójával: mappa / név alapján) mappával és metódus-számmal,
-//!    és a rétegek közti biztos hívások száma;
+//!    és a rétegek közti biztos hívások száma; felismert réteg nélkül a könyvtárak közti hívásokból vezetett szintek
+//!    (`depth.rs`, a fejsor megmondja);
 //! 2. `violations`: a felfelé (hívott réteg rangja kisebb) vagy a rétegeket átugró hívások — globális segédfüggvényen
 //!    át is (`Controller::m → helper() → Repo::x`);
 //! 3. `cycles`: a körök (erősen összefüggő komponensek) metódus- és osztályszinten, és a konstruktor-injektálás körei,
@@ -11,6 +12,7 @@
 
 mod ctor;
 mod cycles;
+mod depth;
 mod scc;
 #[cfg(test)]
 mod tests;
@@ -216,11 +218,8 @@ fn layers_section(ctx: &Ctx<'_>) -> Vec<String> {
     }
     let lang = ctx.lang;
     if methods.is_empty() {
-        return vec![crate::tfl!(
-            lang,
-            "layers: none recognized in scope",
-            "rétegek: a hatókörben nincs felismert réteg"
-        )];
+        // nincs felismert réteg: a könyvtárak közti hívásokból vezetett szintek (vagy a „nincs réteg” sor)
+        return depth::section(ctx);
     }
     let mixed = Mixed::of(methods.keys().copied());
     let mut layers: Vec<Layer> = methods.keys().copied().collect();
