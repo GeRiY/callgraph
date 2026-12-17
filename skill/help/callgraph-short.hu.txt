@@ -13,7 +13,7 @@ callgraph — kódtérkép agenteknek (PHP, JS/TS/Vue, Rust, Swift, Kotlin, Pyth
       --effects [--full]                      a mellékhatásai (db, event, queue, mail, http …) fájl:sorral
       --to <B> | --budget [N]                 hívás-út B-ig | mit olvass a módosításához kb. N tokenben
   callgraph impact [--staged]                 mit érint a git diff: hívók, route-ok, oldalak, tesztek
-  callgraph modify <fájl> '@@ 42 = x'         sorok szerkesztése sorszámmal / metódussal
+  callgraph modify <fájl> '@@ 42 = x'         sorok szerkesztése
   callgraph profile                           architektúra, rétegek, stack
 Bármely parancsnál: --project <mappa|alias>; --full leveszi a kimeneti korlátot; <út> --format json = gépi kimenet.
 Részletek: callgraph help <parancs> (show trace callers locate field impact profile uses deps gen rename note …);

@@ -60,6 +60,7 @@ pub fn referenced(lines: &[String]) -> BTreeSet<String> {
         {
             continue;
         }
+        let line = without_comment(line);
         for pattern in patterns() {
             for found in pattern.captures_iter(line) {
                 let name = &found[1];
@@ -70,6 +71,27 @@ pub fn referenced(lines: &[String]) -> BTreeSet<String> {
         }
     }
     out
+}
+
+/// A sor kódja a záró `//` / `#` megjegyzés nélkül (az idézőjeles szövegben lévő `//` nem megjegyzés).
+fn without_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        match quote {
+            Some(_) if c == b'\\' => i += 1,
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == b'\'' || c == b'"' => quote = Some(c),
+            None if c == b'/' && bytes.get(i + 1) == Some(&b'/') => return &line[..i],
+            None if c == b'#' && bytes.get(i + 1) != Some(&b'[') => return &line[..i],
+            None => {}
+        }
+        i += 1;
+    }
+    line
 }
 
 /// Az új sorokban használt osztályok importja a fájl `use` blokkjába. `graph`: a régi szöveg gráfja (a fájl saját
