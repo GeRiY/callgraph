@@ -1558,3 +1558,32 @@ fn a_project_without_php_routes_gets_no_route_warning() {
     );
     assert!(!out.iter().any(|l| l.starts_with("⚠")), "{out:?}");
 }
+
+const RS_LIB: &str = "use crate::ast::{Call, StringLit};
+use crate::other::{Keep, Dead};
+
+pub fn f(x: Call) -> Keep {
+    let s: StringLit = make();
+    s
+}
+";
+
+#[test]
+fn a_rust_edit_that_drops_the_last_use_of_an_import_warns_once() {
+    let f = Fixture::new(&[("src/lib.rs", RS_LIB)]);
+    let out = f.run("src/lib.rs", "@@ 4 = pub fn f() -> Keep {");
+    assert!(
+        out.iter()
+            .any(|l| l == "⚠ unused import(s) after the edit: Call (L1)"),
+        "{out:?}"
+    );
+    // a `Dead` már az edit előtt is használaton kívül volt: nem szerepel
+    assert!(!out.iter().any(|l| l.contains("Dead")), "{out:?}");
+}
+
+#[test]
+fn a_rust_edit_that_keeps_every_import_in_use_gives_no_warning() {
+    let f = Fixture::new(&[("src/lib.rs", RS_LIB)]);
+    let out = f.run("src/lib.rs", "@@ 5 = let s: StringLit = make(); // x");
+    assert!(!out.iter().any(|l| l.contains("unused import")), "{out:?}");
+}

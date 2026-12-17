@@ -350,7 +350,20 @@ pub(crate) fn run(root: &Path, target: &str) -> String {
     if laravel && let Some(text) = report(root, &target) {
         return text;
     }
-    access::report(root, &target.model, &target.field)
+    let text = access::report(root, &target.model, &target.field);
+    // nincs ilyen PHP-osztály: lehet Rust struct / enum (`Struct.mező`, `Enum::Variáns`) — a `uses` Rust-szkennere
+    if text.contains("PHP files") || text.contains("PHP-fájljaiban") {
+        let rust = crate::uses::run(
+            root,
+            root,
+            &format!("{}.{}", target.model, target.field),
+            false,
+        );
+        if !rust.contains("PHP files") && !rust.contains("PHP-fájljaiban") {
+            return rust;
+        }
+    }
+    text
 }
 
 /// A `uses` parancs Laravel-blokkja: a `field` modell-listájának érintési pontjai fajtánként (`col`, `model`, `rule`,

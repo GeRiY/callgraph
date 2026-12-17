@@ -12,11 +12,13 @@ use std::sync::LazyLock;
 use rayon::prelude::*;
 use regex::Regex;
 
-use super::{Item, Kind, Query, js, py};
+use super::{Item, Kind, Query, js, py, rs};
 use crate::field::{files_under, rel_path};
 
 /// A vizsgált kiterjesztések.
-const EXTS: [&str; 9] = ["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "vue", "py"];
+const EXTS: [&str; 10] = [
+    "js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "vue", "py", "rs",
+];
 /// Az ennél nagyobb fájl (minifikált, generált) kimarad.
 const MAX_BYTES: u64 = 1_000_000;
 
@@ -41,7 +43,7 @@ pub(super) struct Event {
 impl Event {
     /// Metódus-deklaráció-e (a hívások csak akkor kerülnek be, ha a nevet valahol metódusként deklarálják).
     fn is_method_def(&self) -> bool {
-        self.kind == Kind::Def && self.text.ends_with(" method")
+        self.kind == Kind::Def && (self.text.ends_with(" method") || self.text == "fn")
     }
 }
 
@@ -80,6 +82,14 @@ static PY_DECL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^[ \t]*class[ \t]+(\w+)[ \t]*(?:\(([^)]*)\))?[ \t]*:").expect("valid regex")
 });
 
+/// Rust: `struct` / `enum` / `trait` / `union` / `type` deklaráció (ősök nélkül: a család csak maga a típus).
+static RS_DECL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(?:struct|enum|trait|union|type)[ \t]+(\w+)",
+    )
+    .expect("valid regex")
+});
+
 /// A `Név<T>` / `a.b.Név` / `Base[T]` lista elemeinek utolsó azonosító-szegmense.
 fn parent_names(list: &str) -> Vec<String> {
     // a generikus részek (`<..>`, `[..]`) kihagyva, hogy a bennük álló vessző ne tördelje a listát
@@ -109,9 +119,13 @@ fn parent_names(list: &str) -> Vec<String> {
         .collect()
 }
 
-fn read_header(text: &str, python: bool, name: &str) -> Header {
+fn read_header(text: &str, python: bool, rust: bool, name: &str) -> Header {
     let mut declared = Vec::new();
-    if python {
+    if rust {
+        for found in RS_DECL.captures_iter(text) {
+            declared.push((found[1].to_owned(), Vec::new()));
+        }
+    } else if python {
         for found in PY_DECL.captures_iter(text) {
             let parents = found
                 .get(2)
@@ -158,6 +172,10 @@ fn is_python(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()) == Some("py")
 }
 
+fn is_rust(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()) == Some("rs")
+}
+
 /// A JS / TS / Vue és Python fájlok érintései `root` alatt (a hatókör-szűrés a hívóé).
 pub(super) fn scan(root: &Path, query: &Query) -> Found {
     let name = query.name();
@@ -176,7 +194,7 @@ pub(super) fn scan(root: &Path, query: &Query) -> Found {
             let bytes = std::fs::read(path).ok()?;
             let text = String::from_utf8_lossy(&bytes);
             let header = if member.is_some() {
-                read_header(&text, is_python(path), name)
+                read_header(&text, is_python(path), is_rust(path), name)
             } else {
                 Header {
                     declared: Vec::new(),
@@ -208,6 +226,12 @@ pub(super) fn scan(root: &Path, query: &Query) -> Found {
             let text = String::from_utf8_lossy(&bytes);
             let events = if is_python(path) {
                 py::scan(&text, name, quoted)
+            } else if is_rust(path) {
+                if quoted {
+                    Vec::new()
+                } else {
+                    rs::scan(&text, name, member)
+                }
             } else {
                 js::scan(path, &text, name, quoted)
             };
@@ -284,9 +308,9 @@ mod tests {
 
     #[test]
     fn headers_read_extends_and_python_bases() {
-        let ts = read_header("export interface A extends B, C {\n}\n", false, "x");
+        let ts = read_header("export interface A extends B, C {\n}\n", false, false, "x");
         assert_eq!(ts.declared[0].1, ["B", "C"]);
-        let py = read_header("class A(B, metaclass=M):\n    pass\n", true, "x");
+        let py = read_header("class A(B, metaclass=M):\n    pass\n", true, false, "x");
         assert_eq!(py.declared[0], ("A".to_owned(), vec!["B".to_owned()]));
     }
 }

@@ -18,3 +18,5 @@ bash $CG --project myapp src/api/users.rs --format api               # pub items
 
 A method called on a value (`x.load()`) shows as `Type::load` when the type of `x` is clear (parameter, `let x =
 Type::new()`, `self`, own struct field), otherwise as `?::load`; a `Type::load` search lists those too, as uncertain.
+
+`--uses X` / MCP `search kind=uses` work for Rust: a type / trait / fn / module name (`def`, `impl`, `new` = struct literal, `static` = `Type::x`, `type` = type position / `use` / bound, `call`), `Enum::Variant` (construction `static`/`new`, pattern `read`), and `Struct.field` (`write` = assignment, `+=`, `&mut`, struct-literal init; `read` = access, pattern; `?` = receiver not provably the struct).

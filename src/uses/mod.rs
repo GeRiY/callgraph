@@ -26,6 +26,7 @@ mod keys;
 mod other;
 mod py;
 mod render;
+mod rs;
 mod text;
 
 use std::path::{Path, PathBuf};

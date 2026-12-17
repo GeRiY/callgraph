@@ -19,6 +19,7 @@ pub mod imports;
 pub mod indent;
 pub mod op;
 pub mod report;
+mod unused;
 
 #[cfg(test)]
 mod tests;
@@ -296,7 +297,7 @@ impl<'a> Modifier<'a> {
             })
             .collect();
         // az új / megváltozott sorok kliens-hívásai a route-táblával (JS / TS / Vue; route nélküli projektben semmi)
-        let warnings = if changed {
+        let mut warnings = if changed {
             let lines: BTreeSet<usize> = placed
                 .iter()
                 .flat_map(|&(at, len)| at + 1..=at + len)
@@ -305,6 +306,13 @@ impl<'a> Modifier<'a> {
         } else {
             Vec::new()
         };
+        // Rust: a szerkesztés által használaton kívül hagyott importok
+        if changed
+            && rel.ends_with(".rs")
+            && let Some(line) = unused::after_edit(text, &new_body)
+        {
+            warnings.push(line);
+        }
         Ok(Prepared {
             report: FileReport {
                 rel: rel.clone(),
