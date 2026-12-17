@@ -1435,8 +1435,17 @@ impl crate::modify::CallerLookup for ProjectCallers {
                 .chain(&rows.probable)
                 .filter(|row| row.level == 1)
                 .map(|row| {
-                    let shown = Path::new(&row.file)
-                        .strip_prefix(&root)
+                    // a `modify` gyökeréhez képest (a megtalált projekt-gyökér marker nélkül szűkebb is lehet)
+                    let file = Path::new(&row.file);
+                    let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+                    let modify_root = self
+                        .root
+                        .canonicalize()
+                        .unwrap_or_else(|_| self.root.clone());
+                    let shown = real
+                        .strip_prefix(&modify_root)
+                        .or_else(|_| file.strip_prefix(&self.root))
+                        .or_else(|_| file.strip_prefix(&root))
                         .map(|p| p.to_string_lossy().replace('\\', "/"))
                         .unwrap_or_else(|_| row.file.clone());
                     format!("{shown}:{}", row.line)
