@@ -188,7 +188,7 @@ mod tests {
     fn the_answer_of_a_modify_updates_the_versions_and_clear_forgets_them() {
         let root = project("after");
         let seen = Seen::default();
-        seen.after_modify(&root, "modified app/a.php@1a2b · 1 edits · syntax ok\nL2 =1\n  2|$a = 2;\nundo: callgraph undo");
+        seen.after_modify(&root, "modified app/a.php@1a2b · 1 edit · syntax ok\nL2 =1\n  2|$a = 2;\nundo: callgraph undo");
         let stamped = seen.stamp(&root, &params(Some("app/a.php"), "@@ 2 -"));
         assert_eq!(stamped.file.as_deref(), Some("app/a.php@1a2b"));
         seen.clear();
@@ -197,7 +197,7 @@ mod tests {
         // a próba (`would modify`) nem írt: a verziója nem kerül be
         seen.after_modify(
             &root,
-            "would modify app/a.php@9999 · 1 edits\ndry run: nothing written",
+            "would modify app/a.php@9999 · 1 edit\ndry run: nothing written",
         );
         assert_eq!(
             seen.stamp(&root, &params(Some("app/a.php"), "@@ 2 -"))

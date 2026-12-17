@@ -27,6 +27,10 @@ fn body_lines(body: Option<&str>, indent: &str) -> Vec<String> {
     if text.is_empty() {
         return vec![format!("{indent}// TODO")];
     }
+    // az egysoros törzs utasításonként egy sorba kerül; a többsoros marad szó szerint
+    if let Some(split) = crate::generate::stmt::split_one_line(text, IND) {
+        return split.into_iter().map(|l| format!("{indent}{l}")).collect();
+    }
     text.lines()
         .map(|l| {
             if l.trim().is_empty() {
@@ -127,7 +131,19 @@ impl ScriptEmitter {
     fn type_decl(&self, name: &str, fields: &[TypeField]) -> Vec<String> {
         if self.ts {
             let body = object_ts(fields, "; ");
-            return vec![format!("interface {name} {body}")];
+            let one_line = format!("interface {name} {body}");
+            // a 80 karakternél hosszabb egysoros alak helyett tagonként egy sor (a fájl stílusa szerint `;`-vel vagy anélkül)
+            if one_line.chars().count() <= 80 || fields.is_empty() {
+                return vec![one_line];
+            }
+            let end = self.end();
+            let mut lines = vec![format!("interface {name} {{")];
+            for f in fields {
+                let opt = if f.optional { "?" } else { "" };
+                lines.push(format!("{IND}{}{opt}: {}{end}", f.name, ts_type(&f.ty)));
+            }
+            lines.push("}".to_owned());
+            return lines;
         }
         let body = object_ts(fields, ", ");
         vec![format!("/** @typedef {{{body}}} {name} */")]

@@ -96,6 +96,16 @@ pub fn type_names(ty: &TypeRef, out: &mut BTreeSet<String>) {
     out.extend(names.into_iter().filter(|n| is_candidate(n)));
 }
 
+/// A tag szignatúrájában (visszatérési / mező / paraméter típus) hivatkozott jelölt-nevek — a törzs nélkül.
+pub fn signature_names(member: &Member, out: &mut BTreeSet<String>) {
+    if let Some(ty) = &member.ty {
+        type_names(ty, out);
+    }
+    for ty in member.params.iter().filter_map(|p| p.ty.as_ref()) {
+        type_names(ty, out);
+    }
+}
+
 /// A tag minden hivatkozott jelölt-neve: típusok, paraméterek, alapértékek, nyers törzs.
 pub fn member_names(member: &Member, out: &mut BTreeSet<String>) {
     if let Some(ty) = &member.ty {

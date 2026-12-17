@@ -1342,3 +1342,25 @@ fn imports_can_be_turned_off_and_other_files_are_untouched() {
     g.run("notes.txt", "@@ 1 = new Money()");
     assert_eq!(g.get("notes.txt"), "new Money()\n");
 }
+
+#[test]
+fn a_substitution_on_a_long_body_shows_only_the_changed_lines() {
+    let src = "<?php\n\nclass A\n{\n    public function f(): void\n    {\n        $a = 1;\n        $b = $a;\n        $c = 2;\n        $d = 3;\n        $e = $a;\n    }\n}\n";
+    let fx = Fixture::new(&[("app/A.php", src)]);
+    let out = fx.run("app/A.php", "@@ f{} s/$a/$x/g");
+    assert!(!out[0].contains("1 edits"), "{out:?}");
+    let shown: Vec<&str> = out
+        .iter()
+        .filter(|l| l.starts_with("  "))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            "  7|        $x = 1;",
+            "  8|        $b = $x;",
+            "  11|        $e = $x;"
+        ],
+        "{out:?}"
+    );
+}

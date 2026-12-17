@@ -1955,3 +1955,113 @@ fn the_projects_own_single_class_wins_over_imported_vendor_classes() {
     let out = write_dry(&fs, "c:Ctl > +f():Response");
     assert!(out.unresolved.is_empty(), "{:?}", out.unresolved);
 }
+
+// ---- egysoros törzs: utasításonként egy sor ----
+
+#[test]
+fn a_one_line_method_body_is_written_one_statement_per_line() {
+    let out = write_dry(
+        &project(),
+        "c:Ctl > +store():int{ $c = make(); return count($c); }",
+    );
+    let text = out.lines.join("\n");
+    assert!(
+        text.contains("        $c = make();\n        return count($c);\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_multi_line_method_body_is_kept_as_written() {
+    let out = write_dry(
+        &project(),
+        "c:Ctl > +store():int{\n  $c = make(); $d = 1;\n  return 1;\n}",
+    );
+    let text = out.lines.join("\n");
+    assert!(text.contains("$c = make(); $d = 1;"), "{text}");
+}
+
+#[test]
+fn a_raw_php_route_block_gets_one_route_per_line() {
+    let clock = FixedClock(Cell::new(T0));
+    let fs = laravel_project();
+    run(
+        &fs,
+        &clock,
+        &request(
+            "php{ Route::get('/a', fn () => 1)->name('a'); Route::post('/b', fn () => 2)->name('b'); }",
+            false,
+            Target::Write {
+                file: "routes/api.php".into(),
+            },
+        ),
+    )
+    .unwrap();
+    let text = fs.get("routes/api.php").unwrap();
+    assert!(
+        text.contains(
+            "Route::get('/a', fn () => 1)->name('a');\nRoute::post('/b', fn () => 2)->name('b');\n"
+        ),
+        "{text}"
+    );
+}
+
+// ---- Facade nem típus ----
+
+/// Laravel-projekt, amelyben a `Request` két csomagból is importálva van (Http és Facade).
+fn laravel_with_two_requests() -> MemFs {
+    let fs = laravel_project();
+    for (i, fqcn) in [
+        "Illuminate\\Http\\Request",
+        "Illuminate\\Support\\Facades\\Request",
+    ]
+    .iter()
+    .enumerate()
+    {
+        fs.put(
+            &format!("app/Q{i}.php"),
+            &format!("<?php\n\nnamespace App;\n\nuse {fqcn};\n\nclass Q{i} {{}}\n"),
+        );
+    }
+    fs
+}
+
+fn write_controller(fs: &MemFs, expr: &str) -> Output {
+    let clock = FixedClock(Cell::new(T0));
+    run(
+        fs,
+        &clock,
+        &request(
+            expr,
+            true,
+            Target::Write {
+                file: "app/Http/Controllers/Ctl.php".into(),
+            },
+        ),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_facade_candidate_is_dropped_when_the_name_is_a_parameter_type() {
+    let out = write_controller(
+        &laravel_with_two_requests(),
+        "c:Ctl > +index(Request $r):void{ return; }",
+    );
+    let text = out.lines.join("\n");
+    assert!(text.contains("use Illuminate\\Http\\Request;"), "{text}");
+    assert!(!text.contains("Facades"), "{text}");
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+}
+
+#[test]
+fn a_name_used_only_as_a_static_call_stays_ambiguous() {
+    let out = write_controller(
+        &laravel_with_two_requests(),
+        "c:Ctl > +index():void{ Request::input('a'); }",
+    );
+    let text = out.lines.join("\n");
+    assert!(!text.contains("use "), "{text}");
+    assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
+    assert!(out.warnings[0].contains("Request"), "{:?}", out.warnings);
+}

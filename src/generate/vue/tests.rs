@@ -1668,3 +1668,85 @@ fn replace_by_section_name_takes_the_whole_section_content() {
     let err = go(&fs, "style>.a{color:red}", false, at("style")).unwrap_err();
     assert!(err.contains("style"), "{err}");
 }
+
+// ---- egysoros törzs, TS-generikusok, hosszú interfész ----
+
+#[test]
+fn a_one_line_script_body_is_split_one_statement_per_line() {
+    let fs = MemFs::with(TS_PROJECT);
+    let expr = "comp:useX>async:load():void{ loading.value = true; const r = await fetch('/api/x'); loading.value = false }";
+    let out = go(&fs, expr, true, write("src/composables/useX.ts")).unwrap();
+    let code = text(&out);
+    assert!(
+        code.contains(
+            "async function load(): Promise<void> {\n    loading.value = true;\n    const r = await fetch('/api/x');\n    loading.value = false\n  }"
+        ),
+        "{code}"
+    );
+}
+
+#[test]
+fn a_one_line_script_body_expands_statement_blocks_and_keeps_object_literals() {
+    let fs = MemFs::with(TS_PROJECT);
+    let expr = "comp:useX>fn:go():void{ if (a) { b(); c(); } else { d(); } const o = { method: 'DELETE' }; for (let i = 0; i < n; i++) run(i); }";
+    let out = go(&fs, expr, true, write("src/composables/useX.ts")).unwrap();
+    let code = text(&out);
+    assert!(
+        code.contains(
+            "    if (a) {\n      b();\n      c();\n    } else {\n      d();\n    }\n    const o = { method: 'DELETE' };\n    for (let i = 0; i < n; i++) run(i);\n"
+        ),
+        "{code}"
+    );
+}
+
+#[test]
+fn ts_generic_types_with_string_literal_arguments_are_accepted() {
+    let fs = MemFs::with(TS_PROJECT);
+    let expr = "comp:useX>async:create(payload:Omit<Contact,'id'>,p:Pick<Contact,'id'|\"name\">,m:Record<str,int>):Partial<Contact>{ return payload }";
+    let out = go(&fs, expr, true, write("src/composables/useX.ts")).unwrap();
+    let code = text(&out);
+    assert!(code.contains("payload: Omit<Contact, 'id'>"), "{code}");
+    assert!(code.contains("p: Pick<Contact, 'id' | 'name'>"), "{code}");
+    assert!(code.contains("m: Record<string, number>"), "{code}");
+    assert!(code.contains("Promise<Partial<Contact>>"), "{code}");
+    let js = go(&fs, expr, true, write("src/composables/useX.js")).unwrap();
+    let code = text(&js);
+    assert!(
+        code.contains("@param {Omit<Contact, 'id'>} payload"),
+        "{code}"
+    );
+}
+
+#[test]
+fn a_long_interface_is_written_one_member_per_line() {
+    let fs = MemFs::with(TS_PROJECT);
+    let expr = "comp:useX>type:Contact{id:int,name:str,email?:str,phone:str|null}+ref:n:int=0";
+    let out = go(&fs, expr, true, write("src/composables/useX.ts")).unwrap();
+    let code = text(&out);
+    assert!(
+        code.contains(
+            "export interface Contact {\n  id: number;\n  name: string;\n  email?: string;\n  phone: string | null;\n}\n"
+        ),
+        "{code}"
+    );
+}
+
+#[test]
+fn a_long_interface_without_semicolons_has_no_separator() {
+    let fs = MemFs::with(&[
+        ("tsconfig.json", "{}"),
+        (
+            "src/Old.vue",
+            "<script setup lang=\"ts\">\nimport { ref } from 'vue'\nconst a = ref(1)\n</script>\n",
+        ),
+    ]);
+    let expr = "comp:useX>type:Contact{id:int,name:str,email?:str,phone:str|null}+ref:n:int=0";
+    let out = go(&fs, expr, true, write("src/composables/useX.ts")).unwrap();
+    let code = text(&out);
+    assert!(
+        code.contains(
+            "export interface Contact {\n  id: number\n  name: string\n  email?: string\n  phone: string | null\n}\n"
+        ),
+        "{code}"
+    );
+}

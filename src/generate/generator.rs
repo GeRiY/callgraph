@@ -14,6 +14,7 @@ use super::emitter::{Emitter, FileSpec};
 use super::error::{GenError, GenResult, Kind};
 use super::fs::Env;
 use super::parser;
+use super::php::types::{signature_names, type_names};
 use super::project::{Psr4, detect_strict_types};
 use super::report;
 use super::resolve::{PhpScan, Resolution, ResolverChain};
@@ -138,6 +139,29 @@ pub const WARNING_MARK: &str = "⚠ ";
 
 /// Az importok: (FQCN, alias) párok.
 type Imports = Vec<(String, Option<String>)>;
+
+/// A típus-helyen (ős, interfész, trait, mező / paraméter / visszatérési típus) hivatkozott nevek a programban.
+fn type_position_names(program: &Program) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for decl in &program.decls {
+        for ty in decl
+            .extends
+            .iter()
+            .chain(&decl.implements)
+            .chain(&decl.traits)
+            .chain(decl.backing.iter())
+        {
+            type_names(ty, &mut names);
+        }
+        for member in &decl.members {
+            signature_names(member, &mut names);
+        }
+    }
+    for member in &program.loose {
+        signature_names(member, &mut names);
+    }
+    names
+}
 
 /// A nem egyértelmű név figyelmeztetése: nem importáljuk, a jelöltek felsorolva, és hogyan lehet választani.
 fn ambiguity_warning(name: &str, found: &[String]) -> String {
@@ -264,7 +288,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
         raw: &RawBlock,
         request: &GenRequest,
     ) -> GenResult<Output> {
-        let block = raw_lines(&raw.text);
+        let block = raw_lines(&raw.text, raw.php);
         // üres blokk csak `--replace`-nél van értelme: a tartomány törlése
         if block.is_empty() && !matches!(request.target, Target::Replace { .. }) {
             return Err(GenError::new(
@@ -545,18 +569,31 @@ impl<'a, E: Emitter> Generator<'a, E> {
         let mut unresolved = Vec::new();
         let mut warnings = Vec::new();
         let home = namespace.unwrap_or("");
+        let typed = type_position_names(program);
         for name in names {
             if explicit.iter().any(|(alias, _)| alias == name) {
                 continue;
             }
+            let mut import = |fqcn: String| {
+                let ns = fqcn.rsplit_once('\\').map_or("", |(ns, _)| ns);
+                if ns != home {
+                    imports.push((fqcn, None));
+                }
+            };
             match chain.resolve_all(name) {
-                Resolution::One(fqcn) => {
-                    let ns = fqcn.rsplit_once('\\').map_or("", |(ns, _)| ns);
-                    if ns != home {
-                        imports.push((fqcn, None));
+                Resolution::One(fqcn) => import(fqcn),
+                Resolution::Ambiguous(found) => {
+                    // Facade soha nem típus: ha típus-helyen áll a név, a Facade-jelöltek kiesnek
+                    let real: Vec<&String> = found
+                        .iter()
+                        .filter(|f| !f.contains("\\Facades\\"))
+                        .collect();
+                    if real.len() == 1 && real.len() < found.len() && typed.contains(name) {
+                        import(real[0].clone());
+                    } else {
+                        warnings.push(ambiguity_warning(name, &found));
                     }
                 }
-                Resolution::Ambiguous(found) => warnings.push(ambiguity_warning(name, &found)),
                 Resolution::Unknown => unresolved.push(name.clone()),
             }
         }
@@ -1028,7 +1065,11 @@ fn method_range(
 
 /// A nyers blokk sorai: a `{`-t követő első sor balról vágva, a többi a közös behúzással balra tolva; a blokk eleji és
 /// végi üres sorok nélkül.
-fn raw_lines(text: &str) -> Vec<String> {
+fn raw_lines(text: &str, php: bool) -> Vec<String> {
+    // a PHP egysoros blokk utasításonként egy sorba kerül (a `raw{…}` szó szerinti marad)
+    if php && let Some(split) = super::stmt::split_one_line(text, "    ") {
+        return split;
+    }
     let mut lines: Vec<&str> = text.lines().collect();
     let first_blank = lines.first().is_none_or(|l| l.trim().is_empty());
     while lines.first().is_some_and(|l| l.trim().is_empty()) {

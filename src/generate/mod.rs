@@ -45,6 +45,7 @@ pub mod preset;
 pub mod project;
 pub mod report;
 pub mod resolve;
+pub mod stmt;
 pub mod target;
 #[cfg(test)]
 #[allow(dead_code)] // a fixture közös: nem minden teszt használ minden segédet

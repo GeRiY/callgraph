@@ -97,7 +97,7 @@ fn bad_type(text: &str) -> GenError {
 /// akár `list<…>` / `opt<…>` / `map<…>` / `?` / `|` belsejében is. Az objektum `Named` típus lesz, a kész TS-szöveggel.
 pub fn parse_type(text: &str) -> GenResult<TypeRef> {
     let text = text.trim();
-    if !text.contains('{') {
+    if !text.contains(['{', '\'', '"', '<']) {
         return TypeRef::parse(text);
     }
     if let Some(inner) = text.strip_prefix('?') {
@@ -118,10 +118,27 @@ pub fn parse_type(text: &str) -> GenResult<TypeRef> {
         let fields = parse_fields(&text[1..text.len() - 1])?;
         return Ok(TypeRef::Named(object_ts(&fields, "; ")));
     }
-    let open = text.find('<').ok_or_else(|| bad_type(text))?;
+    if let Some(literal) = string_literal(text) {
+        return Ok(TypeRef::Named(literal));
+    }
+    let Some(open) = text.find('<') else {
+        return TypeRef::parse(text);
+    };
     let inner = text[open + 1..]
         .strip_suffix('>')
         .ok_or_else(|| bad_type(text))?;
+    let name = text[..open].trim();
+    if !matches!(name, "list" | "map" | "opt" | "iter") {
+        // tetszőleges TS-generikus (`Omit<Contact,'id'>`, `Pick<A,'x'|'y'>`, `Promise<X>`): az argumentumok TS-szövege
+        if !is_ident(name) {
+            return Err(bad_type(text));
+        }
+        let args = split_top(inner, ',')
+            .iter()
+            .map(|a| parse_type(a).map(|t| ts_type(&t)))
+            .collect::<GenResult<Vec<_>>>()?;
+        return Ok(TypeRef::Named(format!("{name}<{}>", args.join(", "))));
+    }
     let mut args = split_top(inner, ',')
         .iter()
         .map(|a| parse_type(a))
@@ -134,6 +151,16 @@ pub fn parse_type(text: &str) -> GenResult<TypeRef> {
         ("iter", Some(t), None, _) => Ok(TypeRef::Iter(Box::new(t))),
         _ => Err(bad_type(text)),
     }
+}
+
+/// A `'id'` / `"id"` típus-literál (TS-ben aposztrófosan); más szövegre `None`.
+fn string_literal(text: &str) -> Option<String> {
+    let quote = text.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+    let inner = text.strip_prefix(quote)?.strip_suffix(quote)?;
+    if inner.contains(quote) || inner.contains('\\') {
+        return None;
+    }
+    Some(format!("'{}'", inner.replace('\'', "\\'")))
 }
 
 /// Egy objektum-típus mezői: `flag:str,on?:bool` (vessző, pontosvessző vagy újsor választja el őket).

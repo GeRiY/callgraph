@@ -239,6 +239,13 @@ impl PhpEmitter {
 
     fn body_lines(&self, m: &Member) -> Vec<String> {
         if let Some(body) = &m.body {
+            // az egysoros törzs utasításonként egy sorba kerül; a többsoros marad szó szerint
+            if let Some(split) = crate::generate::stmt::split_one_line(body, IND) {
+                return split
+                    .into_iter()
+                    .map(|l| format!("{IND}{IND}{l}"))
+                    .collect();
+            }
             return body
                 .lines()
                 .map(|l| {

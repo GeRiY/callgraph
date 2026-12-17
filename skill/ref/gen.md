@@ -22,6 +22,7 @@ files whose path has the word are moved; tables and `*_id` columns get a new `re
 
 Expression grammar: `c:` class `i:` interface `t:` trait `e:` enum; `>` child, `+` sibling, `^` up, `*n` repeat;
 members `+`/`-`/`#` visibility, `::` static, `name(Type $p):Type{body}`, `$prop:Type=1`, `K=1`, `ctor(-Type $x)` promoted.
+A one-line `{body}` (also `php{…}`) is split into one statement per line; a body you wrote on several lines is kept as is. TS generics like `Omit<Contact,'id'>` are accepted as types; a long `type:` interface is written one member per line.
 Unknown class names are imported from the project (`unresolved:` lists the ones it could not place). `--dry` prints the
 code; with `--into` / `--replace` a first `→ file::Class after method (L41)` line says where it would go.
 `--replace ...:L42-L87 --expect <sha256-prefix>` refuses if those lines changed since you read them.

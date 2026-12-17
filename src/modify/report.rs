@@ -84,7 +84,11 @@ impl Report {
         } else {
             crate::t!("modified", "módosítva")
         };
-        let edits = crate::tf!("{} edits", "{} szerkesztés", file.ops.len());
+        let edits = if file.ops.len() == 1 {
+            crate::t!("1 edit", "1 szerkesztés").to_owned()
+        } else {
+            crate::tf!("{} edits", "{} szerkesztés", file.ops.len())
+        };
         let syntax = match file.syntax {
             Syntax::Ok => crate::t!(" · syntax ok", " · szintaxis ok").to_owned(),
             Syntax::Errors(n) => crate::tf!(
@@ -207,6 +211,20 @@ impl Report {
         } else if end > start && end - start <= SHOW_MAX {
             for (i, line) in new[start..end].iter().enumerate() {
                 self.lines.push(format!("  {}|{line}", start + i + 1));
+            }
+        } else if end > start {
+            // azonos hosszú csere (pl. `s///` egy metódustörzsön): csak a ténylegesen változott sorok, ha kevés
+            let (os, oe) = op.old_span;
+            if oe - os == op.new_len {
+                let changed: Vec<usize> = (0..op.new_len)
+                    .filter(|&i| old[os + i] != new[op.new_at + i])
+                    .collect();
+                if !changed.is_empty() && changed.len() <= SHOW_MAX {
+                    for i in changed {
+                        let n = op.new_at + i;
+                        self.lines.push(format!("  {}|{}", n + 1, new[n]));
+                    }
+                }
             }
         }
     }

@@ -375,6 +375,10 @@ fn body_lines(body: Option<&str>) -> Vec<String> {
     if text.is_empty() {
         return vec![format!("{IND}// TODO")];
     }
+    // one-line bodies get one statement per line; multi-line ones stay verbatim
+    if let Some(split) = crate::generate::stmt::split_one_line(text, IND) {
+        return split.into_iter().map(|l| format!("{IND}{l}")).collect();
+    }
     text.lines()
         .map(|l| {
             if l.trim().is_empty() {

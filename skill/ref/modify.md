@@ -38,6 +38,37 @@ starts with `@@` is written `\@@`).
 - `--dry` previews, `--diff` shows old / new lines (both write nothing), `--force` writes despite a new syntax error,
   `--no-imports` turns off the PHP auto-import.
 
+## Examples: task → one call
+
+```text
+Task: rename $amt to $amount, only inside charge()       →  @@ charge{} s/$amt/$amount/g
+Task: add a guard as the first line of charge()          →  @@ charge{} < if ($order->isPaid()) return;
+Task: log at the end of charge()                         →  @@ charge{} > $this->log('charged');
+Task: two new lines between L41 and L42                  →  @@ 41 >
+                                                            $total = $order->total();
+                                                            $tax = $total * 0.27;
+Task: replace L47-48 with one line                       →  @@ 47-48 = $amount = $order->total;
+Task: change one value on L52 only                       →  @@ 52 s/'EUR'/$currency/
+Task: delete the unused legacy() method                  →  @@ legacy -
+Task: new method in class Pay                            →  @@ Pay$ >
+                                                            public function refund(Order $o): void
+                                                            {
+                                                                $this->gateway->refund($o->id);
+                                                            }
+Task: same rename in a.php and b.php                     →  @@ file a.php
+                                                            @@ charge{} s/old/new/g
+                                                            @@ file b.php
+                                                            @@ pay{} s/old/new/g
+```
+
+Instead of → do:
+- several calls on one file → **one call** with every edit (line numbers stay as read; one `undo`);
+- re-reading the file to check → read the answer: it shows the changed lines (≤ 3 per edit) and `syntax ok`;
+- copying the old code to an edit tool → address it: line, `method`, `method{}` or `method:3`;
+- guessing line numbers → take them from the outline (`callgraph <file>`) or `--body` you just read, and pass
+  `file@rev` from that answer;
+- fixing callers blind → the answer lists them after a signature change; edit them in the same call (`@@ file …`).
+
 The answer: one header per file (`modified app/Pay.php@d4af · 2 edits · +1 import(s) (Money) · syntax ok`), then one
 line per edit with the new line numbers and the method; changes of up to 3 lines are shown, so you need not re-read.
 PHP: classes used in the new code are imported when the name is unambiguous (otherwise the answer lists the
