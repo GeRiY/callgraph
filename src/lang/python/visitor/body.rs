@@ -5,7 +5,7 @@ use tree_sitter::Node;
 
 use super::super::categorize::CallInfo;
 use super::super::parser::{end_line, line, named_children};
-use super::{PythonVisitor, Scope, clip};
+use super::{PythonVisitor, Scope};
 use crate::lang::treesitter::visit::{self, Callee, ChainKinds};
 use crate::model::{Call, DYNAMIC_CALL, DYNAMIC_KIND, FileGraphBuilder};
 
