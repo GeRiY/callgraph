@@ -71,6 +71,21 @@ jobs:
         run: |
           find src tests -name '*.rs' | xargs wc -l | tail -1 > report/lines.txt
           find src tests -name '*.rs' | xargs wc -l | grep -v ' total$' | sort -rn | head -40 > report/lines-top40.txt
+      - name: query latency (this repo)
+        run: |
+          B="target/$TARGET/release/callgraph"
+          export CALLGRAPH_STATS=0 CALLGRAPH_UPDATE_CHECK=0 DO_NOT_TRACK=1 CALLGRAPH_LANG=en
+          rm -rf .callgraph
+          s=$(date +%s%N); $B locate graph builder edge >/dev/null 2>&1 || true; e=$(date +%s%N)
+          echo "cold_locate_ms=$(( (e - s) / 1000000 ))" > report/latency.txt
+          for q in "locate graph builder edge" "src/algo/graph.rs" "callers src/algo/graph.rs::file_target" "trace src/cli/commands/show.rs::run"; do
+            best=999999
+            for i in 1 2 3 4 5; do
+              s=$(date +%s%N); $B $q >/dev/null 2>&1 || true; e=$(date +%s%N)
+              t=$(( (e - s) / 1000000 )); [ "$t" -lt "$best" ] && best=$t
+            done
+            echo "warm_ms[$q]=$best" >> report/latency.txt
+          done
       - name: summary
         run: |
           {
@@ -82,6 +97,7 @@ jobs:
             echo "dead_code=$(grep -c 'never used\|never read\|never constructed' report/clippy-dead.txt || true)"
             echo "machete_unused=$(grep -c '^\s*[a-z0-9_-]* -- ' report/machete.txt || true)"
             echo "lines: $(cat report/lines.txt)"
+            cat report/latency.txt
           } > report/summary.txt
       - uses: actions/upload-artifact@v4
         with:
