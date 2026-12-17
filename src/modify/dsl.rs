@@ -11,8 +11,11 @@
 //! @@ refund{} =                   ← a metódus törzse
 //! ```
 //!
-//! Címek: `42`, `42-45`, `charge` / `Pay::charge` (metódus), `charge{}` (törzs), `charge:3-4` (a metódus 3–4. sora),
-//! `Pay$` (az osztály vége), `0` (a fájl eleje), `$` (a fájl vége). A sorszámok az eredeti (látott) fájlra vonatkoznak.
+//! Címek: `42`, `42-45`, `1-$` (a fájl végéig), `charge` / `Pay::charge` (metódus), `charge{}` (törzs), `charge:3-4` (a
+//! metódus 3–4. sora), `Pay$` (az osztály vége), `0` (a fájl eleje), `$` (a fájl vége), `/regex/[+N]` (az egyetlen
+//! illeszkedő sor, N-nel lejjebb), `charge/regex/` (az első illeszkedés a metódusban), `name>` / `name<` (beszúrás az
+//! egész elem — függvény, metódus, típus — után / elé), `mod$` (a legfelső szintű elemek vége, a záró tesztmodul előtt).
+//! A sorszámok az eredeti (látott) fájlra vonatkoznak.
 
 /// Egy cím (a feloldás az `addr` modulban).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +34,17 @@ pub enum Addr {
     MethodLines(String, usize, usize),
     /// `Pay$`: az osztály vége (a záró `}` elé; csak beszúráshoz).
     ClassEnd(String),
+    /// `/regex/[+N]` vagy `charge/regex/[+N]`: a regexre illeszkedő sor (`scope`: csak az első illeszkedés a
+    /// metódusban; nélküle pontosan egy illeszkedés kell), `offset` sorral lejjebb.
+    Regex {
+        scope: Option<String>,
+        pattern: String,
+        offset: usize,
+    },
+    /// `name>` / `name<`: az egész elem (függvény, metódus, struct, enum, impl) után / elé beszúrás.
+    Item(String),
+    /// `mod$`: a legfelső szintű elemek vége (a záró `mod tests` előtt; csak beszúráshoz).
+    TopEnd,
 }
 
 /// Egy `s/régi/új/[g]` csere.
@@ -230,8 +244,132 @@ pub fn parse(text: &str, default_path: Option<&str>) -> Result<Vec<FileEdits>, P
     Ok(files)
 }
 
+/// Címtelen `s/a/b/` (a `s` után elválasztó): a hiba külön üzenetet kap.
+fn bare_subst(rest: &str) -> bool {
+    let mut chars = rest.chars();
+    chars.next() == Some('s')
+        && chars.next().is_some_and(|d| {
+            !d.is_alphanumeric()
+                && !d.is_whitespace()
+                && !matches!(d, '_' | ':' | '\\' | '.' | '$' | '-' | '{')
+        })
+}
+
+/// `/regex/[+N]` vagy `név/regex/[+N]` cím (a regex szóközt is tartalmazhat; `\/` = `/`), és utána a művelet szövege.
+fn regex_addr(rest: &str, line: usize) -> Result<Option<(Addr, &str)>, ParseError> {
+    let Some(slash) = rest.find('/') else {
+        return Ok(None);
+    };
+    let scope = &rest[..slash];
+    if !scope.is_empty()
+        && (scope.contains(char::is_whitespace)
+            || !symbol_ok(scope)
+            || scope.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        return Ok(None);
+    }
+    let body = &rest[slash + 1..];
+    let mut pattern = String::new();
+    let mut close = None;
+    let mut chars = body.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some((_, '/')) => pattern.push('/'),
+                Some((_, n)) => {
+                    pattern.push('\\');
+                    pattern.push(n);
+                }
+                None => pattern.push('\\'),
+            },
+            '/' => {
+                close = Some(i);
+                break;
+            }
+            _ => pattern.push(c),
+        }
+    }
+    let Some(close) = close else {
+        return Err(err(
+            line,
+            "unterminated `/regex/` address — it needs a closing `/` (a literal one: `\\/`)",
+            "lezáratlan `/regex/` cím — záró `/` kell (szó szerinti: `\\/`)",
+        ));
+    };
+    if pattern.is_empty() {
+        return Err(err(line, "empty `//` address", "üres `//` cím"));
+    }
+    if let Err(e) = regex::Regex::new(&pattern) {
+        let why = e.to_string();
+        let why = why.lines().last().unwrap_or("").trim().to_owned();
+        return Err(err(
+            line,
+            &format!("bad regex `{pattern}`: {why}"),
+            &format!("hibás regex: `{pattern}`: {why}"),
+        ));
+    }
+    let mut tail = &body[close + 1..];
+    let mut offset = 0;
+    if let Some(digits) = tail.strip_prefix('+') {
+        let len = digits.bytes().take_while(u8::is_ascii_digit).count();
+        offset = number(&digits[..len], line)?;
+        tail = &digits[len..];
+    }
+    let scope = (!scope.is_empty()).then(|| scope.to_owned());
+    Ok(Some((
+        Addr::Regex {
+            scope,
+            pattern,
+            offset,
+        },
+        tail.trim_start(),
+    )))
+}
+
+/// `name>` / `name<` (az `@@` utáni cím szóköz nélkül, tartalommal): beszúrás az egész elem után / elé.
+fn whole_item(addr_text: &str, op_text: &str, line: usize) -> Option<Edit> {
+    let after = match addr_text.chars().last()? {
+        '>' => true,
+        '<' => false,
+        _ => return None,
+    };
+    let name = &addr_text[..addr_text.len() - 1];
+    if name.starts_with(|c: char| c.is_ascii_digit()) || !symbol_ok(name) {
+        return None;
+    }
+    let content = if op_text.is_empty() {
+        Vec::new()
+    } else {
+        vec![op_text.to_owned()]
+    };
+    Some(Edit {
+        addr: Addr::Item(name.to_owned()),
+        action: if after {
+            Action::After(content)
+        } else {
+            Action::Before(content)
+        },
+        input_line: line,
+    })
+}
+
 /// Egy parancssor (`@@` után): `<cím> <művelet> [tartalom]`.
 fn parse_command(rest: &str, line: usize) -> Result<Edit, ParseError> {
+    if bare_subst(rest) {
+        return Err(err(
+            line,
+            "s/// needs a line, range or method before it: `@@ 42 s/a/b/` or `@@ 1-$ s/a/b/g`",
+            "az s/// elé sor, tartomány vagy metódus kell: `@@ 42 s/a/b/` vagy `@@ 1-$ s/a/b/g`",
+        ));
+    }
+    if let Some((addr, op_text)) = regex_addr(rest, line)? {
+        let action = parse_action(op_text, line)?;
+        return Ok(Edit {
+            addr,
+            action,
+            input_line: line,
+        });
+    }
     let (addr_text, op_text) = match rest.find(char::is_whitespace) {
         Some(at) => (&rest[..at], rest[at..].trim_start()),
         None => (rest, ""),
@@ -243,16 +381,22 @@ fn parse_command(rest: &str, line: usize) -> Result<Edit, ParseError> {
             "hiányzik a cím az `@@` után",
         ));
     }
+    if let Some(edit) = whole_item(addr_text, op_text, line) {
+        return Ok(edit);
+    }
     let addr = parse_addr(addr_text, line)?;
     let action = parse_action(op_text, line)?;
     // a címhez nem illő művelet
     match (&addr, &action) {
-        (Addr::Start | Addr::End | Addr::ClassEnd(_), Action::After(_) | Action::Before(_)) => {}
-        (Addr::Start | Addr::End | Addr::ClassEnd(_), _) => {
+        (
+            Addr::Start | Addr::End | Addr::ClassEnd(_) | Addr::TopEnd,
+            Action::After(_) | Action::Before(_),
+        ) => {}
+        (Addr::Start | Addr::End | Addr::ClassEnd(_) | Addr::TopEnd, _) => {
             return Err(err(
                 line,
-                "`0`, `$` and `Class$` only take `>` or `<` (insert)",
-                "a `0`, a `$` és az `Osztály$` csak `>` vagy `<` (beszúrás) lehet",
+                "`0`, `$`, `Class$` and `mod$` only take `>` or `<` (insert)",
+                "a `0`, a `$`, az `Osztály$` és a `mod$` csak `>` vagy `<` (beszúrás) lehet",
             ));
         }
         _ => {}
@@ -277,6 +421,7 @@ fn number(text: &str, line: usize) -> Result<usize, ParseError> {
 /// `a-b` vagy `a` → (a, b), 1-alapú; `a ≤ b`.
 fn range(text: &str, line: usize) -> Result<(usize, usize), ParseError> {
     let (a, b) = match text.split_once('-') {
+        Some((a, "$")) => (number(a, line)?, usize::MAX),
         Some((a, b)) => (number(a, line)?, number(b, line)?),
         None => {
             let n = number(text, line)?;
@@ -307,6 +452,9 @@ fn parse_addr(text: &str, line: usize) -> Result<Addr, ParseError> {
     }
     if text == "$" {
         return Ok(Addr::End);
+    }
+    if text == "mod$" {
+        return Ok(Addr::TopEnd);
     }
     if text.starts_with(|c: char| c.is_ascii_digit()) {
         let (a, b) = range(text, line)?;

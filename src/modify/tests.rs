@@ -1587,3 +1587,184 @@ fn a_rust_edit_that_keeps_every_import_in_use_gives_no_warning() {
     let out = f.run("src/lib.rs", "@@ 5 = let s: StringLit = make(); // x");
     assert!(!out.iter().any(|l| l.contains("unused import")), "{out:?}");
 }
+
+// ───────────────────── szöveg-cím, elem-cím, jelentés (B csomag) ─────────────────────
+
+const RS_ITEMS: &str = "fn a() {
+    one();
+}
+
+#[derive(Debug)]
+/// doc
+struct S {
+    x: u8,
+}
+
+fn b() {
+    two();
+    one();
+}
+
+#[cfg(test)]
+mod tests {
+    fn t() {}
+}
+";
+
+#[test]
+fn regex_and_item_addresses_parse() {
+    let edits = parse_one("@@ /a b\\/c/+2 -\n@@ f/x/ =\n@@ g> y\n@@ h<\n@@ mod$ >\n@@ 3-$ -");
+    assert_eq!(
+        edits[0].addr,
+        Addr::Regex {
+            scope: None,
+            pattern: "a b/c".to_owned(),
+            offset: 2
+        }
+    );
+    assert_eq!(
+        edits[1].addr,
+        Addr::Regex {
+            scope: Some("f".to_owned()),
+            pattern: "x".to_owned(),
+            offset: 0
+        }
+    );
+    assert_eq!(edits[2].addr, Addr::Item("g".to_owned()));
+    assert_eq!(edits[2].action, Action::After(vec!["y".to_owned()]));
+    assert_eq!(edits[3].addr, Addr::Item("h".to_owned()));
+    assert_eq!(edits[3].action, Action::Before(Vec::new()));
+    assert_eq!(edits[4].addr, Addr::TopEnd);
+    assert_eq!(edits[5].addr, Addr::Lines(3, usize::MAX));
+    assert!(parse_err("@@ /a( =").contains("unterminated"));
+    assert!(parse_err("@@ /a(/ =").contains("bad regex"));
+}
+
+#[test]
+fn a_substitution_without_an_address_is_explained() {
+    let e = parse_err("@@ s/a/b/");
+    assert!(
+        e.contains("s/// needs a line, range or method before it"),
+        "{e}"
+    );
+    // a címzett alak továbbra is megy, a határoló cserélhető
+    assert_eq!(parse_one("@@ 4 s|a/b|c|").len(), 1);
+}
+
+#[test]
+fn a_regex_address_picks_the_one_matching_line() {
+    let fx = Fixture::new(&[("src/x.rs", RS_ITEMS)]);
+    fx.run("src/x.rs", "@@ /two\\(\\)/ = three();");
+    assert_eq!(line_of(&fx.get("src/x.rs"), 12), "    three();");
+    fx.run("src/x.rs", "@@ /fn a/+1 = uno();");
+    assert_eq!(line_of(&fx.get("src/x.rs"), 2), "    uno();");
+}
+
+#[test]
+fn a_regex_address_that_is_not_unique_lists_the_lines() {
+    let fx = Fixture::new(&[("src/x.rs", RS_ITEMS)]);
+    let e = fx.fail("src/x.rs", "@@ /one/ -").to_string();
+    assert!(e.contains("matches 2 lines (L2 L13)"), "{e}");
+    let e = fx.fail("src/x.rs", "@@ /nothing here/ -").to_string();
+    assert!(e.contains("no line matches"), "{e}");
+    assert_eq!(fx.get("src/x.rs"), RS_ITEMS);
+}
+
+#[test]
+fn a_method_scoped_regex_takes_the_first_match_inside_it() {
+    let fx = Fixture::new(&[("src/x.rs", RS_ITEMS)]);
+    fx.run("src/x.rs", "@@ b/one/ -");
+    let out = fx.get("src/x.rs");
+    assert_eq!(out.matches("one();").count(), 1, "{out}");
+    assert_eq!(line_of(&out, 2), "    one();");
+}
+
+#[test]
+fn a_range_past_the_end_is_clamped_with_a_note() {
+    let fx = Fixture::new(&[("src/x.rs", RS_ITEMS)]);
+    let out = fx.run("src/x.rs", "@@ 18-99 s/fn t/fn u/");
+    assert!(
+        out.iter().any(|l| l.contains("clamped to L18-19")),
+        "{out:?}"
+    );
+    assert!(fx.get("src/x.rs").contains("    fn u() {}"));
+    // a `$` végű tartomány megjegyzés nélkül a fájl végéig tart
+    let out = fx.run("src/x.rs", "@@ 1-$ s/one/uno/g");
+    assert!(!out.iter().any(|l| l.contains("clamped")), "{out:?}");
+    assert_eq!(fx.get("src/x.rs").matches("uno();").count(), 2);
+    // a kezdő sor a fájl végén túl: továbbra is hiba
+    let e = fx.fail("src/x.rs", "@@ 40-50 -").to_string();
+    assert!(e.contains("past the end"), "{e}");
+}
+
+#[test]
+fn a_whole_item_address_inserts_after_or_before_free_items() {
+    let fx = Fixture::new(&[("src/x.rs", RS_ITEMS)]);
+    fx.run("src/x.rs", "@@ b> fn c() {}");
+    let out = fx.get("src/x.rs");
+    assert_eq!(line_of(&out, 14), "}");
+    assert_eq!(line_of(&out, 15), "");
+    assert_eq!(line_of(&out, 16), "fn c() {}");
+    // a típus elé: az attribútumai és a doc-sora fölé
+    fx.run("src/x.rs", "@@ S< struct Z;");
+    let out = fx.get("src/x.rs");
+    assert_eq!(line_of(&out, 5), "struct Z;");
+    assert_eq!(line_of(&out, 7), "#[derive(Debug)]");
+}
+
+#[test]
+fn mod_end_inserts_before_the_trailing_test_module() {
+    let fx = Fixture::new(&[("src/x.rs", RS_ITEMS)]);
+    fx.run("src/x.rs", "@@ mod$ > fn z() {}");
+    let out = fx.get("src/x.rs");
+    assert!(
+        out.contains("}\n\nfn z() {}\n\n#[cfg(test)]\nmod tests {"),
+        "{out}"
+    );
+    // teszt-modul nélkül az utolsó elem után
+    let fx = Fixture::new(&[("src/y.rs", "fn a() {}\n")]);
+    fx.run("src/y.rs", "@@ mod$ > fn z() {}");
+    assert_eq!(fx.get("src/y.rs"), "fn a() {}\n\nfn z() {}\n");
+}
+
+#[test]
+fn an_insert_between_an_attribute_and_its_item_warns() {
+    let fx = Fixture::new(&[("src/x.rs", RS_ITEMS)]);
+    let out = fx.run("src/x.rs", "@@ 16 > fn z() {}");
+    assert!(
+        out.iter().any(|l| l.contains(
+            "⚠ inserted between #[cfg(test)] (L16) and its item — use @@ name< to insert above it"
+        )),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_range_one_line_short_gets_a_hint_with_the_syntax_error() {
+    let fx = Fixture::new(&[("src/x.rs", RS_ITEMS)]);
+    let e = fx
+        .fail("src/x.rs", "@@ 11-13 =\nfn b() {\n    two();\n}")
+        .to_string();
+    assert!(
+        e.contains("the range may end one line short (L14 `}` was kept)"),
+        "{e}"
+    );
+}
+
+#[test]
+fn the_report_shows_moved_ranges_and_the_line_count() {
+    let fx = Fixture::new(&[("src/x.rs", RS_ITEMS)]);
+    let out = fx.run(
+        "src/x.rs",
+        "@@ 2 =\n    one();\n    one();\n@@ 12 = three();",
+    );
+    assert!(out[0].ends_with("· 20 lines"), "{out:?}");
+    assert!(out.iter().any(|l| l.starts_with("L12→L13")), "{out:?}");
+}
+
+#[test]
+fn inserts_into_prose_files_copy_no_indentation() {
+    let fx = Fixture::new(&[("notes.md", "# T\n  - a\n")]);
+    fx.run("notes.md", "@@ 2 >\n    code\nplain");
+    assert_eq!(fx.get("notes.md"), "# T\n  - a\n    code\nplain\n");
+}

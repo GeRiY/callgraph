@@ -26,14 +26,25 @@ starts with `@@` is written `\@@`).
 - **where:** `42` · `42-45` · `charge` / `Pay::charge` (whole method, signature to closing brace) · `charge{}` (its body)
   · `charge:3` / `charge:3-5` (lines counted from the method's first line) · `Pay$` (end of class: a new member)
   · `0` / `$` (start / end of file).
+  · `1-$` (to the end of file; a range end past EOF is clamped with a note) · `/regex/` (the single matching line; `/re/+2` =
+  2 lines below; 0 or several matches are refused with the line numbers; Rust `regex` syntax, `\/` = `/`) · `charge/re/`
+  (first match inside that function) · `name>` / `name<` + text (insert after / before the whole function, method, struct,
+  enum or impl `name`; `<` goes above its docs and attributes) · `mod$ >` (end of the top-level items, before a trailing
+  `mod tests`).
 - **Create a file:** `@@ 0 > text` (or `@@ $ > text`) on a path that does not exist writes it (parents created, syntax
   checked, never overwrites; any other address on a missing file is an error); `undo` deletes it again.
 - **op:** `= text` replace (empty = delete) · `> text` insert after · `< text` insert before · `-` delete (a method goes with
   its docblock) · `s/old/new/` literal replace in the addressed lines (`g` = every match; any delimiter `s|a/b|c|`;
   several in a row: `s/a/b/ s/c/d/`).
+  `s///` needs an address (`@@ 42 s/a/b/`, `@@ 1-$ s/a/b/g`) and has no escapes: a backslash is literal — change the
+  delimiter instead (`s|a/b|c|`).
 - **Several files in one call:** start each with `@@ file <path>` (no `<file>` argument) — prefer this to several calls:
   all files are written or none.
 - **Write content without its leading indentation;** keep only the relative indentation inside it.
+- **Text files** (md, yaml, toml, txt): inserted text is taken verbatim, no indentation is copied from the context.
+- **Warnings:** an insert between an attribute / doc line and its item gets `⚠ inserted between #[cfg(test)] (L56) and its item`;
+  a refused range replace that ends one line short gets a hint (`the range may end one line short (L324 `}` was kept)`).
+  The answer shows `L<old>→L<new>` for moved ranges and ends each file header with the new line count.
 - **Version:** the answer ends the file name with `@rev` (`app/Pay.php@d4af`); give it back (`modify app/Pay.php@d4af …`)
   and nothing is written if the file changed meanwhile. Over MCP the server remembers the version it showed you and
   checks line-numbered edits automatically.

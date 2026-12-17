@@ -20,6 +20,10 @@ pub trait Operation {
     /// A metódus / osztály neve, ha szimbólumra címzett.
     fn label(&self) -> Option<&str>;
     /// Rövid leírás a jelentéshez (`=2`, `+3`, `-4`, `s 'EUR'→$c`).
+    /// Tartomány-csere-e (`=` tartalommal): a szintaxis-őr ezt vizsgálja a „rövidre fogott tartomány" tippnél.
+    fn is_replace(&self) -> bool {
+        false
+    }
     fn summary(&self, new_len: usize) -> String;
 }
 
@@ -50,6 +54,9 @@ impl Operation for Replace {
     fn span(&self) -> (usize, usize) {
         (self.target.start, self.target.end)
     }
+    fn is_replace(&self) -> bool {
+        self.target.end > self.target.start
+    }
     fn produce(&self, _old: &[String]) -> GenResult<Vec<String>> {
         Ok(reindent(&self.content, &self.target.base))
     }
@@ -78,7 +85,12 @@ impl Operation for Insert {
         if self.target.pad_before {
             out.push(String::new());
         }
-        out.extend(reindent(&self.content, &self.target.base));
+        let content = if self.target.verbatim {
+            self.content.clone()
+        } else {
+            reindent(&self.content, &self.target.base)
+        };
+        out.extend(content);
         if self.target.pad_after {
             out.push(String::new());
         }

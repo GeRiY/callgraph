@@ -19,6 +19,8 @@ pub struct Target {
     pub label: Option<String>,
     pub pad_before: bool,
     pub pad_after: bool,
+    /// Szöveges (nem kód) fájl beszúrása: a tartalom szó szerint kerül be (se behúzás-levágás, se -másolás).
+    pub verbatim: bool,
 }
 
 impl Target {
@@ -30,6 +32,7 @@ impl Target {
             label: None,
             pad_before: false,
             pad_after: false,
+            verbatim: false,
         }
     }
 
@@ -154,6 +157,8 @@ pub struct Scope<'a> {
     pub graph: Option<&'a FileGraph>,
     pub shape: &'a dyn BodyShape,
     pub unit: &'a str,
+    /// A feloldás közben keletkezett megjegyzések (pl. a fájl végére vágott tartomány), a jelentésbe kerülnek.
+    pub notes: std::cell::RefCell<Vec<String>>,
 }
 
 fn bad(edit: &Edit, en: String, hu: String) -> GenError {
@@ -173,17 +178,25 @@ impl Scope<'_> {
             Addr::Start => Ok(Target::point(0, String::new())),
             Addr::End => Ok(Target::point(self.count, String::new())),
             Addr::Lines(a, b) => {
-                if *b > self.count {
-                    return Err(bad(
-                        edit,
-                        format!(
-                            "line {b} is past the end of the file ({} lines)",
-                            self.count
-                        ),
-                        format!("a {b}. sor a fájl végén túl van ({} sor)", self.count),
-                    ));
+                let mut b = *b;
+                if *a > self.count {
+                    return Err(self.past_end(edit, *a));
                 }
-                Ok(self.around(edit, a - 1, *b, None))
+                if b > self.count {
+                    // a `1-$` a fájl végéig; a végén túli tartomány megjegyzéssel a fájl végére vágódik
+                    if b != usize::MAX {
+                        self.notes.borrow_mut().push(crate::tf!(
+                            "note: L{}-{} clamped to L{}-{} (end of file)",
+                            "megjegyzés: az L{}-{} az L{}-{}-re vágva (a fájl vége)",
+                            a,
+                            b,
+                            a,
+                            self.count
+                        ));
+                    }
+                    b = self.count;
+                }
+                Ok(self.around(edit, a - 1, b, None))
             }
             Addr::Method(name) => {
                 let method = self.method(edit, name)?;
@@ -251,6 +264,7 @@ impl Scope<'_> {
             Addr::MethodLines(name, a, b) => {
                 let method = self.method(edit, name)?;
                 let (sig, end) = self.method_span(edit, method)?;
+                let b = if *b == usize::MAX { end - sig } else { *b };
                 let (start, stop) = (sig + a - 1, sig + b);
                 if stop > end {
                     return Err(bad(
@@ -260,6 +274,81 @@ impl Scope<'_> {
                     ));
                 }
                 Ok(self.around(edit, start, stop, Some(display(method))))
+            }
+            Addr::Regex {
+                scope,
+                pattern,
+                offset,
+            } => {
+                let re = regex::Regex::new(pattern).map_err(|e| {
+                    bad(edit, format!("bad regex: {e}"), format!("hibás regex: {e}"))
+                })?;
+                let (from, to) = match scope {
+                    None => (0, self.count),
+                    Some(name) => {
+                        let method = self.method(edit, name)?;
+                        let (sig, end) = self.method_span(edit, method)?;
+                        self.shape.body(self.lines, sig, end).unwrap_or((sig, end))
+                    }
+                };
+                let hits: Vec<usize> = (from..to.min(self.count))
+                    .filter(|&i| re.is_match(&self.lines[i]))
+                    .collect();
+                let first = match hits.as_slice() {
+                    [] => {
+                        return Err(bad(
+                            edit,
+                            format!("no line matches /{pattern}/"),
+                            format!("nincs sor, amely illeszkedik: /{pattern}/"),
+                        ));
+                    }
+                    [first, ..] if scope.is_some() => *first,
+                    [one] => *one,
+                    many => {
+                        let mut shown: Vec<String> =
+                            many.iter().take(5).map(|i| format!("L{}", i + 1)).collect();
+                        if many.len() > 5 {
+                            shown.push(format!("+{}", many.len() - 5));
+                        }
+                        return Err(bad(
+                            edit,
+                            format!(
+                                "/{pattern}/ matches {} lines ({}) — make it unique or use a line number",
+                                many.len(),
+                                shown.join(" ")
+                            ),
+                            format!(
+                                "a /{pattern}/ {} sorra illeszkedik ({}) — pontosítsd, vagy adj sorszámot",
+                                many.len(),
+                                shown.join(" ")
+                            ),
+                        ));
+                    }
+                };
+                let line = first + offset;
+                if line >= self.count {
+                    return Err(self.past_end(edit, line + 1));
+                }
+                Ok(self.around(edit, line, line + 1, None))
+            }
+            Addr::Item(name) => self.item(edit, name),
+            Addr::TopEnd => {
+                // a záró (behúzatlan) `mod tests` — attribútumaival — elé; ha nincs, az utolsó nem üres sor után
+                let tests = (0..self.count).rev().find(|&i| {
+                    let line = self.lines[i].as_str();
+                    let rest = line.strip_prefix("pub ").unwrap_or(line);
+                    rest.strip_prefix("mod tests")
+                        .is_some_and(|t| t.is_empty() || t.starts_with([' ', ';', '{']))
+                });
+                let mut at = tests.map_or(self.count, |i| self.lead_start(i));
+                while at > 0 && self.lines[at - 1].trim().is_empty() {
+                    at -= 1;
+                }
+                Ok(Target {
+                    pad_before: at > 0,
+                    ..Target::point(at, String::new())
+                }
+                .labeled(Some("mod$".to_owned())))
             }
             Addr::ClassEnd(name) => {
                 let Some(graph) = self.graph else {
@@ -307,6 +396,71 @@ impl Scope<'_> {
                 ))))
             }
         }
+    }
+
+    /// `line is past the end` hiba (1-alapú sorszámmal).
+    fn past_end(&self, edit: &Edit, line: usize) -> GenError {
+        bad(
+            edit,
+            format!(
+                "line {line} is past the end of the file ({} lines)",
+                self.count
+            ),
+            format!("a {line}. sor a fájl végén túl van ({} sor)", self.count),
+        )
+    }
+
+    /// `name>` / `name<`: az egész elem (függvény, metódus, struct, enum, impl) után / elé; a metódus a `Method`
+    /// címmel azonos, a típus a gráf container-e.
+    fn item(&self, edit: &Edit, name: &str) -> GenResult<Target> {
+        let method_error = match self.method(edit, name) {
+            Ok(_) => {
+                let as_method = Edit {
+                    addr: Addr::Method(name.to_owned()),
+                    action: edit.action.clone(),
+                    input_line: edit.input_line,
+                };
+                return self.resolve(&as_method);
+            }
+            Err(e) => e,
+        };
+        let Some(graph) = self.graph else {
+            return Err(method_error);
+        };
+        let plain = name.rsplit(['\\', '.', ':']).next().unwrap_or(name);
+        let found: Vec<_> = graph
+            .containers
+            .iter()
+            .filter(|c| c.name == plain || c.name.rsplit(['\\', '.']).next() == Some(plain))
+            .collect();
+        let [class] = found.as_slice() else {
+            return Err(if found.is_empty() {
+                method_error
+            } else {
+                let lines: Vec<String> = found.iter().map(|c| format!("L{}", c.line)).collect();
+                bad(
+                    edit,
+                    format!("`{name}` is ambiguous here ({})", lines.join(" ")),
+                    format!("a(z) `{name}` itt nem egyértelmű ({})", lines.join(" ")),
+                )
+            });
+        };
+        let start = (class.line as usize).saturating_sub(1);
+        let end = (class.end_line as usize).min(self.count).max(start + 1);
+        let indent = leading(&self.lines[start]).to_owned();
+        let label = Some(format!("{plain}{{}}"));
+        Ok(match edit.action {
+            Action::Before(_) => Target {
+                pad_after: true,
+                ..Target::point(self.lead_start(start), indent)
+            }
+            .labeled(label),
+            _ => Target {
+                pad_before: true,
+                ..Target::point(end, indent)
+            }
+            .labeled(label),
+        })
     }
 
     /// Az `after` beszúrás behúzása: az utolsó sor előtti nem üres sor (üres sor után a környező blokké),

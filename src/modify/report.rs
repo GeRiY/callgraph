@@ -138,9 +138,13 @@ impl Report {
                 file.imports.join(", ")
             )
         };
+        // a záró újsor utáni üres elem nem sor
+        let total = new.len() - usize::from(new.last().is_some_and(String::is_empty));
         self.lines.push(format!(
-            "{verb} {}@{} · {edits}{imports}{syntax}",
-            file.rel, file.rev
+            "{verb} {}@{} · {edits}{imports}{syntax} · {}",
+            file.rel,
+            file.rev,
+            crate::tf!("{} lines", "{} sor", total)
         ));
         for name in &file.ambiguous {
             self.lines.push(crate::tf!(
@@ -151,8 +155,9 @@ impl Report {
         }
         let mut ops = file.ops;
         ops.sort_by_key(|o| (o.new_at, o.input_line));
+        let multi = ops.len() > 1;
         for op in &ops {
-            self.op_line(op, old, new);
+            self.op_line(op, old, new, multi);
         }
         for signature in &file.signatures {
             self.signature_line(signature);
@@ -189,12 +194,12 @@ impl Report {
         });
     }
 
-    fn op_line(&mut self, op: &OpLine, old: &[String], new: &[String]) {
+    fn op_line(&mut self, op: &OpLine, old: &[String], new: &[String], multi: bool) {
         let label = op
             .label
             .as_deref()
             .map(|l| {
-                if l.ends_with('$') {
+                if l.ends_with('$') || l.ends_with('}') {
                     format!(" {l}")
                 } else {
                     format!(" {l}()")
@@ -218,7 +223,13 @@ impl Report {
                 range(os, oe)
             )
         } else {
-            format!("L{}", range(start, end))
+            // több szerkesztésnél a régi és az új hely eltérhet: `L<régi>→L<új>`
+            let (os, oe) = op.old_span;
+            if multi && oe > os && range(os, oe) != range(start, end) {
+                format!("L{}→L{}", range(os, oe), range(start, end))
+            } else {
+                format!("L{}", range(start, end))
+            }
         };
         self.lines.push(format!("{place}{label} {}", op.summary));
         if self.diff {

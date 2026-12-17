@@ -200,10 +200,16 @@ impl<'a> Modifier<'a> {
             graph: old_graph,
             shape: shape.as_ref(),
             unit: &unit,
+            notes: Default::default(),
         };
         let mut ops: Vec<Box<dyn Operation>> = Vec::with_capacity(file.edits.len());
+        let prose = is_prose(&rel);
         for edit in &file.edits {
-            let target = scope.resolve(edit).map_err(|e| with_file(e, &rel))?;
+            let mut target = scope.resolve(edit).map_err(|e| with_file(e, &rel))?;
+            target.verbatim =
+                prose && matches!(edit.action, dsl::Action::After(_) | dsl::Action::Before(_));
+            target.verbatim =
+                prose && matches!(edit.action, dsl::Action::After(_) | dsl::Action::Before(_));
             ops.push(op::build(edit, target));
         }
         let check = guard::Check {
@@ -313,6 +319,15 @@ impl<'a> Modifier<'a> {
         {
             warnings.push(line);
         }
+        // a feloldás megjegyzései, és az attribútum / doc-sor és eleme közé szúrt beszúrások figyelmeztetése
+        let mut pre = scope.notes.take();
+        pre.extend(ops.iter().filter_map(|o| {
+            let (start, end) = o.span();
+            (start == end)
+                .then(|| split_warning(&old_lines, start))
+                .flatten()
+        }));
+        warnings.splice(0..0, pre);
         Ok(Prepared {
             report: FileReport {
                 rel: rel.clone(),
@@ -340,6 +355,35 @@ impl<'a> Modifier<'a> {
     }
 }
 
+/// Szöveges (nem kód) fájl: itt a beszúrt tartalom szó szerint, a környezet behúzása nélkül kerül be.
+fn is_prose(rel: &str) -> bool {
+    [".md", ".markdown", ".yaml", ".yml", ".toml", ".txt"]
+        .iter()
+        .any(|ext| rel.to_ascii_lowercase().ends_with(ext))
+}
+
+/// Ha a `at` indexű beszúrási pont egy attribútum- / dekorátor- / doc-sor és a hozzá tartozó elem közé esik: figyelmeztetés.
+fn split_warning(lines: &[String], at: usize) -> Option<String> {
+    let prev = lines.get(at.checked_sub(1)?)?.trim();
+    let next = lines.get(at)?;
+    let attribute = prev.starts_with("#[")
+        || prev.starts_with("///")
+        || (prev.starts_with('@') && prev[1..].starts_with(|c: char| c.is_alphabetic()))
+        || (prev.ends_with("*/") && (prev.starts_with("/**") || prev.starts_with('*')));
+    if !attribute || next.trim().is_empty() {
+        return None;
+    }
+    let mut shown: String = prev.chars().take(40).collect();
+    if prev.chars().count() > 40 {
+        shown.push('…');
+    }
+    Some(crate::tf!(
+        "⚠ inserted between {} (L{}) and its item — use @@ name< to insert above it",
+        "⚠ beszúrás {} (L{}) és az eleme közé — az `@@ név<` fölé szúr",
+        shown,
+        at
+    ))
+}
 /// Az osztály rövid neve (névtér nélkül).
 fn short_name(name: &str) -> &str {
     name.rsplit(['\\', '.']).next().unwrap_or(name)

@@ -154,6 +154,51 @@ impl Guard for Syntax {
                 .unwrap_or_default();
             lines.push(format!("  L{line}: {} · {}|{code}", error.message, line));
         }
+        if let Some(hint) = short_range_hint(input) {
+            lines.push(hint);
+        }
         Err(GenError::new(lines.join("\n")).with_kind(Kind::Syntax))
     }
+}
+
+/// Tartomány-csere, amelynek végét közvetlenül egy kiegyensúlyozatlan záró `}` / `)` / `]` követi (az új tartalom
+/// több zárót tartalmaz, mint amennyit a régi tartomány nyitott): valószínűleg a tartomány egy sorral rövid.
+fn short_range_hint(input: &Check<'_>) -> Option<String> {
+    input
+        .ops
+        .iter()
+        .filter(|op| op.is_replace())
+        .find_map(|op| {
+            let (start, end) = op.span();
+            let closer = input
+                .old_lines
+                .get(end)?
+                .trim_start()
+                .chars()
+                .next()
+                .filter(|c| matches!(c, '}' | ')' | ']'))?;
+            let old_net = bracket_net(&input.old_lines[start..end]);
+            let new_net = bracket_net(&op.produce(input.old_lines).ok()?);
+            (new_net < old_net).then(|| {
+                crate::tf!(
+                    "  the range may end one line short (L{} `{}` was kept)",
+                    "  a tartomány talán egy sorral rövid (az L{} `{}` megmaradt)",
+                    end + 1,
+                    closer
+                )
+            })
+        })
+}
+
+/// A nyitó és záró zárójelek különbsége a sorokban.
+fn bracket_net(lines: &[String]) -> i64 {
+    lines
+        .iter()
+        .flat_map(|l| l.chars())
+        .map(|c| match c {
+            '{' | '(' | '[' => 1,
+            '}' | ')' | ']' => -1,
+            _ => 0,
+        })
+        .sum()
 }
