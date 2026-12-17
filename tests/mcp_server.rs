@@ -1110,6 +1110,50 @@ fn generate_tool_appears_only_when_enabled() {
             .unwrap()
             .contains("label")
     );
+
+    // a látott verzió: a szerver megjegyzi, mit mutatott; ha a fájl közben máshol megváltozott, a sorszámos
+    // szerkesztés nem ír (a régi sorszám rossz helyre mutatna), a metódus-cím viszont továbbra is jó
+    let body = on.call(
+        15,
+        "method_body",
+        json!({"path": "app/Pay.php", "method": "run"}),
+    );
+    assert_ne!(body["isError"], json!(true), "{body}");
+    let before = std::fs::read_to_string(dir.join("app/Pay.php")).unwrap();
+    let shifted = before.replacen("<?php\n", "<?php\n\n// changed elsewhere\n", 1);
+    std::fs::write(dir.join("app/Pay.php"), &shifted).unwrap();
+    let stale = on.call(
+        16,
+        "modify",
+        json!({"file": "app/Pay.php", "edits": "@@ 3 = // stale"}),
+    );
+    assert_eq!(stale["isError"], json!(true), "{stale}");
+    assert!(
+        text(&stale).contains("changed since you read it"),
+        "{stale}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("app/Pay.php")).unwrap(),
+        shifted
+    );
+    let by_name = on.call(
+        17,
+        "modify",
+        json!({"file": "app/Pay.php", "edits": "@@ run{} = return 2;"}),
+    );
+    assert_ne!(by_name["isError"], json!(true), "{by_name}");
+    assert!(
+        std::fs::read_to_string(dir.join("app/Pay.php"))
+            .unwrap()
+            .contains("        return 2;")
+    );
+    // a `modify` válaszának verziója az új alap: az utána jövő sorszámos szerkesztés ír
+    let follow = on.call(
+        18,
+        "modify",
+        json!({"file": "app/Pay.php", "edits": "@@ 3 = // now fine"}),
+    );
+    assert_ne!(follow["isError"], json!(true), "{follow}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

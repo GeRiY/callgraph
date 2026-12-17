@@ -338,6 +338,11 @@ impl ShowQuery {
         &self.path
     }
 
+    /// Egy fájl tartalmát mutató `show` (outline, `method_body`, keresés …): a látott verzió megjegyzéséhez.
+    pub(crate) fn shows_a_file(&self) -> bool {
+        matches!(self.command, Subcommand::Show)
+    }
+
     /// A hívás változata a helyi statisztikához (`stats::variant`): rögzített nevek (a formátum / nézet, a fő
     /// kapcsolók), a kért szöveg nélkül; csak helyben tárolódik.
     pub(crate) fn stats_variant(&self, tool: crate::stats::CommandKind) -> Option<String> {

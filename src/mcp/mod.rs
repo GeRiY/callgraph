@@ -10,6 +10,7 @@ mod hint;
 mod params;
 mod request;
 mod runner;
+mod seen;
 mod server;
 
 use std::sync::Arc;

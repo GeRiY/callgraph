@@ -115,6 +115,8 @@ pub(crate) struct ShowRunner {
     allowed: Vec<PathBuf>,
     /// A munkakönyvtár tömör profilja (egyszer számolva, a szerver indulásakor); `None`: a munkakönyvtár nem projekt.
     startup: std::sync::OnceLock<Option<String>>,
+    /// A munkamenetben megmutatott fájlok verziója (a `modify` sorszámos szerkesztéseinek őre, `seen`).
+    seen: super::seen::Seen,
 }
 
 impl ShowRunner {
@@ -124,6 +126,7 @@ impl ShowRunner {
             cwd,
             allowed: Vec::new(),
             startup: std::sync::OnceLock::new(),
+            seen: super::seen::Seen::default(),
         }
     }
 
@@ -307,7 +310,12 @@ impl QueryRunner for ShowRunner {
         }
         let mut args = query.head(&root);
         args.extend(query.to_args(&root)?);
-        Self::execute(args, &root)
+        let answer = Self::execute(args, &root);
+        if answer.is_ok() && query.shows_a_file() {
+            let rel = query.path().trim_start_matches("./");
+            self.seen.record(&root.root().join(rel));
+        }
+        answer
     }
 
     fn profile(&self, project: Option<&str>, full: bool, packages: bool) -> Result<String, String> {
@@ -366,6 +374,8 @@ impl QueryRunner for ShowRunner {
         let mut args = params.to_args();
         args.push("--project".to_owned());
         args.push(root.root().display().to_string());
+        // más fájlokat is írhat: a látott verziók már nem érvényesek
+        self.seen.clear();
         Self::execute_plain(args)
     }
 
@@ -374,6 +384,8 @@ impl QueryRunner for ShowRunner {
         let mut args = params.to_args();
         args.push("--project".to_owned());
         args.push(root.root().display().to_string());
+        // más fájlokat is írhat: a látott verziók már nem érvényesek
+        self.seen.clear();
         Self::execute_plain(args)
     }
 
@@ -382,13 +394,21 @@ impl QueryRunner for ShowRunner {
         let mut args = params.to_args();
         args.push("--project".to_owned());
         args.push(root.root().display().to_string());
+        // más fájlokat is írhat: a látott verziók már nem érvényesek
+        self.seen.clear();
         Self::execute_plain(args)
     }
 
     fn modify(&self, params: &ModifyParams) -> Result<String, String> {
         let root = self.root(params.project.as_deref())?;
+        // a látott verzió a sorszámos szerkesztésekhez (az agentnek nem kell kiírnia)
+        let params = self.seen.stamp(root.root(), params);
         let args = params.to_args(&root.root().display().to_string())?;
-        Self::execute_plain(args)
+        let answer = Self::execute_plain(args);
+        if let Ok(text) = &answer {
+            self.seen.after_modify(root.root(), text);
+        }
+        answer
     }
 
     fn startup_note(&self) -> String {
