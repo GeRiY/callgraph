@@ -47,6 +47,14 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   A `name>` és a `name<` egy egész függvény, metódus, struct, enum vagy impl után vagy elé szúr be (a doksi és az
   attribútumok fölé). A `mod$` a záró tesztmodul előtti hely, az `1-$` pedig a fájl végéig tart. A fájl végén túli
   tartományvéget megvágja, és jelzi.
+- **Rust holt kód az `--format unused`-ban:** Rust könyvtáron jelzi azokat a privát és `pub(crate)` függvényeket és
+  metódusokat, amelyeket nem-teszt kód nem hív (magas bizonyosság; csak bizonytalan hívó esetén közepes; a csak
+  tesztből hívottak külön szerepelnek). A sima `pub` elemek, a `main`, a tesztek, a makrók, az olyan attribútumos
+  elemek, mint a `#[no_mangle]` vagy az `extern`, valamint az értékként vagy makró-argumentumban használt nevek
+  kimaradnak.
+- **Az `--format hotspots` a leghosszabb függvényeket is listázza:** könyvtáron `--limit N`-nel (vagy `--full`-lal)
+  kiírja a leghosszabb függvényeket is (`file:Lstart-end name lines`, az első N, alapból 20), és a függvénysorokat
+  könyvtáranként.
 
 ### Változás
 
@@ -63,6 +71,13 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   talán egy sorral rövidebb. A jelentés `L<régi>→L<új>` alakban mutatja az elmozdult tartományokat, és kiírja a fájl
   új sorszámát.
 - **A `modify` Markdown, YAML, TOML és szövegfájlokba szó szerint szúr be:** a szomszéd sorok behúzását nem másolja.
+
+- **A `locate --all` legfeljebb 40 fájlt mutat:** (MCP `all=true`) széles kifejezésnél elhagyja a legjobb pontszám
+  tizede alatti fájlokat, és `… N more below score X (narrow the query)` sorral zár.
+- **A `file::TypeName` a típus tartományát írja ki:** ha metódusnév helyén struct, enum, trait vagy osztály neve áll
+  (MCP `method_body` / `outline` is), a „nincs ilyen metódus” helyett a típus sortartománya jelenik meg.
+- **Az `--format arch` réteget képez, ha nincs elnevezett:** ha nem ismer fel elnevezett rétegeket, a rétegek a
+  könyvtárak közti hívásokból jönnek (szintek, a körök összevonva), és a fejléc ezt jelzi.
 
 ### Javítás
 

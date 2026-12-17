@@ -41,6 +41,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   `name<` insert after or before a whole function, method, struct, enum or impl (above its docs and attributes).
   `mod$` is the place before the trailing test module, and `1-$` means to the end of the file. A range end past the
   end of the file is clamped, with a note.
+- **Rust dead code in `--format unused`:** on a Rust directory it reports private and `pub(crate)` functions and
+  methods that no non-test code calls (high confidence; only uncertain callers = medium; test-only callers are listed
+  apart). Plain `pub` items, `main`, tests, macros, items with attributes such as `#[no_mangle]` or `extern`, and names
+  used as a value or inside a macro argument are skipped.
+- **`--format hotspots` lists the longest functions:** on a directory with `--limit N` (or `--full`) it also prints
+  the longest functions (`file:Lstart-end name lines`, top N, default 20) and the function lines per directory.
 
 ### Changed
 
@@ -57,6 +63,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   The report shows `L<old>→L<new>` for moved ranges and the file's new line count.
 - **`modify` writes inserts into Markdown, YAML, TOML and text files verbatim:** no indentation is copied from the
   neighbouring lines.
+
+- **`locate --all` shows at most 40 files:** (MCP `all=true`) for a broad term it drops files under a tenth of the
+  top score and ends with `… N more below score X (narrow the query)`.
+- **`file::TypeName` prints the type's span:** a struct, enum, trait or class name where a method name is expected
+  (also MCP `method_body` / `outline`) shows the type's line range instead of "no such method".
+- **`--format arch` derives layers when none are named:** if no named layers are recognised, the layers come from the
+  calls between directories (levels, cycles merged), and the header says so.
 
 ### Fixed
 
