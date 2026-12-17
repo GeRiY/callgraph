@@ -792,6 +792,66 @@ fn typescript_methods_are_addressable() {
 
 // ───────────────────────────── őrök a folyamatban ─────────────────────────────
 
+/// A szintaxis-őr minden nyelven, amelynek az elemzője hibát jelez: a hibás szerkesztés nem íródik, a `--force` igen,
+/// a helyes szerkesztés pedig átmegy.
+#[test]
+fn the_syntax_guard_works_in_every_language() {
+    let cases: [(&str, &str, &str, &str); 6] = [
+        (
+            "cart.ts",
+            "export class Cart {\n  total(): number {\n    return 0;\n  }\n}\n",
+            "@@ 3 = return (;",
+            "@@ 3 = return 1;",
+        ),
+        (
+            "cart.py",
+            "class Cart:\n    def total(self):\n        return 0\n",
+            "@@ 3 = return (",
+            "@@ 3 = return 1",
+        ),
+        (
+            "cart.rs",
+            "pub struct Cart;\n\nimpl Cart {\n    pub fn total(&self) -> u32 {\n        0\n    }\n}\n",
+            "@@ 5 = 0 +",
+            "@@ 5 = 1",
+        ),
+        (
+            "cart.go",
+            "package cart\n\nfunc Total() int {\n\treturn 0\n}\n",
+            "@@ 4 = return (",
+            "@@ 4 = return 1",
+        ),
+        (
+            "config.json",
+            "{\n  \"a\": 1,\n  \"b\": 2\n}\n",
+            "@@ 2 = \"a\": 1,,",
+            "@@ 2 = \"a\": 3,",
+        ),
+        (
+            "app.js",
+            "export function total() {\n  return 0;\n}\n",
+            "@@ 2 = return 0 +;",
+            "@@ 2 = return 1;",
+        ),
+    ];
+    for (file, source, broken, fine) in cases {
+        let f = Fixture::new(&[(file, source)]);
+        let e = f.fail(file, broken);
+        assert_eq!(e.kind(), Kind::Syntax, "{file}: {e}");
+        assert_eq!(f.get(file), source, "{file}: nothing may be written");
+        let forced = ModifyRequest {
+            force: true,
+            ..f.request(Some(file), broken)
+        };
+        f.run_request(&forced)
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert_ne!(f.get(file), source, "{file}: --force writes");
+        let g = Fixture::new(&[(file, source)]);
+        let out = g.run(file, fine);
+        assert!(out[0].contains("syntax ok"), "{file}: {out:?}");
+    }
+}
+
 #[test]
 fn a_matching_revision_writes_and_a_stale_one_does_not() {
     let f = Fixture::pay();
