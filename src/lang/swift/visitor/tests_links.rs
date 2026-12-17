@@ -4,7 +4,7 @@
 use crate::index::CallerIndex;
 use crate::lang::swift::SwiftFrontend;
 use crate::lang::testkit::call;
-use crate::model::FileGraph;
+use crate::model::{Call, FileGraph};
 
 fn graph_of(path: &str, text: &str) -> FileGraph {
     crate::lang::testkit::graph(&SwiftFrontend::with_defaults(), path, text)
