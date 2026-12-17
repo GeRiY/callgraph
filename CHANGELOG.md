@@ -5,6 +5,41 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+### Added
+
+- **`trace` and `callers` follow a composable to the API:** a composable's member used through its result
+  (`const { load } = useContacts(); load()`, `const c = useContacts(); c.load()`, or a renamed return
+  `{ reload: load }`) resolves to the composable's inner function. `trace` walks from a Vue page through the
+  composable and its `fetch` / `axios` call to the API route and the controller, and `trace --effects` shows the
+  client HTTP call as `http GET /api/contacts → ContactsApiController@index`.
+- **A JS/TS function is a `trace` target:** `file.ts::useContacts.load` or the short name is accepted.
+- **Plain-text files work with `--lines`, `--strings` and `--grep`:** files without a language (TOML, JSON, YAML,
+  Markdown, Dockerfile, `.txt` …) support `--lines a-b` and `--strings` / `--grep`. A bare `callgraph <file>` prints a
+  short header with a small outline (TOML sections, Markdown headings, YAML / JSON top-level keys) instead of an error.
+- **`modify` docs have an "Examples: task → one call" section** (`guide {topic: "modify"}`, `skill/ref/modify.md`).
+
+### Changed
+
+- **`gen` writes a one-line `{body}` one statement per line:** in PHP, JS/TS, React and `php{…}` route blocks. A body
+  written on several lines is kept as it is. A long `type:` interface (over 80 characters) is written one member per
+  line.
+- **`modify` shows only the changed lines of a `s///`:** over a long body the answer lists the changed lines (up to
+  3), and the header says `1 edit` instead of `1 edits`.
+- **`modify` addresses members of object literals, closures, composables and stores by their bare name:**
+  `handleSubmit`, `authService.login`. Modules with a kebab-case name (`use-form.ts`) work, and so do the methods of an
+  anonymous class (`return new class extends Migration { up() / down() }`).
+
+### Fixed
+
+- **`gen` imports the right class for an ambiguous short name used as a type:** `Request $r` in a Laravel controller
+  imports `Illuminate\Http\Request` instead of a Facade.
+- **`gen` accepts TS generic types with string-literal arguments:** `Omit<Contact,'id'>`, `Pick<…,'a'|'b'>`,
+  `Record<str,int>`.
+- **`modify` indents correctly:** after a class-level attribute for `Class$`, for an insert after a blank line, and
+  after the last line of a fluent chain (`->name('x');`).
+- **`modify` refuses `fn{}` on an expression-bodied arrow function** instead of editing a nested callback.
+- **Deleting an overloaded TS function with `modify` also removes its overload signatures.**
+
 ## [1.7.0] — 2026-12-17
 
 ### Added

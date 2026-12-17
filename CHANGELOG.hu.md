@@ -6,6 +6,44 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+### Új
+
+- **A `trace` és a `callers` a composable-n át követi az API-ig:** a composable eredményén át használt tagja
+  (`const { load } = useContacts(); load()`, `const c = useContacts(); c.load()`, vagy átnevezett visszatérés:
+  `{ reload: load }`) a composable belső függvényére oldódik fel. A `trace` egy Vue oldalról a composable-on és annak
+  `fetch` / `axios` hívásán át eljut az API route-ig és a controllerig, a `trace --effects` pedig a kliens HTTP-hívást
+  `http GET /api/contacts → ContactsApiController@index` alakban mutatja.
+- **A JS/TS függvény `trace` célpont lehet:** a `file.ts::useContacts.load` vagy a rövid név is elfogadott.
+- **A sima szövegfájlokon működik a `--lines`, a `--strings` és a `--grep`:** a nyelv nélküli fájlokon (TOML, JSON,
+  YAML, Markdown, Dockerfile, `.txt` …) használható a `--lines a-b` és a `--strings` / `--grep`. A paraméter nélküli
+  `callgraph <file>` hiba helyett rövid fejlécet ír kis vázlattal (TOML szakaszok, Markdown címsorok, YAML / JSON
+  felső szintű kulcsok).
+- **A `modify` dokumentációja kapott egy „Examples: task → one call” részt** (`guide {topic: "modify"}`,
+  `skill/ref/modify.md`).
+
+### Változás
+
+- **A `gen` az egysoros `{body}`-t soronként egy utasítással írja ki:** PHP-ban, JS/TS-ben, React-ben és a `php{…}`
+  route-blokkokban. A több sorba írt törzset változatlanul hagyja. A hosszú (80 karakternél hosszabb) `type:`
+  interfészt tagonként egy sorba írja.
+- **A `modify` a `s///`-nél csak a megváltozott sorokat mutatja:** hosszú törzsnél a válasz a módosult sorokat
+  listázza (legfeljebb 3), a fejléc pedig `1 edit`-et ír `1 edits` helyett.
+- **A `modify` az objektumliterálok, closure-ök, composable-ök és store-ok tagjait puszta névvel címezi:**
+  `handleSubmit`, `authService.login`. A kebab-case nevű modulok (`use-form.ts`) és a névtelen osztályok metódusai
+  (`return new class extends Migration { up() / down() }`) is működnek.
+
+### Javítás
+
+- **A `gen` a nem egyértelmű rövid nevet típusként használva a jó osztályt importálja:** a Laravel controllerben a
+  `Request $r` az `Illuminate\Http\Request`-et importálja Facade helyett.
+- **A `gen` elfogadja a string-literál argumentumú TS generikus típusokat:** `Omit<Contact,'id'>`,
+  `Pick<…,'a'|'b'>`, `Record<str,int>`.
+- **A `modify` helyesen húz be:** a `Class$` osztályszintű attribútum után, az üres sor utáni beszúrásnál és a fluent
+  lánc utolsó sora (`->name('x');`) után.
+- **A `modify` elutasítja a `fn{}`-t kifejezés-törzsű nyílfüggvényen,** ahelyett hogy egy beágyazott callbacket
+  szerkesztene.
+- **Egy túlterhelt TS függvény `modify`-jal való törlése a túlterhelés-szignatúráit is törli.**
+
 ## [1.7.0] — 2026-12-17
 
 ### Új
