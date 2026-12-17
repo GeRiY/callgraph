@@ -98,6 +98,25 @@ impl Project {
         String::from_utf8(out.stdout).unwrap().replace('\\', "/")
     }
 
+    /// Diagnosztika hiba esetére: a kimenet változatlanul (Windowson a visszaperjelekkel együtt).
+    fn raw(&self, args: &[&str]) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+            .args(args)
+            .arg("--project")
+            .arg(&self.0)
+            .current_dir(&self.0)
+            .env("CALLGRAPH_LANG", "en")
+            .env("CALLGRAPH_UPDATE_CHECK", "0")
+            .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
+            .output()
+            .expect("callgraph runs");
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    }
+
     fn trace(&self, args: &[&str]) -> String {
         let mut all = vec!["trace"];
         all.extend_from_slice(args);
@@ -311,7 +330,16 @@ fn effects_list_the_client_http_call_with_its_route_and_action() {
     for alias in [true, false] {
         let project = Project::app(alias);
         let out = project.trace(&["resources/js/pages/Contacts/Api.vue", "--effects"]);
-        assert!(!out.contains("no side effects"), "{out}");
+        assert!(
+            !out.contains("no side effects"),
+            "alias={alias}\n{out}\n--- page outline (raw):\n{}\n--- composable outline (raw):\n{}\n--- callers (raw):\n{}",
+            project.raw(&["resources/js/pages/Contacts/Api.vue"]),
+            project.raw(&["resources/js/composables/useContacts.js"]),
+            project.raw(&[
+                "callers",
+                "resources/js/composables/useContacts.js::useContacts.load"
+            ])
+        );
         let http = out
             .lines()
             .find(|l| l.starts_with("http"))
