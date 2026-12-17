@@ -31,6 +31,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **`gen` and `modify` warn about a client call without a route:** when new client HTTP code (`fetch` / `axios` …)
   calls an API URL that no route serves, a line like `⚠ no route for GET /api/contact (L12) — did you mean
   /api/contacts?` appears (a wrong method is reported too). At most 3 lines; silent in projects without PHP routes.
+- **Rust `--uses` and `search kind=uses`:** a type, trait, function or module name lists its definitions, impls,
+  constructions, type positions, `use` items and calls. `Enum::Variant` lists the definition, constructions and
+  pattern reads. `Struct.field` splits writes (assignments, `&mut`, struct literals) from reads (reads, patterns,
+  macro arguments). `field Struct.field` falls back to this for Rust.
+- **`modify` warns about an import an edit left unused (Rust):** `⚠ unused import(s) after the edit: …`.
+- **More `modify` addresses:** `@@ /regex/` picks the single matching line (with 0 or several matches it lists the
+  lines), `/regex/+N` is N lines after it, and `method/regex/` is the first match inside that method. `name>` and
+  `name<` insert after or before a whole function, method, struct, enum or impl (above its docs and attributes).
+  `mod$` is the place before the trailing test module, and `1-$` means to the end of the file. A range end past the
+  end of the file is clamped, with a note.
 
 ### Changed
 
@@ -42,6 +52,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **`modify` addresses members of object literals, closures, composables and stores by their bare name:**
   `handleSubmit`, `authService.login`. Modules with a kebab-case name (`use-form.ts`) work, and so do the methods of an
   anonymous class (`return new class extends Migration { up() / down() }`).
+- **Clearer `modify` messages:** `s///` without an address gives a clear error; an insert that separates an
+  attribute or doc comment from its item warns; a syntax-guard refusal hints that the range may end one line short.
+  The report shows `L<old>→L<new>` for moved ranges and the file's new line count.
+- **`modify` writes inserts into Markdown, YAML, TOML and text files verbatim:** no indentation is copied from the
+  neighbouring lines.
 
 ### Fixed
 

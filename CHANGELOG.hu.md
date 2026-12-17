@@ -35,6 +35,18 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **A `gen` és a `modify` figyelmeztet a route nélküli kliens-hívásra:** ha az új kliens HTTP-kód (`fetch` / `axios`
   …) olyan API URL-t hív, amit egy route sem szolgál ki, `nincs route ehhez: GET /api/contact (L12) — erre gondoltál:
   /api/contacts?` sor jelenik meg (rossz metódusnál is). Legfeljebb 3 sor; PHP route nélküli projektben néma.
+- **Rust `--uses` és `search kind=uses`:** egy típus-, trait-, függvény- vagy modulnév listázza a definíciókat, az
+  impl-eket, a létrehozásokat, a típus-pozíciókat, a `use` elemeket és a hívásokat. Az `Enum::Variant` a
+  definíciót, a létrehozásokat és a mintaolvasásokat mutatja. A `Struct.field` szétválasztja az írásokat
+  (értékadás, `&mut`, struct literál) és az olvasásokat (olvasás, minta, makró-argumentum). A `field Struct.field`
+  Rustnál erre esik vissza.
+- **A `modify` figyelmeztet, ha egy szerkesztés használaton kívül hagyott egy importot (Rust):** `⚠ unused
+  import(s) after the edit: …`.
+- **Újabb `modify` címek:** a `@@ /regex/` az egyetlen illeszkedő sort választja (0 vagy több találatnál listázza a
+  sorokat), a `/regex/+N` az utána lévő N-edik sor, a `method/regex/` pedig az első találat az adott metóduson belül.
+  A `name>` és a `name<` egy egész függvény, metódus, struct, enum vagy impl után vagy elé szúr be (a doksi és az
+  attribútumok fölé). A `mod$` a záró tesztmodul előtti hely, az `1-$` pedig a fájl végéig tart. A fájl végén túli
+  tartományvéget megvágja, és jelzi.
 
 ### Változás
 
@@ -46,6 +58,11 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **A `modify` az objektumliterálok, closure-ök, composable-ök és store-ok tagjait puszta névvel címezi:**
   `handleSubmit`, `authService.login`. A kebab-case nevű modulok (`use-form.ts`) és a névtelen osztályok metódusai
   (`return new class extends Migration { up() / down() }`) is működnek.
+- **Érthetőbb `modify` üzenetek:** a cím nélküli `s///` egyértelmű hibát ad; a figyelmeztetés jelzi, ha egy beszúrás
+  elválaszt egy attribútumot vagy doksi-kommentet a tárgyától; a szintaxis-védelem elutasításakor tipp: a tartomány
+  talán egy sorral rövidebb. A jelentés `L<régi>→L<új>` alakban mutatja az elmozdult tartományokat, és kiírja a fájl
+  új sorszámát.
+- **A `modify` Markdown, YAML, TOML és szövegfájlokba szó szerint szúr be:** a szomszéd sorok behúzását nem másolja.
 
 ### Javítás
 
