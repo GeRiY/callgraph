@@ -282,6 +282,21 @@ impl CallersOfCommand {
         if let Some(listing) = self.candidates(&shown_from, &key, file_graph, &definitions, lang) {
             return Ok(listing);
         }
+        let text = self.render_definitions(graph, &key, file_graph, definitions, &shown_from)?;
+        let limit = crate::query::OutputLimit::from_env(self.full);
+        Ok(capped(text, limit.limit, limit.full, lang))
+    }
+
+    /// A definíciók hívói-nézete egymás után, a projekt-gráfból (a fájlok újraolvasása nélkül).
+    fn render_definitions(
+        &self,
+        graph: &ProjectGraph,
+        key: &str,
+        file_graph: &FileGraph,
+        definitions: Vec<&Method>,
+        shown_from: &Path,
+    ) -> Result<String> {
+        let lang = crate::i18n::lang();
         let range = |file: &str, container: Option<&str>, name: &str| {
             graph.method_range(file, container, name)
         };
@@ -294,22 +309,11 @@ impl CallersOfCommand {
         for method in definitions {
             let found = graph
                 .caller_index()
-                .definition_callers(&key, file_graph, method, self.depth)?;
-            // a hívás-sorok a projekt-gráfból (a fájlok újraolvasása nélkül)
-            let mut source = SourceLines::default();
-            for row in found
-                .certain
-                .iter()
-                .chain(&found.probable)
-                .chain(&found.uncertain)
-            {
-                if let Some(snippets) = graph.snippets(&row.file) {
-                    source.remember(&row.file, snippets);
-                }
-            }
+                .definition_callers(key, file_graph, method, self.depth)?;
+            let source = source_lines(graph, &found);
             text.push_str(&render(&View {
-                root: &shown_from,
-                file: &key,
+                root: shown_from,
+                file: key,
                 method,
                 depth: self.depth,
                 found: &found,
@@ -319,8 +323,7 @@ impl CallersOfCommand {
                 lang,
             }));
         }
-        let limit = crate::query::OutputLimit::from_env(self.full);
-        Ok(capped(text, limit.limit, limit.full, lang))
+        Ok(text)
     }
 
     /// A kiírt utak alapja (a gráf kulcsai a gyökérhez fűzött utak maradnak).
@@ -693,131 +696,16 @@ impl CallersOfCommand {
             path.extend(file.split('/'));
             path.to_string_lossy().into_owned()
         };
-        let mut writers: Vec<Writer<'_>> = Vec::new();
-        for hit in &access.writes {
-            let key = key_of(&hit.file);
-            let file_graph = graph.slim_graph(&key);
-            for site in &hit.sites {
-                let method = file_graph.and_then(|found| enclosing(found, site.line));
-                let known = writers
-                    .iter()
-                    .position(|writer| writer.key == key && same_method(writer.method, method));
-                match known {
-                    Some(at) => writers[at].sites.push((site.line, site.unsure)),
-                    None => writers.push(Writer {
-                        key: key.clone(),
-                        graph: file_graph,
-                        method,
-                        sites: vec![(site.line, site.unsure)],
-                    }),
-                }
-            }
-        }
-        let mut found = DefinitionCallers::default();
-        // az írók, akiknek nincs biztos hívójuk (konfigból / dinamikusan hívott belépési pont lehet)
-        let mut orphans: Vec<Orphan> = Vec::new();
-        // a konfig-fájlok és a fájl-gráfok listája csak akkor kell, ha van hívó nélküli író
-        let mut configs: Option<Vec<crate::uses::config::ConfigFile>> = None;
-        let mut files: Option<Vec<(&str, &FileGraph)>> = None;
-        for writer in &writers {
-            let (Some(file_graph), Some(method)) = (writer.graph, writer.method) else {
-                continue;
-            };
-            if writer.sites.iter().all(|(_, unsure)| *unsure) {
-                continue;
-            }
-            let one = graph.caller_index().definition_callers(
-                &writer.key,
-                file_graph,
-                method,
-                self.depth,
-            )?;
-            if !one.certain.iter().any(|row| row.level == 1) {
-                let entries = dynamic_entries(
-                    files.get_or_insert_with(|| graph.slim_graphs().collect()),
-                    configs.get_or_insert_with(|| crate::uses::config::load_all(root)),
-                    &key_of,
-                    file_graph,
-                    method,
-                );
-                orphans.push(Orphan {
-                    label: qualified(method.container.as_deref(), plain_name(&method.name)),
-                    entries,
-                });
-            }
-            found.certain.extend(one.certain);
-            found.probable.extend(one.probable);
-            found.uncertain.extend(one.uncertain);
-        }
+        let writers = collect_writers(graph, access, &key_of);
+        let (mut found, orphans) = writer_callers(root, graph, self.depth, &key_of, &writers)?;
         // a konfigból vezérelt belépő (a dinamikusan hívó metódus) hívói a 2. szinttől: találgatott láncon
         // függnek, ezért `?`-t kapnak; a név szerinti listáik nem kellenek (azok az írók hívóié)
         if self.depth >= 2 {
-            let mut followed: Vec<(&str, Option<&str>, &str)> = Vec::new();
-            for entry in orphans.iter().flat_map(|orphan| &orphan.entries) {
-                let id = (
-                    entry.file.as_str(),
-                    entry.container.as_deref(),
-                    entry.caller.as_str(),
-                );
-                if followed.contains(&id) {
-                    continue;
-                }
-                followed.push(id);
-                let Some(file_graph) = graph.slim_graph(&entry.file) else {
-                    continue;
-                };
-                let Some(method) = file_graph.methods.iter().find(|method| {
-                    method.container == entry.container && method.name == entry.caller
-                }) else {
-                    continue;
-                };
-                let one = graph.caller_index().definition_callers(
-                    &entry.file,
-                    file_graph,
-                    method,
-                    self.depth - 1,
-                )?;
-                found.certain.extend(one.certain.into_iter().map(|mut row| {
-                    row.level += 1;
-                    row.guessed = true;
-                    row
-                }));
-            }
+            follow_dynamic(graph, self.depth, &orphans, &mut found)?;
         }
         merge(&mut found);
-        let mut source = SourceLines::default();
-        for row in found
-            .certain
-            .iter()
-            .chain(&found.probable)
-            .chain(&found.uncertain)
-        {
-            if let Some(snippets) = graph.snippets(&row.file) {
-                source.remember(&row.file, snippets);
-            }
-        }
-        // a fejsor helye: a mező deklarációja, különben az osztályé
-        let (file, line) = match (&access.declared, access.classes.first()) {
-            (Some((file, line, _)), _) => (key_of(file), *line),
-            (None, Some((file, line))) => (key_of(file), *line),
-            (None, None) => (String::new(), 0),
-        };
-        // a mező metódusnak álcázva: a nézet (`View`) horgonya
-        let field = Method {
-            container: Some(target.class.clone()),
-            name: target.field.clone(),
-            line,
-            end_line: Some(line),
-            visibility: None,
-            is_static: false,
-            is_abstract: false,
-            kind: Some("field".to_owned()),
-            params: Vec::new(),
-            return_type: None,
-            doc_types: None,
-            doc: None,
-            body: None,
-        };
+        let source = source_lines(graph, &found);
+        let (file, field) = field_anchor(target, access, &key_of);
         let range = |file: &str, container: Option<&str>, name: &str| {
             graph.method_range(file, container, name)
         };
@@ -896,45 +784,59 @@ fn render_field(
         "== level 0 — writes ({total}{note})\n",
         "== 0. szint — írások ({total}{note})\n"
     ));
-    let mark = |unsure: bool| if unsure { " ?" } else { "" };
     for writer in writers {
-        let file = relative(view.root, &writer.key);
-        let code = |line: u32| {
-            let code = view.source.get(&writer.key, line);
-            snippet::marks(lang, None, code.as_deref())
-        };
-        let Some(method) = writer.method else {
-            for (line, unsure) in &writer.sites {
-                let place = pick(lang, "top-level", "fájl-szint");
-                writeln!(
-                    out,
-                    "  {file}:{line} ({place}){}{}",
-                    mark(*unsure),
-                    code(*line)
-                )
-                .unwrap();
-            }
-            continue;
-        };
-        writeln!(
-            out,
-            "  {file}  {}()  L{}-{}",
-            qualified(method.container.as_deref(), plain_name(&method.name)),
-            method.line,
-            method.end_line.unwrap_or(method.line)
-        )
-        .unwrap();
-        for (line, unsure) in writer.sites.iter().take(snippet::MAX_PER_METHOD) {
-            writeln!(out, "    L{line}{}{}", mark(*unsure), code(*line)).unwrap();
-        }
-        if writer.sites.len() > snippet::MAX_PER_METHOD {
-            let rest: Vec<u32> = writer.sites[snippet::MAX_PER_METHOD..]
-                .iter()
-                .map(|(line, _)| *line)
-                .collect();
-            writeln!(out, "    {}", snippet::more(lang, &rest)).unwrap();
-        }
+        writer_lines(view, writer, &mut out);
     }
+    levels(view, orphans, &mut out);
+    name_only_sections(view, &mut out);
+    out
+}
+
+/// Egy író sorai a 0. szinten: fájl, metódus és az írási helyek (kódrészlettel).
+fn writer_lines(view: &View<'_>, writer: &Writer<'_>, out: &mut String) {
+    let lang = view.lang;
+    let mark = |unsure: bool| if unsure { " ?" } else { "" };
+    let file = relative(view.root, &writer.key);
+    let code = |line: u32| {
+        let code = view.source.get(&writer.key, line);
+        snippet::marks(lang, None, code.as_deref())
+    };
+    let Some(method) = writer.method else {
+        for (line, unsure) in &writer.sites {
+            let place = pick(lang, "top-level", "fájl-szint");
+            writeln!(
+                out,
+                "  {file}:{line} ({place}){}{}",
+                mark(*unsure),
+                code(*line)
+            )
+            .unwrap();
+        }
+        return;
+    };
+    writeln!(
+        out,
+        "  {file}  {}()  L{}-{}",
+        qualified(method.container.as_deref(), plain_name(&method.name)),
+        method.line,
+        method.end_line.unwrap_or(method.line)
+    )
+    .unwrap();
+    for (line, unsure) in writer.sites.iter().take(snippet::MAX_PER_METHOD) {
+        writeln!(out, "    L{line}{}{}", mark(*unsure), code(*line)).unwrap();
+    }
+    if writer.sites.len() > snippet::MAX_PER_METHOD {
+        let rest: Vec<u32> = writer.sites[snippet::MAX_PER_METHOD..]
+            .iter()
+            .map(|(line, _)| *line)
+            .collect();
+        writeln!(out, "    {}", snippet::more(lang, &rest)).unwrap();
+    }
+}
+
+/// Az 1..=mélység szintek: az írók hívói (és a konfigból vezérelt belépők).
+fn levels(view: &View<'_>, orphans: &[Orphan], out: &mut String) {
+    let lang = view.lang;
     let clashing = clashing_names(&view.found.certain);
     for level in 1..=view.depth {
         let rows: Vec<&CallerRow> = view
@@ -963,13 +865,170 @@ fn render_field(
             });
             break;
         }
-        linked(view, rows, &clashing, &mut out);
+        linked(view, rows, &clashing, out);
         if level == 1 {
-            orphan_lines(view, orphans, &mut out);
+            orphan_lines(view, orphans, out);
         }
     }
-    name_only_sections(view, &mut out);
-    out
+}
+
+/// Az írási helyek, metódusonként (és fájlonként) csoportosítva.
+fn collect_writers<'g>(
+    graph: &'g ProjectGraph,
+    access: &Access,
+    key_of: &dyn Fn(&str) -> String,
+) -> Vec<Writer<'g>> {
+    let mut writers: Vec<Writer<'g>> = Vec::new();
+    for hit in &access.writes {
+        let key = key_of(&hit.file);
+        let file_graph = graph.slim_graph(&key);
+        for site in &hit.sites {
+            let method = file_graph.and_then(|found| enclosing(found, site.line));
+            let known = writers
+                .iter()
+                .position(|writer| writer.key == key && same_method(writer.method, method));
+            match known {
+                Some(at) => writers[at].sites.push((site.line, site.unsure)),
+                None => writers.push(Writer {
+                    key: key.clone(),
+                    graph: file_graph,
+                    method,
+                    sites: vec![(site.line, site.unsure)],
+                }),
+            }
+        }
+    }
+    writers
+}
+
+/// Az írók hívói, és azok az írók, akiknek nincs biztos hívójuk (konfigból / dinamikusan hívott belépési pont lehet).
+fn writer_callers(
+    root: &Path,
+    graph: &ProjectGraph,
+    depth: usize,
+    key_of: &dyn Fn(&str) -> String,
+    writers: &[Writer<'_>],
+) -> Result<(DefinitionCallers, Vec<Orphan>)> {
+    let mut found = DefinitionCallers::default();
+    let mut orphans: Vec<Orphan> = Vec::new();
+    // a konfig-fájlok és a fájl-gráfok listája csak akkor kell, ha van hívó nélküli író
+    let mut configs: Option<Vec<crate::uses::config::ConfigFile>> = None;
+    let mut files: Option<Vec<(&str, &FileGraph)>> = None;
+    for writer in writers {
+        let (Some(file_graph), Some(method)) = (writer.graph, writer.method) else {
+            continue;
+        };
+        if writer.sites.iter().all(|(_, unsure)| *unsure) {
+            continue;
+        }
+        let one =
+            graph
+                .caller_index()
+                .definition_callers(&writer.key, file_graph, method, depth)?;
+        if !one.certain.iter().any(|row| row.level == 1) {
+            let entries = dynamic_entries(
+                files.get_or_insert_with(|| graph.slim_graphs().collect()),
+                configs.get_or_insert_with(|| crate::uses::config::load_all(root)),
+                key_of,
+                file_graph,
+                method,
+            );
+            orphans.push(Orphan {
+                label: qualified(method.container.as_deref(), plain_name(&method.name)),
+                entries,
+            });
+        }
+        found.certain.extend(one.certain);
+        found.probable.extend(one.probable);
+        found.uncertain.extend(one.uncertain);
+    }
+    Ok((found, orphans))
+}
+
+/// A dinamikus belépők hívói (a 2. szinttől), találgatott (`guessed`) sorokként.
+fn follow_dynamic(
+    graph: &ProjectGraph,
+    depth: usize,
+    orphans: &[Orphan],
+    found: &mut DefinitionCallers,
+) -> Result<()> {
+    let mut followed: Vec<(&str, Option<&str>, &str)> = Vec::new();
+    for entry in orphans.iter().flat_map(|orphan| &orphan.entries) {
+        let id = (
+            entry.file.as_str(),
+            entry.container.as_deref(),
+            entry.caller.as_str(),
+        );
+        if followed.contains(&id) {
+            continue;
+        }
+        followed.push(id);
+        let Some(file_graph) = graph.slim_graph(&entry.file) else {
+            continue;
+        };
+        let Some(method) = file_graph
+            .methods
+            .iter()
+            .find(|method| method.container == entry.container && method.name == entry.caller)
+        else {
+            continue;
+        };
+        let one =
+            graph
+                .caller_index()
+                .definition_callers(&entry.file, file_graph, method, depth - 1)?;
+        found.certain.extend(one.certain.into_iter().map(|mut row| {
+            row.level += 1;
+            row.guessed = true;
+            row
+        }));
+    }
+    Ok(())
+}
+
+/// A hívás-sorok forrássorai a projekt-gráfból (a fájlok újraolvasása nélkül).
+fn source_lines(graph: &ProjectGraph, found: &DefinitionCallers) -> SourceLines {
+    let mut source = SourceLines::default();
+    for row in found
+        .certain
+        .iter()
+        .chain(&found.probable)
+        .chain(&found.uncertain)
+    {
+        if let Some(snippets) = graph.snippets(&row.file) {
+            source.remember(&row.file, snippets);
+        }
+    }
+    source
+}
+
+/// A fejsor helye (a mező deklarációja, különben az osztályé) és a metódusnak álcázott mező (a `View` horgonya).
+fn field_anchor(
+    target: &FieldTarget,
+    access: &Access,
+    key_of: &dyn Fn(&str) -> String,
+) -> (String, Method) {
+    let (file, line) = match (&access.declared, access.classes.first()) {
+        (Some((file, line, _)), _) => (key_of(file), *line),
+        (None, Some((file, line))) => (key_of(file), *line),
+        (None, None) => (String::new(), 0),
+    };
+    let field = Method {
+        container: Some(target.class.clone()),
+        name: target.field.clone(),
+        line,
+        end_line: Some(line),
+        visibility: None,
+        is_static: false,
+        is_abstract: false,
+        kind: Some("field".to_owned()),
+        params: Vec::new(),
+        return_type: None,
+        doc_types: None,
+        doc: None,
+        body: None,
+    };
+    (file, field)
 }
 
 /// A biztos hívó nélküli írók sorai az 1. szint végén: a konfigból vezérelt belépővel

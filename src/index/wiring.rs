@@ -459,117 +459,13 @@ impl PhpWiring {
             let namespace = graph.namespace.as_deref().unwrap_or("");
             // 1. a `Listeners` névtér `handle(Event $e)` / `__invoke(Event $e)` metódusa (auto-discovery)
             if namespace.split('\\').any(|part| part == "Listeners") {
-                for method in graph
-                    .methods
-                    .iter()
-                    .filter(|m| m.name == "handle" || m.name == "__invoke")
-                {
-                    let Some(container) = method.container.as_deref() else {
-                        continue;
-                    };
-                    let Some(event) = method.params.first().and_then(|p| param_type(graph, p))
-                    else {
-                        continue;
-                    };
-                    found.push(Listener {
-                        event,
-                        class: qualify(namespace, container),
-                        method: method.name.clone(),
-                        via: format!("{}({})", method.name, first_param_short(method)),
-                        registered: None,
-                    });
-                }
+                auto_listeners(graph, namespace, &mut found);
             }
-            for call in &graph.calls {
-                // 2. `Event::listen(E::class, L::class)`: a két `X::class` hivatkozás ugyanazon a soron
-                if call.kind == "static_call" && call.target.ends_with("Event::listen") {
-                    // a `[L::class, 'm']` tömb két hivatkozást ad: `L::m` (kezelő) és `L`; a sima osztályok az
-                    // event és a figyelő, a `X::m` alak a figyelő metódusa
-                    let all = class_refs(graph, call);
-                    let (methods, refs): (Vec<String>, Vec<String>) =
-                        all.into_iter().partition(|r| r.contains("::"));
-                    let method_of = |listener: &str| {
-                        methods
-                            .iter()
-                            .find_map(|m| {
-                                m.rsplit_once("::")
-                                    .filter(|(class, _)| *class == listener)
-                                    .map(|(_, name)| name.to_owned())
-                            })
-                            .unwrap_or_else(|| handler(listener))
-                    };
-                    let registered = Some(((*path).to_owned(), call.line));
-                    if let [event, listener, ..] = refs.as_slice() {
-                        found.push(Listener {
-                            event: event.clone(),
-                            class: listener.clone(),
-                            method: method_of(listener),
-                            via: format!("Event::listen L{}", call.line),
-                            registered,
-                        });
-                    } else if let [listener] = refs.as_slice() {
-                        // string-nevű event: `Event::listen('order.archived', [L::class, 'onArchived'])` vagy
-                        // `Event::listen('x', L::class)`; a closure nem linkelhető (nincs `X::class`)
-                        let strings: Vec<&str> = strings_at(graph, call).collect();
-                        let Some(event) = strings.iter().find(|s| is_event_name(s)) else {
-                            continue;
-                        };
-                        let method = strings
-                            .iter()
-                            .find(|s| {
-                                classes
-                                    .get(listener)
-                                    .is_some_and(|i| i.methods.contains(**s))
-                            })
-                            .map_or_else(|| method_of(listener), |m| (*m).to_owned());
-                        found.push(Listener {
-                            event: (*event).to_owned(),
-                            class: listener.clone(),
-                            method,
-                            via: format!("Event::listen L{}", call.line),
-                            registered,
-                        });
-                    }
-                }
-            }
+            listen_calls(path, graph, classes, &handler, &mut found);
             // 3. az `$listen` tömb (EventServiceProvider): a kulcs (event: osztály vagy string-név) után a figyelői,
             // sorrendben
             if graph.properties.iter().any(|p| p.name == "listen") {
-                // (sor, osztály-e, név); azonos sorban a kulcs-string előbb áll, mint az érték-osztály
-                let mut items: Vec<(u32, bool, String)> = graph
-                    .calls
-                    .iter()
-                    .filter(|c| c.kind == "class_ref" && c.caller.as_deref() == Some("__top__"))
-                    .map(|c| {
-                        let class = c.resolved.clone().unwrap_or_else(|| c.target.clone());
-                        (c.line, true, class)
-                    })
-                    .chain(
-                        graph
-                            .strings
-                            .iter()
-                            .filter(|s| {
-                                s.caller.as_deref() == Some("__top__") && is_event_name(&s.value)
-                            })
-                            .map(|s| (s.line, false, s.value.clone())),
-                    )
-                    .collect();
-                items.sort_by_key(|(line, is_class, _)| (*line, *is_class));
-                let mut event: Option<String> = None;
-                for (line, is_class, name) in items {
-                    // sztring-kulcs vagy `Events` névtérbeli osztály: új esemény kezdődik
-                    if !is_class || name.split('\\').any(|part| part == "Events") {
-                        event = Some(name);
-                    } else if let Some(event) = &event {
-                        found.push(Listener {
-                            event: event.clone(),
-                            class: name.clone(),
-                            method: handler(&name),
-                            via: format!("$listen L{line}"),
-                            registered: Some(((*path).to_owned(), line)),
-                        });
-                    }
-                }
+                listen_property(path, graph, &handler, &mut found);
             }
         }
         // egy (event, figyelő) pár egyszer: a kifejezett regisztráció előbbre való az auto-felismerésnél
@@ -1175,6 +1071,133 @@ fn created(graph: &FileGraph, call: &Call) -> Vec<String> {
                 .unwrap_or_else(|| resolve(graph, &c.target))
         })
         .collect()
+}
+
+/// A `Listeners` névtér `handle(Event $e)` / `__invoke(Event $e)` metódusai (auto-discovery).
+fn auto_listeners(graph: &FileGraph, namespace: &str, found: &mut Vec<Listener>) {
+    for method in graph
+        .methods
+        .iter()
+        .filter(|m| m.name == "handle" || m.name == "__invoke")
+    {
+        let Some(container) = method.container.as_deref() else {
+            continue;
+        };
+        let Some(event) = method.params.first().and_then(|p| param_type(graph, p)) else {
+            continue;
+        };
+        found.push(Listener {
+            event,
+            class: qualify(namespace, container),
+            method: method.name.clone(),
+            via: format!("{}({})", method.name, first_param_short(method)),
+            registered: None,
+        });
+    }
+}
+
+/// Az `Event::listen(E::class, L::class)` hívások figyelői.
+fn listen_calls(
+    path: &str,
+    graph: &FileGraph,
+    classes: &HashMap<String, ClassInfo>,
+    handler: &dyn Fn(&str) -> String,
+    found: &mut Vec<Listener>,
+) {
+    for call in &graph.calls {
+        // 2. `Event::listen(E::class, L::class)`: a két `X::class` hivatkozás ugyanazon a soron
+        if call.kind == "static_call" && call.target.ends_with("Event::listen") {
+            // a `[L::class, 'm']` tömb két hivatkozást ad: `L::m` (kezelő) és `L`; a sima osztályok az
+            // event és a figyelő, a `X::m` alak a figyelő metódusa
+            let all = class_refs(graph, call);
+            let (methods, refs): (Vec<String>, Vec<String>) =
+                all.into_iter().partition(|r| r.contains("::"));
+            let method_of = |listener: &str| {
+                methods
+                    .iter()
+                    .find_map(|m| {
+                        m.rsplit_once("::")
+                            .filter(|(class, _)| *class == listener)
+                            .map(|(_, name)| name.to_owned())
+                    })
+                    .unwrap_or_else(|| handler(listener))
+            };
+            let registered = Some((path.to_owned(), call.line));
+            if let [event, listener, ..] = refs.as_slice() {
+                found.push(Listener {
+                    event: event.clone(),
+                    class: listener.clone(),
+                    method: method_of(listener),
+                    via: format!("Event::listen L{}", call.line),
+                    registered,
+                });
+            } else if let [listener] = refs.as_slice() {
+                // string-nevű event: `Event::listen('order.archived', [L::class, 'onArchived'])` vagy
+                // `Event::listen('x', L::class)`; a closure nem linkelhető (nincs `X::class`)
+                let strings: Vec<&str> = strings_at(graph, call).collect();
+                let Some(event) = strings.iter().find(|s| is_event_name(s)) else {
+                    continue;
+                };
+                let method = strings
+                    .iter()
+                    .find(|s| {
+                        classes
+                            .get(listener)
+                            .is_some_and(|i| i.methods.contains(**s))
+                    })
+                    .map_or_else(|| method_of(listener), |m| (*m).to_owned());
+                found.push(Listener {
+                    event: (*event).to_owned(),
+                    class: listener.clone(),
+                    method,
+                    via: format!("Event::listen L{}", call.line),
+                    registered,
+                });
+            }
+        }
+    }
+}
+
+/// Az `$listen` tömb (EventServiceProvider): a kulcs (event: osztály vagy string-név) után a figyelői, sorrendben.
+fn listen_property(
+    path: &str,
+    graph: &FileGraph,
+    handler: &dyn Fn(&str) -> String,
+    found: &mut Vec<Listener>,
+) {
+    // (sor, osztály-e, név); azonos sorban a kulcs-string előbb áll, mint az érték-osztály
+    let mut items: Vec<(u32, bool, String)> = graph
+        .calls
+        .iter()
+        .filter(|c| c.kind == "class_ref" && c.caller.as_deref() == Some("__top__"))
+        .map(|c| {
+            let class = c.resolved.clone().unwrap_or_else(|| c.target.clone());
+            (c.line, true, class)
+        })
+        .chain(
+            graph
+                .strings
+                .iter()
+                .filter(|s| s.caller.as_deref() == Some("__top__") && is_event_name(&s.value))
+                .map(|s| (s.line, false, s.value.clone())),
+        )
+        .collect();
+    items.sort_by_key(|(line, is_class, _)| (*line, *is_class));
+    let mut event: Option<String> = None;
+    for (line, is_class, name) in items {
+        // sztring-kulcs vagy `Events` névtérbeli osztály: új esemény kezdődik
+        if !is_class || name.split('\\').any(|part| part == "Events") {
+            event = Some(name);
+        } else if let Some(event) = &event {
+            found.push(Listener {
+                event: event.clone(),
+                class: name.clone(),
+                method: handler(&name),
+                via: format!("$listen L{line}"),
+                registered: Some((path.to_owned(), line)),
+            });
+        }
+    }
 }
 
 #[cfg(test)]

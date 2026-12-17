@@ -627,177 +627,25 @@ impl CliArgs {
     }
 
     fn parse_show(args: &[String]) -> Result<Self> {
-        let mut paths = Vec::new();
-        let mut project = None;
-        let mut label = None;
-        let mut format = "outline".to_owned();
-        let mut full = false;
-        let mut limit = None;
-        let mut lines = None;
-        let mut strings = None;
-        let mut const_filter = None;
-        let mut touches = None;
-        let mut body = false;
-        let mut body_mode = BodyMode::Compact;
-        let mut grep = None;
-        let mut category = None;
-        let mut depth = 1;
-        let mut guess = false;
-        let mut notes = None;
-        let mut layers = LayerArgs::default();
-        let mut compact = false;
-        let mut i = 0;
-        while i < args.len() {
-            if let Some(used) = layers.take(&args[i..])? {
-                i += used;
-                continue;
-            }
-            match args[i].as_str() {
-                "--compact" => {
-                    compact = true;
-                    i += 1;
-                }
-                x if x.starts_with("CALLGRAPH_OUT_LIMIT=") => {
-                    limit = x.split_once('=').and_then(|(_, v)| v.parse().ok());
-                    i += 1;
-                }
-                "--full" => {
-                    full = true;
-                    i += 1;
-                }
-                "--body" => {
-                    body = true;
-                    i += 1;
-                }
-                "--doc" => {
-                    body = true;
-                    if body_mode != BodyMode::Raw {
-                        body_mode = BodyMode::Doc;
-                    }
-                    i += 1;
-                }
-                "--raw" => {
-                    body = true;
-                    body_mode = BodyMode::Raw;
-                    i += 1;
-                }
-                "--guess" => {
-                    guess = true;
-                    i += 1;
-                }
-                "--grep" if i + 1 < args.len() => {
-                    grep = Some(args[i + 1].clone());
-                    i += 2;
-                }
-                x if x.starts_with("--grep=") => {
-                    grep = Some(x[7..].to_owned());
-                    i += 1;
-                }
-                "--notes" if i + 1 < args.len() => {
-                    notes = Some(args[i + 1].clone());
-                    i += 2;
-                }
-                x if x.starts_with("--notes=") => {
-                    notes = Some(x[8..].to_owned());
-                    i += 1;
-                }
-                "--category" if i + 1 < args.len() => {
-                    category = Some(args[i + 1].split(',').map(str::to_owned).collect());
-                    i += 2;
-                }
-                x if x.starts_with("--category=") => {
-                    category = Some(x[11..].split(',').map(str::to_owned).collect());
-                    i += 1;
-                }
-                "--depth" if i + 1 < args.len() => {
-                    depth = args[i + 1].parse().map_err(|_| bad_depth(&args[i + 1]))?;
-                    i += 2;
-                }
-                x if x.starts_with("--depth=") => {
-                    depth = x[8..].parse().map_err(|_| bad_depth(&x[8..]))?;
-                    i += 1;
-                }
-                "--lines" if i + 1 < args.len() => {
-                    lines = Some(args[i + 1].clone());
-                    i += 2;
-                }
-                x if x.starts_with("--lines=") => {
-                    lines = Some(x[8..].to_owned());
-                    i += 1;
-                }
-                "--strings" if i + 1 < args.len() => {
-                    strings = Some(args[i + 1].clone());
-                    i += 2;
-                }
-                x if x.starts_with("--strings=") => {
-                    strings = Some(x[10..].to_owned());
-                    i += 1;
-                }
-                "--uses" if i + 1 < args.len() => {
-                    touches = Some(args[i + 1].clone());
-                    i += 2;
-                }
-                x if x.starts_with("--uses=") => {
-                    touches = Some(x[7..].to_owned());
-                    i += 1;
-                }
-                "--const" if i + 1 < args.len() => {
-                    const_filter = Some(args[i + 1].clone());
-                    i += 2;
-                }
-                x if x.starts_with("--const=") => {
-                    const_filter = Some(x[8..].to_owned());
-                    i += 1;
-                }
-                "--project" if i + 1 < args.len() => {
-                    project = Some(PathBuf::from(&args[i + 1]));
-                    i += 2;
-                }
-                x if x.starts_with("--project=") => {
-                    project = Some(PathBuf::from(&x[10..]));
-                    i += 1;
-                }
-                "--label" if i + 1 < args.len() => {
-                    label = Some(args[i + 1].clone());
-                    i += 2;
-                }
-                x if x.starts_with("--label=") => {
-                    label = Some(x[8..].to_owned());
-                    i += 1;
-                }
-                "--format" if i + 1 < args.len() => {
-                    format = args[i + 1].clone();
-                    i += 2;
-                }
-                x if x.starts_with("--format=") => {
-                    format = x[9..].to_owned();
-                    i += 1;
-                }
-                x if !x.starts_with('-') => {
-                    paths.push(PathBuf::from(x));
-                    i += 1;
-                }
-                _ => return Err(CallgraphError::Usage(show_usage().into())),
-            }
-        }
+        let mut opts = ShowOpts::scan(args)?;
         // a hibás formátumnév itt bukik el: a lista a valódi formátumoké, a gyakori tévesztés a jó nézetre mutat
-        if let Some(message) = unknown_format(&format, crate::i18n::lang()) {
+        if let Some(message) = unknown_format(&opts.format, crate::i18n::lang()) {
             return Err(CallgraphError::Usage(message));
         }
-        if let Some(target) = touches {
+        if let Some(target) = opts.touches {
             return Ok(Self::Touches {
                 target,
-                path: paths.into_iter().next(),
-                project,
-                full,
+                path: opts.paths.into_iter().next(),
+                project: opts.project,
+                full: opts.full,
             });
         }
-        if paths.is_empty() {
+        if opts.paths.is_empty() {
             // réteg-kapcsolóhoz (`--layer`, `--layers`, `--by-layer`) út nélkül a projekt gyökere (mint a `profile`-nál);
             // a mappa-nézetekhez (`--format hotspots|arch|unused|clusters|routes…`) szintén; a fájl-nézetek (outline, json,
             // gráf-rajz, törzs) és a `flow` (az egész projektre túl nagy) útja nem találgatható
             let directory_view = !matches!(
-                format.as_str(),
+                opts.format.as_str(),
                 "outline"
                     | "flow"
                     | "api"
@@ -809,30 +657,31 @@ impl CliArgs {
                     | "method-index"
                     | "grep-outline"
             );
-            if !layers.any() && !directory_view {
+            if !opts.layers.any() && !directory_view {
                 return Err(missing_path());
             }
-            paths.push(project.clone().unwrap_or_else(|| PathBuf::from(".")));
+            opts.paths
+                .push(opts.project.clone().unwrap_or_else(|| PathBuf::from(".")));
         }
         Ok(Self::Show {
-            paths,
-            project,
-            label,
-            format,
-            full,
-            limit,
-            lines,
-            strings,
-            const_filter,
-            body,
-            body_mode,
-            grep,
-            category,
-            depth,
-            guess,
-            notes,
-            layers,
-            compact,
+            paths: opts.paths,
+            project: opts.project,
+            label: opts.label,
+            format: opts.format,
+            full: opts.full,
+            limit: opts.limit,
+            lines: opts.lines,
+            strings: opts.strings,
+            const_filter: opts.const_filter,
+            body: opts.body,
+            body_mode: opts.body_mode,
+            grep: opts.grep,
+            category: opts.category,
+            depth: opts.depth,
+            guess: opts.guess,
+            notes: opts.notes,
+            layers: opts.layers,
+            compact: opts.compact,
         })
     }
 
@@ -1208,6 +1057,203 @@ fn parse_lang(value: &str) -> Result<Vec<String>> {
         )));
     }
     Ok(ids)
+}
+
+/// A `show` kapcsolóinak gyűjtött értékei (a `parse_show` közbülső állapota).
+struct ShowOpts {
+    paths: Vec<PathBuf>,
+    project: Option<PathBuf>,
+    label: Option<String>,
+    format: String,
+    full: bool,
+    limit: Option<usize>,
+    lines: Option<String>,
+    strings: Option<String>,
+    const_filter: Option<String>,
+    touches: Option<String>,
+    body: bool,
+    body_mode: BodyMode,
+    grep: Option<String>,
+    category: Option<Vec<String>>,
+    depth: usize,
+    guess: bool,
+    notes: Option<String>,
+    layers: LayerArgs,
+    compact: bool,
+}
+
+impl ShowOpts {
+    /// Végigolvassa a kapcsolókat és az utakat; ismeretlen kapcsolónál használati hiba.
+    fn scan(args: &[String]) -> Result<Self> {
+        let mut opts = Self {
+            paths: Vec::new(),
+            project: None,
+            label: None,
+            format: "outline".to_owned(),
+            full: false,
+            limit: None,
+            lines: None,
+            strings: None,
+            const_filter: None,
+            touches: None,
+            body: false,
+            body_mode: BodyMode::Compact,
+            grep: None,
+            category: None,
+            depth: 1,
+            guess: false,
+            notes: None,
+            layers: LayerArgs::default(),
+            compact: false,
+        };
+        let mut i = 0;
+        while i < args.len() {
+            if let Some(used) = opts.layers.take(&args[i..])? {
+                i += used;
+                continue;
+            }
+            i += opts.take(args, i)?;
+        }
+        Ok(opts)
+    }
+
+    /// Az `i`. argumentum feldolgozása; a felhasznált argumentumok számát adja.
+    fn take(&mut self, args: &[String], i: usize) -> Result<usize> {
+        match args[i].as_str() {
+            "--compact" => {
+                self.compact = true;
+                Ok(1)
+            }
+            x if x.starts_with("CALLGRAPH_OUT_LIMIT=") => {
+                self.limit = x.split_once('=').and_then(|(_, v)| v.parse().ok());
+                Ok(1)
+            }
+            "--full" => {
+                self.full = true;
+                Ok(1)
+            }
+            "--body" => {
+                self.body = true;
+                Ok(1)
+            }
+            "--doc" => {
+                self.body = true;
+                if self.body_mode != BodyMode::Raw {
+                    self.body_mode = BodyMode::Doc;
+                }
+                Ok(1)
+            }
+            "--raw" => {
+                self.body = true;
+                self.body_mode = BodyMode::Raw;
+                Ok(1)
+            }
+            "--guess" => {
+                self.guess = true;
+                Ok(1)
+            }
+            "--depth" if i + 1 < args.len() => {
+                self.depth = args[i + 1].parse().map_err(|_| bad_depth(&args[i + 1]))?;
+                Ok(2)
+            }
+            x if x.starts_with("--depth=") => {
+                self.depth = x[8..].parse().map_err(|_| bad_depth(&x[8..]))?;
+                Ok(1)
+            }
+            x if !x.starts_with('-') => {
+                self.paths.push(PathBuf::from(x));
+                Ok(1)
+            }
+            _ => self.take_value(args, i),
+        }
+    }
+
+    /// Az értéket váró kapcsolók (`--grep X` vagy `--grep=X` alak).
+    fn take_value(&mut self, args: &[String], i: usize) -> Result<usize> {
+        match args[i].as_str() {
+            "--grep" if i + 1 < args.len() => {
+                self.grep = Some(args[i + 1].clone());
+                Ok(2)
+            }
+            x if x.starts_with("--grep=") => {
+                self.grep = Some(x[7..].to_owned());
+                Ok(1)
+            }
+            "--notes" if i + 1 < args.len() => {
+                self.notes = Some(args[i + 1].clone());
+                Ok(2)
+            }
+            x if x.starts_with("--notes=") => {
+                self.notes = Some(x[8..].to_owned());
+                Ok(1)
+            }
+            "--category" if i + 1 < args.len() => {
+                self.category = Some(args[i + 1].split(',').map(str::to_owned).collect());
+                Ok(2)
+            }
+            x if x.starts_with("--category=") => {
+                self.category = Some(x[11..].split(',').map(str::to_owned).collect());
+                Ok(1)
+            }
+            "--lines" if i + 1 < args.len() => {
+                self.lines = Some(args[i + 1].clone());
+                Ok(2)
+            }
+            x if x.starts_with("--lines=") => {
+                self.lines = Some(x[8..].to_owned());
+                Ok(1)
+            }
+            "--strings" if i + 1 < args.len() => {
+                self.strings = Some(args[i + 1].clone());
+                Ok(2)
+            }
+            x if x.starts_with("--strings=") => {
+                self.strings = Some(x[10..].to_owned());
+                Ok(1)
+            }
+            "--uses" if i + 1 < args.len() => {
+                self.touches = Some(args[i + 1].clone());
+                Ok(2)
+            }
+            x if x.starts_with("--uses=") => {
+                self.touches = Some(x[7..].to_owned());
+                Ok(1)
+            }
+            "--const" if i + 1 < args.len() => {
+                self.const_filter = Some(args[i + 1].clone());
+                Ok(2)
+            }
+            x if x.starts_with("--const=") => {
+                self.const_filter = Some(x[8..].to_owned());
+                Ok(1)
+            }
+            "--project" if i + 1 < args.len() => {
+                self.project = Some(PathBuf::from(&args[i + 1]));
+                Ok(2)
+            }
+            x if x.starts_with("--project=") => {
+                self.project = Some(PathBuf::from(&x[10..]));
+                Ok(1)
+            }
+            "--label" if i + 1 < args.len() => {
+                self.label = Some(args[i + 1].clone());
+                Ok(2)
+            }
+            x if x.starts_with("--label=") => {
+                self.label = Some(x[8..].to_owned());
+                Ok(1)
+            }
+            "--format" if i + 1 < args.len() => {
+                self.format = args[i + 1].clone();
+                Ok(2)
+            }
+            x if x.starts_with("--format=") => {
+                self.format = x[9..].to_owned();
+                Ok(1)
+            }
+            _ => Err(CallgraphError::Usage(show_usage().into())),
+        }
+    }
 }
 
 #[cfg(test)]

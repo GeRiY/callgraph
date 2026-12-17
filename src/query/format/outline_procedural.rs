@@ -68,16 +68,35 @@ pub(super) fn procedural(
         s.push_str(&keys);
     }
     functions(row, s);
-    let target = |c: &crate::model::Call| c.resolved.clone().unwrap_or_else(|| c.target.clone());
-    // a csomaghoz rendelt külső hívások külön sorban, a csomag címkéjével (`guzzle: …`; csomagtérkép nélkül nincs)
-    let mut groups: BTreeMap<(&str, Option<String>), BTreeSet<String>> = BTreeMap::new();
     // az elmaradt szabványkönyvtári / beépített hívások egyedi céljai
     let hidden: BTreeSet<String> = g
         .calls
         .iter()
         .filter(|&c| !listed(c))
-        .map(&target)
+        .map(call_target)
         .collect();
+    category_lines(row, s, lang, &listed);
+    flow_lines(row, s, lang);
+    calls_in_order(row, s, lang, calls, &listed);
+    let hidden: Vec<String> = hidden.into_iter().collect();
+    super::outline::std_hidden_line(s, &hidden, lang);
+}
+
+/// A hívás célja: a feloldott név, különben a nyers.
+fn call_target(c: &crate::model::Call) -> String {
+    c.resolved.clone().unwrap_or_else(|| c.target.clone())
+}
+
+/// A kategóriánkénti célok; a csomaghoz rendelt külső hívások külön sorban, a csomag címkéjével (`guzzle: …`;
+/// csomagtérkép nélkül nincs).
+fn category_lines(
+    row: &QueryResult,
+    s: &mut String,
+    lang: Lang,
+    listed: &dyn Fn(&crate::model::Call) -> bool,
+) {
+    let g = &row.graph;
+    let mut groups: BTreeMap<(&str, Option<String>), BTreeSet<String>> = BTreeMap::new();
     for c in g.calls.iter().filter(|&c| listed(c)) {
         // Inertia render-hívásnál (`Route::inertia`) a page-fájllal: `→ Pages/About.vue`
         groups
@@ -95,7 +114,12 @@ pub(super) fn procedural(
             .unwrap_or_default();
         writeln!(s, "  {category} {label}{}", list.join(", ")).unwrap();
     }
-    let mut flows: Vec<_> = g
+}
+
+/// A felső szintű elágazások (`conditionals:`), sor szerint.
+fn flow_lines(row: &QueryResult, s: &mut String, lang: Lang) {
+    let mut flows: Vec<_> = row
+        .graph
         .control_flow
         .iter()
         .filter(|cf| cf.caller.as_deref() == Some("__top__"))
@@ -121,10 +145,21 @@ pub(super) fn procedural(
             .unwrap();
         }
     }
+}
+
+/// A hívások soronként (`calls in order:`), a célok rendezve, ismétlés nélkül.
+fn calls_in_order(
+    row: &QueryResult,
+    s: &mut String,
+    lang: Lang,
+    calls: Option<(&QueryResult, &SourceLines)>,
+    listed: &dyn Fn(&crate::model::Call) -> bool,
+) {
+    let g = &row.graph;
     // jq: unique_by([.line, .t]) | group_by(.line) — soronként a célok rendezve, ismétlés nélkül
     let mut by_line: BTreeMap<u32, BTreeSet<String>> = BTreeMap::new();
     for c in g.calls.iter().filter(|&c| listed(c)) {
-        by_line.entry(c.line).or_default().insert(target(c));
+        by_line.entry(c.line).or_default().insert(call_target(c));
     }
     // ha minden hívás beépített (és elmaradt), a lista fejléce sem kell
     if !by_line.is_empty() {
@@ -147,6 +182,4 @@ pub(super) fn procedural(
         let rest = marks.strip_prefix(&format!("L{line}")).unwrap_or("");
         writeln!(s, "    L{line}  {}{rest}", list.join(", ")).unwrap();
     }
-    let hidden: Vec<String> = hidden.into_iter().collect();
-    super::outline::std_hidden_line(s, &hidden, lang);
 }
