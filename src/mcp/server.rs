@@ -190,7 +190,7 @@ impl CallgraphServer {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Where a string literal (error message, key) or a constant is used / defined. `strings` = string literals + CSS custom properties (`--x`); `uses` = identifiers / keys / `obj.prop` (PHP, JS/TS/Vue, Python, Rust): every touch of a name. Example: {\"kind\": \"strings\", \"pattern\": \"Order not found\"}. Strings are capped (`limit`, `full`). Calls of a function: `find_callers`; where to start a task: `locate`."
+        description = "String literals, constants, or every use of a name. `strings`: literals + CSS custom properties (`--x`); `uses`: every touch of a name, key or `obj.prop`. Example: {\"kind\": \"strings\", \"pattern\": \"Order not found\"}. Capped (`limit`, `full`). Callers: `find_callers`; where to start: `locate`."
     )]
     async fn search(&self, Parameters(p): Parameters<SearchParams>) -> CallToolResult {
         self.execute(CommandKind::Search, ShowQuery::search(p))

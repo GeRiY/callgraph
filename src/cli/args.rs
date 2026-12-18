@@ -657,7 +657,7 @@ impl CliArgs {
                     | "method-index"
                     | "grep-outline"
             );
-            if !opts.layers.any() && !directory_view {
+            if !opts.layers.any() && !directory_view && opts.strings.is_none() {
                 return Err(missing_path());
             }
             opts.paths
