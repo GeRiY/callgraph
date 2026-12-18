@@ -2307,3 +2307,41 @@ fn a_file_graph_close_to_another_term_is_lifted_with_a_reason() {
     // a csak magában álló (gráf-kapcsolat nélküli) fájl nem kap pontot
     assert_eq!(lifted[2].score, 2500);
 }
+
+#[test]
+fn a_glob_or_a_name_with_an_extension_matches_file_names() {
+    let callers = CallerCounts::build(std::iter::empty::<&FileGraph>());
+    let files = [
+        "src/charts/BarSamples.js",
+        "src/charts/LineSamples.js",
+        "src/charts/PieSamples.js",
+        "src/charts/Other.js",
+        "src/charts/Samples.js",
+    ];
+    let matching = |input: &str| -> Vec<&str> {
+        let terms = Term::parse_all(&[input]);
+        let matcher = Matcher::new(&terms, &callers);
+        files
+            .iter()
+            .copied()
+            .filter(|rel| !matcher.file_hits(rel, &graph(rel), true).is_empty())
+            .collect()
+    };
+    // glob: `/` nélkül a fájlnévre, `?` egy karakter, `**` mappákon át
+    assert_eq!(matching("*Samples.js").len(), 4);
+    assert_eq!(matching("Bar*.js"), ["src/charts/BarSamples.js"]);
+    assert_eq!(matching("?ie*.js"), ["src/charts/PieSamples.js"]);
+    assert_eq!(matching("src/**/Other.*"), ["src/charts/Other.js"]);
+    assert_eq!(matching("src/*/Other.js"), ["src/charts/Other.js"]);
+    assert!(matching("*.vue").is_empty());
+    // `Név.kiterjesztés`: a pontos fájlnév elöl (FileName), a törzs közönséges kifejezésként is keres
+    let terms = Term::parse_all(&["Samples.js"]);
+    let matcher = Matcher::new(&terms, &callers);
+    let exact = matcher.file_hits(files[4], &graph(files[4]), true);
+    assert_eq!(kinds_of(&exact, 0), [Kind::FileName], "{exact:?}");
+    let part = matcher.file_hits(files[0], &graph(files[0]), true);
+    assert_eq!(kinds_of(&part, 0), [Kind::NamePart], "{part:?}");
+    assert_eq!(matching("Samples.js").len(), 4);
+    assert!(Term::new("Samples.js").unwrap().is_plain());
+    assert_eq!(Term::new("*.vue").unwrap().kind, TermKind::Glob);
+}

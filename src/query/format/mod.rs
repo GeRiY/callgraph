@@ -144,6 +144,7 @@ impl FormatterRegistry {
             }),
             "strings" => Box::new(strings::Strings {
                 filter: filter.unwrap_or_default().to_owned(),
+                limit: None,
             }),
             "const" => Box::new(constants::Constants {
                 filter: filter.unwrap_or_default().to_owned(),
@@ -177,5 +178,19 @@ impl FormatterRegistry {
         filter: Option<&str>,
     ) -> Result<String> {
         Self::with_defaults().render_with(name, rows, range, filter)
+    }
+
+    /// A `--strings` nézet kért korláttal (`--limit N`: fájlonként és összesen ennyi találat).
+    pub fn format_strings(
+        rows: &[QueryResult],
+        filter: &str,
+        limit: Option<usize>,
+    ) -> Result<String> {
+        let registry = Self::with_defaults();
+        Ok(strings::Strings {
+            filter: filter.to_owned(),
+            limit,
+        }
+        .format(rows, registry.lang))
     }
 }

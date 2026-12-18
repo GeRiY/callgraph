@@ -213,9 +213,12 @@ pub(crate) struct SearchParams {
     /// Only files of this layer.
     #[serde(default)]
     pub layer: Option<String>,
-    /// Everything: no per-kind caps (uses) and no 400-line cap (can be 10k+ chars).
+    /// Everything: no per-kind caps (uses), no match cap (strings) and no 400-line cap (can be 10k+ chars).
     #[serde(default)]
     pub full: bool,
+    /// strings: max matches per file and in total (default 40 / 120); near-duplicates collapse to `L2-L601 ×600 "x #"`.
+    #[serde(default)]
+    pub limit: Option<usize>,
 }
 
 // `framework_view`: framework-nézet egy mappára.

@@ -1059,6 +1059,15 @@ fn parse_lang(value: &str) -> Result<Vec<String>> {
     Ok(ids)
 }
 
+/// A `--limit` értéke: pozitív egész, különben használati hiba.
+fn bad_limit(value: &str) -> Result<usize> {
+    value.parse().map_err(|_| {
+        CallgraphError::Usage(crate::tf!(
+            "--limit needs a whole number, got: {value}",
+            "A --limit egész számot vár, kaptam: {value}"
+        ))
+    })
+}
 /// A `show` kapcsolóinak gyűjtött értékei (a `parse_show` közbülső állapota).
 struct ShowOpts {
     paths: Vec<PathBuf>,
@@ -1158,6 +1167,14 @@ impl ShowOpts {
             }
             x if x.starts_with("--depth=") => {
                 self.depth = x[8..].parse().map_err(|_| bad_depth(&x[8..]))?;
+                Ok(1)
+            }
+            "--limit" if i + 1 < args.len() => {
+                self.limit = Some(bad_limit(&args[i + 1])?);
+                Ok(2)
+            }
+            x if x.starts_with("--limit=") => {
+                self.limit = Some(bad_limit(&x[8..])?);
                 Ok(1)
             }
             x if !x.starts_with('-') => {

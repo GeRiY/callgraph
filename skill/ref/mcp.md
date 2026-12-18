@@ -14,7 +14,7 @@ queries as read-only tools, with the same output. Use it before reading a code f
 root: a registered alias (`project`, list: `projects`) or the server's working directory. Typical flow: `locate`
 (where to start) → `outline` → `method_body` for just the method you need → `find_callers` with the name pattern.
 - `locate` `{terms}`: where to start with a task (see above): ranked files with reasons, from the names and terms
-  of the task in one call; `all: true` = every match, not just the top 5.
+  of the task in one call; `all: true` = every match, not just the top 5. A glob or `Name.js` matches file names (`'*Samples.js'`).
 - `outline` `{path}`: structure of a file or directory: classes / components, methods with line ranges, calls by
   category. Start here. `method`: one method's call graph; `format`: `api`, `flow` (branches), `summary`, `hotspots`, `arch` (layers, violations, cycles), `unused` (dead methods).
 - `method_body` `{path, method}`: line-numbered source; `method` is a name or a list (`["store", "update"]`). Compact
@@ -25,7 +25,7 @@ root: a registered alias (`project`, list: `projects`) or the server's working d
   `useForm.js::submit` (export), `route::orders.show`, `i18n::orders.title`, `Card.vue::emit:save`, `Atoms/AtomButton.vue`.
 - `search` `{kind: strings | constants | uses, pattern}`: where a string literal (error message, key) or a constant is;
   `uses` = every touch of a name (`x`, `Class.x`, `'key'`): def / write / read / call / key in one list; a PHP class name
-  (`PaymentGateway`) lists impl / bind / cfg / new / static / type, a config key (`workflow.actions`) what it drives.
+  (`PaymentGateway`) lists impl / bind / cfg / new / static / type, a config key (`workflow.actions`) what it drives. `strings`: at most 40 matches per file / 120 in all, digit variants collapse (`L2-L601 ×600 "x #"`); `limit` overrides.
 - `framework_view` `{view, path}`: `routes`, `middleware`, `validation`, `jobs`, `events`, `providers`, `magic`,
   `di`, `views` of a directory; Laravel + Inertia (project root): `ziggy`, `forms`, `models`, `inertia`; any project:
   `i18n` (translation keys ↔ `$t()` / `__()`), `classes` (CSS classes ↔ templates).
@@ -42,6 +42,7 @@ root: a registered alias (`project`, list: `projects`) or the server's working d
   fits your task; otherwise ignore the line.
 Output is capped at 400 lines (directory → summary, file → method index, search → 1 line per match): narrow `path`,
 `method` or `pattern` first; `full: true` prints everything (often 10k+ characters), only when justified.
+`mcp --auto-update` never delays startup: it installs in the background and a reply notice says to `/mcp` → reconnect.
 
 CLI equivalents: `locate` = `bash $CG locate <term>…`, `outline` = `bash $CG <path>` (`method` = `<path>::name`), `method_body` = `::name --body`,
 `find_callers` = `--grep`, `search` = `--strings` / `--const` / `--uses`, `framework_view` = `--format <view>`, `trace` = `bash $CG trace <target>`, `impact` = `bash $CG impact`, `notes` = `--notes`.

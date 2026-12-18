@@ -14,6 +14,8 @@ pub(crate) enum TermKind {
     Phrase,
     /// `route::név`: a név kisbetűvel (`events.show`).
     Route(String),
+    /// Fájlnév-minta (`*Samples.js`, `src/**/*.vue`, `Orders?.php`): a projekt-fájlok útjára illesztve, kisbetűvel.
+    Glob,
 }
 
 /// Egy keresett kifejezés, ahogy az agent átadta, és az illesztéshez előkészített alakjai.
@@ -31,6 +33,9 @@ pub(crate) struct Term {
     pub kind: TermKind,
     /// Az agent idézőjelek közé tette (`"felirat"`): egy `Phrase` ilyenkor sosem bontódik szavakra.
     pub quoted: bool,
+    /// `Név.kiterjesztés` alakú kifejezésnél a teljes (kisbetűs) fájlnév: pontos egyezés rangsorol elöl; a `lower` és a
+    /// `words` ilyenkor a törzs (az is közönséges kifejezésként keres).
+    pub file: Option<String>,
 }
 
 /// Az útvonalnév-kifejezés előtagja.
@@ -60,6 +65,7 @@ impl Term {
                 words: Vec::new(),
                 member: None,
                 kind: TermKind::Phrase,
+                file: None,
                 quoted,
             });
         }
@@ -76,9 +82,28 @@ impl Term {
                 words: Vec::new(),
                 member: None,
                 kind: TermKind::Route(route),
+                file: None,
                 quoted: false,
             });
         }
+        if raw.contains(['*', '?']) {
+            return Some(Self {
+                raw: raw.to_owned(),
+                lower: lower.replace('\\', "/"),
+                words: Vec::new(),
+                member: None,
+                kind: TermKind::Glob,
+                file: None,
+                quoted: false,
+            });
+        }
+        // `Samples.js`: a pontos fájlnév + a törzs közönséges kifejezésként (tartalék)
+        let ext = known_ext_len(&lower);
+        let file = ext.map(|_| lower.replace('\\', "/"));
+        let (raw_stem, lower) = match ext {
+            Some(n) => (&raw[..raw.len() - n], lower[..lower.len() - n].to_owned()),
+            None => (raw, lower),
+        };
         let member = match split_member(&lower) {
             (Some(owner), name) if !name.is_empty() => {
                 let owner = short_name(owner);
@@ -88,14 +113,77 @@ impl Term {
         };
         Some(Self {
             raw: raw.to_owned(),
-            words: words(raw),
+            words: words(raw_stem),
             lower,
             member,
             kind: TermKind::Name,
+            file,
             quoted: false,
         })
     }
 
+    /// Ismert forrás- / dokumentum-kiterjesztések (a `Név.kiterjesztés` kifejezés fájlnévnek számít); a hosszabb elöl.
+    const SOURCE_EXTS: &[&str] = &[
+        "blade.php",
+        "php",
+        "js",
+        "jsx",
+        "ts",
+        "tsx",
+        "vue",
+        "py",
+        "rs",
+        "go",
+        "swift",
+        "kt",
+        "md",
+    ];
+
+    /// A kisbetűs kifejezés végén álló ismert `.kiterjesztés` hossza (a ponttal), ha van előtte nem üres törzs.
+    fn known_ext_len(lower: &str) -> Option<usize> {
+        SOURCE_EXTS.iter().find_map(|ext| {
+            let n = ext.len() + 1;
+            let stem = lower.len().checked_sub(n).filter(|&at| at > 0)?;
+            (lower.ends_with(ext)
+                && lower.as_bytes()[stem] == b'.'
+                && !lower[..stem].ends_with(['/', '\\']))
+            .then_some(n)
+        })
+    }
+
+    /// Illeszkedik-e a `/`-jeles, kisbetűs út a fájlnév-mintára: `*` = bármi `/` nélkül, `**` = bármi `/`-lel, `?` = egy
+    /// karakter. `/` nélküli minta a fájl nevére (az út utolsó tagjára), `/`-es a gyökérhez relatív teljes útra illik.
+    pub(crate) fn glob_matches(glob: &str, path: &str) -> bool {
+        let text = if glob.contains('/') {
+            path
+        } else {
+            path.rsplit('/').next().unwrap_or(path)
+        };
+        let (g, t): (Vec<char>, Vec<char>) = (glob.chars().collect(), text.chars().collect());
+        glob_from(&g, &t)
+    }
+
+    fn glob_from(glob: &[char], text: &[char]) -> bool {
+        match glob.split_first() {
+            None => text.is_empty(),
+            Some((&'*', rest)) if rest.first() == Some(&'*') => {
+                let rest = &rest[rest.iter().take_while(|c| **c == '*').count()..];
+                // `**/`: nulla mappa is lehet
+                if rest.first() == Some(&'/') && glob_from(&rest[1..], text) {
+                    return true;
+                }
+                (0..=text.len()).any(|k| glob_from(rest, &text[k..]))
+            }
+            Some((&'*', rest)) => {
+                let reach = text.iter().position(|c| *c == '/').unwrap_or(text.len());
+                (0..=reach).any(|k| glob_from(rest, &text[k..]))
+            }
+            Some((&'?', rest)) => {
+                text.first().is_some_and(|c| *c != '/') && glob_from(rest, &text[1..])
+            }
+            Some((c, rest)) => text.first() == Some(c) && glob_from(rest, &text[1..]),
+        }
+    }
     /// A parancssori / MCP-bemenet kifejezései, kis-/nagybetűtől függetlenül egyszer. A szóközt tartalmazó elem
     /// egyetlen kifejezés (`Phrase`); a szóköz nélküli vessző mentén bontva (egy agent néha egy stringben küld
     /// többet: `refund,payment_status`).

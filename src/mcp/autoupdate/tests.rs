@@ -2,6 +2,7 @@
 //! folyamat-indítás nélkül.
 
 use std::cell::Cell;
+use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
@@ -163,24 +164,6 @@ fn unwritable_state_means_no_attempt() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[test]
-fn restart_keeps_the_arguments_and_sets_the_marker() {
-    let command = restart_command(Path::new("/skill/bin/linux-x86_64/callgraph"));
-    assert_eq!(
-        command.get_program(),
-        std::ffi::OsStr::new("/skill/bin/linux-x86_64/callgraph")
-    );
-    let marker = command
-        .get_envs()
-        .find(|(k, _)| *k == std::ffi::OsStr::new(REEXEC_ENV))
-        .and_then(|(_, v)| v);
-    assert_eq!(marker, Some(std::ffi::OsStr::new("1")));
-    assert_eq!(
-        command.get_args().count(),
-        std::env::args_os().skip(1).count()
-    );
-}
-
 // --- értesítés ---------------------------------------------------------------------------------------------------
 
 /// Hamis végrehajtó: minden hívásra ugyanazt a szöveget adja.
@@ -223,7 +206,10 @@ fn noticed(dir: &Path, env: CheckEnv, current: &str) -> (Arc<dyn QueryRunner>, A
         Box::new(CountingSpawner(Arc::clone(&spawned))),
     )
     .with_current(v(current));
-    (with_notice_from(Arc::new(Echo), check), spawned)
+    (
+        with_notice_from(Arc::new(Echo), check, Installed::default()),
+        spawned,
+    )
 }
 
 fn save(dir: &Path, state: &CheckState) {
@@ -361,5 +347,56 @@ fn dev_build_hears_about_a_newer_dev_build() {
         ) && text.trim_end().ends_with("update --dev`"),
         "{text}"
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// --- háttér-frissítés: az indulást nem tartja fel --------------------------------------------------------------
+
+/// Lassú hamis frissítő: addig blokkol, amíg a teszt jelet nem küld (a szálba küldhető).
+struct SlowUpdater(Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl Updater for SlowUpdater {
+    fn update(&self) -> Result<Option<(Version, PathBuf)>, String> {
+        let _ = self.0.lock().unwrap().recv();
+        Ok(Some((v("0.2.0"), PathBuf::from("/skill/bin/callgraph"))))
+    }
+}
+
+#[test]
+fn startup_does_not_wait_for_the_updater_and_the_install_becomes_a_notice() {
+    let dir = temp_skill("bg");
+    let (release, gate) = std::sync::mpsc::channel();
+    let slot = Installed::default();
+    let started = std::time::Instant::now();
+    let handle = spawn_update(
+        auto(&dir, on(), false),
+        Box::new(SlowUpdater(Mutex::new(gate))),
+        Arc::clone(&slot),
+    )
+    .unwrap();
+    // az indulás visszatért, a frissítő még blokkol: nincs értesítés
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert!(!handle.is_finished());
+    assert!(slot.lock().unwrap().is_none());
+    release.send(()).unwrap();
+    handle.join().unwrap();
+    // telepítés után: értesítő sor (nincs újraindítás), a következő eszköz-eredmény végén, egyszer
+    let line = slot.lock().unwrap().clone().expect("notice line");
+    assert!(
+        line.contains("0.2.0") && line.contains("reconnect"),
+        "{line}"
+    );
+    let off = CheckEnv {
+        setting: Some("0".into()),
+        ..on()
+    };
+    let check = UpdateCheck::new(&home(&dir), off, Box::new(CountingSpawner(Arc::default())));
+    let runner = with_notice_from(Arc::new(Echo), check, slot);
+    let first = runner.run(&query()).unwrap();
+    assert!(
+        first.starts_with("outline\n") && first.contains(&line),
+        "{first}"
+    );
+    assert_eq!(runner.run(&query()).unwrap(), "outline\n");
     let _ = std::fs::remove_dir_all(dir);
 }

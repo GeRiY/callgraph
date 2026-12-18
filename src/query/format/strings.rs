@@ -7,7 +7,13 @@ use super::Formatter;
 
 pub struct Strings {
     pub filter: String,
+    /// Kért korlát (`--limit N` / MCP `limit`): fájlonként és összesen ennyi találat; `None` = az alapértelmezett.
+    pub limit: Option<usize>,
 }
+
+/// Alapértelmezett korlát: legfeljebb ennyi találat fájlonként, illetve összesen (a `--full` korlát nélkül).
+const DEFAULT_PER_FILE: usize = 40;
+const DEFAULT_TOTAL: usize = 120;
 
 /// Egy találat a régi `sort -k1,1 -k2,2n` kulcsaival: fájl, sor, hívó, érték.
 struct Hit {
@@ -307,6 +313,68 @@ fn flatten(text: &str) -> String {
     text.replace(['\t', '\n', '\r'], " ")
 }
 
+/// A számjegy-sorozatok `#`-ra cserélt alakja: `Sample label 17` → `Sample label #`.
+fn digits_to_hash(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_digits = false;
+    for c in text.chars() {
+        if c.is_ascii_digit() {
+            if !in_digits {
+                out.push('#');
+            }
+            in_digits = true;
+        } else {
+            in_digits = false;
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Egy találat sorsa a kimenetben.
+enum Fold {
+    /// Külön sor.
+    Plain,
+    /// Egy összevont csoport tagja (a fejsor mutatja).
+    Skip,
+    /// Egy összevont csoport fejsora: az utolsó sor, a darabszám és a `#`-os érték.
+    Head { last: u32, n: usize, text: String },
+}
+
+/// A közel azonos értékek (számjegy-sorozatoktól eltekintve egyezők) összevonása fájlonként; legalább 3 tagnál.
+/// A már sorozatba (`Run`) vont találatokat nem érinti.
+fn digit_folds(hits: &[Hit], runs: &[Run]) -> Vec<Fold> {
+    let mut folds: Vec<Fold> = hits.iter().map(|_| Fold::Plain).collect();
+    let mut groups: std::collections::HashMap<(&str, String), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (at, hit) in hits.iter().enumerate() {
+        if runs.iter().any(|run| run.hits.contains(&at)) {
+            continue;
+        }
+        groups
+            .entry((hit.file.as_str(), digits_to_hash(&hit.value)))
+            .or_default()
+            .push(at);
+    }
+    for ((_, text), list) in groups {
+        if list.len() < 3 {
+            continue;
+        }
+        let (Some(&first), Some(&last)) = (list.first(), list.last()) else {
+            continue;
+        };
+        for &at in &list[1..] {
+            folds[at] = Fold::Skip;
+        }
+        folds[first] = Fold::Head {
+            last: hits[last].line,
+            n: list.len(),
+            text,
+        };
+    }
+    folds
+}
+
 impl Formatter for Strings {
     fn format(&self, rows: &[QueryResult], lang: crate::i18n::Lang) -> String {
         let matcher = Matcher::new(&self.filter);
@@ -328,28 +396,68 @@ impl Formatter for Strings {
             out.push_str(invalid);
             return out;
         }
-        // `--full` (a sorok `std_calls` jelzője): minden találat külön sorban
+        // `--full` (a sorok `std_calls` jelzője): minden találat külön sorban, korlát nélkül
         let full = rows.iter().any(|row| row.std_calls);
         let runs = if full { Vec::new() } else { series_runs(&hits) };
+        let folds = if full {
+            Vec::new()
+        } else {
+            digit_folds(&hits, &runs)
+        };
+        let (per_file, total) = match (full, self.limit) {
+            (true, _) => (usize::MAX, usize::MAX),
+            (false, Some(n)) => (n.max(1), n.max(1)),
+            (false, None) => (DEFAULT_PER_FILE, DEFAULT_TOTAL),
+        };
+        let more_in_file = |n: usize| {
+            ltf!(
+                lang,
+                "  … {n} more in this file (narrow the pattern, or full=true)\n",
+                "  … még {n} ebben a fájlban (szűkítsd a mintát, vagy full=true)\n"
+            )
+        };
         let mut out = String::new();
         let mut prev: Option<&str> = None;
+        // a jelenlegi fájl kiírt / elrejtett találatai, az összes kiírt és a korlát miatt kimaradt találatok
+        let (mut in_file, mut hidden_in_file, mut shown, mut rest) =
+            (0usize, 0usize, 0usize, 0usize);
         for (at, hit) in hits.iter().enumerate() {
             let run = runs.iter().find(|run| run.hits.contains(&at));
             if run.is_some_and(|run| run.hits.first() != Some(&at)) {
                 continue;
             }
-            if prev != Some(hit.file.as_str()) {
-                writeln!(
-                    out,
-                    "FILE  {}{}",
-                    hit.file,
-                    crate::io::protect_mark(&hit.file)
-                )
-                .unwrap();
-                prev = Some(hit.file.as_str());
+            if matches!(folds.get(at), Some(Fold::Skip)) {
+                continue;
             }
-            match run {
-                Some(run) => {
+            if prev != Some(hit.file.as_str()) {
+                if hidden_in_file > 0 {
+                    out.push_str(&more_in_file(hidden_in_file));
+                }
+                in_file = 0;
+                hidden_in_file = 0;
+                prev = Some(hit.file.as_str());
+                if shown < total {
+                    writeln!(
+                        out,
+                        "FILE  {}{}",
+                        hit.file,
+                        crate::io::protect_mark(&hit.file)
+                    )
+                    .unwrap();
+                }
+            }
+            if shown >= total {
+                rest += 1;
+                continue;
+            }
+            if in_file >= per_file {
+                hidden_in_file += 1;
+                continue;
+            }
+            in_file += 1;
+            shown += 1;
+            match (run, folds.get(at)) {
+                (Some(run), _) => {
                     let last = run.hits.last().map_or(hit.line, |&at| hits[at].line);
                     let n = run.hits.len();
                     let note = lang.pick("(--full expands)", "(--full kibontja)");
@@ -360,8 +468,21 @@ impl Formatter for Strings {
                     )
                     .unwrap();
                 }
-                None => writeln!(out, "  L{} {} {}", hit.line, hit.caller, hit.value).unwrap(),
+                (None, Some(Fold::Head { last, n, text })) => {
+                    writeln!(out, "  L{}-L{last} ×{n} {text}", hit.line).unwrap();
+                }
+                _ => writeln!(out, "  L{} {} {}", hit.line, hit.caller, hit.value).unwrap(),
             }
+        }
+        if hidden_in_file > 0 {
+            out.push_str(&more_in_file(hidden_in_file));
+        }
+        if rest > 0 {
+            out.push_str(&ltf!(
+                lang,
+                "… {rest} more matches (narrow the pattern, or full=true)\n",
+                "… még {rest} találat (szűkítsd a mintát, vagy full=true)\n"
+            ));
         }
         out.push_str(invalid);
         out

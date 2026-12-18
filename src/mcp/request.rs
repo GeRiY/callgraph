@@ -85,6 +85,14 @@ impl ShowQuery {
 
     /// `outline`: `--format <f>` és opcionálisan `<út>::<metódus>`.
     pub(crate) fn outline(p: OutlineParams) -> Result<Self, String> {
+        if p.path.contains(['*', '?']) {
+            return Err(crate::tf!(
+                "outline 'path' is a file or directory, not a glob ({}); to find files by pattern use locate '{}'.",
+                "Az outline 'path'-ja fájl vagy mappa, nem glob ({}); fájlok minta szerinti kereséséhez: locate '{}'.",
+                p.path,
+                p.path
+            ));
+        }
         let format = p.format.unwrap_or_default().as_str();
         let mut query = Self::new(p.project, p.path, p.full)
             .flag("--format", format)
@@ -203,9 +211,11 @@ impl ShowQuery {
             SearchKind::Uses => "--uses",
         };
         let path = p.path.unwrap_or_default();
-        Ok(Self::new(p.project, path, p.full)
-            .flag(flag, non_empty(p.pattern)?)
-            .layer(p.layer))
+        let mut query = Self::new(p.project, path, p.full).flag(flag, non_empty(p.pattern)?);
+        if let Some(limit) = p.limit.filter(|_| !p.full) {
+            query = query.flag("--limit", limit.to_string());
+        }
+        Ok(query.layer(p.layer))
     }
 
     /// `framework_view`: `--format <nézet>`.

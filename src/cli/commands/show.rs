@@ -535,7 +535,7 @@ impl ShowCommand {
             return FormatterRegistry::format_with("lines", rows, Some(range), None);
         }
         if let Some(filter) = &self.strings {
-            return FormatterRegistry::format_with("strings", rows, None, Some(filter));
+            return FormatterRegistry::format_strings(rows, filter, self.limit);
         }
         if let Some(filter) = &self.const_filter {
             return FormatterRegistry::format_with("const", rows, None, Some(filter));

@@ -6,7 +6,9 @@
 use std::path::Path;
 
 use super::callers::{CallerCounts, Callers};
-use super::terms::{Term, TermKind, lower_into, same_word, short_name, split_member, words};
+use super::terms::{
+    Term, TermKind, glob_matches, lower_into, same_word, short_name, split_member, words,
+};
 use crate::model::FileGraph;
 use crate::packages::{Inertia, Packages};
 
@@ -527,7 +529,23 @@ impl<'a> Matcher<'a> {
             None
         };
         for (i, term) in self.terms.iter().enumerate() {
+            // `*Samples.js` / `src/**/*.vue`: fájlnév-minta a (kisbetűs) relatív útra
+            if term.kind == TermKind::Glob {
+                if glob_matches(&self.slashed[i], &path) {
+                    Self::push(hits, i, Kind::FileName, Symbol::File);
+                }
+                continue;
+            }
             if !term.is_plain() {
+                continue;
+            }
+            // `Samples.js`: pontos fájlnév (a törzs mint közönséges kifejezés alább külön is illeszt)
+            if let Some(file) = &term.file
+                && (name == file.as_str()
+                    || (file.contains('/')
+                        && (path == *file || path.ends_with(&format!("/{file}")))))
+            {
+                Self::push(hits, i, Kind::FileName, Symbol::File);
                 continue;
             }
             let t = self.slashed[i].as_str();

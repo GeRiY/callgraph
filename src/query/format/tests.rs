@@ -644,3 +644,62 @@ fn outline_lists_imported_and_same_namespace_targets_by_short_name() {
     );
     assert!(json.contains("App\\\\Models\\\\Order::save"), "{json}");
 }
+
+/// Egy `Samples` osztály egy metódusában a megadott literálok (soronként egy).
+fn samples_row(values: &[String]) -> QueryResult {
+    let mut text = String::from("<?php\nclass Samples\n{\n    public function run()\n    {\n");
+    for (n, value) in values.iter().enumerate() {
+        text.push_str(&format!("        $a{n} = '{value}';\n"));
+    }
+    text.push_str("    }\n}\n");
+    row("a.php", &text)
+}
+
+fn strings_en(rows: &[QueryResult], filter: &str, limit: Option<usize>) -> String {
+    use super::Formatter;
+    super::strings::Strings {
+        filter: filter.into(),
+        limit,
+    }
+    .format(rows, Lang::En)
+}
+
+#[test]
+fn strings_collapse_digit_variants_into_one_line() {
+    let values: Vec<String> = (1..=600).map(|n| format!("Sample label {n}")).collect();
+    let out = strings_en(&[samples_row(&values)], "label", None);
+    assert!(out.contains("L6-L605 ×600 \"Sample label #\""), "{out}");
+    assert!(out.lines().count() <= 3, "{out}");
+}
+
+#[test]
+fn strings_are_capped_per_file_and_the_limit_overrides_the_default() {
+    // számjegy nélküli, különböző értékek: nincs mit összevonni
+    let values: Vec<String> = (0..60u8)
+        .map(|n| {
+            format!(
+                "word {}{}",
+                (b'a' + n / 26) as char,
+                (b'a' + n % 26) as char
+            )
+        })
+        .collect();
+    let rows = [samples_row(&values)];
+    let out = strings_en(&rows, "word", None);
+    assert_eq!(
+        out.lines().filter(|l| l.starts_with("  L")).count(),
+        40,
+        "{out}"
+    );
+    assert!(
+        out.contains("… 20 more in this file (narrow the pattern, or full=true)"),
+        "{out}"
+    );
+    let out = strings_en(&rows, "word", Some(10));
+    assert_eq!(
+        out.lines().filter(|l| l.starts_with("  L")).count(),
+        10,
+        "{out}"
+    );
+    assert!(out.contains("… 50 more in this file"), "{out}");
+}

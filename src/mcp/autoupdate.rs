@@ -1,13 +1,13 @@
 //! Frissítés az MCP-szerverből, két módon (a stdout a protokollé: ide soha semmi nem kerül, csak a stderr-re).
 //!
-//! 1. `callgraph mcp --auto-update` (opt-in): a kézfogás ELŐTT, 6 óránként legfeljebb egyszer (`update-check.json`,
-//!    `decide_auto`) megnézi a legutóbbi kiadást; ha újabb, letölti, a `SHA256SUMS` szerint ellenőrzi (kötelező) és
-//!    telepíti — pontosan mint a `self-update` (bináris + skill-fájlok, a felhasználói adat marad) —, majd az új
-//!    binárissal indítja újra magát, ugyanazokkal az argumentumokkal. Az újraindított folyamat a
-//!    `CALLGRAPH_MCP_REEXEC=1` jelzőt kapja, és kihagyja a lépést (nincs hurok). Unixon `exec` (ugyanaz a PID,
-//!    ugyanaz a stdio); Windowson nincs `exec`: az új exe (a telepítő átnevezése után már az eredeti úton) gyerekként
-//!    indul az örökölt stdio-val, a régi folyamat megvárja és a kilépési kódját továbbadja. Bármilyen hibánál
-//!    (offline, rate limit, eltérő összeg, jogosultság) egy sor a stderr-re, és a szerver a jelenlegi verzióval indul.
+//! 1. `callgraph mcp --auto-update` (opt-in): a szerver AZONNAL indul a jelenlegi binárissal (a kliens indítási
+//!    időkorlátját semmi nem tartja fel); a frissítés háttér-szálon fut: 6 óránként legfeljebb egyszer
+//!    (`update-check.json`, `decide_auto`) megnézi a legutóbbi kiadást; ha újabb, letölti, a `SHA256SUMS` szerint
+//!    ellenőrzi (kötelező) és telepíti — pontosan mint a `self-update` (bináris + skill-fájlok, a felhasználói adat
+//!    marad). Munkamenet közben NEM indul újra (nincs `exec`, Windowson sem): a következő eszköz-eredmény végére
+//!    egy sor kerül, hogy a telepített verzió az MCP-szerver újraindításakor lép életbe (`/mcp` → reconnect); a
+//!    következő szerverindítás már az új binárist használja. Bármilyen hibánál (offline, rate limit, eltérő összeg,
+//!    jogosultság) egy sor a stderr-re, és a szerver a jelenlegi verzióval fut tovább.
 //! 2. Mindkét módban: ha a gyorsítótár 6 óránál régebbi, egy eszközhívás leválasztott háttér-ellenőrzést indít (mint a
 //!    `callgraph.sh`; a kérést nem várja meg semmi), és ha újabb verzió van (dev-buildről újabb dev-build is), a
 //!    következő sikeres eszköz-eredmény végére egy egysoros, az agentnek címzett értesítés kerül — verziónként
@@ -17,9 +17,8 @@
 //! Csak a skill-mappába ír (állapotfájl, telepítés), projekt-fájlokba soha.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[cfg(test)]
 use super::request::ShowQuery;
@@ -32,7 +31,7 @@ use crate::update::check::{Channel, CheckEnv, CheckState, UpdateCheck, decide_au
 /// A kapcsoló az MCP-kliens konfigurációjában: `"args": ["mcp", "--auto-update"]`.
 pub(crate) const AUTO_UPDATE_FLAG: &str = "--auto-update";
 
-/// Az újraindított folyamat jelzője: ha be van állítva, nincs frissítési lépés (nem lehet hurok).
+/// Régi újraindítás-jelző: ha be van állítva, nincs frissítési lépés (a környezeti kapcsoló megmaradt).
 pub(crate) const REEXEC_ENV: &str = "CALLGRAPH_MCP_REEXEC";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -45,9 +44,9 @@ pub(crate) trait Updater {
 }
 
 /// Az éles végrehajtó: a `self-update` logikája rövid időkorlátokkal; csak hívásra jön létre.
-struct SelfUpdater<'a>(&'a SkillHome);
+struct SelfUpdater(SkillHome);
 
-impl Updater for SelfUpdater<'_> {
+impl Updater for SelfUpdater {
     fn update(&self) -> Result<Option<(Version, PathBuf)>, String> {
         SelfUpdateCommand::for_auto_update(self.0.clone())
             .update_if_newer()
@@ -124,22 +123,77 @@ impl AutoUpdate {
     }
 }
 
-/// `callgraph mcp --auto-update`: a kézfogás előtti lépés. Sikeres frissítés után nem tér vissza (újraindul az új
-/// binárissal); minden más esetben visszatér, és a hívó a jelenlegi verzióval szolgál ki. Csak a stderr-re ír.
-pub(crate) fn auto_update(home: &SkillHome, err: &mut dyn Write) {
+/// A telepítés után a következő eszköz-eredményekre kerülő sor helye (a háttér-szál írja, a végrehajtó olvassa).
+pub(crate) type Installed = Arc<Mutex<Option<String>>>;
+
+/// A folyamat egyetlen helye a telepítési értesítésnek.
+fn installed_slot() -> &'static Installed {
+    static SLOT: OnceLock<Installed> = OnceLock::new();
+    SLOT.get_or_init(Installed::default)
+}
+
+/// `callgraph mcp --auto-update`: SOHA nem blokkolja az indulást — a háttér-szálat elindítja és visszatér; a hívó
+/// a jelenlegi verzióval szolgál ki. Telepítés után nem indul újra, hanem értesítő sor kerül az eszköz-eredményekre.
+pub(crate) fn auto_update(home: &SkillHome) {
     let auto = AutoUpdate::from_env(home);
-    let current = &auto.current;
-    match auto.run(now_secs(), &SelfUpdater(home)) {
-        Outcome::Updated { version, binary } => {
-            let _ = writeln!(err, "{}", updated_line(current, &version));
-            let e = restart(&binary);
-            let _ = writeln!(err, "{}", restart_failed_line(&version, &e.to_string()));
-        }
-        Outcome::Failed(message) => {
-            let _ = writeln!(err, "{}", failed_line(current, &message));
-        }
-        Outcome::Skipped | Outcome::UpToDate => {}
-    }
+    spawn_update(
+        auto,
+        Box::new(SelfUpdater(home.clone())),
+        Arc::clone(installed_slot()),
+    );
+}
+
+/// A frissítés háttér-szálon (azonnal visszatér); a szál a stderr-re ír, telepítés esetén a `slot`-ba teszi az
+/// értesítést. Ha a szál nem indítható, nincs frissítés (a szerver ettől még indul).
+fn spawn_update(
+    auto: AutoUpdate,
+    updater: Box<dyn Updater + Send>,
+    slot: Installed,
+) -> Option<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("callgraph-auto-update".into())
+        .spawn(move || {
+            let mut err = std::io::stderr();
+            let current = &auto.current;
+            match auto.run(now_secs(), updater.as_ref()) {
+                Outcome::Updated { version, .. } => {
+                    let line = updated_line(current, &version);
+                    let _ = writeln!(err, "{line}");
+                    if let Ok(mut guard) = slot.lock() {
+                        *guard = Some(line);
+                    }
+                }
+                Outcome::Failed(message) => {
+                    let _ = writeln!(err, "{}", failed_line(current, &message));
+                }
+                Outcome::Skipped | Outcome::UpToDate => {}
+            }
+        })
+        .ok()
+}
+
+/// Egysoros alak (a hibaüzenetek több sorosak is lehetnek; a kliensek soronként naplózzák a stderr-t).
+fn one_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn updated_line(current: &Version, version: &Version) -> String {
+    crate::tf!(
+        "callgraph {version} installed (was {current}); it takes effect when the MCP server restarts (/mcp → reconnect)",
+        "callgraph {version} telepítve (eddig: {current}); az MCP-szerver újraindításakor lép életbe (/mcp → reconnect)"
+    )
+}
+
+fn failed_line(current: &Version, message: &str) -> String {
+    crate::tf!(
+        "callgraph: auto-update skipped, continuing with {current}: {}",
+        "callgraph: az automatikus frissítés elmaradt, a(z) {current} fut tovább: {}",
+        one_line(message)
+    )
 }
 
 /// Egysoros alak (a hibaüzenetek több sorosak is lehetnek; a kliensek soronként naplózzák a stderr-t).
@@ -164,46 +218,6 @@ fn failed_line(current: &Version, message: &str) -> String {
         "callgraph: az automatikus frissítés elmaradt, a(z) {current} fut tovább: {}",
         one_line(message)
     )
-}
-
-fn restart_failed_line(version: &Version, error: &str) -> String {
-    crate::tf!(
-        "callgraph: could not restart with {version} ({}); this session uses the previous version, the next one starts with {version}",
-        "callgraph: nem sikerült újraindulni a(z) {version} verzióval ({}); ez a munkamenet az előző verziót használja, a következő már a(z) {version}-t",
-        one_line(error)
-    )
-}
-
-/// Az újraindítás parancsa: az új bináris (a Windows-os `\\?\` előtag nélkül), a saját argumentumainkkal és a
-/// hurok elleni jelzővel.
-fn restart_command(binary: &Path) -> Command {
-    let program = binary.to_str().map_or_else(
-        || binary.to_path_buf(),
-        |s| PathBuf::from(crate::query::strip_verbatim(s)),
-    );
-    let mut command = Command::new(program);
-    command
-        .args(std::env::args_os().skip(1))
-        .env(REEXEC_ENV, "1");
-    command
-}
-
-/// Unix: `exec` — a folyamat helyben lesz az új bináris (PID, stdin/stdout/stderr marad); csak hibánál tér vissza.
-#[cfg(unix)]
-fn restart(binary: &Path) -> std::io::Error {
-    use std::os::unix::process::CommandExt;
-    restart_command(binary).exec()
-}
-
-/// Windows (nincs `exec`): az új exe gyerekként, örökölt stdio-val; megvárjuk, és a kilépési kódjával lépünk ki.
-/// A szülő addig nem olvas a stdin-ből és nem ír a stdout-ra, így a kliens közvetlenül a gyerekkel beszél.
-/// Csak akkor tér vissza, ha a gyerek el sem indult.
-#[cfg(not(unix))]
-fn restart(binary: &Path) -> std::io::Error {
-    match restart_command(binary).status() {
-        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
-        Err(e) => e,
-    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -238,19 +252,30 @@ impl UpdateNotice {
 /// A szerver végrehajtója az értesítéssel (mindkét módban: `--auto-update` mellett is, hiszen az csak indításkor
 /// frissít); kikapcsolt ellenőrzésnél változatlan.
 pub(crate) fn with_notice(runner: Arc<dyn QueryRunner>, home: &SkillHome) -> Arc<dyn QueryRunner> {
-    with_notice_from(runner, UpdateCheck::from_env(home))
+    with_notice_from(
+        runner,
+        UpdateCheck::from_env(home),
+        Arc::clone(installed_slot()),
+    )
 }
 
-fn with_notice_from(runner: Arc<dyn QueryRunner>, check: UpdateCheck) -> Arc<dyn QueryRunner> {
-    match UpdateNotice::new(check) {
-        Some(notice) => Arc::new(Decorated::new(runner, move |mut text: String| {
-            if let Some(line) = notice.take(now_secs()) {
-                push_line(&mut text, &line);
-            }
-            text
-        })),
-        None => runner,
-    }
+fn with_notice_from(
+    runner: Arc<dyn QueryRunner>,
+    check: UpdateCheck,
+    installed: Installed,
+) -> Arc<dyn QueryRunner> {
+    let notice = UpdateNotice::new(check);
+    Arc::new(Decorated::new(runner, move |mut text: String| {
+        // a telepített verzió értesítője (egyszer): az eszköz-eredmény végére
+        let line = installed.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(line) = line {
+            push_line(&mut text, &line);
+        }
+        if let Some(line) = notice.as_ref().and_then(|n| n.take(now_secs())) {
+            push_line(&mut text, &line);
+        }
+        text
+    }))
 }
 
 #[cfg(test)]

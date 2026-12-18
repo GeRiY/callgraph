@@ -356,6 +356,7 @@ fn search_and_framework_views_map_to_flags() {
         project: Some("alias".into()),
         layer: None,
         full: false,
+        limit: None,
     })
     .unwrap();
     assert_eq!(q.project.as_deref(), Some("alias"));
@@ -416,6 +417,7 @@ fn layer_params_map_to_the_layer_flags() {
         project: None,
         layer: Some(" ".into()),
         full: false,
+        limit: None,
     })
     .unwrap();
     assert_eq!(q.to_args(&root()).unwrap(), s(&["--strings", "x", "."]));
@@ -430,11 +432,35 @@ fn search_uses_maps_to_the_uses_flag() {
         project: None,
         layer: None,
         full: true,
+        limit: None,
     })
     .unwrap();
     assert_eq!(
         q.to_args(&root()).unwrap(),
         s(&["--full", "--uses", "Order.status", "."])
+    );
+}
+
+#[test]
+fn search_limit_maps_to_the_limit_flag_unless_full() {
+    let params = |full| SearchParams {
+        kind: SearchKind::Strings,
+        pattern: "label".into(),
+        path: Some("src/BigSamples.js".into()),
+        project: None,
+        layer: None,
+        full,
+        limit: Some(5),
+    };
+    let q = ShowQuery::search(params(false)).unwrap();
+    assert_eq!(
+        q.to_args(&root()).unwrap(),
+        s(&["--strings", "label", "--limit", "5", "src/BigSamples.js"])
+    );
+    let q = ShowQuery::search(params(true)).unwrap();
+    assert_eq!(
+        q.to_args(&root()).unwrap(),
+        s(&["--full", "--strings", "label", "src/BigSamples.js"])
     );
 }
 
@@ -498,6 +524,7 @@ fn the_symbol_names_methods_patterns_and_single_identifiers() {
             project: None,
             layer: None,
             full: false,
+            limit: None,
         })
         .unwrap()
         .symbol()

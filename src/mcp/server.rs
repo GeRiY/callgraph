@@ -190,7 +190,7 @@ impl CallgraphServer {
             destructive_hint = false,
             open_world_hint = false
         ),
-        description = "Where a string literal (error message, key) or a constant is used / defined; `uses`: every touch of a name. Example: {\"kind\": \"strings\", \"pattern\": \"Order not found\"}. Calls of a function: `find_callers`; where to start a task: `locate`."
+        description = "Where a string literal (error message, key) or a constant is used / defined; `uses`: every touch of a name. Example: {\"kind\": \"strings\", \"pattern\": \"Order not found\"}. Strings: at most 40 matches per file and 120 in total, digit-variants collapsed (`limit` overrides, `full` = no cap). Calls of a function: `find_callers`; where to start a task: `locate`."
     )]
     async fn search(&self, Parameters(p): Parameters<SearchParams>) -> CallToolResult {
         self.execute(CommandKind::Search, ShowQuery::search(p))
