@@ -460,7 +460,7 @@ fn search_limit_maps_to_the_limit_flag_unless_full() {
     let q = ShowQuery::search(params(true)).unwrap();
     assert_eq!(
         q.to_args(&root()).unwrap(),
-        s(&["--full", "--strings", "label", "src/BigSamples.js"])
+        s(&["--full", "--strings", "label", "BigSamples.js"])
     );
 }
 
