@@ -531,13 +531,13 @@ fn member(node: &Expanded) -> GenResult<Member> {
     if let Some(inner) = call_args(head, "props") {
         return Ok(Member::Props(parse_props(inner)?));
     }
+    if let Some(rest) = head.strip_prefix("props:") {
+        return Ok(Member::Props(parse_props(rest)?));
+    }
+    if let Some(rest) = head.strip_prefix("emits:") {
+        return Ok(Member::Emits(parse_emits(rest)?));
+    }
     if let Some(inner) = call_args(head, "emits") {
-        if let Some(rest) = head.strip_prefix("props:") {
-            return Ok(Member::Props(parse_props(rest)?));
-        }
-        if let Some(rest) = head.strip_prefix("emits:") {
-            return Ok(Member::Emits(parse_emits(rest)?));
-        }
         return Ok(Member::Emits(parse_emits(inner)?));
     }
     if head == "form" || head.starts_with("form(") || head.starts_with("form:") {

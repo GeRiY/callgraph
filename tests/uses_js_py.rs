@@ -330,3 +330,16 @@ fn a_strings_search_without_a_hit_points_to_the_key_search() {
     );
     assert!(out.contains("→ search kind=uses pattern=spacing"), "{out}");
 }
+
+#[test]
+fn uses_takes_a_custom_property_and_rejects_free_text_in_one_line() {
+    let out = charts().run(&["--uses=--z-modal"]);
+    assert!(out.starts_with("--z-modal · def 1 · use 1\n"), "{out}");
+    let out = charts().run(&["--uses", "--z-modal"]);
+    assert!(out.starts_with("--z-modal · def 1 · use 1\n"), "{out}");
+    let out = charts().run(&["--uses", "two words here"]);
+    assert_eq!(
+        out,
+        "uses takes one name (or obj.prop); for text use kind=strings\n"
+    );
+}

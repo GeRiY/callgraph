@@ -231,6 +231,10 @@ fn same_name_note(class: &str, found: &crate::field::access::Access) -> Option<S
 /// A `root` projektben a `scope` (fájl vagy mappa) alatti érintések listája; mindig rövid szöveg.
 pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String {
     let _timing = crate::timing::span("uses");
+    // `--x`: CSS egyedi tulajdonság (mint a `--strings --x`), nem név
+    if input.trim().starts_with("--") {
+        return cssvars::search(root, scope, input.trim(), None, full);
+    }
     // a futás fájllistái egyszer (a mező-szkenner, a szöveg-keresés és az osztály-mód ugyanazt a fát járná be)
     let _listing = crate::field::ListingScope::enter();
     // a hatókör a gyökéren kívül: a hatókör maga a gyökér
@@ -281,7 +285,18 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
         return finish(items, note);
     }
     let Some(query) = Query::parse(input) else {
-        return unknown_key.unwrap_or_else(|| format!("{}\n", usage()));
+        if let Some(line) = unknown_key {
+            return line;
+        }
+        // több szó: nem név — a szövegkereséshez a `--strings` való
+        if input.trim().contains(char::is_whitespace) {
+            return crate::t!(
+                "uses takes one name (or obj.prop); for text use kind=strings\n",
+                "a uses egy nevet vár (vagy obj.prop-ot); szöveghez a kind=strings való\n"
+            )
+            .to_owned();
+        }
+        return format!("{}\n", usage());
     };
 
     let mut items: Vec<Item> = Vec::new();

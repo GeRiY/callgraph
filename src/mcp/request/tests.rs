@@ -624,3 +624,42 @@ fn escaping_targets_are_rejected() {
     .unwrap();
     assert!(q.to_args(&root()).is_err());
 }
+
+#[test]
+fn a_dash_pattern_goes_in_the_equals_form_so_it_is_not_read_as_a_flag() {
+    for (kind, flag) in [
+        (SearchKind::Uses, "--uses"),
+        (SearchKind::Strings, "--strings"),
+        (SearchKind::Constants, "--const"),
+    ] {
+        let q = ShowQuery::search(SearchParams {
+            kind,
+            pattern: "--z-modal".into(),
+            path: None,
+            project: None,
+            layer: None,
+            full: false,
+            limit: None,
+        })
+        .unwrap();
+        assert_eq!(
+            q.to_args(&root()).unwrap(),
+            s(&[&format!("{flag}=--z-modal"), "."])
+        );
+    }
+    // a szóközös minta külön argumentum marad (egy argv elem): a `uses` adja a „egy nevet vár” sort
+    let q = ShowQuery::search(SearchParams {
+        kind: SearchKind::Uses,
+        pattern: "two words".into(),
+        path: None,
+        project: None,
+        layer: None,
+        full: false,
+        limit: None,
+    })
+    .unwrap();
+    assert_eq!(
+        q.to_args(&root()).unwrap(),
+        s(&["--uses", "two words", "."])
+    );
+}

@@ -446,12 +446,13 @@ impl Formatter for Strings {
                     .unwrap();
                 }
             }
-            if shown >= total {
-                rest += 1;
-                continue;
-            }
+            // előbb a fájlonkénti korlát (pontosabb sor), csak utána a teljes
             if in_file >= per_file {
                 hidden_in_file += 1;
+                continue;
+            }
+            if shown >= total {
+                rest += 1;
                 continue;
             }
             in_file += 1;

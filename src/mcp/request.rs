@@ -211,7 +211,14 @@ impl ShowQuery {
             SearchKind::Uses => "--uses",
         };
         let path = p.path.unwrap_or_default();
-        let mut query = Self::new(p.project, path, p.full).flag(flag, non_empty(p.pattern)?);
+        let pattern = non_empty(p.pattern)?;
+        // a `-`-lel kezdődő minta (`--z-modal`) `=` alakban megy: külön argumentumként kapcsolónak olvasnák
+        let mut query = Self::new(p.project, path, p.full);
+        if pattern.starts_with('-') {
+            query.flags.push(format!("{flag}={pattern}"));
+        } else {
+            query = query.flag(flag, pattern);
+        }
         if let Some(limit) = p.limit.filter(|_| !p.full) {
             query = query.flag("--limit", limit.to_string());
         }
@@ -382,6 +389,11 @@ impl ShowQuery {
                 .and_then(|i| self.flags.get(i + 1))
         };
         if let Some(pattern) = value("--grep") {
+            for flag in ["--const=", "--strings=", "--uses="] {
+                if let Some(text) = self.flags.iter().find_map(|f| f.strip_prefix(flag)) {
+                    return crate::stats::single_identifier(text);
+                }
+            }
             return Some(pattern.clone());
         }
         ["--const", "--strings", "--uses"]

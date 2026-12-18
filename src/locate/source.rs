@@ -97,7 +97,20 @@ impl<'a> ProjectSource<'a> {
             .filter(|(_, graph)| !graph.binary)
             .map(|(path, graph)| self.entry(path, graph))
             .collect();
-        Ok(visit(&rows, None))
+        // gráf nélkül is ugyanaz a rangsor: a hívásgráf a bejárt fájlok gráfjaiból épül (nem tárolódik)
+        let built = calls.then(|| {
+            let paths: Vec<String> = graphs
+                .iter()
+                .map(|(path, _)| path.to_string_lossy().into_owned())
+                .collect();
+            crate::algo::CallGraph::build(
+                paths
+                    .iter()
+                    .map(String::as_str)
+                    .zip(graphs.iter().map(|(_, graph)| graph)),
+            )
+        });
+        Ok(visit(&rows, built.as_ref()))
     }
 
     fn entry<'g>(&self, path: &'g Path, graph: &'g FileGraph) -> SourceFile<'g> {

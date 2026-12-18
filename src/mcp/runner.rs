@@ -352,7 +352,20 @@ impl ShowRunner {
             return ProjectRoot::new(&self.cwd, self.cwd.display().to_string())
                 .map(|root| root.with_allowed(&self.allowed));
         };
-        let registry = self.registry()?;
+        // az alias nyer; ha nincs ilyen, egy létező abszolút mappa-út is gyökér (a címke maga az út)
+        let dir = PathBuf::from(alias);
+        let registry = match self.registry() {
+            Ok(registry) => registry,
+            Err(_) if dir.is_absolute() && dir.is_dir() => {
+                return ProjectRoot::new(&dir, alias.to_owned())
+                    .map(|root| root.with_allowed(&self.allowed));
+            }
+            Err(error) => return Err(error),
+        };
+        if registry.root(alias).is_none() && dir.is_absolute() && dir.is_dir() {
+            return ProjectRoot::new(&dir, alias.to_owned())
+                .map(|root| root.with_allowed(&self.allowed));
+        }
         let path = registry.root(alias).ok_or_else(|| {
             if registry.roots().is_empty() {
                 // nincs alias: a `projects` eszköz ilyenkor nincs is a listán
@@ -571,6 +584,28 @@ mod tests {
                 notes: true,
                 projects: true
             }
+        );
+    }
+
+    /// A `project` paraméter egy létező abszolút mappa útja is lehet (az alias nyer, ha van ilyen).
+    #[test]
+    fn an_existing_absolute_directory_is_accepted_as_the_project_root() {
+        let dir = std::env::temp_dir();
+        let home = SkillHome::new(
+            dir.join("cg-no-such-skill-dir"),
+            "skill".into(),
+            dir.join("cg-no-such-skill-dir").join("projects.json"),
+        );
+        let runner = ShowRunner::new(home, dir.clone());
+        let path = dir.display().to_string();
+        let root = runner.root(Some(&path)).unwrap();
+        assert_eq!(root.label(), path);
+        assert_eq!(root.root(), dir.canonicalize().unwrap());
+        // nem létező mappa (és nem alias): továbbra is ismeretlen alias
+        let err = runner.root(Some("/no/such/dir/anywhere")).unwrap_err();
+        assert!(
+            err.contains("Unknown project alias") || err.contains("Ismeretlen"),
+            "{err}"
         );
     }
 }
