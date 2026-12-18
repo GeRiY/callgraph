@@ -386,7 +386,10 @@ fn a_concrete_class_lists_config_value_instantiation_and_the_full_name_works() {
 #[test]
 fn a_name_that_is_not_a_class_keeps_the_name_mode() {
     let out = Project::shop().run(&["--uses", "Nothing"]);
-    assert_eq!(out, "Nothing: no touchpoint found\n");
+    assert!(
+        out.starts_with("Nothing: no touchpoint found (searched "),
+        "{out}"
+    );
 }
 
 #[test]

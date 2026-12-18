@@ -43,7 +43,8 @@ pub(super) struct Event {
 impl Event {
     /// Metódus-deklaráció-e (a hívások csak akkor kerülnek be, ha a nevet valahol metódusként deklarálják).
     fn is_method_def(&self) -> bool {
-        self.kind == Kind::Def && (self.text.ends_with(" method") || self.text == "fn")
+        self.kind == Kind::Def
+            && (self.text.ends_with(" method") || self.text == "fn" || self.text == "function")
     }
 }
 
@@ -74,6 +75,14 @@ struct Scanned {
 static JS_DECL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?m)^[ \t]*(?:export[ \t]+)?(?:default[ \t]+)?(?:declare[ \t]+)?(?:abstract[ \t]+)?(?:class|interface|type)[ \t]+([A-Za-z_$][\w$]*)([^\n{=]*)",
+    )
+    .expect("valid regex")
+});
+
+/// JS / TS objektum-konstans: `export const theme = {` (az `Osztály.x` osztálya lehet; ősei nincsenek).
+static JS_OBJ: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?m)^[ \t]*(?:export[ \t]+)?(?:default[ \t]+)?(?:const|let|var)[ \t]+([A-Za-z_$][\w$]*)[ \t]*(?::[^=\n]+)?=[ \t]*\{",
     )
     .expect("valid regex")
 });
@@ -143,6 +152,9 @@ fn read_header(text: &str, python: bool, rust: bool, name: &str) -> Header {
             };
             declared.push((found[1].to_owned(), parent_names(&list)));
         }
+        for found in JS_OBJ.captures_iter(text) {
+            declared.push((found[1].to_owned(), Vec::new()));
+        }
     }
     Header {
         declared,
@@ -179,6 +191,8 @@ fn is_rust(path: &Path) -> bool {
 /// A JS / TS / Vue és Python fájlok érintései `root` alatt (a hatókör-szűrés a hívóé).
 pub(super) fn scan(root: &Path, query: &Query) -> Found {
     let name = query.name();
+    let bare = matches!(query, Query::Bare(_));
+    let name = query.name();
     let files: Vec<_> = files_under(root, &EXTS)
         .into_iter()
         .filter(|path| std::fs::metadata(path).is_ok_and(|m| m.len() <= MAX_BYTES))
@@ -198,7 +212,8 @@ pub(super) fn scan(root: &Path, query: &Query) -> Found {
             } else {
                 Header {
                     declared: Vec::new(),
-                    candidate: text.contains(name),
+                    candidate: text.contains(name)
+                        || (bare && path.file_stem().is_some_and(|stem| stem == name)),
                 }
             };
             (header.candidate || !header.declared.is_empty()).then_some((path.as_path(), header))
@@ -233,7 +248,7 @@ pub(super) fn scan(root: &Path, query: &Query) -> Found {
                     rs::scan(&text, name, member)
                 }
             } else {
-                js::scan(path, &text, name, quoted)
+                js::scan(path, &text, name, quoted, member, bare)
             };
             let mentions = family
                 .as_ref()
@@ -251,7 +266,7 @@ pub(super) fn scan(root: &Path, query: &Query) -> Found {
     let mut items = Vec::new();
     for file in scanned {
         for event in file.events {
-            if event.kind == Kind::Call && !any_method {
+            if event.kind == Kind::Call && !any_method && !bare {
                 continue;
             }
             let Some(unsure) = judge(&event, family.as_ref(), file.mentions) else {

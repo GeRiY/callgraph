@@ -63,13 +63,19 @@ fn shown(kind: Kind, group: &[&Item], full: bool) -> Vec<bool> {
 }
 
 /// A kimenet; üres találatra egy sor.
-pub(super) fn render(input: &str, items: &[Item], full: bool) -> String {
+pub(super) fn render(input: &str, items: &[Item], full: bool, php: bool) -> String {
     let lang = crate::i18n::lang();
     if items.is_empty() {
+        let kinds = "def, import, write, read, call, key, tpl";
+        let langs = if php {
+            "PHP, JS / TS / Vue, Python, Rust"
+        } else {
+            "JS / TS / Vue, Python, Rust"
+        };
         return crate::tfl!(
             lang,
-            "{input}: no touchpoint found\n",
-            "{input}: nincs érintési pont\n"
+            "{input}: no touchpoint found (searched {kinds} in {langs})\n",
+            "{input}: nincs érintési pont (keresve: {kinds}; {langs})\n"
         );
     }
     let groups: Vec<(Kind, Vec<&Item>)> = Kind::ALL

@@ -235,5 +235,98 @@ fn a_quoted_name_finds_python_and_js_string_keys() {
 #[test]
 fn an_unknown_class_in_a_non_php_project_gets_the_one_line_answer() {
     let out = project().run(&["--uses", "Nope.status"]);
-    assert!(out.starts_with("class Nope not found"), "{out}");
+    assert!(
+        out.starts_with("Nope.status: no touchpoint found (searched "),
+        "{out}"
+    );
+    assert!(!out.contains("PHP"), "{out}");
+    assert_eq!(out.lines().count(), 1, "{out}");
+}
+
+const THEME: &str = "export const theme = { primaryColor: \"#123\", spacing: 4 };
+    export function pad() { return theme.spacing * 2; }
+    ";
+
+const SAMPLES: &str = "export function BarSamples() { return 1; }
+    ";
+
+const DRAW: &str = "import { BarSamples } from '../charts/BarSamples';
+    import { theme } from '../charts/theme';
+    export function draw() {
+      const { spacing } = theme;
+      theme.spacing = 8;
+      return BarSamples() + spacing;
+    }
+    ";
+
+const CARD: &str = "<template>
+      <BarSamples />
+    </template>
+    <script setup>
+    import BarSamples from '../charts/BarSamples.vue';
+    </script>
+    ";
+
+const CSS: &str = ":root { --z-modal: 100; --shadow-card: 0 1px 2px #000; }
+    .card { box-shadow: var(--shadow-card); z-index: var(--z-modal); }
+    ";
+
+fn charts() -> Project {
+    Project::files(&[
+        ("src/charts/theme.js", THEME),
+        ("src/charts/BarSamples.js", SAMPLES),
+        ("src/maps/draw.js", DRAW),
+        ("src/maps/Card.vue", CARD),
+        ("src/css/app.css", CSS),
+    ])
+}
+
+#[test]
+fn an_object_const_member_lists_key_reads_writes_and_destructuring_without_php() {
+    let out = charts().run(&["--uses", "theme.spacing"]);
+    assert!(!out.contains("PHP"), "{out}");
+    assert!(out.contains("key   src/charts/theme.js:1"), "{out}");
+    assert!(out.contains("read  src/charts/theme.js:2 pad\n"), "{out}");
+    assert!(out.contains("write src/maps/draw.js:5 draw =\n"), "{out}");
+    assert!(out.contains("read  src/maps/draw.js:4 draw\n"), "{out}");
+}
+
+#[test]
+fn a_bare_js_name_lists_def_import_call_and_component_tags() {
+    let out = charts().run(&["--uses", "BarSamples"]);
+    assert!(
+        out.contains("def   src/charts/BarSamples.js:1 function\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("import src/maps/draw.js:1 from '../charts/BarSamples'\n"),
+        "{out}"
+    );
+    assert!(out.contains("call  src/maps/draw.js:6 draw\n"), "{out}");
+    assert!(
+        out.contains("tpl   src/maps/Card.vue:2 <BarSamples>\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_custom_property_pattern_lists_its_definition_and_uses() {
+    let out = charts().run(&["--strings", "--z-modal"]);
+    assert!(out.starts_with("--z-modal · def 1 · use 1\n"), "{out}");
+    assert!(
+        out.contains("def  src/css/app.css:1 :root { --z-modal: 100;"),
+        "{out}"
+    );
+    assert!(out.contains("use  src/css/app.css:2 "), "{out}");
+}
+
+#[test]
+fn a_strings_search_without_a_hit_points_to_the_key_search() {
+    let out = charts().run(&["--strings", "spacing"]);
+    assert!(out.starts_with("(no matches)"), "{out}");
+    assert!(
+        out.contains("not a string literal; found as key/identifier in "),
+        "{out}"
+    );
+    assert!(out.contains("→ search kind=uses pattern=spacing"), "{out}");
 }

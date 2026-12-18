@@ -352,7 +352,11 @@ fn an_unknown_class_and_a_bad_target_get_one_line_answers() {
     );
     assert!(out.contains("status is declared in: "), "{out}");
     let none = project.run(&["--uses", "nothing_like_this"]);
-    assert_eq!(none, "nothing_like_this: no touchpoint found\n");
+    assert!(
+        none.starts_with("nothing_like_this: no touchpoint found (searched "),
+        "{none}"
+    );
+    assert_eq!(none.lines().count(), 1, "{none}");
 }
 
 const COMPOSER: &str =

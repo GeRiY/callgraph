@@ -121,6 +121,19 @@ impl Command for ShowCommand {
         } else {
             engine
         };
+        // a `--strings` kiegészítők hatóköre: egyetlen szelektor útja, különben a gyökér
+        let scope = match selectors.items.as_slice() {
+            [one] if one.file.is_absolute() => one.file.clone(),
+            [one] => engine.root().join(&one.file),
+            _ => engine.root().to_path_buf(),
+        };
+        // `--strings --x`: CSS egyedi tulajdonság (nem string-literál)
+        if let Some(pattern) = self.strings.as_deref().filter(|p| p.starts_with("--")) {
+            let text =
+                crate::uses::cssvars::search(engine.root(), &scope, pattern, self.limit, self.full);
+            write!(out, "{text}")?;
+            return Ok(0);
+        }
         let mut rows =
             match engine.query_filtered(&selectors, self.grep.as_deref(), self.category.as_deref())
             {
@@ -236,6 +249,16 @@ impl Command for ShowCommand {
         let text = match rendered {
             Ok(value) => value,
             Err(error) => return Self::report(_err, error),
+        };
+        // találat nélküli strings-keresés: ha a név kulcsként / azonosítóként megvan, egy sor a `uses`-ra mutat
+        let text = match self.strings.as_deref() {
+            Some(pattern)
+                if text.starts_with("(no matches)") || text.starts_with("(nincs találat)") =>
+            {
+                let hint = crate::uses::cssvars::key_hint(engine.root(), &scope, pattern);
+                text + &hint
+            }
+            _ => text,
         };
         // `--layers`: a summary rétegenként, az outline `FILE` soraiban a szerep
         let text = match engine.layer_scope().filter(|_| self.layers.layers) {

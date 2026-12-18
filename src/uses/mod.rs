@@ -21,7 +21,9 @@ mod access;
 mod calls;
 mod class;
 pub(crate) mod config;
+pub(crate) mod cssvars;
 mod js;
+mod jsname;
 mod keys;
 mod other;
 mod py;
@@ -43,6 +45,7 @@ pub(crate) enum Kind {
     Res,
     Fact,
     Def,
+    Import,
     /// Az osztály-mód (`class`) és a konfig-mód (`keys`) fajtái: megvalósító / leszármazott, konténer-bekötés,
     /// konfig-érték, példányosítás, statikus hivatkozás, típusjelzés.
     Impl,
@@ -61,13 +64,14 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub(crate) const ALL: [Kind; 19] = [
+    pub(crate) const ALL: [Kind; 20] = [
         Kind::Col,
         Kind::Model,
         Kind::Rule,
         Kind::Res,
         Kind::Fact,
         Kind::Def,
+        Kind::Import,
         Kind::Impl,
         Kind::Bind,
         Kind::Cfg,
@@ -92,6 +96,7 @@ impl Kind {
             Kind::Fact => "fact",
             Kind::Fe => "fe",
             Kind::Def => "def",
+            Kind::Import => "import",
             Kind::Impl => "impl",
             Kind::Bind => "bind",
             Kind::Cfg => "cfg",
@@ -252,6 +257,10 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
                 .strip_prefix(scope_rel.as_str())
                 .is_some_and(|rest| rest.starts_with('/'))
     };
+    // van-e PHP-fájl a hatókörben (a „nincs érintési pont” válasz csak ekkor említi a PHP-t)
+    let php_files = files_under(&root, &["php"])
+        .iter()
+        .any(|path| in_scope(&rel_path(&root, path)));
     // az osztály- és a konfig-mód találatai: hatókör, sorrend, kiírás
     let finish = |mut items: Vec<Item>, note: Option<String>| {
         items.retain(|item| in_scope(&item.file));
@@ -259,7 +268,7 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
             (a.kind, &a.file, a.line, a.unsure).cmp(&(b.kind, &b.file, b.line, b.unsure))
         });
         items.dedup_by(|b, a| a.kind == b.kind && a.file == b.file && a.line == b.line);
-        note.unwrap_or_default() + &render::render(input.trim(), &items, full)
+        note.unwrap_or_default() + &render::render(input.trim(), &items, full, php_files)
     };
     // konfig-kulcs (`workflow.actions`): ha a fájl megvan, de a kulcs nincs, előbb az `Osztály.x` mód próbálkozik
     let unknown_key = match keys::run(&root, input) {
@@ -295,6 +304,10 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
             } = access::member(&root, namespace.as_deref(), class, name);
             if found.classes.is_empty() {
                 if !others.class_known {
+                    // PHP-fájl nélküli projekt / hatókör: nem a PHP-s „nincs ilyen osztály”, hanem az általános válasz
+                    if !php_files {
+                        return render::render(input.trim(), &[], full, php_files);
+                    }
                     return unknown_key.unwrap_or_else(|| access::not_found(&found, class, name));
                 }
                 php = false;
@@ -369,7 +382,7 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
     items.retain(|item| {
         item.kind != Kind::Key || !accessed.contains(&(item.file.clone(), item.line))
     });
-    let text = render::render(input.trim(), &items, full);
+    let text = render::render(input.trim(), &items, full, php_files);
     match note {
         Some(note) => note + &text,
         None => text,

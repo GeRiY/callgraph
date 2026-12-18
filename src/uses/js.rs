@@ -16,6 +16,7 @@ use oxc_span::SourceType;
 use oxc_syntax::scope::ScopeFlags;
 
 use super::Kind;
+use super::jsname::{self, Idents};
 use super::other::{Event, Recv};
 use super::text::snippet;
 use crate::lang::js::{
@@ -160,6 +161,8 @@ struct Collect<'c> {
     component: &'c str,
     lines: &'c LineIndex,
     acc: &'c mut Acc,
+    /// `Osztály.x` kérésnél az osztály neve: a hozzá tartozó objektum-konstans / import a saját típusa.
+    owner: Option<&'c str>,
 }
 
 impl Collect<'_> {
@@ -285,6 +288,22 @@ impl<'a> Visit<'a> for Collect<'_> {
         walk::walk_formal_parameter(self, it);
     }
 
+    fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
+        // `import { theme } from './theme'`: az importált objektum-konstans ugyanaz a típus
+        if let Some(owner) = self.owner {
+            for specifier in it.specifiers.iter().flatten() {
+                let local = match specifier {
+                    ImportDeclarationSpecifier::ImportSpecifier(s) => &s.local,
+                    ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => &s.local,
+                    ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => &s.local,
+                };
+                if local.name.as_str() == owner {
+                    bind(&mut self.acc.types.vars, owner, owner.to_owned());
+                }
+            }
+        }
+    }
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         let annotated = it
             .type_annotation
@@ -296,6 +315,15 @@ impl<'a> Visit<'a> for Collect<'_> {
                 self.acc.types.props_var = Some(id.name.to_string());
             } else if let Some(ty) = annotated.clone().or_else(|| init.and_then(init_type)) {
                 bind(&mut self.acc.types.vars, id.name.as_str(), ty);
+            } else if self.owner == Some(id.name.as_str())
+                && matches!(init, Some(Expression::ObjectExpression(_)))
+            {
+                // `const theme = { … }`: az objektum-konstans saját típusa (a `theme.x` fogadójáé)
+                bind(
+                    &mut self.acc.types.vars,
+                    id.name.as_str(),
+                    id.name.to_string(),
+                );
             }
         }
         // `const o: Order = { status: … }`: a kulcsok az `Order` deklarációi
@@ -772,7 +800,14 @@ fn scan_template(text: &str, sfc: &Sfc, name: &str, acc: &Acc) -> Vec<Event> {
 }
 
 /// A fájl érintései a `name` névre (`quoted`: csak a string-literálok).
-pub(super) fn scan(path: &Path, text: &str, name: &str, quoted: bool) -> Vec<Event> {
+pub(super) fn scan(
+    path: &Path,
+    text: &str,
+    name: &str,
+    quoted: bool,
+    owner: Option<&str>,
+    bare: bool,
+) -> Vec<Event> {
     let vue = path.extension().and_then(|e| e.to_str()) == Some("vue");
     let sfc = vue.then(|| Sfc::parse(text));
     let blocks: Vec<Block<'_>> = match &sfc {
@@ -824,6 +859,7 @@ pub(super) fn scan(path: &Path, text: &str, name: &str, quoted: bool) -> Vec<Eve
         let lines = LineIndex::with_base(block.source, block.base_line);
         let mut collect = Collect {
             name,
+            owner,
             component: &component,
             lines: &lines,
             acc: &mut acc,
@@ -854,9 +890,26 @@ pub(super) fn scan(path: &Path, text: &str, name: &str, quoted: bool) -> Vec<Eve
         let mut touch = Touch::new(name, &acc.types, &acc.typed_keys, &lines, &no_locals);
         touch.visit_program(&parsed.program);
         events.extend(touch.events);
+        if bare {
+            let mut idents = Idents::new(name, block.source, &lines);
+            idents.visit_program(&parsed.program);
+            events.extend(idents.events);
+        }
     }
     if let Some(sfc) = &sfc {
         events.extend(scan_template(text, sfc, name, &acc));
+        if bare {
+            events.extend(jsname::template_tags(text, sfc, name));
+            // a `BarSamples.vue` maga a komponens deklarációja
+            if component == name {
+                events.push(Event {
+                    kind: Kind::Def,
+                    line: 1,
+                    text: "component".to_owned(),
+                    recv: Recv::Unknown,
+                });
+            }
+        }
     }
     events
 }
