@@ -6,6 +6,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+## [1.8.0] — 2026-12-18
+
 ### Új
 
 - **A `trace` és a `callers` a composable-n át követi az API-ig:** a composable eredményén át használt tagja
@@ -2160,7 +2162,8 @@ Első kiadás.
 - Beépített frissítés: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Előre fordított csomagok macOS-re (arm64, x86_64), Linuxra (x86_64, ARM64, statikus musl) és Windowsra.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.7.0...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.8.0...develop
+[1.8.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.8.0
 [1.7.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.7.0
 [1.6.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.6.1
 [1.6.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.6.0
