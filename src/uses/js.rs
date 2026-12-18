@@ -74,7 +74,7 @@ fn bind(map: &mut HashMap<String, Option<String>>, name: &str, ty: String) {
     }
 }
 
-fn key_name(key: &PropertyKey<'_>) -> Option<String> {
+pub(super) fn key_name(key: &PropertyKey<'_>) -> Option<String> {
     match key {
         PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
         PropertyKey::StringLiteral(s) => Some(s.value.display().to_string()),
@@ -911,5 +911,12 @@ pub(super) fn scan(
             }
         }
     }
+    // a regisztráció sora ne legyen még `key` / `read` is
+    let registered: HashSet<u32> = events
+        .iter()
+        .filter(|e| e.kind == Kind::Register)
+        .map(|e| e.line)
+        .collect();
+    events.retain(|e| !(matches!(e.kind, Kind::Key | Kind::Read) && registered.contains(&e.line)));
     events
 }

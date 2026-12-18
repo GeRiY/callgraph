@@ -252,11 +252,24 @@ impl Command for ShowCommand {
         };
         // találat nélküli strings-keresés: ha a név kulcsként / azonosítóként megvan, egy sor a `uses`-ra mutat
         let text = match self.strings.as_deref() {
-            Some(pattern)
-                if text.starts_with("(no matches)") || text.starts_with("(nincs találat)") =>
-            {
-                let hint = crate::uses::cssvars::key_hint(engine.root(), &scope, pattern);
-                text + &hint
+            Some(pattern) if !pattern.is_empty() => {
+                // import-út (`import`) és CSS-szelektor (`css`) sorok: nem string-literálok az indexben
+                let extra = crate::uses::styles::strings_extra(
+                    engine.root(),
+                    &scope,
+                    pattern,
+                    self.limit,
+                    self.full,
+                );
+                let none = text.starts_with("(no matches)") || text.starts_with("(nincs találat)");
+                match (none, extra.is_empty()) {
+                    (true, true) => {
+                        let hint = crate::uses::cssvars::key_hint(engine.root(), &scope, pattern);
+                        text + &hint
+                    }
+                    (true, false) => extra,
+                    (false, _) => text + &extra,
+                }
             }
             _ => text,
         };
@@ -326,6 +339,18 @@ impl Command for ShowCommand {
             write!(out, "{text}")?;
         } else {
             let mut text = text;
+            // `.vue` outline: a `<style>` blokkok és szelektoraik (a gráf nem tárolja)
+            if self.format == "outline"
+                && !self.body
+                && self.lines.is_none()
+                && self.strings.is_none()
+                && self.grep.is_none()
+                && selectors.items.iter().all(|s| s.method.is_none())
+                && scope.extension().is_some_and(|e| e == "vue")
+                && let Ok(source) = std::fs::read_to_string(&scope)
+            {
+                text.push_str(&crate::uses::styles::vue_outline(&source));
+            }
             let trailer = parse_trailer(&engine, &rows, &text, false);
             text.push_str(&trailer);
             text.push_str(&self.skipped_dirs_footer(engine.root(), &selectors));

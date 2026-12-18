@@ -105,7 +105,7 @@ impl<'a> Modifier<'a> {
     /// A kérés végrehajtása (Template Method): minden fájl előkészül és átmegy az őrökön, és csak ha mind rendben,
     /// akkor íródnak ki — együtt, egy visszavonható lépésben.
     pub fn run(&self, request: &ModifyRequest) -> GenResult<Vec<String>> {
-        let files = dsl::parse(&request.edits, request.file.as_deref())
+        let files = dsl::parse_with(&request.edits, request.file.as_deref(), request.force)
             .map_err(|e| GenError::new(e.0).with_kind(Kind::Other))?;
         let mut prepared = Vec::with_capacity(files.len());
         for file in &files {

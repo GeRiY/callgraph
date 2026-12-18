@@ -10,6 +10,7 @@ use oxc_span::GetSpan;
 use oxc_syntax::scope::ScopeFlags;
 
 use super::Kind;
+use super::js::key_name;
 use super::other::{Event, Recv};
 use crate::lang::js::{LineIndex, Sfc};
 
@@ -112,7 +113,56 @@ impl<'a> Visit<'a> for Idents<'_> {
         }
     }
 
+    fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
+        // `components: { Card }` / `{ Card: Card }`: komponens-regisztráció
+        if !it.computed
+            && key_name(&it.key).as_deref() == Some("components")
+            && let Expression::ObjectExpression(object) = &it.value
+        {
+            for kind in &object.properties {
+                let ObjectPropertyKind::ObjectProperty(p) = kind else {
+                    continue;
+                };
+                let value = match &p.value {
+                    Expression::Identifier(id) if id.name.as_str() == self.name => {
+                        Some(id.span.start)
+                    }
+                    _ => None,
+                };
+                if let Some(start) = value {
+                    self.handled.insert(start);
+                }
+                if value.is_some()
+                    || (!p.computed && key_name(&p.key).as_deref() == Some(self.name))
+                {
+                    self.push(Kind::Register, p.span.start, "components".to_owned());
+                }
+            }
+        }
+        walk::walk_object_property(self, it);
+    }
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        // `app.component('Card', Card)`: komponens-regisztráció
+        if let Expression::StaticMemberExpression(m) = it.callee.without_parentheses()
+            && m.property.name.as_str() == "component"
+        {
+            let named = matches!(
+                it.arguments.first().and_then(|a| a.as_expression()),
+                Some(Expression::StringLiteral(s)) if s.value.display().to_string() == self.name
+            );
+            let value = match it.arguments.get(1).and_then(|a| a.as_expression()) {
+                Some(Expression::Identifier(id)) if id.name.as_str() == self.name => {
+                    Some(id.span.start)
+                }
+                _ => None,
+            };
+            if let Some(start) = value {
+                self.handled.insert(start);
+            }
+            if named || value.is_some() {
+                self.push(Kind::Register, it.span.start, "component()".to_owned());
+            }
+        }
         if let Expression::Identifier(id) = it.callee.without_parentheses()
             && id.name.as_str() == self.name
         {

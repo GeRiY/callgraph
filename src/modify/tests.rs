@@ -1801,3 +1801,14 @@ fn inserts_into_prose_files_copy_no_indentation() {
     fx.run("notes.md", "@@ 2 >\n    code\nplain");
     assert_eq!(fx.get("notes.md"), "# T\n  - a\n    code\nplain\n");
 }
+
+#[test]
+fn an_addressless_operation_line_after_a_body_is_refused_unless_forced() {
+    let text = "@@ 1 = x\ns/b/B/";
+    let err = dsl::parse_with(text, Some("a.php"), false).unwrap_err().0;
+    assert!(err.contains("line 2 looks like an operation"), "{err}");
+    assert!(err.contains("@@ <addr>"), "{err}");
+    assert!(dsl::parse_with("@@ 1 = x\n  s/b/B/", Some("a.php"), false).is_ok());
+    assert!(dsl::parse_with("@@ 1 = x\n@@ 2 s/b/B/", Some("a.php"), false).is_ok());
+    assert!(dsl::parse_with(text, Some("a.php"), true).is_ok());
+}

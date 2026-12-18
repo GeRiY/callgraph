@@ -309,6 +309,68 @@ fn a_bare_js_name_lists_def_import_call_and_component_tags() {
     );
 }
 
+const VUE_CARD: &str = "<template><div class=\"card-box\">c</div></template>
+<style scoped>
+.card-box { color: red; }
+</style>
+";
+
+const VUE_PAGE: &str = "<template><Card /><XyzCard /></template>
+<script>
+import Card from \"../comp/Card.vue\";
+import XyzCard from \"../comp/XyzCard.vue\";
+export default { components: { Card } };
+</script>
+";
+
+fn vue_project() -> Project {
+    Project::files(&[
+        ("src/comp/Card.vue", VUE_CARD),
+        ("src/comp/XyzCard.vue", "<template><b /></template>\n"),
+        ("src/comp/Page.vue", VUE_PAGE),
+    ])
+}
+
+#[test]
+fn a_component_name_lists_every_kind_by_whole_name_and_ends_with_a_reliability_line() {
+    let out = vue_project().run(&["--uses", "Card"]);
+    assert!(out.contains("import src/comp/Page.vue:3 "), "{out}");
+    assert!(
+        out.contains("register src/comp/Page.vue:5 components"),
+        "{out}"
+    );
+    assert!(out.contains("tpl"), "{out}");
+    assert!(!out.contains("XyzCard"), "{out}");
+    assert!(out.ends_with("0 other references\n"), "{out}");
+}
+
+#[test]
+fn a_file_path_lists_its_importers_and_component_usages() {
+    let out = vue_project().run(&["--uses", "src/comp/Card.vue"]);
+    assert!(out.contains("import src/comp/Page.vue:3 "), "{out}");
+    assert!(out.contains("register src/comp/Page.vue:5"), "{out}");
+    assert!(out.contains("tpl"), "{out}");
+    assert!(!out.contains("XyzCard"), "{out}");
+}
+
+#[test]
+fn strings_find_import_paths_and_css_rules_next_to_each_other() {
+    let out = vue_project().run(&["--strings", "comp/Card.vue"]);
+    assert!(out.contains("import src/comp/Page.vue:3 "), "{out}");
+    let out = vue_project().run(&["--strings", "card-box"]);
+    assert!(
+        out.contains("css    src/comp/Card.vue:3 .card-box {"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_vue_outline_lists_the_style_block_and_its_selectors() {
+    let out = vue_project().run(&["src/comp/Card.vue"]);
+    assert!(out.contains("<style scoped>  L2-4"), "{out}");
+    assert!(out.contains(".card-box L3"), "{out}");
+}
+
 #[test]
 fn a_custom_property_pattern_lists_its_definition_and_uses() {
     let out = charts().run(&["--strings", "--z-modal"]);

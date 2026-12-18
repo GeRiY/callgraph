@@ -22,6 +22,7 @@ mod calls;
 mod class;
 pub(crate) mod config;
 pub(crate) mod cssvars;
+mod importers;
 mod js;
 mod jsname;
 mod keys;
@@ -29,6 +30,7 @@ mod other;
 mod py;
 mod render;
 mod rs;
+pub(crate) mod styles;
 mod text;
 
 use std::path::{Path, PathBuf};
@@ -46,6 +48,8 @@ pub(crate) enum Kind {
     Fact,
     Def,
     Import,
+    /// Vue-komponens regisztrálása: `components: { X }`, `app.component('X', …)`.
+    Register,
     /// Az osztály-mód (`class`) és a konfig-mód (`keys`) fajtái: megvalósító / leszármazott, konténer-bekötés,
     /// konfig-érték, példányosítás, statikus hivatkozás, típusjelzés.
     Impl,
@@ -60,11 +64,13 @@ pub(crate) enum Kind {
     Key,
     Const,
     Tpl,
+    /// CSS-szelektor (`.card { … }`) egy stíluslapban / `<style>` blokkban.
+    Css,
     Fe,
 }
 
 impl Kind {
-    pub(crate) const ALL: [Kind; 20] = [
+    pub(crate) const ALL: [Kind; 22] = [
         Kind::Col,
         Kind::Model,
         Kind::Rule,
@@ -72,6 +78,7 @@ impl Kind {
         Kind::Fact,
         Kind::Def,
         Kind::Import,
+        Kind::Register,
         Kind::Impl,
         Kind::Bind,
         Kind::Cfg,
@@ -84,6 +91,7 @@ impl Kind {
         Kind::Key,
         Kind::Const,
         Kind::Tpl,
+        Kind::Css,
         Kind::Fe,
     ];
 
@@ -97,6 +105,7 @@ impl Kind {
             Kind::Fe => "fe",
             Kind::Def => "def",
             Kind::Import => "import",
+            Kind::Register => "register",
             Kind::Impl => "impl",
             Kind::Bind => "bind",
             Kind::Cfg => "cfg",
@@ -109,6 +118,7 @@ impl Kind {
             Kind::Key => "key",
             Kind::Const => "const",
             Kind::Tpl => "tpl",
+            Kind::Css => "css",
         }
     }
 
@@ -274,6 +284,31 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
         items.dedup_by(|b, a| a.kind == b.kind && a.file == b.file && a.line == b.line);
         note.unwrap_or_default() + &render::render(input.trim(), &items, full, php_files)
     };
+    // egy fájl útja (`src/comp/Card.vue`): ki importálja / regisztrálja / rendereli
+    let file_input = input.trim();
+    if file_input.contains('.')
+        && !file_input.contains(char::is_whitespace)
+        && root.join(file_input).is_file()
+    {
+        let items = importers::run(&root, file_input);
+        if items.is_empty() {
+            return crate::tf!(
+                "{file_input}: no file imports, registers or renders it\n",
+                "{file_input}: egy fájl sem importálja, regisztrálja vagy rendereli\n"
+            );
+        }
+        return finish(items, None);
+    }
+    // `card-box`: CSS-osztálynév (nem azonosító) — a stíluslapok és `<style>` blokkok szelektorai
+    let trimmed = input.trim();
+    if trimmed.contains('-')
+        && !trimmed.starts_with('-')
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return finish(styles::items(&root, trimmed), None);
+    }
     // konfig-kulcs (`workflow.actions`): ha a fájl megvan, de a kulcs nincs, előbb az `Osztály.x` mód próbálkozik
     let unknown_key = match keys::run(&root, input) {
         keys::Outcome::Found(items) => return finish(items, None),
@@ -362,7 +397,10 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
                 }
             }
         }
-        Query::Bare(name) => items.extend(access::bare(&root, name)),
+        Query::Bare(name) => {
+            items.extend(access::bare(&root, name));
+            items.extend(styles::items(&root, name));
+        }
         Query::Quoted(_) => {}
     }
     if php {

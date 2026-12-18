@@ -112,6 +112,20 @@ pub(super) fn render(input: &str, items: &[Item], full: bool, php: bool) -> Stri
         }
         overflow(&mut out, &rest, lang);
     }
+    // csupasz névnél a lezáró sor: a „nincs több régi hivatkozás” ellenőrzés megbízhatóan olvasható
+    let bare = !input.is_empty()
+        && input
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !input.starts_with(|c: char| c.is_ascii_digit());
+    if bare {
+        let unsure = items.iter().filter(|i| i.unsure).count();
+        if unsure == 0 {
+            out.push_str("0 other references\n");
+        } else {
+            let _ = writeln!(out, "{unsure} name-only (?) references");
+        }
+    }
     out
 }
 

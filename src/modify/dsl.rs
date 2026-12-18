@@ -120,6 +120,16 @@ pub fn split_rev(spec: &str) -> (String, Option<String>) {
 /// A szerkesztő-szöveg értelmezése. A `default_path` az első `@@ file` előtti szerkesztések fájlja (a parancssori
 /// `<fájl>[@rev]`); ha nincs, a szövegnek `@@ file`-lal kell kezdődnie.
 pub fn parse(text: &str, default_path: Option<&str>) -> Result<Vec<FileEdits>, ParseError> {
+    parse_with(text, default_path, true)
+}
+
+/// Mint a `parse`; `force == false`: a nyitott tartalom közben megjelenő, művelet-alakú, cím nélküli sor hiba
+/// (`s/b/B/`, `= x`, `> x`, `< x`, `-`): nem szöveg, hanem egy elfelejtett `@@ <cím>`.
+pub fn parse_with(
+    text: &str,
+    default_path: Option<&str>,
+    force: bool,
+) -> Result<Vec<FileEdits>, ParseError> {
     let mut files: Vec<FileEdits> = Vec::new();
     if let Some(spec) = default_path {
         let (path, rev) = split_rev(spec);
@@ -200,6 +210,17 @@ pub fn parse(text: &str, default_path: Option<&str>) -> Result<Vec<FileEdits>, P
             .strip_prefix('\\')
             .filter(|l| l.starts_with("@@"))
             .unwrap_or(line);
+        if !force && open.is_some() && looks_like_operation(line) {
+            return Err(err(
+                line_no,
+                &format!(
+                    "line {line_no} looks like an operation but has no address; put `@@ <addr>` before it (or indent it / use a separate @@ block if it is meant as text)"
+                ),
+                &format!(
+                    "a(z) {line_no}. sor műveletnek látszik, de nincs címe; tedd elé: `@@ <cím>` (vagy húzd be / külön @@ blokkba, ha szöveg)"
+                ),
+            ));
+        }
         match open {
             Some((file, at)) => match &mut files[file].edits[at].action {
                 Action::Replace(c) | Action::After(c) | Action::Before(c) => {
@@ -575,4 +596,19 @@ fn parse_substs(text: &str, line: usize) -> Result<Vec<Subst>, ParseError> {
         rest = tail.trim_start();
     }
     Ok(out)
+}
+
+/// Cím nélküli, művelet-alakú sor: `s/régi/új/`, `s|régi|új|`, `= x`, `> x`, `< x`, `-` (behúzás nélkül).
+fn looks_like_operation(line: &str) -> bool {
+    if line == "-" || ["= ", "> ", "< "].iter().any(|p| line.starts_with(p)) {
+        return true;
+    }
+    let mut chars = line.chars();
+    if chars.next() != Some('s') {
+        return false;
+    }
+    match chars.next() {
+        Some(d @ ('/' | '|')) => line[2..].matches(d).count() >= 2,
+        _ => false,
+    }
 }

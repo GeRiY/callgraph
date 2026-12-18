@@ -188,6 +188,11 @@ impl ShowQuery {
             return Ok(query);
         }
         let path = p.path.unwrap_or_default();
+        // csak egy fájl `path`-ja (se minta, se metódus): ki importálja / regisztrálja / rendereli (`uses <fájl>`)
+        if p.pattern.trim().is_empty() && std::path::Path::new(path.trim()).extension().is_some() {
+            let query = Self::new(p.project, String::new(), p.full).flag("--uses", path.trim());
+            return Ok(query.layer(p.layer));
+        }
         let mut query = Self::new(p.project, path, p.full)
             .flag("--grep", non_empty(p.pattern)?)
             .flag("--depth", depth.to_string());
