@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A callgraph receptek telepítése: projekt vagy globális, MCP, Cursor</title>
+<meta name="description" content="A callgraph recept-fájlok a .claude/ vagy ~/.claude/ mappába egy curl sorral, MCP Claude Code-hoz, Cursorhoz és VS Code-hoz, és az ellenőrzés.">
+<link rel="canonical" href="https://callgraph.eu/hu/recipes/install/">
+<link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/install/">
+<link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/install/">
+<link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/install/">
+<meta name="author" content="Makra Gergő">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#0c152a">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css">
+<script>document.documentElement.className += ' js';</script>
+<link rel="alternate" type="text/markdown" href="/hu/recipes/install/index.md" title="Az oldal Markdown-változata">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="callgraph">
+<meta property="og:title" content="A callgraph receptek telepítése: projekt vagy globális, MCP, Cursor">
+<meta property="og:description" content="A callgraph recept-fájlok a .claude/ vagy ~/.claude/ mappába egy curl sorral, MCP Claude Code-hoz, Cursorhoz és VS Code-hoz, és az ellenőrzés.">
+<meta property="og:url" content="https://callgraph.eu/hu/recipes/install/">
+<meta property="og:image" content="https://callgraph.eu/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="callgraph terminál-kimenet: osztály-outline sortartománnyal és kategorizált hívásokkal">
+<meta property="og:locale" content="hu_HU">
+<meta property="og:locale:alternate" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="A callgraph receptek telepítése: projekt vagy globális, MCP, Cursor">
+<meta name="twitter:description" content="A callgraph recept-fájlok a .claude/ vagy ~/.claude/ mappába egy curl sorral, MCP Claude Code-hoz, Cursorhoz és VS Code-hoz, és az ellenőrzés.">
+<meta name="twitter:image" content="https://callgraph.eu/assets/og-image.png">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Kezdőlap", "item": "https://callgraph.eu/hu/"}, {"@type": "ListItem", "position": 2, "name": "Receptek", "item": "https://callgraph.eu/hu/recipes/"}, {"@type": "ListItem", "position": 3, "name": "Telepítés", "item": "https://callgraph.eu/hu/recipes/install/"}]}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Ugrás a tartalomra</a>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="/hu/"><img src="/assets/favicon.svg" alt="" width="32" height="32">callgraph</a>
+  <nav class="links" aria-label="Fő navigáció">
+    <details class="menu"><summary>Használat</summary><div class="menu-list"><a href="/hu/#usage">Minden parancs</a><a href="/hu/locate/">locate</a><a href="/hu/profile/">Profil</a><a href="/hu/laravel/">Laravel &amp; Inertia</a><a href="/hu/gen/">Generátor</a><a href="/hu/modify/">Szerkesztés (modify)</a><a href="/hu/tokens/">Tokenspórolás</a></div></details>
+    <details class="menu"><summary>Nyelvek</summary><div class="menu-list"><a href="/hu/php/">PHP</a><a href="/hu/rust/">Rust</a><a href="/hu/typescript/">TS / Vue</a><a href="/hu/swift/">Swift</a><a href="/hu/python/">Python</a><a href="/hu/go/">Go</a><a href="/hu/#languages">Minden nyelv</a></div></details>
+    <a href="/hu/mcp/">MCP</a>
+    <a href="/hu/recipes/" aria-current="page">Receptek</a>
+    <a href="/hu/changelog/">Változásnapló</a>
+    <a href="https://github.com/GeRiY/callgraph">GitHub</a>
+    <a class="lang" href="/recipes/install/" hreflang="en" lang="en">English</a>
+  </nav>
+</header>
+<main id="main">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/hu/">Kezdőlap</a></li><li><a href="/hu/recipes/">Receptek</a></li><li aria-current="page">Telepítés</li></ol></nav>
+<section class="hero page" aria-labelledby="title">
+  <div>
+    <h1 id="title">A receptek telepítése</h1>
+    <p class="lead">Projekt vagy globális, egy <code>curl</code> sor fájlonként, MCP-változat Claude Code-hoz, Cursorhoz és VS Code-hoz, és hogyan ellenőrizd, hogy működik.</p>
+    <div class="cta">
+      <a class="btn primary" href="/hu/#install">A callgraph telepítése</a>
+      <a class="btn" href="/hu/recipes/">Minden recept</a>
+    </div>
+  </div>
+</section>
+
+<section id="where" aria-labelledby="h-where">
+  <h2 id="h-where">Projekt vagy globális</h2>
+  <p>Előbb magát a callgraphot kell <a href="/hu/#install">telepíteni</a>. Utána válaszd ki, hova kerüljenek a fájlok:</p>
+  <ul>
+    <li><b>Projekt</b> (<code>.claude/</code> a repóban): a fájlok bekerülnek a verziókezelésbe, és az egész csapat megkapja őket. Az alábbi parancsok ezt használják.</li>
+    <li><b>Globális</b> (<code>~/.claude/</code>): minden projektedhez. A <code>-o</code> utáni útvonalban <code>.claude/</code> helyett írj <code>~/.claude/</code>-t.</li>
+  </ul>
+  <p>Minden fájl sima szöveg, ezért megnyithatod az oldalán, a gombbal kimásolhatod és magad is elmentheted. Frissítéshez futtasd újra ugyanazt a sort.</p>
+</section>
+
+<section id="curl" aria-labelledby="h-curl">
+  <h2 id="h-curl">Egy sor fájlonként</h2>
+  <p>A <code>--create-dirs</code> létrehozza a mappát, ha hiányzik. Agentek:</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/agents/cg-explorer.md https://callgraph.eu/recipes/files/cg-explorer.md
+curl --create-dirs -fsSLo .claude/agents/cg-editor.md https://callgraph.eu/recipes/files/cg-editor.md
+curl --create-dirs -fsSLo .claude/agents/cg-reviewer.md https://callgraph.eu/recipes/files/cg-reviewer.md
+curl --create-dirs -fsSLo .claude/agents/cg-test-finder.md https://callgraph.eu/recipes/files/cg-test-finder.md</code></pre>
+  <p>Slash commandok:</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/commands/where.md https://callgraph.eu/recipes/files/where.md
+curl --create-dirs -fsSLo .claude/commands/impact.md https://callgraph.eu/recipes/files/impact.md
+curl --create-dirs -fsSLo .claude/commands/trace.md https://callgraph.eu/recipes/files/trace.md
+curl --create-dirs -fsSLo .claude/commands/dead-code.md https://callgraph.eu/recipes/files/dead-code.md
+curl --create-dirs -fsSLo .claude/commands/rename.md https://callgraph.eu/recipes/files/rename.md
+curl --create-dirs -fsSLo .claude/commands/add-endpoint.md https://callgraph.eu/recipes/files/add-endpoint.md</code></pre>
+  <p>Skillek (mindegyik külön mappában, a fájl neve <code>SKILL.md</code>) és a szabály-szöveg:</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/skills/laravel-feature/SKILL.md https://callgraph.eu/recipes/files/laravel-feature.md
+curl --create-dirs -fsSLo .claude/skills/vue-composable-client/SKILL.md https://callgraph.eu/recipes/files/vue-composable-client.md
+curl --create-dirs -fsSLo .claude/skills/cg-modify/SKILL.md https://callgraph.eu/recipes/files/cg-modify.md
+curl -fsSL https://callgraph.eu/recipes/files/callgraph-rules.md &gt;&gt; CLAUDE.md</code></pre>
+  <p>A szabály-sor a <code>CLAUDE.md</code> végére fűz; csak egyszer futtasd. Az opcionális szigorú hook (a többihez nem kell) az <a href="/hu/recipes/agents/#hook">agentek oldalán</a> van.</p>
+  <p>Claude Code a futó sessionben is észreveszi az új agenteket és skilleket; ha egy agent, command vagy skill nem jelenik meg, indítsd újra a sessiont.</p>
+</section>
+
+<section id="mcp" aria-labelledby="h-mcp">
+  <h2 id="h-mcp">MCP-változat</h2>
+  <p>Az MCP-szerverrel az agentek eszközként (<code>mcp__callgraph__*</code>) hívják a callgraphot a parancssor helyett. A fájlokat író eszközök (<code>modify</code>, <code>generate</code>, <code>rename</code>, <code>undo</code>) alapból ki vannak kapcsolva; add hozzá a <code>--generate</code>-et, ha a cg-editor és a Laravel-receptek MCP-n át is használják őket.</p>
+  <p>Claude Code:</p>
+<pre class="code"><code>claude mcp add -s user callgraph -- ~/.claude/skills/callgraph/bin/$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)/callgraph mcp --auto-update --generate</code></pre>
+  <p>Cursor és VS Code: ugyanezt a szervert tedd a <code>.cursor/mcp.json</code> vagy <code>.vscode/mcp.json</code> fájlba az <a href="/hu/mcp/">MCP oldal</a> szerint, és az író eszközökhöz add az <code>args</code>-hoz a <code>"--generate"</code>-et. A <code>callgraph.sh setup --client cursor</code> (vagy <code>vscode</code>, <code>claude</code>) megírja a szerver-bejegyzést és egy rövid szabályt; a <code>--dry-run</code> megmutatja, mit írna. Az általa írt bejegyzés <code>--generate</code> nélkül indítja a <code>callgraph mcp</code>-t: ha kellenek az író eszközök, add hozzá magad az <code>args</code>-hoz.</p>
+<pre class="code"><code>bash ~/.claude/skills/callgraph/callgraph.sh setup --client cursor,vscode --dry-run</code></pre>
+</section>
+
+<section id="cursor" aria-labelledby="h-cursor">
+  <h2 id="h-cursor">Cursor rules</h2>
+  <p>A fenti agent-, command- és skill-fájlok Claude Code formátumok. Cursorban ugyanez a szokás egy rule-fájl; az MCP-eszközök nevére (<code>locate</code>, <code>outline</code>, <code>method_body</code>, <code>find_callers</code>, <code>impact</code>) van írva. A <code>setup --client cursor</code> egy egymondatos szabályt ír ugyanebbe a fájlba (<code>.cursor/rules/callgraph.mdc</code>); ez a hosszabb felülírja:</p>
+  <p class="label">.cursor/rules/callgraph.mdc</p>
+<pre class="code"><code>---
+description: Use callgraph to find and understand code before reading files
+alwaysApply: true
+---
+
+callgraph is available as an MCP server (`callgraph`). Use its tools instead of grep, file search and whole-file reads
+to find and understand code.
+
+- Before searching for code, call `locate` with every name and term of the task in one call.
+- Then call `outline` on the top file, and `method_body` for the one or two methods you need. Do not read whole files.
+- Who calls it: `find_callers` with the name (`depth: 2` for callers of callers). Before you change a signature, check
+  the callers.
+- Use grep only for exact text (a log message, a config value). Read only a line range you already know.
+- After an edit call `impact`: it lists the callers of what you changed and the tests to run.
+- `?` in a result means a name-only guess. `⚠ syntax error` means the file was parsed only partly: read it directly.</code></pre>
+  <p class="label">Telepítés</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .cursor/rules/callgraph.mdc https://callgraph.eu/recipes/files/callgraph.mdc</code></pre>
+  <p>VS Code-hoz és GitHub Copilothoz a <code>setup --client vscode</code> egy rövid blokkot ír a <code>.github/copilot-instructions.md</code> fájlba; a hosszabb szokáshoz a fenti Cursor-szabály listáját (a fejléc nélkül) másold ebbe a fájlba.</p>
+</section>
+
+<section id="check" aria-labelledby="h-check">
+  <h2 id="h-check">Ellenőrzés</h2>
+  <ul>
+    <li>A szerver: Claude Code-ban <code>claude mcp list</code> (a callgraph legyen connected), vagy kérd meg az agentet, hogy sorolja fel a callgraph eszközeit.</li>
+    <li>A parancssor: a <code>bash ~/.claude/skills/callgraph/callgraph.sh locate refund</code> rangsorolt fájlokat ír (használj egy szót a saját projektedből).</li>
+    <li>Az agentek: kérj egyet név szerint („Use the cg-explorer agent: where is X?”); Claude-nak át kell adnia neki a feladatot. A commandok a <code>/</code> beírásakor jelennek meg.</li>
+    <li>A szokás: egy új sessionben kérdezd meg, hol van megvalósítva valami. Az első eszköz-hívás <code>locate</code> legyen, nem Grep.</li>
+    <li>A szabályok: ha az agent még mindig grep-pel kezd, nézd meg, hogy a szabály-szöveg a <code>CLAUDE.md</code>-ben van-e, és hogy a hozzáadás után újraindítottad-e a sessiont.</li>
+  </ul>
+</section>
+
+<section id="related" aria-labelledby="h-related">
+  <h2 id="h-related">Kapcsolódó</h2>
+  <div class="grid">
+    <a class="card" href="/hu/recipes/agents/"><h3>Agentek</h3><p>A négy agent-fájl és az opcionális hook.</p></a>
+    <a class="card" href="/hu/recipes/commands/"><h3>Slash commandok</h3><p>A hat command-fájl.</p></a>
+    <a class="card" href="/hu/recipes/skills/"><h3>Skillek és szabályok</h3><p>A CLAUDE.md-szöveg és három skill.</p></a>
+    <a class="card" href="/hu/mcp/"><h3>MCP-szerver</h3><p>Beállítás Claude Code-hoz, Claude Desktophoz, Cursorhoz és VS Code-hoz.</p></a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <nav class="foot" aria-label="Oldalak"><a href="/hu/">Kezdőlap</a> · <a href="/hu/mcp/">MCP</a> · <a href="/hu/php/">PHP</a> · <a href="/hu/rust/">Rust</a> · <a href="/hu/typescript/">TypeScript / Vue</a> · <a href="/hu/swift/">Swift</a> · <a href="/hu/python/">Python</a> · <a href="/hu/go/">Go</a> · <a href="/hu/locate/">locate</a> · <a href="/hu/profile/">Profil</a> · <a href="/hu/laravel/">Laravel &amp; Inertia</a> · <a href="/hu/gen/">Generátor</a> · <a href="/hu/modify/">Szerkesztés (modify)</a> · <a href="/hu/recipes/">Receptek</a> · <a href="/hu/tokens/">Tokenspórolás</a> · <a href="/hu/changelog/">Változásnapló</a></nav>
+  <div>callgraph · készítette: <a href="https://www.linkedin.com/in/gergomakra/" rel="author me">Makra Gergő</a> · MIT licenc · <a href="https://github.com/GeRiY/callgraph">GitHub</a> · <a href="https://github.com/GeRiY/callgraph/releases/latest">Kiadások</a> · <a href="/recipes/install/" hreflang="en" lang="en">English</a></div>
+  <div class="sub" id="privacy">Adatvédelem: a saját látogatásszámlálónk süti nélküli — az oldalmegtekintéseket napi számként rögzítjük (oldal, hivatkozó oldal, letöltés-kattintás), IP-cím és azonosító nélkül. A Google Analytics 4 (Google Ireland Ltd., adatfeldolgozó) csak akkor fut, ha elfogadod: sütit helyez el, IP-címet nem tárol, az adatokat 2 hónapig őrzi; <a href="#" data-consent>süti-beállítások</a>. A callgraph eszköz naponta egy névtelen jelzést küld (verzió, platform, három igen/nem jelző; azonosító és IP nélkül; kikapcsolás: CALLGRAPH_COUNT=0 vagy DO_NOT_TRACK=1). Adatkezelő: Makra Gergő, mgeri1993@gmail.com.</div>
+</footer>
+</div>
+<script>
+// nyelv-menü: kívül kattintásra / Escape-re bezárul (JS nélkül is működik)
+document.addEventListener('click', function (e) {
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { d.open = false; d.querySelector('summary').focus(); });
+});
+</script>
+<script>
+(function(){try{var u="https://telemetry.callgraph.eu/hit",r="";
+try{var h=new URL(document.referrer).hostname;if(h&&h.indexOf("callgraph.eu")<0)r=h.toLowerCase()}catch(e){}
+try{var q=new URLSearchParams(location.search),t=q.get("ref")||q.get("utm_source");if(t)r=t.toLowerCase().replace(/[^a-z0-9.-]/g,"").slice(0,64)}catch(e){}
+function s(e){var d=JSON.stringify({p:location.pathname.toLowerCase().slice(0,80),r:r,e:e});
+if(navigator.sendBeacon)navigator.sendBeacon(u,d);else fetch(u,{method:"POST",body:d,keepalive:true,mode:"no-cors"})}
+s("view");document.addEventListener("click",function(ev){var a=ev.target.closest&&ev.target.closest("a");
+if(a&&/github\.com\/GeRiY\/callgraph\/releases/.test(a.href))s("download")})}catch(e){}})();
+</script>
+<script>
+// másoló gomb a parancs- és konfig-blokkokon (JS nélkül a blokk ugyanúgy olvasható)
+if (navigator.clipboard) document.querySelectorAll('pre.code:not(.out)').forEach(function (pre) {
+  var wrap = document.createElement('div'); wrap.className = 'copywrap';
+  pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+  var b = document.createElement('button'); b.type = 'button'; b.className = 'copy';
+  b.textContent = "M\u00e1sol\u00e1s"; b.setAttribute('aria-label', "K\u00f3d m\u00e1sol\u00e1sa a v\u00e1g\u00f3lapra"); wrap.appendChild(b);
+  b.addEventListener('click', function () {
+    navigator.clipboard.writeText(pre.innerText.replace(/\n$/, '')).then(function () {
+      b.textContent = "M\u00e1solva"; setTimeout(function () { b.textContent = "M\u00e1sol\u00e1s"; }, 1600);
+    });
+  });
+});
+</script>
+<script src="/assets/consent.js" defer></script>
+</body>
+</html>

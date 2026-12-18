@@ -240,4 +240,84 @@
     <lastmod>2026-11-25</lastmod>
     <priority>0.8</priority>
   </url>
+  <url>
+    <loc>https://callgraph.eu/recipes/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/"/>
+    <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/"/>
+    <lastmod>2026-12-17</lastmod>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://callgraph.eu/recipes/agents/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/agents/"/>
+    <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/agents/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/agents/"/>
+    <lastmod>2026-12-17</lastmod>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://callgraph.eu/recipes/commands/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/commands/"/>
+    <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/commands/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/commands/"/>
+    <lastmod>2026-12-17</lastmod>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://callgraph.eu/recipes/skills/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/skills/"/>
+    <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/skills/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/skills/"/>
+    <lastmod>2026-12-17</lastmod>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://callgraph.eu/recipes/install/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/install/"/>
+    <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/install/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/install/"/>
+    <lastmod>2026-12-17</lastmod>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://callgraph.eu/hu/recipes/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/"/>
+    <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/"/>
+    <lastmod>2026-12-17</lastmod>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://callgraph.eu/hu/recipes/agents/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/agents/"/>
+    <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/agents/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/agents/"/>
+    <lastmod>2026-12-17</lastmod>
+    <priority>0.6</priority>
+  </url>
+  <url>
+    <loc>https://callgraph.eu/hu/recipes/commands/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/commands/"/>
+    <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/commands/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/commands/"/>
+    <lastmod>2026-12-17</lastmod>
+    <priority>0.6</priority>
+  </url>
+  <url>
+    <loc>https://callgraph.eu/hu/recipes/skills/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/skills/"/>
+    <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/skills/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/skills/"/>
+    <lastmod>2026-12-17</lastmod>
+    <priority>0.6</priority>
+  </url>
+  <url>
+    <loc>https://callgraph.eu/hu/recipes/install/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/install/"/>
+    <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/install/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/install/"/>
+    <lastmod>2026-12-17</lastmod>
+    <priority>0.6</priority>
+  </url>
 </urlset>

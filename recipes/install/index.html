@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Install the callgraph recipes: project or global, MCP, Cursor</title>
+<meta name="description" content="Put the callgraph recipe files in .claude/ or ~/.claude/ with one curl line each, set up MCP for Claude Code, Cursor and VS Code, and check that it works.">
+<link rel="canonical" href="https://callgraph.eu/recipes/install/">
+<link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/install/">
+<link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/install/">
+<link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/install/">
+<meta name="author" content="Gergő Makra">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#0c152a">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css">
+<script>document.documentElement.className += ' js';</script>
+<link rel="alternate" type="text/markdown" href="/recipes/install/index.md" title="Markdown version of this page">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="callgraph">
+<meta property="og:title" content="Install the callgraph recipes: project or global, MCP, Cursor">
+<meta property="og:description" content="Put the callgraph recipe files in .claude/ or ~/.claude/ with one curl line each, set up MCP for Claude Code, Cursor and VS Code, and check that it works.">
+<meta property="og:url" content="https://callgraph.eu/recipes/install/">
+<meta property="og:image" content="https://callgraph.eu/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="callgraph terminal output: class outline with line ranges and categorized calls">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="hu_HU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Install the callgraph recipes: project or global, MCP, Cursor">
+<meta name="twitter:description" content="Put the callgraph recipe files in .claude/ or ~/.claude/ with one curl line each, set up MCP for Claude Code, Cursor and VS Code, and check that it works.">
+<meta name="twitter:image" content="https://callgraph.eu/assets/og-image.png">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://callgraph.eu/"}, {"@type": "ListItem", "position": 2, "name": "Recipes", "item": "https://callgraph.eu/recipes/"}, {"@type": "ListItem", "position": 3, "name": "Install", "item": "https://callgraph.eu/recipes/install/"}]}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="/"><img src="/assets/favicon.svg" alt="" width="32" height="32">callgraph</a>
+  <nav class="links" aria-label="Main">
+    <details class="menu"><summary>Usage</summary><div class="menu-list"><a href="/#usage">All commands</a><a href="/locate/">locate</a><a href="/profile/">Profile</a><a href="/laravel/">Laravel &amp; Inertia</a><a href="/gen/">Generator</a><a href="/modify/">Edit (modify)</a><a href="/tokens/">Save tokens</a></div></details>
+    <details class="menu"><summary>Languages</summary><div class="menu-list"><a href="/php/">PHP</a><a href="/rust/">Rust</a><a href="/typescript/">TS / Vue</a><a href="/swift/">Swift</a><a href="/python/">Python</a><a href="/go/">Go</a><a href="/#languages">All languages</a></div></details>
+    <a href="/mcp/">MCP</a>
+    <a href="/recipes/" aria-current="page">Recipes</a>
+    <a href="/changelog/">Changelog</a>
+    <a href="https://github.com/GeRiY/callgraph">GitHub</a>
+    <a class="lang" href="/hu/recipes/install/" hreflang="hu" lang="hu">Magyar</a>
+  </nav>
+</header>
+<main id="main">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li><a href="/recipes/">Recipes</a></li><li aria-current="page">Install</li></ol></nav>
+<section class="hero page" aria-labelledby="title">
+  <div>
+    <h1 id="title">Install the recipes</h1>
+    <p class="lead">Project or global, one <code>curl</code> line per file, the MCP variant for Claude Code, Cursor and VS Code, and how to check that it works.</p>
+    <div class="cta">
+      <a class="btn primary" href="/#install">Install callgraph</a>
+      <a class="btn" href="/recipes/">All recipes</a>
+    </div>
+  </div>
+</section>
+
+<section id="where" aria-labelledby="h-where">
+  <h2 id="h-where">Project or global</h2>
+  <p>callgraph itself must be <a href="/#install">installed</a> first. Then choose where the files go:</p>
+  <ul>
+    <li><b>Project</b> (<code>.claude/</code> in the repository): the files are committed and the whole team gets them. The commands below use this.</li>
+    <li><b>Global</b> (<code>~/.claude/</code>): for all your projects. Write <code>~/.claude/</code> instead of <code>.claude/</code> in the path after <code>-o</code>.</li>
+  </ul>
+  <p>Each file is plain text, so you can also open it on its page, copy it with the button and save it yourself. To update a file, run the same line again.</p>
+</section>
+
+<section id="curl" aria-labelledby="h-curl">
+  <h2 id="h-curl">One line per file</h2>
+  <p><code>--create-dirs</code> makes the folder if it is missing. Agents:</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/agents/cg-explorer.md https://callgraph.eu/recipes/files/cg-explorer.md
+curl --create-dirs -fsSLo .claude/agents/cg-editor.md https://callgraph.eu/recipes/files/cg-editor.md
+curl --create-dirs -fsSLo .claude/agents/cg-reviewer.md https://callgraph.eu/recipes/files/cg-reviewer.md
+curl --create-dirs -fsSLo .claude/agents/cg-test-finder.md https://callgraph.eu/recipes/files/cg-test-finder.md</code></pre>
+  <p>Slash commands:</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/commands/where.md https://callgraph.eu/recipes/files/where.md
+curl --create-dirs -fsSLo .claude/commands/impact.md https://callgraph.eu/recipes/files/impact.md
+curl --create-dirs -fsSLo .claude/commands/trace.md https://callgraph.eu/recipes/files/trace.md
+curl --create-dirs -fsSLo .claude/commands/dead-code.md https://callgraph.eu/recipes/files/dead-code.md
+curl --create-dirs -fsSLo .claude/commands/rename.md https://callgraph.eu/recipes/files/rename.md
+curl --create-dirs -fsSLo .claude/commands/add-endpoint.md https://callgraph.eu/recipes/files/add-endpoint.md</code></pre>
+  <p>Skills (each in its own folder, the file is called <code>SKILL.md</code>) and the rules text:</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/skills/laravel-feature/SKILL.md https://callgraph.eu/recipes/files/laravel-feature.md
+curl --create-dirs -fsSLo .claude/skills/vue-composable-client/SKILL.md https://callgraph.eu/recipes/files/vue-composable-client.md
+curl --create-dirs -fsSLo .claude/skills/cg-modify/SKILL.md https://callgraph.eu/recipes/files/cg-modify.md
+curl -fsSL https://callgraph.eu/recipes/files/callgraph-rules.md &gt;&gt; CLAUDE.md</code></pre>
+  <p>The rules line appends to <code>CLAUDE.md</code>; run it once. The optional strict hook (not needed for the rest) is on the <a href="/recipes/agents/#hook">agents page</a>.</p>
+  <p>Claude Code picks up new agents and skills in a running session; if an agent, command or skill does not show up, restart the session.</p>
+</section>
+
+<section id="mcp" aria-labelledby="h-mcp">
+  <h2 id="h-mcp">MCP variant</h2>
+  <p>With the MCP server the agents call callgraph as tools (<code>mcp__callgraph__*</code>) instead of the command line. The tools that write files (<code>modify</code>, <code>generate</code>, <code>rename</code>, <code>undo</code>) are off by default; add <code>--generate</code> if you want cg-editor and the Laravel recipes to use them over MCP.</p>
+  <p>Claude Code:</p>
+<pre class="code"><code>claude mcp add -s user callgraph -- ~/.claude/skills/callgraph/bin/$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)/callgraph mcp --auto-update --generate</code></pre>
+  <p>Cursor and VS Code: put the same server in <code>.cursor/mcp.json</code> or <code>.vscode/mcp.json</code> as described on the <a href="/mcp/">MCP page</a>, and add <code>"--generate"</code> to <code>args</code> for the write tools. <code>callgraph.sh setup --client cursor</code> (or <code>vscode</code>, <code>claude</code>) writes the server entry and a short rule for you; <code>--dry-run</code> shows what it would write. The entry it writes runs <code>callgraph mcp</code> without <code>--generate</code>: add that to <code>args</code> yourself if you want the write tools.</p>
+<pre class="code"><code>bash ~/.claude/skills/callgraph/callgraph.sh setup --client cursor,vscode --dry-run</code></pre>
+</section>
+
+<section id="cursor" aria-labelledby="h-cursor">
+  <h2 id="h-cursor">Cursor rules</h2>
+  <p>The agent, command and skill files above are Claude Code formats. For Cursor the same habit is a rule file; it is written for the MCP tool names (<code>locate</code>, <code>outline</code>, <code>method_body</code>, <code>find_callers</code>, <code>impact</code>). <code>setup --client cursor</code> writes a one-sentence rule to the same file, <code>.cursor/rules/callgraph.mdc</code>; this longer one replaces it:</p>
+  <p class="label">.cursor/rules/callgraph.mdc</p>
+<pre class="code"><code>---
+description: Use callgraph to find and understand code before reading files
+alwaysApply: true
+---
+
+callgraph is available as an MCP server (`callgraph`). Use its tools instead of grep, file search and whole-file reads
+to find and understand code.
+
+- Before searching for code, call `locate` with every name and term of the task in one call.
+- Then call `outline` on the top file, and `method_body` for the one or two methods you need. Do not read whole files.
+- Who calls it: `find_callers` with the name (`depth: 2` for callers of callers). Before you change a signature, check
+  the callers.
+- Use grep only for exact text (a log message, a config value). Read only a line range you already know.
+- After an edit call `impact`: it lists the callers of what you changed and the tests to run.
+- `?` in a result means a name-only guess. `⚠ syntax error` means the file was parsed only partly: read it directly.</code></pre>
+  <p class="label">Install</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .cursor/rules/callgraph.mdc https://callgraph.eu/recipes/files/callgraph.mdc</code></pre>
+  <p>For VS Code and GitHub Copilot, <code>setup --client vscode</code> writes a short block to <code>.github/copilot-instructions.md</code>; for the longer habit, copy the list of the Cursor rule above (without its header) into that file.</p>
+</section>
+
+<section id="check" aria-labelledby="h-check">
+  <h2 id="h-check">Check that it works</h2>
+  <ul>
+    <li>The server: in Claude Code run <code>claude mcp list</code> (callgraph should be connected), or ask the agent to list callgraph's tools.</li>
+    <li>The command line: <code>bash ~/.claude/skills/callgraph/callgraph.sh locate refund</code> prints ranked files (use a word from your project).</li>
+    <li>The agents: ask for one by name ("Use the cg-explorer agent: where is X?"); Claude should hand the task to it. The commands appear when you type <code>/</code>.</li>
+    <li>The habit: ask "where is X implemented?" in a new session. The first tool call should be <code>locate</code>, not Grep.</li>
+    <li>The rules: if the agent still greps first, check that the rules text is in <code>CLAUDE.md</code> and that the session was restarted after you added it.</li>
+  </ul>
+</section>
+
+<section id="related" aria-labelledby="h-related">
+  <h2 id="h-related">Related</h2>
+  <div class="grid">
+    <a class="card" href="/recipes/agents/"><h3>Agents</h3><p>The four agent files and the optional hook.</p></a>
+    <a class="card" href="/recipes/commands/"><h3>Slash commands</h3><p>The six command files.</p></a>
+    <a class="card" href="/recipes/skills/"><h3>Skills and rules</h3><p>The CLAUDE.md text and three skills.</p></a>
+    <a class="card" href="/mcp/"><h3>MCP server</h3><p>Setup for Claude Code, Claude Desktop, Cursor and VS Code.</p></a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <nav class="foot" aria-label="Pages"><a href="/">Home</a> · <a href="/mcp/">MCP</a> · <a href="/php/">PHP</a> · <a href="/rust/">Rust</a> · <a href="/typescript/">TypeScript / Vue</a> · <a href="/swift/">Swift</a> · <a href="/python/">Python</a> · <a href="/go/">Go</a> · <a href="/locate/">locate</a> · <a href="/profile/">Profile</a> · <a href="/laravel/">Laravel &amp; Inertia</a> · <a href="/gen/">Generator</a> · <a href="/modify/">Edit (modify)</a> · <a href="/recipes/">Recipes</a> · <a href="/tokens/">Save tokens</a> · <a href="/changelog/">Changelog</a></nav>
+  <div>callgraph · made by <a href="https://www.linkedin.com/in/gergomakra/" rel="author me">Gergő Makra</a> · MIT license · <a href="https://github.com/GeRiY/callgraph">GitHub</a> · <a href="https://github.com/GeRiY/callgraph/releases/latest">Releases</a> · <a href="/hu/recipes/install/" hreflang="hu" lang="hu">Magyar</a></div>
+  <div class="sub" id="privacy">Privacy: our own page counter uses no cookies — page views are counted per day (page, referring site, download clicks), no IP address, no identifiers. Google Analytics 4 (Google Ireland Ltd., data processor) runs only if you accept it: it sets cookies, IP addresses are not stored, data is kept for 2 months; <a href="#" data-consent>cookie settings</a>. The callgraph tool sends one anonymous count a day (version, platform, three yes/no flags; no ID, no IP stored; off: CALLGRAPH_COUNT=0 or DO_NOT_TRACK=1). Controller: Makra Gergő, mgeri1993@gmail.com.</div>
+</footer>
+</div>
+<script>
+// nyelv-menü: kívül kattintásra / Escape-re bezárul (JS nélkül is működik)
+document.addEventListener('click', function (e) {
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { d.open = false; d.querySelector('summary').focus(); });
+});
+</script>
+<script>
+(function(){try{var u="https://telemetry.callgraph.eu/hit",r="";
+try{var h=new URL(document.referrer).hostname;if(h&&h.indexOf("callgraph.eu")<0)r=h.toLowerCase()}catch(e){}
+try{var q=new URLSearchParams(location.search),t=q.get("ref")||q.get("utm_source");if(t)r=t.toLowerCase().replace(/[^a-z0-9.-]/g,"").slice(0,64)}catch(e){}
+function s(e){var d=JSON.stringify({p:location.pathname.toLowerCase().slice(0,80),r:r,e:e});
+if(navigator.sendBeacon)navigator.sendBeacon(u,d);else fetch(u,{method:"POST",body:d,keepalive:true,mode:"no-cors"})}
+s("view");document.addEventListener("click",function(ev){var a=ev.target.closest&&ev.target.closest("a");
+if(a&&/github\.com\/GeRiY\/callgraph\/releases/.test(a.href))s("download")})}catch(e){}})();
+</script>
+<script>
+// másoló gomb a parancs- és konfig-blokkokon (JS nélkül a blokk ugyanúgy olvasható)
+if (navigator.clipboard) document.querySelectorAll('pre.code:not(.out)').forEach(function (pre) {
+  var wrap = document.createElement('div'); wrap.className = 'copywrap';
+  pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+  var b = document.createElement('button'); b.type = 'button'; b.className = 'copy';
+  b.textContent = "Copy"; b.setAttribute('aria-label', "Copy code to clipboard"); wrap.appendChild(b);
+  b.addEventListener('click', function () {
+    navigator.clipboard.writeText(pre.innerText.replace(/\n$/, '')).then(function () {
+      b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1600);
+    });
+  });
+});
+</script>
+<script src="/assets/consent.js" defer></script>
+</body>
+</html>

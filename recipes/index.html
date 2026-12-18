@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Recipes: agents, slash commands and skills for callgraph</title>
+<meta name="description" content="Ready-made Claude Code agents, slash commands, skills and CLAUDE.md rules that make an AI agent use callgraph: find code, change it safely, review a change.">
+<link rel="canonical" href="https://callgraph.eu/recipes/">
+<link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/">
+<link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/">
+<link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/">
+<meta name="author" content="Gergő Makra">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#0c152a">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css">
+<script>document.documentElement.className += ' js';</script>
+<link rel="alternate" type="text/markdown" href="/recipes/index.md" title="Markdown version of this page">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="callgraph">
+<meta property="og:title" content="Recipes: agents, slash commands and skills for callgraph">
+<meta property="og:description" content="Ready-made Claude Code agents, slash commands, skills and CLAUDE.md rules that make an AI agent use callgraph: find code, change it safely, review a change.">
+<meta property="og:url" content="https://callgraph.eu/recipes/">
+<meta property="og:image" content="https://callgraph.eu/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="callgraph terminal output: class outline with line ranges and categorized calls">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="hu_HU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Recipes: agents, slash commands and skills for callgraph">
+<meta name="twitter:description" content="Ready-made Claude Code agents, slash commands, skills and CLAUDE.md rules that make an AI agent use callgraph: find code, change it safely, review a change.">
+<meta name="twitter:image" content="https://callgraph.eu/assets/og-image.png">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://callgraph.eu/"}, {"@type": "ListItem", "position": 2, "name": "Recipes", "item": "https://callgraph.eu/recipes/"}]}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="/"><img src="/assets/favicon.svg" alt="" width="32" height="32">callgraph</a>
+  <nav class="links" aria-label="Main">
+    <details class="menu"><summary>Usage</summary><div class="menu-list"><a href="/#usage">All commands</a><a href="/locate/">locate</a><a href="/profile/">Profile</a><a href="/laravel/">Laravel &amp; Inertia</a><a href="/gen/">Generator</a><a href="/modify/">Edit (modify)</a><a href="/tokens/">Save tokens</a></div></details>
+    <details class="menu"><summary>Languages</summary><div class="menu-list"><a href="/php/">PHP</a><a href="/rust/">Rust</a><a href="/typescript/">TS / Vue</a><a href="/swift/">Swift</a><a href="/python/">Python</a><a href="/go/">Go</a><a href="/#languages">All languages</a></div></details>
+    <a href="/mcp/">MCP</a>
+    <a href="/recipes/" aria-current="page">Recipes</a>
+    <a href="/changelog/">Changelog</a>
+    <a href="https://github.com/GeRiY/callgraph">GitHub</a>
+    <a class="lang" href="/hu/recipes/" hreflang="hu" lang="hu">Magyar</a>
+  </nav>
+</header>
+<main id="main">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">Recipes</li></ol></nav>
+<section class="hero page" aria-labelledby="title">
+  <div>
+    <h1 id="title">Recipes: agents, commands and skills for callgraph</h1>
+    <p class="lead">Ready-made files for Claude Code that tell an AI agent how to use callgraph: find code, change it, review a change. Copy a file from the page or fetch it with one <code>curl</code> line. All files are MIT.</p>
+    <div class="cta">
+      <a class="btn primary" href="/recipes/install/">Install the files</a>
+      <a class="btn" href="/mcp/">MCP server</a>
+    </div>
+  </div>
+</section>
+
+<section id="what" aria-labelledby="h-what">
+  <h2 id="h-what">What is what</h2>
+  <p>An agent is a helper with its own instructions and its own list of tools (a file in <code>.claude/agents/</code>). A slash command is a saved prompt that you start with <code>/name</code> (a file in <code>.claude/commands/</code>), and a skill is a how-to that the agent loads by itself when the task fits (<code>.claude/skills/&lt;name&gt;/SKILL.md</code>). A hook is a script that runs before or after a tool call and can refuse it.</p>
+  <p>All recipes assume that callgraph is <a href="/#install">installed</a>. They use the MCP tools when the server is set up, and the <code>callgraph.sh</code> command line otherwise.</p>
+</section>
+
+<section id="find" aria-labelledby="h-find">
+  <h2 id="h-find">Find code</h2>
+  <div class="grid">
+    <a class="card" href="/recipes/agents/#cg-explorer"><h3>cg-explorer (agent)</h3><p>Read-only navigation: locate, outline, one method, callers.</p></a>
+    <a class="card" href="/recipes/commands/#where"><h3>/where &lt;task&gt;</h3><p>Which files and methods does this task touch?</p></a>
+    <a class="card" href="/recipes/commands/#trace"><h3>/trace &lt;route&gt;</h3><p>A route, action or page end to end, with side effects.</p></a>
+    <a class="card" href="/recipes/skills/#rules"><h3>Rules for CLAUDE.md</h3><p>The text that makes agents reach for callgraph before Grep.</p></a>
+  </div>
+</section>
+
+<section id="change" aria-labelledby="h-change">
+  <h2 id="h-change">Change code</h2>
+  <div class="grid">
+    <a class="card" href="/recipes/agents/#cg-editor"><h3>cg-editor (agent)</h3><p>Finds the method, edits by address with modify, checks the callers.</p></a>
+    <a class="card" href="/recipes/skills/#cg-modify"><h3>cg-modify (skill)</h3><p>How to edit by line number or method name, in one call.</p></a>
+    <a class="card" href="/recipes/commands/#rename"><h3>/rename &lt;old&gt; &lt;new&gt;</h3><p>A route, class, method or whole concept, project-wide, with --dry first.</p></a>
+    <a class="card" href="/recipes/commands/#dead-code"><h3>/dead-code</h3><p>Unused methods and dead branches, checked before you delete.</p></a>
+  </div>
+</section>
+
+<section id="review" aria-labelledby="h-review">
+  <h2 id="h-review">Review a change</h2>
+  <div class="grid">
+    <a class="card" href="/recipes/agents/#cg-reviewer"><h3>cg-reviewer (agent)</h3><p>The git diff as callers, routes, pages and tests to run.</p></a>
+    <a class="card" href="/recipes/commands/#impact"><h3>/impact</h3><p>What does my change affect? One command on the diff.</p></a>
+    <a class="card" href="/recipes/agents/#cg-test-finder"><h3>cg-test-finder (agent)</h3><p>Which tests cover this, and what has none.</p></a>
+  </div>
+</section>
+
+<section id="laravel" aria-labelledby="h-laravel">
+  <h2 id="h-laravel">Laravel / Vue</h2>
+  <div class="grid">
+    <a class="card" href="/recipes/commands/#add-endpoint"><h3>/add-endpoint &lt;Model&gt;</h3><p>A REST API and its typed client in one step (laravel:X[api], from 1.8.0).</p></a>
+    <a class="card" href="/recipes/skills/#laravel-feature"><h3>laravel-feature (skill)</h3><p>A whole feature: requests, controller, routes, Inertia pages.</p></a>
+    <a class="card" href="/recipes/skills/#vue-composable-client"><h3>vue-composable-client (skill)</h3><p>A composable and a REST client that matches the routes.</p></a>
+  </div>
+</section>
+
+<section id="start" aria-labelledby="h-start">
+  <h2 id="h-start">Start here</h2>
+  <div class="grid">
+    <a class="card" href="/recipes/install/"><h3>Install the files</h3><p>Project or global, one curl line per file, MCP and Cursor, how to check.</p></a>
+    <a class="card" href="/recipes/skills/#rules"><h3>One snippet is enough to begin</h3><p>Add the rules text to CLAUDE.md first; add agents later.</p></a>
+  </div>
+</section>
+
+<section id="related" aria-labelledby="h-related">
+  <h2 id="h-related">Related</h2>
+  <div class="grid">
+    <a class="card" href="/mcp/"><h3>MCP server</h3><p>Set up callgraph as an MCP server for Claude Code, Cursor and VS Code.</p></a>
+    <a class="card" href="/modify/"><h3>modify</h3><p>Edit lines by address: the tool behind cg-editor and cg-modify.</p></a>
+    <a class="card" href="/gen/"><h3>Generator &amp; rename</h3><p>gen, rename and undo, used by the Laravel and Vue recipes.</p></a>
+    <a class="card" href="/locate/"><h3>locate</h3><p>The first call in every navigation recipe.</p></a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <nav class="foot" aria-label="Pages"><a href="/">Home</a> · <a href="/mcp/">MCP</a> · <a href="/php/">PHP</a> · <a href="/rust/">Rust</a> · <a href="/typescript/">TypeScript / Vue</a> · <a href="/swift/">Swift</a> · <a href="/python/">Python</a> · <a href="/go/">Go</a> · <a href="/locate/">locate</a> · <a href="/profile/">Profile</a> · <a href="/laravel/">Laravel &amp; Inertia</a> · <a href="/gen/">Generator</a> · <a href="/modify/">Edit (modify)</a> · <a href="/recipes/">Recipes</a> · <a href="/tokens/">Save tokens</a> · <a href="/changelog/">Changelog</a></nav>
+  <div>callgraph · made by <a href="https://www.linkedin.com/in/gergomakra/" rel="author me">Gergő Makra</a> · MIT license · <a href="https://github.com/GeRiY/callgraph">GitHub</a> · <a href="https://github.com/GeRiY/callgraph/releases/latest">Releases</a> · <a href="/hu/recipes/" hreflang="hu" lang="hu">Magyar</a></div>
+  <div class="sub" id="privacy">Privacy: our own page counter uses no cookies — page views are counted per day (page, referring site, download clicks), no IP address, no identifiers. Google Analytics 4 (Google Ireland Ltd., data processor) runs only if you accept it: it sets cookies, IP addresses are not stored, data is kept for 2 months; <a href="#" data-consent>cookie settings</a>. The callgraph tool sends one anonymous count a day (version, platform, three yes/no flags; no ID, no IP stored; off: CALLGRAPH_COUNT=0 or DO_NOT_TRACK=1). Controller: Makra Gergő, mgeri1993@gmail.com.</div>
+</footer>
+</div>
+<script>
+// nyelv-menü: kívül kattintásra / Escape-re bezárul (JS nélkül is működik)
+document.addEventListener('click', function (e) {
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { d.open = false; d.querySelector('summary').focus(); });
+});
+</script>
+<script>
+(function(){try{var u="https://telemetry.callgraph.eu/hit",r="";
+try{var h=new URL(document.referrer).hostname;if(h&&h.indexOf("callgraph.eu")<0)r=h.toLowerCase()}catch(e){}
+try{var q=new URLSearchParams(location.search),t=q.get("ref")||q.get("utm_source");if(t)r=t.toLowerCase().replace(/[^a-z0-9.-]/g,"").slice(0,64)}catch(e){}
+function s(e){var d=JSON.stringify({p:location.pathname.toLowerCase().slice(0,80),r:r,e:e});
+if(navigator.sendBeacon)navigator.sendBeacon(u,d);else fetch(u,{method:"POST",body:d,keepalive:true,mode:"no-cors"})}
+s("view");document.addEventListener("click",function(ev){var a=ev.target.closest&&ev.target.closest("a");
+if(a&&/github\.com\/GeRiY\/callgraph\/releases/.test(a.href))s("download")})}catch(e){}})();
+</script>
+<script>
+// másoló gomb a parancs- és konfig-blokkokon (JS nélkül a blokk ugyanúgy olvasható)
+if (navigator.clipboard) document.querySelectorAll('pre.code:not(.out)').forEach(function (pre) {
+  var wrap = document.createElement('div'); wrap.className = 'copywrap';
+  pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+  var b = document.createElement('button'); b.type = 'button'; b.className = 'copy';
+  b.textContent = "Copy"; b.setAttribute('aria-label', "Copy code to clipboard"); wrap.appendChild(b);
+  b.addEventListener('click', function () {
+    navigator.clipboard.writeText(pre.innerText.replace(/\n$/, '')).then(function () {
+      b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1600);
+    });
+  });
+});
+</script>
+<script src="/assets/consent.js" defer></script>
+</body>
+</html>

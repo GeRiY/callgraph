@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>callgraph skillek és CLAUDE.md-szabályok, hogy az agentek használják a kód-térképet</title>
+<meta name="description" content="A CLAUDE.md-szöveg, amitől az agentek előbb a callgraphot használják, és skillek Laravel-funkcióhoz, Vue composable-höz REST-klienssel és modify-szerkesztéshez.">
+<link rel="canonical" href="https://callgraph.eu/hu/recipes/skills/">
+<link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/skills/">
+<link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/skills/">
+<link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/skills/">
+<meta name="author" content="Makra Gergő">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#0c152a">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css">
+<script>document.documentElement.className += ' js';</script>
+<link rel="alternate" type="text/markdown" href="/hu/recipes/skills/index.md" title="Az oldal Markdown-változata">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="callgraph">
+<meta property="og:title" content="callgraph skillek és CLAUDE.md-szabályok, hogy az agentek használják a kód-térképet">
+<meta property="og:description" content="A CLAUDE.md-szöveg, amitől az agentek előbb a callgraphot használják, és skillek Laravel-funkcióhoz, Vue composable-höz REST-klienssel és modify-szerkesztéshez.">
+<meta property="og:url" content="https://callgraph.eu/hu/recipes/skills/">
+<meta property="og:image" content="https://callgraph.eu/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="callgraph terminál-kimenet: osztály-outline sortartománnyal és kategorizált hívásokkal">
+<meta property="og:locale" content="hu_HU">
+<meta property="og:locale:alternate" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="callgraph skillek és CLAUDE.md-szabályok, hogy az agentek használják a kód-térképet">
+<meta name="twitter:description" content="A CLAUDE.md-szöveg, amitől az agentek előbb a callgraphot használják, és skillek Laravel-funkcióhoz, Vue composable-höz REST-klienssel és modify-szerkesztéshez.">
+<meta name="twitter:image" content="https://callgraph.eu/assets/og-image.png">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Kezdőlap", "item": "https://callgraph.eu/hu/"}, {"@type": "ListItem", "position": 2, "name": "Receptek", "item": "https://callgraph.eu/hu/recipes/"}, {"@type": "ListItem", "position": 3, "name": "Skillek és szabályok", "item": "https://callgraph.eu/hu/recipes/skills/"}]}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Ugrás a tartalomra</a>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="/hu/"><img src="/assets/favicon.svg" alt="" width="32" height="32">callgraph</a>
+  <nav class="links" aria-label="Fő navigáció">
+    <details class="menu"><summary>Használat</summary><div class="menu-list"><a href="/hu/#usage">Minden parancs</a><a href="/hu/locate/">locate</a><a href="/hu/profile/">Profil</a><a href="/hu/laravel/">Laravel &amp; Inertia</a><a href="/hu/gen/">Generátor</a><a href="/hu/modify/">Szerkesztés (modify)</a><a href="/hu/tokens/">Tokenspórolás</a></div></details>
+    <details class="menu"><summary>Nyelvek</summary><div class="menu-list"><a href="/hu/php/">PHP</a><a href="/hu/rust/">Rust</a><a href="/hu/typescript/">TS / Vue</a><a href="/hu/swift/">Swift</a><a href="/hu/python/">Python</a><a href="/hu/go/">Go</a><a href="/hu/#languages">Minden nyelv</a></div></details>
+    <a href="/hu/mcp/">MCP</a>
+    <a href="/hu/recipes/" aria-current="page">Receptek</a>
+    <a href="/hu/changelog/">Változásnapló</a>
+    <a href="https://github.com/GeRiY/callgraph">GitHub</a>
+    <a class="lang" href="/recipes/skills/" hreflang="en" lang="en">English</a>
+  </nav>
+</header>
+<main id="main">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/hu/">Kezdőlap</a></li><li><a href="/hu/recipes/">Receptek</a></li><li aria-current="page">Skillek és szabályok</li></ol></nav>
+<section class="hero page" aria-labelledby="title">
+  <div>
+    <h1 id="title">Skillek és szabályok: hogy az agentek használják a callgraphot</h1>
+    <p class="lead">Egy CLAUDE.md-be való szabály-szöveg, amitől az agentek előbb a callgraphhoz nyúlnak, és három skill: Laravel-funkció, Vue composable REST-klienssel, és szerkesztés <code>modify</code>-jal.</p>
+    <div class="cta">
+      <a class="btn primary" href="/hu/recipes/install/">Fájlok telepítése</a>
+      <a class="btn" href="/hu/recipes/">Minden recept</a>
+    </div>
+  </div>
+</section>
+
+<section id="rules" aria-labelledby="h-rules">
+  <h2 id="h-rules">Szabályok a CLAUDE.md-be</h2>
+  <p>Az agentek jellemzően azokat az eszközöket használják, amelyeket az utasításaik megneveznek. Ez a szöveg a <code>CLAUDE.md</code>-be (projekt) vagy a <code>~/.claude/CLAUDE.md</code>-be (minden projekt) kerül. Megmondja, mikor hívd a <code>locate</code>-et, mit nyiss meg utána, mikor jó még a Grep, és mit tegyen az agent szerkesztés után. Szándékosan nincs benne szám: szokás, nem benchmark.</p>
+  <p>Az <code>install.sh</code> és a <code>callgraph.sh setup --client claude</code> ennek egy egymondatos változatát írja a <code>.claude/rules/callgraph.md</code> fájlba. Ezt a szöveget akkor használd, ha a teljes szokást a <code>CLAUDE.md</code>-ben akarod.</p>
+  <p class="label">szöveg a CLAUDE.md-hez</p>
+<pre class="code"><code>## Navigating and changing code with callgraph
+
+callgraph is installed. Use it instead of Grep / Read / Glob to find and understand code. Use the MCP tools
+(`mcp__callgraph__*`) when they are available; otherwise `bash .claude/skills/callgraph/callgraph.sh &lt;command&gt;`
+(user install: `~/.claude/skills/callgraph/callgraph.sh`).
+
+- Before your first Grep, Read or Glob on a task that asks where something is implemented, which file or function to
+  change, or who calls what: run `locate` with every name and term of the task in ONE call.
+- Then open only what it points to: the outline of the top file, then `--body` of the one or two methods you need.
+  Never read a whole file when a method is enough.
+- Who calls it: `--grep` with the name, or `callers &lt;file&gt;::&lt;method&gt;`. Before you change a signature, check the callers.
+- Grep only for exact text (a log message, a config value). Read only a line range you already know.
+- Change existing code with `modify` (by line number or method name, all edits of a file in one call), not by
+  rewriting whole blocks. Read its answer instead of re-reading the file. `undo` reverts the last call.
+- After an edit run `impact`: it lists the callers of what you changed and the tests to run.
+- `?` in a result means a name-only guess, check it. `⚠ syntax error` means the file was parsed only partly: read
+  it directly.
+- If an output ends with a line that says a new callgraph version is available, tell the user; do not update yourself.</code></pre>
+  <p class="label">Telepítés</p>
+<pre class="code"><code>curl -fsSL https://callgraph.eu/recipes/files/callgraph-rules.md &gt;&gt; CLAUDE.md</code></pre>
+</section>
+
+<section id="laravel-feature" aria-labelledby="h-laravel-feature">
+  <h2 id="h-laravel-feature">laravel-feature: egy teljes Laravel-funkció</h2>
+  <p>Laravel + Inertia projektekhez. A skill megmondja az agentnek, hogy előbb nézze meg a modellt és a route-okat, <code>--dry</code>-jal nézze meg az eredményt, a funkciót <code>gen 'laravel:...'</code>-nal írja meg, olvassa el az ellenőrzéseket, és ha valami nem stimmel, <code>undo</code>-zza. A preset nem hozza létre a modellt és a migrációt, ezt a skill is leírja.</p>
+  <p class="label">.claude/skills/laravel-feature/SKILL.md</p>
+<pre class="code"><code>---
+name: laravel-feature
+description: Create a whole Laravel feature (FormRequests, controller, routes, Inertia pages) in one step with callgraph gen laravel:. Use when asked to add CRUD pages or a resource for a model, and the project is Laravel + Inertia (Vue or React).
+---
+
+# Laravel feature with callgraph
+
+Use the callgraph MCP tool `generate` if it is listed (write tools exist only when the server runs with `--generate`);
+otherwise the CLI: `bash &lt;skill&gt;/callgraph.sh gen ...` (`&lt;skill&gt;` = `.claude/skills/callgraph` or
+`~/.claude/skills/callgraph`).
+
+## Steps
+
+1. Look first, do not guess:
+   - the model's columns: `bash &lt;skill&gt;/callgraph.sh . --format models` (tables and columns from the migrations);
+   - existing routes and names: `&lt;dir&gt; --format routes`; existing pages: `&lt;dir&gt; --format inertia`.
+2. Write the expression: `laravel:&lt;Model&gt;[options]&gt;action+action(fields)...`
+   - actions: `index`, `create`, `edit`, `show`, `destroy`; fields go in the parentheses of `create`:
+     `create(name:str,amount:int,paid?:bool)`; `name?` = optional;
+   - field types: `str` (max 255), `text` (long text), `int`, `float`, `bool`, `date`, `datetime`, `email`;
+   - options in the brackets: `auth` (routes inside the auth group), `prefix=admin`, e.g. `[auth,prefix=admin]`.
+3. Preview, then write:
+
+```bash
+bash &lt;skill&gt;/callgraph.sh gen 'laravel:Fee[auth,prefix=admin]&gt;create(name:str,amount:int,paid?:bool)+edit+index' --dry
+bash &lt;skill&gt;/callgraph.sh gen 'laravel:Fee[auth,prefix=admin]&gt;create(name:str,amount:int,paid?:bool)+edit+index'
+```
+
+4. Read the answer: one line per file (FormRequests, controller, routes, `Pages/Fees/*.vue`, or `.tsx` in a React
+   project), then the checks: `✓ form ↔ rules`, route names, and warnings such as `⚠ model Fee not found` (the
+   preset does not create the model or a migration) or a NOT NULL column the form does not send.
+5. Without Ziggy in the project the pages use plain URLs instead of `route('...')`.
+6. Verify the links: `bash &lt;skill&gt;/callgraph.sh . --format forms` (form fields against validation rules) and
+   `--format ziggy` (unknown route names). Then `impact`.
+7. Something is off: `undo` reverts all files of the feature in one step. `gen` never overwrites an existing file; to
+   change generated code use `modify`.
+
+For a JSON API with a typed client use `laravel:&lt;Model&gt;[api]&gt;...` (callgraph 1.8.0 or later; see the add-endpoint command).</code></pre>
+  <p class="label">Telepítés</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/skills/laravel-feature/SKILL.md https://callgraph.eu/recipes/files/laravel-feature.md</code></pre>
+  <p class="label">Példa</p>
+<pre class="code"><code>Add admin pages for fees: name, amount, paid. Use the laravel-feature skill.</code></pre>
+</section>
+
+<section id="vue-composable-client" aria-labelledby="h-vue-composable-client">
+  <h2 id="h-vue-composable-client">vue-composable-client: composable és REST-kliens</h2>
+  <p><code>useX</code> composable-hoz és a szerver route-jaihoz illő klienshez. Laravel-szervernél az <code>[api]</code> preset (1.8.0-tól) mindkét oldalt megírja, és ellenőrzi őket egymással; már meglévő route-okhoz a skill a composable-t <code>comp:</code>-pal írja meg, és 1.8.0-tól kijavítja a <code>gen</code> által kiírt <code>no route for</code> figyelmeztetéseket.</p>
+  <p class="label">.claude/skills/vue-composable-client/SKILL.md</p>
+<pre class="code"><code>---
+name: vue-composable-client
+description: Create a Vue composable and a typed REST client that matches the server routes, with callgraph gen. Use when asked for a useX composable, an API client for existing endpoints, or a Vue component that uses one.
+---
+
+# Vue composable and REST client with callgraph
+
+Use the callgraph MCP tool `generate` if it is listed (write tools exist only when the server runs with `--generate`);
+otherwise the CLI: `bash &lt;skill&gt;/callgraph.sh gen ...` (`&lt;skill&gt;` = `.claude/skills/callgraph` or
+`~/.claude/skills/callgraph`). The code follows the project: TypeScript or JavaScript, indentation, import style.
+
+## Steps
+
+1. Look first: the server routes the client will call: `&lt;dir&gt; --format routes`. Existing composables:
+   `locate use&lt;Name&gt;` and the outline of one of them, to copy its style.
+2. A Laravel server (callgraph 1.8.0 or later): the preset writes both sides and checks them against each other:
+   `gen 'laravel:Contact[api,client=ts]&gt;index+show+create(name:str,email?:email)+edit+destroy'`
+   -&gt; `resources/js/composables/useContacts.ts` (axios if it is in `package.json`, else fetch; `items`, `item`, `loading`,
+   `errors`, `load`, `get`, `create`, `update`, `remove`).
+3. A client for routes that already exist: write the composable with `comp:`:
+
+```bash
+bash &lt;skill&gt;/callgraph.sh gen 'comp:useOrders&gt;ref:items:list&lt;Order&gt;=[]+ref:loading:bool=false+fn:load():void{ loading.value = true }' --write resources/js/composables/useOrders.ts --dry
+```
+
+   Members: `ref:name:Type=value`, `computed:name:Type{...}`, `fn:name(p:Type):Ret{...}`, `use:{x}@/path` (an import). Run again without `--dry` to write it (`--write` never overwrites an
+   existing file; to extend one use `--into &lt;file&gt;`).
+4. A component that uses it: `gen 'vue:OrderList&gt;(script&gt;use:@/composables/useOrders+const:{items,load}=useOrders()+fn:refresh(){ load() })+(template&gt;ul&gt;li*3)'
+   --write resources/js/Components/OrderList.vue` (components used in the template are imported automatically).
+5. Verify: from callgraph 1.8.0 a generated call to an own URL that no `routes/*.php` route serves prints
+   `⚠ no route for GET /api/contact (L12) — did you mean /api/contacts?`: fix the URL with `modify`.
+   `&lt;dir&gt; --format ziggy` lists unknown route names, `&lt;dir&gt; --format props` checks component props against the child.
+6. `undo` reverts the last change to an existing file (`--into`; a preset: all its files). A new file written with
+   `--write` is not removed by `undo`: delete it if it is wrong. Finish with `impact`.</code></pre>
+  <p class="label">Telepítés</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/skills/vue-composable-client/SKILL.md https://callgraph.eu/recipes/files/vue-composable-client.md</code></pre>
+  <p class="label">Példa</p>
+<pre class="code"><code>Write a useOrders composable for the /api/orders routes and an OrderList component that uses it.</code></pre>
+</section>
+
+<section id="cg-modify" aria-labelledby="h-cg-modify">
+  <h2 id="h-cg-modify">cg-modify: szerkesztés cím alapján</h2>
+  <p>A szerkesztési szintaxis egy helyen az agentnek: címek, műveletek, verzió-ellenőrzés, a fájl helyett a válasz elolvasása, <code>undo</code>. Bármelyik agentnél használható (a beépítetteknél is), amelyik <code>modify</code>-jal szerkesszen. A teljes leírás: <a href="/hu/modify/">modify</a>.</p>
+  <p class="label">.claude/skills/cg-modify/SKILL.md</p>
+<pre class="code"><code>---
+name: cg-modify
+description: Edit existing code by line number or method name with callgraph modify, instead of copying old text into an edit tool. Use for every change to an existing source file: a new line in a method, a replaced body, a deleted method, a rename inside one method, edits in several files.
+---
+
+# Editing with callgraph modify
+
+Use the callgraph MCP tool `modify` if it is listed (write tools exist only when the server runs with `--generate`);
+otherwise the CLI: `bash &lt;skill&gt;/callgraph.sh modify &lt;file&gt; '@@ &lt;where&gt; &lt;op&gt; [text]' ...`
+(`&lt;skill&gt;` = `.claude/skills/callgraph` or `~/.claude/skills/callgraph`). Over MCP the parameters are `file` and `edits`.
+
+## Steps
+
+1. Read only what you change: the outline (`&lt;file&gt;`) for line numbers, `&lt;file&gt;::&lt;method&gt; --body` for the method.
+   The line numbers you used there are the ones `modify` expects: they mean the file as you read it.
+2. One call per set of edits, all edits of a file together (they are applied bottom-up, no recounting after an insert).
+   Several files: `@@ file &lt;path&gt;` lines in one call; all written or none.
+3. Address (`&lt;where&gt;`): `42`, `42-45`, `charge` or `Pay::charge` (the whole method), `charge{}` (its body),
+   `charge:3` / `charge:3-5` (lines counted from the method's first line), `Pay$` (end of the class, for a new method),
+   `0` / `$` (start / end of the file). From callgraph 1.8.0 `@@ 0 &gt; text` on a path that does not exist creates
+   the file; before that, create new files with `gen`.
+4. Operation (`&lt;op&gt;`): `= text` replace (empty = delete), `&gt; text` insert after, `&lt; text` insert before, `-` delete
+   (a method goes with its docblock), `s/old/new/` literal replace in the addressed lines (`g` = every match,
+   any delimiter, e.g. `s|a/b|c|`).
+5. Content without its leading indentation: modify adds the indentation of the place and keeps the relative indentation.
+   A content line that starts with `@@` is written `\@@`.
+
+```text
+@@ charge{} &lt; if ($order-&gt;isPaid()) return;     add a guard as the first line of charge()
+@@ charge{} s/$amt/$amount/g                    rename a variable inside one method
+@@ 47-48 = $amount = $order-&gt;total;             replace two lines with one
+@@ legacy -                                     delete the legacy() method
+@@ Pay$ &gt;                                       new method at the end of the class
+public function refund(Order $o): void
+{
+    $this-&gt;gateway-&gt;refund($o-&gt;id);
+}
+```
+
+6. Give back the version the last answer showed (`modify app/Pay.php@d4af ...`): if the file changed meanwhile,
+   nothing is written.
+7. Read the answer instead of the file: `modified app/Pay.php@d4af · 2 edits · syntax ok` and the changed lines. If a
+   signature changed, it lists the callers: edit them in the same or the next call.
+8. A new syntax error is refused (the message shows the line); fix the edit. `--dry` previews, `--diff` shows old and
+   new lines, `undo` reverts the last call, all its files together. After the edit: `impact`.</code></pre>
+  <p class="label">Telepítés</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/skills/cg-modify/SKILL.md https://callgraph.eu/recipes/files/cg-modify.md</code></pre>
+</section>
+
+<section id="related" aria-labelledby="h-related">
+  <h2 id="h-related">Kapcsolódó</h2>
+  <div class="grid">
+    <a class="card" href="/hu/recipes/agents/"><h3>Agentek</h3><p>A cg-editor ugyanezeket a szabályokat egy agentbe teszi.</p></a>
+    <a class="card" href="/hu/recipes/commands/"><h3>Slash commandok</h3><p>Az /add-endpoint az API-preset parancs-formája.</p></a>
+    <a class="card" href="/hu/gen/"><h3>Generátor és rename</h3><p>A gen kifejezések részletesen.</p></a>
+    <a class="card" href="/hu/laravel/"><h3>Laravel &amp; Inertia</h3><p>Amiket a callgraph követ Laravel-projektekben.</p></a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <nav class="foot" aria-label="Oldalak"><a href="/hu/">Kezdőlap</a> · <a href="/hu/mcp/">MCP</a> · <a href="/hu/php/">PHP</a> · <a href="/hu/rust/">Rust</a> · <a href="/hu/typescript/">TypeScript / Vue</a> · <a href="/hu/swift/">Swift</a> · <a href="/hu/python/">Python</a> · <a href="/hu/go/">Go</a> · <a href="/hu/locate/">locate</a> · <a href="/hu/profile/">Profil</a> · <a href="/hu/laravel/">Laravel &amp; Inertia</a> · <a href="/hu/gen/">Generátor</a> · <a href="/hu/modify/">Szerkesztés (modify)</a> · <a href="/hu/recipes/">Receptek</a> · <a href="/hu/tokens/">Tokenspórolás</a> · <a href="/hu/changelog/">Változásnapló</a></nav>
+  <div>callgraph · készítette: <a href="https://www.linkedin.com/in/gergomakra/" rel="author me">Makra Gergő</a> · MIT licenc · <a href="https://github.com/GeRiY/callgraph">GitHub</a> · <a href="https://github.com/GeRiY/callgraph/releases/latest">Kiadások</a> · <a href="/recipes/skills/" hreflang="en" lang="en">English</a></div>
+  <div class="sub" id="privacy">Adatvédelem: a saját látogatásszámlálónk süti nélküli — az oldalmegtekintéseket napi számként rögzítjük (oldal, hivatkozó oldal, letöltés-kattintás), IP-cím és azonosító nélkül. A Google Analytics 4 (Google Ireland Ltd., adatfeldolgozó) csak akkor fut, ha elfogadod: sütit helyez el, IP-címet nem tárol, az adatokat 2 hónapig őrzi; <a href="#" data-consent>süti-beállítások</a>. A callgraph eszköz naponta egy névtelen jelzést küld (verzió, platform, három igen/nem jelző; azonosító és IP nélkül; kikapcsolás: CALLGRAPH_COUNT=0 vagy DO_NOT_TRACK=1). Adatkezelő: Makra Gergő, mgeri1993@gmail.com.</div>
+</footer>
+</div>
+<script>
+// nyelv-menü: kívül kattintásra / Escape-re bezárul (JS nélkül is működik)
+document.addEventListener('click', function (e) {
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { d.open = false; d.querySelector('summary').focus(); });
+});
+</script>
+<script>
+(function(){try{var u="https://telemetry.callgraph.eu/hit",r="";
+try{var h=new URL(document.referrer).hostname;if(h&&h.indexOf("callgraph.eu")<0)r=h.toLowerCase()}catch(e){}
+try{var q=new URLSearchParams(location.search),t=q.get("ref")||q.get("utm_source");if(t)r=t.toLowerCase().replace(/[^a-z0-9.-]/g,"").slice(0,64)}catch(e){}
+function s(e){var d=JSON.stringify({p:location.pathname.toLowerCase().slice(0,80),r:r,e:e});
+if(navigator.sendBeacon)navigator.sendBeacon(u,d);else fetch(u,{method:"POST",body:d,keepalive:true,mode:"no-cors"})}
+s("view");document.addEventListener("click",function(ev){var a=ev.target.closest&&ev.target.closest("a");
+if(a&&/github\.com\/GeRiY\/callgraph\/releases/.test(a.href))s("download")})}catch(e){}})();
+</script>
+<script>
+// másoló gomb a parancs- és konfig-blokkokon (JS nélkül a blokk ugyanúgy olvasható)
+if (navigator.clipboard) document.querySelectorAll('pre.code:not(.out)').forEach(function (pre) {
+  var wrap = document.createElement('div'); wrap.className = 'copywrap';
+  pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+  var b = document.createElement('button'); b.type = 'button'; b.className = 'copy';
+  b.textContent = "M\u00e1sol\u00e1s"; b.setAttribute('aria-label', "K\u00f3d m\u00e1sol\u00e1sa a v\u00e1g\u00f3lapra"); wrap.appendChild(b);
+  b.addEventListener('click', function () {
+    navigator.clipboard.writeText(pre.innerText.replace(/\n$/, '')).then(function () {
+      b.textContent = "M\u00e1solva"; setTimeout(function () { b.textContent = "M\u00e1sol\u00e1s"; }, 1600);
+    });
+  });
+});
+</script>
+<script src="/assets/consent.js" defer></script>
+</body>
+</html>

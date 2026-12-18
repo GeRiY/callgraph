@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>callgraph slash commands: /where, /impact, /trace, /dead-code, /rename</title>
+<meta name="description" content="Six ready .claude/commands files: /where, /impact, /trace, /dead-code, /rename and /add-endpoint (the laravel:X[api] preset). One curl line each.">
+<link rel="canonical" href="https://callgraph.eu/recipes/commands/">
+<link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/commands/">
+<link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/commands/">
+<link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/commands/">
+<meta name="author" content="Gergő Makra">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#0c152a">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css">
+<script>document.documentElement.className += ' js';</script>
+<link rel="alternate" type="text/markdown" href="/recipes/commands/index.md" title="Markdown version of this page">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="callgraph">
+<meta property="og:title" content="callgraph slash commands: /where, /impact, /trace, /dead-code, /rename">
+<meta property="og:description" content="Six ready .claude/commands files: /where, /impact, /trace, /dead-code, /rename and /add-endpoint (the laravel:X[api] preset). One curl line each.">
+<meta property="og:url" content="https://callgraph.eu/recipes/commands/">
+<meta property="og:image" content="https://callgraph.eu/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="callgraph terminal output: class outline with line ranges and categorized calls">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="hu_HU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="callgraph slash commands: /where, /impact, /trace, /dead-code, /rename">
+<meta name="twitter:description" content="Six ready .claude/commands files: /where, /impact, /trace, /dead-code, /rename and /add-endpoint (the laravel:X[api] preset). One curl line each.">
+<meta name="twitter:image" content="https://callgraph.eu/assets/og-image.png">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://callgraph.eu/"}, {"@type": "ListItem", "position": 2, "name": "Recipes", "item": "https://callgraph.eu/recipes/"}, {"@type": "ListItem", "position": 3, "name": "Slash commands", "item": "https://callgraph.eu/recipes/commands/"}]}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="/"><img src="/assets/favicon.svg" alt="" width="32" height="32">callgraph</a>
+  <nav class="links" aria-label="Main">
+    <details class="menu"><summary>Usage</summary><div class="menu-list"><a href="/#usage">All commands</a><a href="/locate/">locate</a><a href="/profile/">Profile</a><a href="/laravel/">Laravel &amp; Inertia</a><a href="/gen/">Generator</a><a href="/modify/">Edit (modify)</a><a href="/tokens/">Save tokens</a></div></details>
+    <details class="menu"><summary>Languages</summary><div class="menu-list"><a href="/php/">PHP</a><a href="/rust/">Rust</a><a href="/typescript/">TS / Vue</a><a href="/swift/">Swift</a><a href="/python/">Python</a><a href="/go/">Go</a><a href="/#languages">All languages</a></div></details>
+    <a href="/mcp/">MCP</a>
+    <a href="/recipes/" aria-current="page">Recipes</a>
+    <a href="/changelog/">Changelog</a>
+    <a href="https://github.com/GeRiY/callgraph">GitHub</a>
+    <a class="lang" href="/hu/recipes/commands/" hreflang="hu" lang="hu">Magyar</a>
+  </nav>
+</header>
+<main id="main">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li><a href="/recipes/">Recipes</a></li><li aria-current="page">Slash commands</li></ol></nav>
+<section class="hero page" aria-labelledby="title">
+  <div>
+    <h1 id="title">Slash commands: /where, /impact, /trace, /dead-code, /rename, /add-endpoint</h1>
+    <p class="lead">Six <code>.claude/commands/*.md</code> files. Type <code>/</code> and the name in Claude Code, and the saved prompt runs with your argument in place of <code>$ARGUMENTS</code>.</p>
+    <div class="cta">
+      <a class="btn primary" href="/recipes/install/">Install the files</a>
+      <a class="btn" href="/recipes/">All recipes</a>
+    </div>
+  </div>
+</section>
+
+<section id="where" aria-labelledby="h-where">
+  <h2 id="h-where">/where: find the place for a task</h2>
+  <p><code>locate</code> with every name and term of the task in one call, then the outline and one or two method bodies. Answers with a ranked list and does not edit.</p>
+  <p class="label">.claude/commands/where.md</p>
+<pre class="code"><code>---
+description: Find the files and methods to change for a task (callgraph locate)
+argument-hint: &lt;task, or the names and terms in it&gt;
+---
+
+Find where this is implemented: $ARGUMENTS
+
+Use the callgraph MCP tools (`mcp__callgraph__*`) if they are listed; otherwise the CLI:
+`bash &lt;skill&gt;/callgraph.sh ...` (`&lt;skill&gt;` = `.claude/skills/callgraph` or `~/.claude/skills/callgraph`).
+
+1. `locate` with every function, class, column, route, translation key and domain term from the task in ONE call
+   (add the English code name of a non-English word).
+2. The outline of the top one or two files (`&lt;file&gt;`), then `&lt;file&gt;::&lt;method&gt; --body` for the one or two methods that
+   matter. Do not read whole files.
+3. Grep only for an exact text (a log message, a config value).
+
+Answer with the ranked list `path:line  Symbol  why` and one sentence on what you would change first.
+Do not edit anything.</code></pre>
+  <p class="label">Install</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/commands/where.md https://callgraph.eu/recipes/files/where.md</code></pre>
+  <p class="label">Example</p>
+<pre class="code"><code>/where refund validation for partial payments</code></pre>
+</section>
+
+<section id="impact" aria-labelledby="h-impact">
+  <h2 id="h-impact">/impact: what does my change affect</h2>
+  <p>The git diff as changed symbols, their callers, the routes and pages they touch, and the tests to run. With no argument it looks at the working tree; give <code>staged</code> or a range such as <code>main...HEAD</code>.</p>
+  <p class="label">.claude/commands/impact.md</p>
+<pre class="code"><code>---
+description: What does my change affect? Git diff to changed symbols, callers and the tests to run
+argument-hint: "[staged | a git range such as main...HEAD]"
+---
+
+Show what the current change affects. Argument (optional): $ARGUMENTS
+
+Use the callgraph MCP tool `impact` if it is listed; otherwise the CLI: `bash &lt;skill&gt;/callgraph.sh impact ...`
+(`&lt;skill&gt;` = `.claude/skills/callgraph` or `~/.claude/skills/callgraph`).
+
+- No argument: `impact` (working tree and index against HEAD).
+- `staged`: `impact --staged`.
+- A range: `impact --diff &lt;range&gt;` (for example `--diff main...HEAD`).
+- Add `--depth 2` for callers of callers; above 400 lines use `--compact`.
+
+Then, only for the symbols that have many callers, are a route entry or changed their signature, read the method with
+`&lt;file&gt;::&lt;method&gt; --body` and its callers with `callers &lt;file&gt;::&lt;method&gt;`.
+
+Answer in this order: what changed (symbols, routes, pages); the callers worth checking as `path:line`; the tests to run
+(the `run:` line); what the output cannot see (Livewire / Filament / Blade links, props / emits, tests that go through an
+HTTP route, `?` name-only callers). Do not edit and do not run the tests.</code></pre>
+  <p class="label">Install</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/commands/impact.md https://callgraph.eu/recipes/files/impact.md</code></pre>
+  <p class="label">Example</p>
+<pre class="code"><code>/impact main...HEAD</code></pre>
+  <p>The answer of <code>impact</code> after two small edits in the pingcrm demo app (Laravel + Inertia; the <code>tests</code> line is shortened, <code>?</code> = name-only caller):</p>
+<pre class="code out"><code>impact: 2 changed symbols in 2 files · 5 callers · 1 route · tests: 1 file
+app/Http/Controllers/OrganizationsController.php
+  OrganizationsController::destroy()  L94-100  (changed L96)
+    route DELETE /organizations/{organization} (organizations.destroy)
+    callers: Edit::destroy L115?
+app/Models/Account.php
+  Account::organizations()  L15-19  (changed L17)
+    callers: ContactsController::create L41 · ContactsController::edit L88 · OrganizationsController::index L19 · OrganizationsController::store L41
+    tests (4): tests/Feature/OrganizationsTest.php::test_can_view_organizations (3 hops) · …
+run: php artisan test --filter 'test_can_filter_to_view_deleted_organizations|test_can_search_for_organizations|test_can_view_organizations|test_cannot_view_deleted_organizations'</code></pre>
+</section>
+
+<section id="trace" aria-labelledby="h-trace">
+  <h2 id="h-trace">/trace: a route end to end</h2>
+  <p>Route, middleware, action, validation rules, models, page and props in at most 30 lines, then the side effects it can cause.</p>
+  <p class="label">.claude/commands/trace.md</p>
+<pre class="code"><code>---
+description: Follow a route, action or page end to end (callgraph trace)
+argument-hint: &lt;route name | URI | Controller::method | Pages/X.vue&gt;
+---
+
+Trace this end to end: $ARGUMENTS
+
+Use the callgraph MCP tool `trace` if it is listed; otherwise the CLI: `bash &lt;skill&gt;/callgraph.sh trace &lt;target&gt;`
+(`&lt;skill&gt;` = `.claude/skills/callgraph` or `~/.claude/skills/callgraph`).
+
+1. Target: a route name as `route::&lt;name&gt;` (for example `route::events.show`), otherwise as given: a URI, `Controller::method`
+   or `Pages/X.vue`. The answer is at most 30 lines: route, middleware, action, FormRequest rules, models, Inertia page
+   and props.
+2. Side effects: `trace &lt;target&gt; --effects` (db, event -&gt; listener, queue, mail, http, cache, files, log), with
+   `file:line`; `?` means name-only.
+3. If the user also named a second point: `trace &lt;target&gt; --to &lt;other&gt;` (the call path;
+   a `must pass:` line lists the methods every path goes through, when there are such).
+4. To change it: `trace &lt;target&gt; --budget` lists what to read, in about 600 tokens.
+
+Unknown target: use the closest names the answer suggests. Answer in a few lines; do not edit anything.</code></pre>
+  <p class="label">Install</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/commands/trace.md https://callgraph.eu/recipes/files/trace.md</code></pre>
+  <p class="label">Example</p>
+<pre class="code"><code>/trace events.show</code></pre>
+</section>
+
+<section id="dead-code" aria-labelledby="h-dead-code">
+  <h2 id="h-dead-code">/dead-code: unused code, checked</h2>
+  <p>Lists methods no non-test code calls and groups of dead methods that only call each other, in PHP code (Rust too from 1.8.0). Every candidate is checked with <code>callers</code> before it is reported, and nothing is deleted.</p>
+  <p class="label">.claude/commands/dead-code.md</p>
+<pre class="code"><code>---
+description: Find unused methods and dead branches (callgraph --format unused)
+argument-hint: "[folder, default: the source folder of the project]"
+---
+
+Find dead code in: $ARGUMENTS (if empty: the project's main source folder, for example `app` or `src`).
+
+`--format unused` checks PHP code (Rust too from callgraph 1.8.0); for other languages it says so and lists nothing.
+
+Use the callgraph MCP tool `outline` with `format: unused` if it is listed; otherwise the CLI:
+`bash &lt;skill&gt;/callgraph.sh &lt;dir&gt; --format unused` (`&lt;skill&gt;` = `.claude/skills/callgraph` or `~/.claude/skills/callgraph`).
+
+1. The result lists methods no non-test code calls (high / medium confidence; `--full` adds low). Framework entry
+   points, interface implementations and dynamic calls are already skipped; test-only callers are listed apart.
+   `dead branch (N): A::x → B::y` lines are unreached methods that call each other: they go together.
+2. Check each candidate before you call it dead: `callers &lt;file&gt;::&lt;method&gt;`, and for a name that could be used as text
+   (a route action, a config value, a Blade call) `&lt;dir&gt; --strings '&lt;name&gt;'`.
+3. Answer: a table of `path:line  Symbol  confidence  evidence`, the dead branches grouped, and the ones you are not sure
+   about as a separate list.
+
+Do not delete anything. If the user then asks for it, one `modify` call per file removes a method with its docblock
+(`@@ &lt;method&gt; -`); `undo` brings it back.</code></pre>
+  <p class="label">Install</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/commands/dead-code.md https://callgraph.eu/recipes/files/dead-code.md</code></pre>
+  <p class="label">Example</p>
+<pre class="code"><code>/dead-code app/Services</code></pre>
+</section>
+
+<section id="rename" aria-labelledby="h-rename">
+  <h2 id="h-rename">/rename: project-wide rename</h2>
+  <p>A route, class, method, or a whole concept in every spelling. It runs <code>--dry</code> first, shows the summary, then renames. One <code>undo</code> reverts all files.</p>
+  <p class="label">.claude/commands/rename.md</p>
+<pre class="code"><code>---
+description: Rename a route, class, method or a whole concept across the project (callgraph rename)
+argument-hint: &lt;old&gt; &lt;new&gt;
+---
+
+Rename: $ARGUMENTS
+
+Use the callgraph MCP tool `rename` if it is listed (the write tools exist only when the server runs with `--generate`);
+otherwise the CLI: `bash &lt;skill&gt;/callgraph.sh rename ...` (`&lt;skill&gt;` = `.claude/skills/callgraph` or
+`~/.claude/skills/callgraph`).
+
+1. Pick the kind from the old name:
+   - a route name (`events.show`, a group `'profile.*'`): `rename route &lt;old&gt; &lt;new&gt;`
+   - a class (`'App\Models\Fee'`): `rename class &lt;old&gt; &lt;new&gt;` (moves the file, fixes `use`, `::class`, types)
+   - a method (`'App\Pay::charge'`): `rename method &lt;old&gt; &lt;new&gt;`
+   - a plain concept in every spelling (`post` -&gt; `article`: `Post`, `posts`, `post_id`, `PostController`, routes, pages):
+     `rename term &lt;old&gt; &lt;new&gt;`
+   If the kind is unclear, ask which one is meant.
+2. Run it first with `--dry`: it lists the files moved, the sites per file, flagged strings and, for `term`, the migration
+   it would create. Show that summary.
+3. Run it without `--dry`. `--strings` also rewrites string references (class); `--keep-table` keeps the Eloquent table name.
+4. Dynamic references (names built at run time) are only listed, never changed: show them and fix them by hand
+   (`modify`) if they are real.
+5. Run `impact` and report the tests to run. One `undo` reverts the whole rename.</code></pre>
+  <p class="label">Install</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/commands/rename.md https://callgraph.eu/recipes/files/rename.md</code></pre>
+  <p class="label">Example</p>
+<pre class="code"><code>/rename 'App\Pay::charge' bill
+/rename post article</code></pre>
+</section>
+
+<section id="add-endpoint" aria-labelledby="h-add-endpoint">
+  <h2 id="h-add-endpoint">/add-endpoint: a REST API for a model</h2>
+  <p>The <code>laravel:X[api]</code> preset writes the FormRequests, a JSON controller, the lines in <code>routes/api.php</code> and a typed client composable, and checks the client against the routes and the payload against the rules. The command looks at the model first; the fields are optional. Needs callgraph 1.8.0 or later (the <code>[api]</code> option is new there).</p>
+  <p class="label">.claude/commands/add-endpoint.md</p>
+<pre class="code"><code>---
+description: Add a REST API for a Laravel model in one step (gen laravel:Model[api]), server and client
+argument-hint: &lt;Model&gt; [field:type,field?:type ...]
+---
+
+Add a JSON API endpoint set for: $ARGUMENTS
+
+Needs callgraph 1.8.0 or later: the `[api]` option is new there (1.7.0 answers "unknown option `api`"; then write
+the Inertia feature with `laravel:&lt;Model&gt;&gt;...` or the API by hand).
+
+Use the callgraph MCP tool `generate` if it is listed (it exists only when the server runs with `--generate`);
+otherwise the CLI: `bash &lt;skill&gt;/callgraph.sh gen ...` (`&lt;skill&gt;` = `.claude/skills/callgraph` or
+`~/.claude/skills/callgraph`).
+
+1. Check it is a Laravel project (`laravel/framework` in `composer.json`) and look at the model's columns:
+   `bash &lt;skill&gt;/callgraph.sh . --format models`. Existing routes: `&lt;dir&gt; --format routes`.
+2. Build the expression. Field types: `str` (max 255), `text`, `int`, `float`, `bool`, `date`, `datetime`, `email`;
+   `name?` = optional. Example for `Contact name:str,email?:email`:
+
+   `laravel:Contact[api]&gt;index+show+create(name:str,email?:email)+edit+destroy`
+
+   Options go in the brackets: `[api,prefix=v1,client=ts]` (`client=ts|js|none`; `none` = server only).
+3. Preview with `--dry`, then run the same command without it. It writes the FormRequests, `Api/ContactController`
+   (JSON), explicit lines in `routes/api.php` and the client `resources/js/composables/useContacts.ts` (`.js`
+   in a JavaScript project; `items`, `item`, `loading`, `errors`, `load`, `get`, `create`, `update`, `remove`).
+4. Read the check lines it prints: `✓ client ↔ routes (N calls)`, `✓ payload ↔ rules (N fields)`, and any `⚠` line
+   (`⚠ model Contact not found ...`, a required column the payload does not send, no `$fillable`). If the model or its
+   migration does not exist, say so: the preset does not invent them.
+5. `undo` reverts all of its files in one step. Finish with `impact`.</code></pre>
+  <p class="label">Install</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/commands/add-endpoint.md https://callgraph.eu/recipes/files/add-endpoint.md</code></pre>
+  <p class="label">Example</p>
+<pre class="code"><code>/add-endpoint Contact name:str,email?:email</code></pre>
+</section>
+
+<section id="related" aria-labelledby="h-related">
+  <h2 id="h-related">Related</h2>
+  <div class="grid">
+    <a class="card" href="/recipes/agents/"><h3>Agents</h3><p>cg-explorer, cg-editor, cg-reviewer, cg-test-finder.</p></a>
+    <a class="card" href="/recipes/skills/"><h3>Skills and rules</h3><p>Text that makes agents reach for callgraph.</p></a>
+    <a class="card" href="/recipes/install/"><h3>Install</h3><p>Project or global, one curl line per file.</p></a>
+    <a class="card" href="/gen/"><h3>Generator &amp; rename</h3><p>gen, rename and undo in detail.</p></a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <nav class="foot" aria-label="Pages"><a href="/">Home</a> · <a href="/mcp/">MCP</a> · <a href="/php/">PHP</a> · <a href="/rust/">Rust</a> · <a href="/typescript/">TypeScript / Vue</a> · <a href="/swift/">Swift</a> · <a href="/python/">Python</a> · <a href="/go/">Go</a> · <a href="/locate/">locate</a> · <a href="/profile/">Profile</a> · <a href="/laravel/">Laravel &amp; Inertia</a> · <a href="/gen/">Generator</a> · <a href="/modify/">Edit (modify)</a> · <a href="/recipes/">Recipes</a> · <a href="/tokens/">Save tokens</a> · <a href="/changelog/">Changelog</a></nav>
+  <div>callgraph · made by <a href="https://www.linkedin.com/in/gergomakra/" rel="author me">Gergő Makra</a> · MIT license · <a href="https://github.com/GeRiY/callgraph">GitHub</a> · <a href="https://github.com/GeRiY/callgraph/releases/latest">Releases</a> · <a href="/hu/recipes/commands/" hreflang="hu" lang="hu">Magyar</a></div>
+  <div class="sub" id="privacy">Privacy: our own page counter uses no cookies — page views are counted per day (page, referring site, download clicks), no IP address, no identifiers. Google Analytics 4 (Google Ireland Ltd., data processor) runs only if you accept it: it sets cookies, IP addresses are not stored, data is kept for 2 months; <a href="#" data-consent>cookie settings</a>. The callgraph tool sends one anonymous count a day (version, platform, three yes/no flags; no ID, no IP stored; off: CALLGRAPH_COUNT=0 or DO_NOT_TRACK=1). Controller: Makra Gergő, mgeri1993@gmail.com.</div>
+</footer>
+</div>
+<script>
+// nyelv-menü: kívül kattintásra / Escape-re bezárul (JS nélkül is működik)
+document.addEventListener('click', function (e) {
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { d.open = false; d.querySelector('summary').focus(); });
+});
+</script>
+<script>
+(function(){try{var u="https://telemetry.callgraph.eu/hit",r="";
+try{var h=new URL(document.referrer).hostname;if(h&&h.indexOf("callgraph.eu")<0)r=h.toLowerCase()}catch(e){}
+try{var q=new URLSearchParams(location.search),t=q.get("ref")||q.get("utm_source");if(t)r=t.toLowerCase().replace(/[^a-z0-9.-]/g,"").slice(0,64)}catch(e){}
+function s(e){var d=JSON.stringify({p:location.pathname.toLowerCase().slice(0,80),r:r,e:e});
+if(navigator.sendBeacon)navigator.sendBeacon(u,d);else fetch(u,{method:"POST",body:d,keepalive:true,mode:"no-cors"})}
+s("view");document.addEventListener("click",function(ev){var a=ev.target.closest&&ev.target.closest("a");
+if(a&&/github\.com\/GeRiY\/callgraph\/releases/.test(a.href))s("download")})}catch(e){}})();
+</script>
+<script>
+// másoló gomb a parancs- és konfig-blokkokon (JS nélkül a blokk ugyanúgy olvasható)
+if (navigator.clipboard) document.querySelectorAll('pre.code:not(.out)').forEach(function (pre) {
+  var wrap = document.createElement('div'); wrap.className = 'copywrap';
+  pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+  var b = document.createElement('button'); b.type = 'button'; b.className = 'copy';
+  b.textContent = "Copy"; b.setAttribute('aria-label', "Copy code to clipboard"); wrap.appendChild(b);
+  b.addEventListener('click', function () {
+    navigator.clipboard.writeText(pre.innerText.replace(/\n$/, '')).then(function () {
+      b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1600);
+    });
+  });
+});
+</script>
+<script src="/assets/consent.js" defer></script>
+</body>
+</html>

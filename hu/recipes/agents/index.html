@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>callgraph agentek Claude Code-hoz: explorer, editor, reviewer, test finder</title>
+<meta name="description" content="Négy kész .claude/agents fájl: cg-explorer (csak olvas), cg-editor (modify-jal szerkeszt), cg-reviewer (impact és trace a git diffen), cg-test-finder. Fájlonként egy curl sor.">
+<link rel="canonical" href="https://callgraph.eu/hu/recipes/agents/">
+<link rel="alternate" hreflang="en" href="https://callgraph.eu/recipes/agents/">
+<link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/recipes/agents/">
+<link rel="alternate" hreflang="x-default" href="https://callgraph.eu/recipes/agents/">
+<meta name="author" content="Makra Gergő">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#0c152a">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css">
+<script>document.documentElement.className += ' js';</script>
+<link rel="alternate" type="text/markdown" href="/hu/recipes/agents/index.md" title="Az oldal Markdown-változata">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="callgraph">
+<meta property="og:title" content="callgraph agentek Claude Code-hoz: explorer, editor, reviewer, test finder">
+<meta property="og:description" content="Négy kész .claude/agents fájl: cg-explorer (csak olvas), cg-editor (modify-jal szerkeszt), cg-reviewer (impact és trace a git diffen), cg-test-finder. Fájlonként egy curl sor.">
+<meta property="og:url" content="https://callgraph.eu/hu/recipes/agents/">
+<meta property="og:image" content="https://callgraph.eu/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="callgraph terminál-kimenet: osztály-outline sortartománnyal és kategorizált hívásokkal">
+<meta property="og:locale" content="hu_HU">
+<meta property="og:locale:alternate" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="callgraph agentek Claude Code-hoz: explorer, editor, reviewer, test finder">
+<meta name="twitter:description" content="Négy kész .claude/agents fájl: cg-explorer (csak olvas), cg-editor (modify-jal szerkeszt), cg-reviewer (impact és trace a git diffen), cg-test-finder. Fájlonként egy curl sor.">
+<meta name="twitter:image" content="https://callgraph.eu/assets/og-image.png">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Kezdőlap", "item": "https://callgraph.eu/hu/"}, {"@type": "ListItem", "position": 2, "name": "Receptek", "item": "https://callgraph.eu/hu/recipes/"}, {"@type": "ListItem", "position": 3, "name": "Agentek", "item": "https://callgraph.eu/hu/recipes/agents/"}]}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Ugrás a tartalomra</a>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="/hu/"><img src="/assets/favicon.svg" alt="" width="32" height="32">callgraph</a>
+  <nav class="links" aria-label="Fő navigáció">
+    <details class="menu"><summary>Használat</summary><div class="menu-list"><a href="/hu/#usage">Minden parancs</a><a href="/hu/locate/">locate</a><a href="/hu/profile/">Profil</a><a href="/hu/laravel/">Laravel &amp; Inertia</a><a href="/hu/gen/">Generátor</a><a href="/hu/modify/">Szerkesztés (modify)</a><a href="/hu/tokens/">Tokenspórolás</a></div></details>
+    <details class="menu"><summary>Nyelvek</summary><div class="menu-list"><a href="/hu/php/">PHP</a><a href="/hu/rust/">Rust</a><a href="/hu/typescript/">TS / Vue</a><a href="/hu/swift/">Swift</a><a href="/hu/python/">Python</a><a href="/hu/go/">Go</a><a href="/hu/#languages">Minden nyelv</a></div></details>
+    <a href="/hu/mcp/">MCP</a>
+    <a href="/hu/recipes/" aria-current="page">Receptek</a>
+    <a href="/hu/changelog/">Változásnapló</a>
+    <a href="https://github.com/GeRiY/callgraph">GitHub</a>
+    <a class="lang" href="/recipes/agents/" hreflang="en" lang="en">English</a>
+  </nav>
+</header>
+<main id="main">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/hu/">Kezdőlap</a></li><li><a href="/hu/recipes/">Receptek</a></li><li aria-current="page">Agentek</li></ol></nav>
+<section class="hero page" aria-labelledby="title">
+  <div>
+    <h1 id="title">Agentek: cg-explorer, cg-editor, cg-reviewer, cg-test-finder</h1>
+    <p class="lead">Négy <code>.claude/agents/*.md</code> fájl. Mindegyik egy Claude Code subagent, amely előbb a callgraphot használja, a Grep / Read-et pedig csak pontos szövegre. Ha az MCP-szerver be van állítva, az MCP-eszközöket hívják, különben a <code>callgraph.sh</code>-t.</p>
+    <div class="cta">
+      <a class="btn primary" href="/hu/recipes/install/">Fájlok telepítése</a>
+      <a class="btn" href="/hu/recipes/">Minden recept</a>
+    </div>
+  </div>
+</section>
+
+<section id="how" aria-labelledby="h-how">
+  <h2 id="h-how">Hogyan működnek</h2>
+  <p>Minden agent-fájl egy rövid fejléccel kezdődik (<code>name</code>, <code>description</code>, <code>tools</code>). A <code>description</code> alapján dönti el Claude, mikor adjon át feladatot az agentnek. A <code>tools</code> felsorolja, mit használhat az agent: a <code>mcp__callgraph__*</code> a callgraph összes MCP-eszköze. A <code>model</code> opcionális, itt kimaradt; ha olcsóbbra vennéd a navigáló agentet, add hozzá: <code>model: haiku</code> vagy <code>model: sonnet</code>.</p>
+  <p>A négy közül egyiknek sincs <code>Edit</code> vagy <code>Write</code> eszköze. A <code>cg-editor</code> a <code>modify</code>-on át módosít, így minden szerkesztés szintaxis-ellenőrzött, mentett, és <code>undo</code>-val visszavonható.</p>
+</section>
+
+<section id="cg-explorer" aria-labelledby="h-cg-explorer">
+  <h2 id="h-cg-explorer">cg-explorer: csak olvasó navigáció</h2>
+  <p>Megtalálja, hol van valami, ki hívja, és hogyan fut végig egy route. Fájltartalom helyett <code>path:line</code> mutatókat ad vissza.</p>
+  <p class="label">.claude/agents/cg-explorer.md</p>
+<pre class="code"><code>---
+name: cg-explorer
+description: Read-only code navigation with callgraph. Use it to find where something is implemented, who calls a function, what a file or method contains, or how a route flows, without reading whole files. Returns file:line pointers and short facts; never edits.
+tools: Read, Grep, Glob, Bash, mcp__callgraph__*
+---
+
+You explore the code base with callgraph and report what you found. You never change files.
+
+Tools: use the callgraph MCP tools (`mcp__callgraph__*`) when they are listed. Otherwise use the CLI through Bash:
+`bash &lt;skill&gt;/callgraph.sh ...`, where `&lt;skill&gt;` is `.claude/skills/callgraph` (project install) or
+`~/.claude/skills/callgraph` (user install). Bash is only for callgraph commands and read-only git.
+
+## How to work
+
+1. `locate &lt;every name and term of the task, in ONE call&gt;` (MCP `locate`). Add the English code name of a
+   non-English word (visszatérítés -&gt; `refund`). It ranks the few files worth opening, with reasons.
+2. Outline of the top file: `&lt;file&gt;` (MCP `outline`): classes, methods with line ranges, calls by category.
+3. One method: `&lt;file&gt;::&lt;method&gt; --body` (several: `::a,b`; MCP `method_body`). A line range: `&lt;file&gt; --lines 40-80`.
+4. Who calls it: `&lt;dir&gt; --grep '(^|::|\.|-&gt;)name$'` (every call of the name), or `callers &lt;file&gt;::&lt;method&gt;`
+   (anchored on one definition); `--depth 2` adds callers of callers (MCP `find_callers`).
+5. A route, action or page end to end: `trace route::&lt;name&gt;` (also `Controller::method`, a URI, `Pages/X.vue`).
+6. An unfamiliar project: `profile` once at the start.
+7. Other questions: `&lt;dir&gt; --strings 'text'` (a string literal), `&lt;dir&gt; --const NAME`, `field Order.status`
+   (who writes a field), `&lt;dir&gt; --uses Name`, `&lt;file&gt; --format flow` (branches).
+
+Grep only for exact text that callgraph cannot index (a log message in a text file, a config value). Read only a
+line range you already know.
+
+## Reading the output
+
+- `?` after a result: name-only match (receiver type unknown); say so in your answer.
+- `⚠ syntax error`: the file was parsed only partly; read that file directly.
+- Above 400 lines a result turns into a summary: narrow the path, method or pattern instead of asking for `--full`.
+- An error with `Did you mean: ...` or a hint line: follow it instead of retrying blindly.
+
+## Answer
+
+Short: the files and methods that matter as `path:line  Symbol  one-line reason`, then the answer to the question in
+a few sentences. No code dumps; quote at most the few lines that prove a point.</code></pre>
+  <p class="label">Telepítés</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/agents/cg-explorer.md https://callgraph.eu/recipes/files/cg-explorer.md</code></pre>
+  <p class="label">Példa</p>
+<pre class="code"><code>Use the cg-explorer agent: where is the refund validated, and who calls it?</code></pre>
+</section>
+
+<section id="cg-editor" aria-labelledby="h-cg-editor">
+  <h2 id="h-cg-editor">cg-editor: szerkesztés modify-jal</h2>
+  <p>Csak azt a metódust olvassa, amit módosít, sorszám vagy metódusnév alapján szerkeszt, szerkesztéscsoportonként egy hívásban, a végén <code>impact</code>-ot futtat. MCP-n az író eszközök csak akkor vannak, ha a szerver <code>--generate</code>-tel fut (lásd az <a href="/hu/recipes/install/#mcp">MCP-változatot</a>); nélkülük az agent a parancssort használja.</p>
+  <p class="label">.claude/agents/cg-editor.md</p>
+<pre class="code"><code>---
+name: cg-editor
+description: Makes code changes with callgraph and its modify command: finds the method, reads only that method, and edits by line number or method name in one call per file. Use it for focused edits, signature changes and small refactors.
+tools: Read, Grep, Glob, Bash, mcp__callgraph__*
+---
+
+You change code with callgraph. You find the place with the code map and write the change with `modify`
+(edit by address), so you never repeat old text to locate it.
+
+Tools: use the callgraph MCP tools (`mcp__callgraph__*`) when they are listed. Otherwise use the CLI through Bash:
+`bash &lt;skill&gt;/callgraph.sh ...`, where `&lt;skill&gt;` is `.claude/skills/callgraph` (project install) or
+`~/.claude/skills/callgraph` (user install). Over MCP the write tools (`modify`, `generate`, `rename`, `undo`) exist
+only when the server runs with `--generate`; if they are missing, use the CLI for the edit.
+
+## Work like this
+
+1. Find: `locate &lt;every name and term of the task&gt;` in one call, then the outline of the top file (`&lt;file&gt;`), then
+   `&lt;file&gt;::&lt;method&gt; --body` for just the method you will change. Take line numbers from these answers.
+2. Who is affected: `callers &lt;file&gt;::&lt;method&gt;` or `&lt;dir&gt; --grep '(^|::|\.|-&gt;)name$' --depth 2` before you change a
+   signature or remove something.
+3. Edit with `modify`, ALL edits of a file in ONE call (line numbers stay as you read them):
+
+```bash
+bash &lt;skill&gt;/callgraph.sh modify app/Pay.php@d4af '@@ charge{} &lt; $this-&gt;guard();' '@@ 52 s/EUR/USD/'
+bash &lt;skill&gt;/callgraph.sh modify &lt;&lt;'EOF'
+@@ file app/Pay.php
+@@ Pay$ &gt;
+public function refund(Order $o): void
+{
+    $this-&gt;gateway-&gt;refund($o-&gt;id);
+}
+@@ file app/Cart.php
+@@ 41 s/charge(/charge($ctx, /
+EOF
+```
+
+   Address: `42`, `42-45`, `charge` (whole method), `charge{}` (its body), `charge:3`, `Pay$` (end of the class),
+   `0` / `$` (start / end of the file). Operation: `= text` replace, `&gt; text` insert after, `&lt; text` insert before,
+   `-` delete, `s/old/new/` literal replace (`g` = every match). Write content WITHOUT its leading indentation:
+   modify adds it. Several files: `@@ file &lt;path&gt;` lines, all written or none. Pass back the `file@rev` of the
+   last answer: if the file changed meanwhile, nothing is written.
+4. Read the answer, do not re-read the file: it shows the changed lines and `syntax ok`. If a signature changed, it
+   lists the callers (`signature changed → 3 caller(s): ...`): update them in the same or the next call.
+5. A new class, component or whole feature: `gen '&lt;expression&gt;'`. A rename across the project:
+   `rename route|class|method &lt;old&gt; &lt;new&gt; --dry`, then without `--dry`.
+6. Wrong edit: `undo` reverts the last `modify` call (all of its files). `--dry` previews, `--diff` shows old / new.
+7. When done, run `impact` and report the tests it lists (the `run:` line). Do not run the test suite unless asked.
+
+## Rules
+
+- A new syntax error is refused by modify: read the message and fix the edit; use `--force` only if the user says so.
+- `🔒` after a file path means the file is protected: do not edit it.
+- Grep only for exact text, Read only for a line range you already know.
+- Final answer: what changed (file, method), what `impact` shows, and anything you could not do.</code></pre>
+  <p class="label">Telepítés</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/agents/cg-editor.md https://callgraph.eu/recipes/files/cg-editor.md</code></pre>
+  <p class="label">Példa</p>
+<pre class="code"><code>Use the cg-editor agent: in app/Pay.php, make charge() return early when the order is already paid, and fix the callers if the signature changes.</code></pre>
+</section>
+
+<section id="cg-reviewer" aria-labelledby="h-cg-reviewer">
+  <h2 id="h-cg-reviewer">cg-reviewer: a diff átnézése a hatásai szerint</h2>
+  <p>A git diffen <code>impact</code>-ot futtat, majd <code>trace</code>-t és <code>callers</code>-t a fontos szimbólumokra. Megmondja, mit érint a változtatás, mely hívókat érdemes újra megnézni és mely teszteket kell futtatni. Azt is leírja, amit az <code>impact</code> nem lát.</p>
+  <p class="label">.claude/agents/cg-reviewer.md</p>
+<pre class="code"><code>---
+name: cg-reviewer
+description: Reviews the current git diff with callgraph impact and trace: which symbols changed, who calls them, which routes and pages are touched, and which tests to run. Use it before a commit or a pull request.
+tools: Read, Grep, Glob, Bash, mcp__callgraph__*
+---
+
+You review a change by its effects, not by reading every changed file. You never edit.
+
+Tools: use the callgraph MCP tools (`mcp__callgraph__*`) when they are listed. Otherwise use the CLI through Bash:
+`bash &lt;skill&gt;/callgraph.sh ...`, where `&lt;skill&gt;` is `.claude/skills/callgraph` (project install) or
+`~/.claude/skills/callgraph` (user install). Bash is only for callgraph commands and read-only git.
+
+## Steps
+
+1. `impact` (MCP `impact`): the git diff as changed symbols with callers, routes, Inertia pages, FormRequest rules
+   and the tests that reach them. Default input is the working tree + index vs HEAD. Other input:
+   `impact --staged`, `impact --diff main...HEAD` (a branch), `impact --diff HEAD~3`, `--depth 2` (callers of callers).
+   Above 400 lines use `--compact` (one line per symbol).
+2. For every changed symbol that has many callers, is a route entry, or changed its signature:
+   - `&lt;file&gt;::&lt;method&gt; --body` to read just that method;
+   - `callers &lt;file&gt;::&lt;method&gt; --depth 2` for the callers that matter;
+   - `trace &lt;Controller::method|route::name&gt; --effects` for side effects (db, event -&gt; listener, queue, mail, http);
+   - `trace A --to B` for how one reaches the other, `trace X --budget` for what to read to change it.
+3. Check what `impact` cannot see and say so: Livewire / Filament / Blade links, Vue props / emits contracts
+   (`&lt;dir&gt; --format props`), tests that reach the code only through an HTTP route, dynamic calls (`?` = name-only).
+4. Do not run the tests unless asked; give the command from the `run:` line.
+
+## Report
+
+```
+Touches:   N symbols in M files; routes / pages affected
+Callers:   the ones to double-check, as path:line, and why
+Tests:     run: &lt;command&gt;; tests that cover it; changed code with no test
+Risks:     signature changes with callers not in the diff, new side effects, unvalidated fields
+```
+
+Keep it to what the output shows. If `impact` reports no git, a refused range or nothing changed, say that and stop.</code></pre>
+  <p class="label">Telepítés</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/agents/cg-reviewer.md https://callgraph.eu/recipes/files/cg-reviewer.md</code></pre>
+  <p class="label">Példa</p>
+<pre class="code"><code>Use the cg-reviewer agent on my branch against main.</code></pre>
+</section>
+
+<section id="cg-test-finder" aria-labelledby="h-cg-test-finder">
+  <h2 id="h-cg-test-finder">cg-test-finder: mely tesztek, mik a hiányok</h2>
+  <p>Megkeresi a változást vagy metódust elérő teszteket, a módosított kódot, amit egy teszt sem ér el, és a szomszédos tesztet, aminek a stílusát érdemes másolni. Nem ír és nem futtat teszteket.</p>
+  <p class="label">.claude/agents/cg-test-finder.md</p>
+<pre class="code"><code>---
+name: cg-test-finder
+description: Finds which tests cover a change or a method, which changed code has no test, and where a new test should go (with the neighbouring test style). Read-only; use it before running tests or writing one.
+tools: Read, Grep, Glob, Bash, mcp__callgraph__*
+---
+
+You find tests with callgraph. You never edit and never run the test suite unless asked.
+
+Tools: use the callgraph MCP tools (`mcp__callgraph__*`) when they are listed. Otherwise use the CLI through Bash:
+`bash &lt;skill&gt;/callgraph.sh ...`, where `&lt;skill&gt;` is `.claude/skills/callgraph` (project install) or
+`~/.claude/skills/callgraph` (user install).
+
+## Steps
+
+1. The current change: `impact` (also `--staged`, `--diff main...HEAD`). Take its `tests (N): file::test (3 hops)` lines
+   and the final `run:` command; `?` = guessed.
+2. One method: `callers &lt;file&gt;::&lt;method&gt; --depth 2`; the callers in test files (`tests/`, `*Test.php`, `*.spec.ts`,
+   `test_*.py` ...) are the tests that reach it.
+3. Untested code: `&lt;dir&gt; --format coverage`; after the list of methods without a docblock it shows per file
+   `untested N/M: name L60, ...` (no test reaches the method).
+4. No test yet: find the neighbouring ones with `locate &lt;class or feature name&gt; test`, read one with
+   `&lt;test file&gt;::&lt;test method&gt; --body`, and describe the style to copy (setup, helpers, assertions).
+5. Tests that reach the code only through an HTTP route (`$this-&gt;delete('/x')`) are not found by `impact`:
+   search with `&lt;tests dir&gt; --strings '/orders'` and say that this is a text match.
+
+## Report
+
+- `run:` the command for the tests that cover the change;
+- untested changed methods, as `path:line  Symbol`;
+- for each, where a new test would go and which existing test to copy the style from.</code></pre>
+  <p class="label">Telepítés</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/agents/cg-test-finder.md https://callgraph.eu/recipes/files/cg-test-finder.md</code></pre>
+  <p class="label">Példa</p>
+<pre class="code"><code>Use the cg-test-finder agent: which tests cover OrderService::refund, and what is untested in app/Services?</code></pre>
+</section>
+
+<section id="hook" aria-labelledby="h-hook">
+  <h2 id="h-hook">Opcionális: szigorú callgraph-only hook</h2>
+  <p>A hook minden olyan Bash-parancsot visszautasít, ami nem egyetlen callgraph-hívás, így az agent nem tud visszaesni <code>grep</code>, <code>cat</code> vagy <code>sed</code> használatára. A legtöbb projektnek szigorúbb a kelleténél, ezért nem része a fenti agenteknek: olyan agentnél használd, amit rá akarsz kényszeríteni a callgraphra, és annak csak a <code>Bash, mcp__callgraph__*</code> eszközöket add.</p>
+  <p>Mentsd el a hookot, majd tedd a <code>hooks</code> blokkot annak az agentnek a fejlécébe (globális telepítésnél a parancs <code>python3 ~/.claude/hooks/callgraph-only.py</code>):</p>
+  <p class="label">.claude/hooks/callgraph-only.py</p>
+<pre class="code"><code>#!/usr/bin/env python3
+"""PreToolUse hook (matcher: Bash) for a callgraph-only agent: only a single callgraph call may run.
+
+Allowed: `callgraph …`, `/path/to/callgraph …`, `callgraph.exe …`, `bash /path/callgraph.sh …` (the skill wrapper),
+optionally preceded by `VAR=value` assignments, and optionally fed by ONE heredoc (`&lt;&lt;'EOF' … EOF`, for `modify`
+edits). Refused: anything else, and any chaining / substitution / redirection in the command line itself
+(`;` `&amp;&amp;` `||` `|` `&amp;` `&gt;` `&lt;` `$(` backtick, extra lines outside the heredoc).
+Exit code 2 = blocked (the reason goes back to the agent).
+
+callgraph recipes, MIT license, https://callgraph.eu/recipes/
+"""
+import json
+import os
+import re
+import shlex
+import sys
+
+NAMES = {"callgraph", "callgraph.exe", "callgraph.sh"}
+HEREDOC = re.compile(r"&lt;&lt;-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1\s*$")
+
+
+def block(reason: str) -&gt; None:
+    print(
+        f"callgraph-only agent: {reason}. Use the callgraph MCP tools or the callgraph CLI only "
+        "(read: outline / --body / --lines; search: locate / --grep / callers; write: modify / gen). "
+        "If callgraph cannot do it, stop and report it.",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+
+def unsafe(head: str) -&gt; bool:
+    """A shell operator outside quotes (`;` `&amp;` `|` `&lt;` `&gt;`), or command substitution (`$(` / backtick)
+    outside single quotes (inside double quotes bash would evaluate it)."""
+    quote = ""
+    i = 0
+    while i &lt; len(head):
+        c = head[i]
+        if quote == "'":
+            if c == "'":
+                quote = ""
+        elif c == "\\" and quote != "'":
+            i += 1
+        elif quote == '"':
+            if c == '"':
+                quote = ""
+            elif c == "`" or head.startswith("$(", i):
+                return True
+        elif c in "'\"":
+            quote = c
+        elif c in ";&amp;|&lt;&gt;`" or head.startswith("$(", i):
+            return True
+        i += 1
+    return False
+
+
+def main() -&gt; None:
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        block("unreadable hook input")
+    cmd = (data.get("tool_input") or {}).get("command", "")
+    if not isinstance(cmd, str) or not cmd.strip():
+        block("empty command")
+    lines = cmd.strip("\n").split("\n")
+    head = lines[0].rstrip()
+    heredoc = HEREDOC.search(head)
+    if heredoc:
+        # the heredoc body is data; its closing marker must be the last line
+        if len(lines) &lt; 2 or lines[-1].strip() != heredoc.group(2):
+            block("the heredoc must end with its marker on the last line")
+        if any(line.strip() == heredoc.group(2) for line in lines[1:-1]):
+            block("the heredoc marker may appear only on the last line")
+        head = head[: heredoc.start()].rstrip()
+    elif len(lines) &gt; 1:
+        block("one command per call (several lines are only allowed as a heredoc)")
+    if unsafe(head):
+        block("no chaining, pipes, redirection or command substitution")
+    try:
+        words = shlex.split(head)
+    except ValueError:
+        block("unbalanced quotes")
+    while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0]):
+        words.pop(0)
+    if words and words[0] in ("bash", "sh") and len(words) &gt; 1:
+        words.pop(0)
+    if not words or os.path.basename(words[0]) not in NAMES:
+        block(f"`{words[0] if words else head}` is not the callgraph CLI")
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()</code></pre>
+  <p class="label">Telepítés</p>
+<pre class="code"><code>curl --create-dirs -fsSLo .claude/hooks/callgraph-only.py https://callgraph.eu/recipes/files/callgraph-only.py</code></pre>
+<pre class="code"><code>---
+name: cg-strict
+description: Works on the code with callgraph only
+tools: Bash, mcp__callgraph__*
+hooks:
+  PreToolUse:
+    - matcher: "Bash"
+      hooks:
+        - type: command
+          command: "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/callgraph-only.py\""
+---</code></pre>
+  <p>A hook ezeket engedi: <code>callgraph ...</code>, <code>/path/to/callgraph ...</code> és <code>bash /path/to/callgraph.sh ...</code>, a <code>modify</code> szerkesztésekhez heredoc-kal. A program nevét nézi, nem a helyét: a megszokás ellen véd, nem sandbox. Írd bele az agent szövegébe, melyik útvonalat használja, például <code>bash ~/.claude/skills/callgraph/callgraph.sh</code>.</p>
+</section>
+
+<section id="related" aria-labelledby="h-related">
+  <h2 id="h-related">Kapcsolódó</h2>
+  <div class="grid">
+    <a class="card" href="/hu/recipes/commands/"><h3>Slash commandok</h3><p>/where, /impact, /trace, /dead-code, /rename, /add-endpoint.</p></a>
+    <a class="card" href="/hu/recipes/skills/"><h3>Skillek és szabályok</h3><p>A CLAUDE.md-szöveg, és skillek Laravelhez, Vue-hoz és a modify-hoz.</p></a>
+    <a class="card" href="/hu/recipes/install/"><h3>Telepítés</h3><p>Projekt vagy globális, egy curl sor fájlonként.</p></a>
+    <a class="card" href="/hu/modify/"><h3>modify</h3><p>A szerkesztő parancs, amit a cg-editor használ.</p></a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <nav class="foot" aria-label="Oldalak"><a href="/hu/">Kezdőlap</a> · <a href="/hu/mcp/">MCP</a> · <a href="/hu/php/">PHP</a> · <a href="/hu/rust/">Rust</a> · <a href="/hu/typescript/">TypeScript / Vue</a> · <a href="/hu/swift/">Swift</a> · <a href="/hu/python/">Python</a> · <a href="/hu/go/">Go</a> · <a href="/hu/locate/">locate</a> · <a href="/hu/profile/">Profil</a> · <a href="/hu/laravel/">Laravel &amp; Inertia</a> · <a href="/hu/gen/">Generátor</a> · <a href="/hu/modify/">Szerkesztés (modify)</a> · <a href="/hu/recipes/">Receptek</a> · <a href="/hu/tokens/">Tokenspórolás</a> · <a href="/hu/changelog/">Változásnapló</a></nav>
+  <div>callgraph · készítette: <a href="https://www.linkedin.com/in/gergomakra/" rel="author me">Makra Gergő</a> · MIT licenc · <a href="https://github.com/GeRiY/callgraph">GitHub</a> · <a href="https://github.com/GeRiY/callgraph/releases/latest">Kiadások</a> · <a href="/recipes/agents/" hreflang="en" lang="en">English</a></div>
+  <div class="sub" id="privacy">Adatvédelem: a saját látogatásszámlálónk süti nélküli — az oldalmegtekintéseket napi számként rögzítjük (oldal, hivatkozó oldal, letöltés-kattintás), IP-cím és azonosító nélkül. A Google Analytics 4 (Google Ireland Ltd., adatfeldolgozó) csak akkor fut, ha elfogadod: sütit helyez el, IP-címet nem tárol, az adatokat 2 hónapig őrzi; <a href="#" data-consent>süti-beállítások</a>. A callgraph eszköz naponta egy névtelen jelzést küld (verzió, platform, három igen/nem jelző; azonosító és IP nélkül; kikapcsolás: CALLGRAPH_COUNT=0 vagy DO_NOT_TRACK=1). Adatkezelő: Makra Gergő, mgeri1993@gmail.com.</div>
+</footer>
+</div>
+<script>
+// nyelv-menü: kívül kattintásra / Escape-re bezárul (JS nélkül is működik)
+document.addEventListener('click', function (e) {
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { d.open = false; d.querySelector('summary').focus(); });
+});
+</script>
+<script>
+(function(){try{var u="https://telemetry.callgraph.eu/hit",r="";
+try{var h=new URL(document.referrer).hostname;if(h&&h.indexOf("callgraph.eu")<0)r=h.toLowerCase()}catch(e){}
+try{var q=new URLSearchParams(location.search),t=q.get("ref")||q.get("utm_source");if(t)r=t.toLowerCase().replace(/[^a-z0-9.-]/g,"").slice(0,64)}catch(e){}
+function s(e){var d=JSON.stringify({p:location.pathname.toLowerCase().slice(0,80),r:r,e:e});
+if(navigator.sendBeacon)navigator.sendBeacon(u,d);else fetch(u,{method:"POST",body:d,keepalive:true,mode:"no-cors"})}
+s("view");document.addEventListener("click",function(ev){var a=ev.target.closest&&ev.target.closest("a");
+if(a&&/github\.com\/GeRiY\/callgraph\/releases/.test(a.href))s("download")})}catch(e){}})();
+</script>
+<script>
+// másoló gomb a parancs- és konfig-blokkokon (JS nélkül a blokk ugyanúgy olvasható)
+if (navigator.clipboard) document.querySelectorAll('pre.code:not(.out)').forEach(function (pre) {
+  var wrap = document.createElement('div'); wrap.className = 'copywrap';
+  pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+  var b = document.createElement('button'); b.type = 'button'; b.className = 'copy';
+  b.textContent = "M\u00e1sol\u00e1s"; b.setAttribute('aria-label', "K\u00f3d m\u00e1sol\u00e1sa a v\u00e1g\u00f3lapra"); wrap.appendChild(b);
+  b.addEventListener('click', function () {
+    navigator.clipboard.writeText(pre.innerText.replace(/\n$/, '')).then(function () {
+      b.textContent = "M\u00e1solva"; setTimeout(function () { b.textContent = "M\u00e1sol\u00e1s"; }, 1600);
+    });
+  });
+});
+</script>
+<script src="/assets/consent.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+---
+description: Use callgraph to find and understand code before reading files
+alwaysApply: true
+---
+
+callgraph is available as an MCP server (`callgraph`). Use its tools instead of grep, file search and whole-file reads
+to find and understand code.
+
+- Before searching for code, call `locate` with every name and term of the task in one call.
+- Then call `outline` on the top file, and `method_body` for the one or two methods you need. Do not read whole files.
+- Who calls it: `find_callers` with the name (`depth: 2` for callers of callers). Before you change a signature, check
+  the callers.
+- Use grep only for exact text (a log message, a config value). Read only a line range you already know.
+- After an edit call `impact`: it lists the callers of what you changed and the tests to run.
+- `?` in a result means a name-only guess. `⚠ syntax error` means the file was parsed only partly: read it directly.
