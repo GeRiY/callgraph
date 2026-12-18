@@ -5,6 +5,47 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+### Added
+
+- **`search kind=strings` also finds CSS custom properties, import paths and CSS rules:** `--z-modal` lists the
+  definition and the `var(--z-modal)` uses in css / scss / less files and Vue `<style>` blocks; an import path is
+  listed with kind `import`; a class name lists its CSS rules with kind `css` (from `.css` files and Vue `<style>`
+  blocks). An empty strings search points to the name when it exists as a key / identifier (use `kind=uses`).
+- **`outline` of a `.vue` file lists its `<style>` blocks:** scoped / lang, with the selectors and their line numbers.
+- **`find_callers` with only a file path:** for a `.vue` component (or any file) it lists the files that import,
+  register or render it. It was an error before.
+- **`modify` replaces a whole file:** `@@ * =` (or `@@ all =`) replaces the entire file with the new text.
+- **`gen` `vue:` accepts more:** `props:name:T` and `emits:name`, and script members directly under `vue:Name>`
+  without `(script>…)`. A grammar error now shows a full working example.
+
+### Changed
+
+- **`search kind=strings` output is capped on every path:** at most 40 matches per file and 120 in total, with a
+  `… N more` line (one file used to print 600 lines). Strings that differ only in digits collapse into one line
+  (`L2-L601 ×600 "Sample label #"`). New `limit` parameter (CLI `--limit N`). `--strings` without a path searches the
+  project root.
+- **`search kind=uses` is more exact on JS / TS / Vue:** `obj.prop` resolves JS object members (key, reads, writes,
+  destructuring); a bare name lists def / import / register (components, `app.component`) / tpl (template tag) / call /
+  read rows; names match as a whole (`XyzCard` does not match `Card`); a closing line counts the remaining name-only
+  references. A project without PHP no longer gets a PHP message.
+- **MCP `--auto-update` no longer blocks server startup:** the new version used to download before the server
+  answered, which could exceed the client's MCP startup timeout and make the tools disappear ("No such tool"). The
+  update now downloads in the background and takes effect when the MCP server restarts; the tool replies show a
+  one-time notice. The `project` parameter accepts an existing absolute directory path.
+- **A glob passed as the MCP `outline` path suggests `locate '<glob>'`.**
+
+### Fixed
+
+- **`locate` matches file names:** a file-name pattern or glob (`*Samples.js`, `Samples.js`, `src/**/Foo.vue`) used to
+  return "no match"; it now lists the matching files, the exact `Name.ext` first.
+- **`search kind=uses` with a pattern starting with `--` or containing a space** no longer returns only a CLI usage
+  line.
+- **`gen` checks `raw{…}` in `.vue` / `.html` files as a component:** only the `<script>` block is checked as JS / TS,
+  not the whole text as JSX. Raw text in `.blade.php` is not PHP-checked.
+- **`modify` refuses likely mistakes:** a range replace is refused when the lines right after the range repeat the end
+  of the new text ("the range may end too early"; `--force` writes anyway), and a line that looks like an operation
+  (`s/…/…/` etc.) without an address is refused instead of being written into the file as text.
+
 ## [1.8.0] — 2026-12-18
 
 ### Added
