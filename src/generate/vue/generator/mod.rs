@@ -165,10 +165,10 @@ impl<'a> VueGenerator<'a> {
 
     fn run_inner(&self, request: &GenRequest) -> GenResult<Output> {
         // `--write x.vue|x.html 'raw{<…>}'`: kész fájlszöveg, nem script-tag — a fájl-ellenőrzés (SFC / HTML) fut rá
-        if let Target::Write { file } = &request.target {
-            if let Some(text) = whole_file_raw(&request.expr, file) {
-                return self.write_verbatim(file, text, request.mode);
-            }
+        if let Target::Write { file } = &request.target
+            && let Some(text) = whole_file_raw(&request.expr, file)
+        {
+            return self.write_verbatim(file, text, request.mode);
         }
         // HTML: `html:` fejű kifejezés vagy `.html` / `.htm` cél
         if super::html_gen::wants_html(request) {
