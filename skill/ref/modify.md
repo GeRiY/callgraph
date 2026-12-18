@@ -26,6 +26,7 @@ starts with `@@` is written `\@@`).
 - **where:** `42` · `42-45` · `charge` / `Pay::charge` (whole method, signature to closing brace) · `charge{}` (its body)
   · `charge:3` / `charge:3-5` (lines counted from the method's first line) · `Pay$` (end of class: a new member)
   · `0` / `$` (start / end of file).
+  · `*` / `all` (the whole file: replace it entirely, e.g. a new `.vue` over its skeleton; a method named `all` needs `Class::all`).
   · `1-$` (to the end of file; a range end past EOF is clamped with a note) · `/regex/` (the single matching line; `/re/+2` =
   2 lines below; 0 or several matches are refused with the line numbers; Rust `regex` syntax, `\/` = `/`) · `charge/re/`
   (first match inside that function) · `name>` / `name<` + text (insert after / before the whole function, method, struct,
@@ -44,6 +45,8 @@ starts with `@@` is written `\@@`).
 - **Text files** (md, yaml, toml, txt): inserted text is taken verbatim, no indentation is copied from the context.
 - **Warnings:** an insert between an attribute / doc line and its item gets `⚠ inserted between #[cfg(test)] (L56) and its item`;
   a refused range replace that ends one line short gets a hint (`the range may end one line short (L324 `}` was kept)`).
+  A range replace whose next 1–3 non-blank lines repeat the end of the new text (a `</template>` left behind) is refused:
+  `the range may end too early: L6 repeat the end of the new text` — use `@@ * =` or extend the range; `--force` skips it.
   The answer shows `L<old>→L<new>` for moved ranges and ends each file header with the new line count.
 - **Version:** the answer ends the file name with `@rev` (`app/Pay.php@d4af`); give it back (`modify app/Pay.php@d4af …`)
   and nothing is written if the file changed meanwhile. Over MCP the server remembers the version it showed you and

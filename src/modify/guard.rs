@@ -30,7 +30,7 @@ pub trait Guard {
 
 /// Az őrök lánca az alkalmazás előtt (verzió, átfedés) és után (szintaxis).
 pub fn before_apply() -> Vec<Box<dyn Guard>> {
-    vec![Box::new(Revision), Box::new(Overlap)]
+    vec![Box::new(Revision), Box::new(Overlap), Box::new(Repeat)]
 }
 
 pub fn after_apply() -> Vec<Box<dyn Guard>> {
@@ -119,6 +119,54 @@ fn span_text(start: usize, end: usize) -> String {
     }
 }
 
+/// Tartomány-csere, amelyet közvetlenül az új szöveg utolsó 1–3 nem üres sorának ismétlése követ (pl. a kihagyott
+/// `</template>`): valószínűleg a tartomány vége korán áll meg. A `force` kikapcsolja; csak a szavakat tartalmazó sorok
+/// számítanak (egy magányos `}` ismétlése természetes).
+pub struct Repeat;
+
+impl Guard for Repeat {
+    fn check(&self, input: &Check<'_>) -> GenResult<()> {
+        if input.force {
+            return Ok(());
+        }
+        for op in input.ops.iter().filter(|op| op.is_replace()) {
+            let (_, end) = op.span();
+            let Ok(new) = op.produce(input.old_lines) else {
+                continue;
+            };
+            let tail: Vec<&str> = new
+                .iter()
+                .map(|l| l.trim())
+                .filter(|l| !l.is_empty())
+                .rev()
+                .take(3)
+                .collect();
+            let after: Vec<(usize, &str)> = input
+                .old_lines
+                .iter()
+                .enumerate()
+                .skip(end)
+                .map(|(i, l)| (i, l.trim()))
+                .filter(|(_, l)| !l.is_empty())
+                .take(3)
+                .collect();
+            // a leghosszabb egyező végű szakasz (3, 2, 1 sor)
+            for k in (1..=tail.len().min(after.len())).rev() {
+                let want: Vec<&str> = tail[..k].iter().rev().copied().collect();
+                let got: Vec<&str> = after[..k].iter().map(|(_, l)| *l).collect();
+                if want == got && want.iter().any(|l| l.chars().any(char::is_alphanumeric)) {
+                    return Err(GenError::new(crate::tf!(
+                        "the range may end too early: {} repeat the end of the new text (use @@ * = for the whole file, or extend the range; `--force` writes anyway)",
+                        "a tartomány talán túl korán ér véget: {} ismétli az új szöveg végét (az egész fájlhoz @@ * =, vagy bővítsd a tartományt; `--force`: mégis írja)",
+                        span_text(after[0].0, after[k - 1].0 + 1)
+                    ))
+                    .with_kind(Kind::Other));
+                }
+            }
+        }
+        Ok(())
+    }
+}
 /// Szintaxis: csak az új hibák állítanak meg (a fájl már meglévő hibái nem), és a `force` felülírja.
 pub struct Syntax;
 

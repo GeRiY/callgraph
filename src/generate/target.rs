@@ -120,6 +120,9 @@ impl Checker {
         if is_html_file(rel) {
             return Self::Html;
         }
+        if rel.ends_with(".blade.php") {
+            return Self::Skip;
+        }
         match rel.rsplit('.').next().unwrap_or("") {
             "php" => Self::Php(rel.to_owned()),
             "vue" => Self::Vue,

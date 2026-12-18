@@ -319,7 +319,7 @@ impl<'a, E: Emitter> Generator<'a, E> {
             Target::Write { file } => {
                 let rel = self.rel(file)?;
                 // a `raw{…}` bármilyen kiterjesztésű új fájlt írhat (a `php{…}` és a `.php` marad PHP-ellenőrzött)
-                let php_file = raw.php || rel.ends_with(".php");
+                let php_file = raw.php || (rel.ends_with(".php") && !rel.ends_with(".blade.php"));
                 if php_file {
                     self.check_extension(&rel)?;
                 }

@@ -91,8 +91,19 @@ fn top(
     if let Some(name) = head.strip_prefix("vue:") {
         program.kind = Kind::Sfc;
         program.name = Some(ident(name)?);
+        // szakasz nélküli tagok (`vue:Card>props:title:str+ref:open:bool=false`) a `<script setup>`-ba kerülnek,
+        // ha nincs template / style rész
+        let sectioned = node
+            .children
+            .iter()
+            .any(|c| matches!(c.head.as_str(), "template" | "jsx") || is_style_head(&c.head));
         for child in &node.children {
-            section(child, program).map_err(|e| located(child, &e))?;
+            if !sectioned && child.head != "script" {
+                let script = program.script.get_or_insert_with(Script::default);
+                script_item(child, script).map_err(|e| located(child, &e))?;
+            } else {
+                section(child, program).map_err(|e| located(child, &e))?;
+            }
         }
     } else if let Some(name) = head.strip_prefix("react:") {
         program.kind = Kind::React;
@@ -177,8 +188,8 @@ fn section(node: &Expanded, program: &mut Program) -> GenResult<()> {
         }
         other => {
             return Err(GenError::new(crate::tf!(
-                "expected script / template / style under vue:, found `{}`",
-                "a vue: alatt script / template / style kell, de ez jött: `{}`",
+                "expected script / template / style under vue:, found `{}` (e.g. vue:Card>(script>props(title:str)+ref:open:bool=false)+(template>div.card>h1)+(style>.card{{color:red}}); without template / style the members may follow vue:Card> directly)",
+                "a vue: alatt script / template / style kell, de ez jött: `{}` (pl. vue:Card>(script>props(title:str)+ref:open:bool=false)+(template>div.card>h1)+(style>.card{{color:red}}); template / style nélkül a tagok közvetlenül jöhetnek a vue:Card> után)",
                 other
             )));
         }
@@ -521,6 +532,12 @@ fn member(node: &Expanded) -> GenResult<Member> {
         return Ok(Member::Props(parse_props(inner)?));
     }
     if let Some(inner) = call_args(head, "emits") {
+        if let Some(rest) = head.strip_prefix("props:") {
+            return Ok(Member::Props(parse_props(rest)?));
+        }
+        if let Some(rest) = head.strip_prefix("emits:") {
+            return Ok(Member::Emits(parse_emits(rest)?));
+        }
         return Ok(Member::Emits(parse_emits(inner)?));
     }
     if head == "form" || head.starts_with("form(") || head.starts_with("form:") {
@@ -612,8 +629,8 @@ fn member(node: &Expanded) -> GenResult<Member> {
         });
     }
     Err(GenError::new(crate::tf!(
-        "unknown script member `{}` (props(…) emits(…) ref:n:T=v computed:n:T{{…}} fn:n(p:T):R{{…}} form(…) const:n:T=v const:{{a,b}}=f() type:N{{a:str}} raw{{…}} on:mounted{{…}} use:path)",
-        "ismeretlen script-tag: `{}` (props(…) emits(…) ref:n:T=v computed:n:T{{…}} fn:n(p:T):R{{…}} form(…) const:n:T=v const:{{a,b}}=f() type:N{{a:str}} raw{{…}} on:mounted{{…}} use:út)",
+        "unknown script member `{}` (props(…)|props:n:T emits(…)|emits:n ref:n:T=v computed:n:T{{…}} fn:n(p:T):R{{…}} form(…) const:n:T=v const:{{a,b}}=f() type:N{{a:str}} raw{{…}} on:mounted{{…}} use:path; e.g. vue:Card>props:title:str+ref:open:bool=false)",
+        "ismeretlen script-tag: `{}` (props(…)|props:n:T emits(…)|emits:n ref:n:T=v computed:n:T{{…}} fn:n(p:T):R{{…}} form(…) const:n:T=v const:{{a,b}}=f() type:N{{a:str}} raw{{…}} on:mounted{{…}} use:út; pl. vue:Card>props:title:str+ref:open:bool=false)",
         head
     )))
 }

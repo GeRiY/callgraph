@@ -864,6 +864,55 @@ fn invalid_script_is_rejected_and_nothing_is_written() {
 }
 
 #[test]
+fn raw_sfc_text_is_checked_as_an_sfc_not_as_jsx() {
+    let fs = MemFs::default();
+    let raw =
+        "raw{<script setup>\nconst n = 1\n</script>\n<template>\n  <p>{{ n }}</p>\n</template>}";
+    let out = go(&fs, raw, false, write("src/A.vue")).unwrap();
+    assert!(text(&out).contains("src/A.vue"), "{out:?}");
+    let written = fs.get("src/A.vue").unwrap();
+    assert!(
+        written.starts_with("<script setup>\nconst n = 1\n"),
+        "{written}"
+    );
+    // a script-blokk hibája továbbra is megáll, a tartalom pedig sehova nem íródik
+    let bad = "raw{<script setup>\nconst = \n</script>}";
+    let err = go(&fs, bad, false, write("src/B.vue")).unwrap_err();
+    assert!(err.contains("syntax error in script at L"), "{err}");
+    assert!(fs.get("src/B.vue").is_none());
+}
+
+#[test]
+fn members_directly_under_vue_and_colon_props_and_emits() {
+    let fs = MemFs::default();
+    let out = go(
+        &fs,
+        "vue:Card>props:title:str+emits:save+ref:open:bool=false",
+        true,
+        write("src/Card.vue"),
+    )
+    .unwrap();
+    let code = text(&out);
+    assert!(code.contains("<script setup"), "{code}");
+    assert!(code.contains("title"), "{code}");
+    assert!(code.contains("defineEmits"), "{code}");
+    assert!(code.contains("ref(false)"), "{code}");
+    assert!(!code.contains("<template"), "{code}");
+    // template mellett a szakasz nélküli tag hibás, a hiba egy teljes példát mutat
+    let err = go(
+        &fs,
+        "vue:Card>props:title:str+(template>div)",
+        true,
+        write("src/Card.vue"),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("e.g. vue:Card>(script>props(title:str)"),
+        "{err}"
+    );
+}
+
+#[test]
 fn unbalanced_template_is_rejected() {
     let fs = MemFs::default();
     let err = go(&fs, "vue:X>(template>div{</b>})", false, write("src/X.vue")).unwrap_err();

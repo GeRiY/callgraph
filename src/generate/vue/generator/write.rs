@@ -67,6 +67,24 @@ impl VueGenerator<'_> {
         })
     }
 
+    /// Kész fájlszöveg kiírása (`raw{<…>}`): a `.vue` / `.html` ellenőrzőn átmegy, de nem script-tag.
+    pub(super) fn write_verbatim(&self, file: &str, text: String, mode: Mode) -> GenResult<Output> {
+        let rel = self.rel(file)?;
+        self.validate(&rel, &text)?;
+        if mode.dry() {
+            return Ok(Output {
+                lines: text.lines().map(str::to_owned).collect(),
+                unresolved: Vec::new(),
+                warnings: Vec::new(),
+            });
+        }
+        let line = WriteNew { rel, text }.execute(self.env)?;
+        Ok(Output {
+            lines: vec![line],
+            unresolved: Vec::new(),
+            warnings: Vec::new(),
+        })
+    }
     pub(super) fn write(&self, program: &Program, file: &str, mode: Mode) -> GenResult<Output> {
         let rel = self.rel(file)?;
         let kind = file_kind(&rel)?;

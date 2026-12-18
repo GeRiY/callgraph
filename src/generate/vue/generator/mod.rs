@@ -116,6 +116,17 @@ fn is_script_file(file: &str) -> bool {
     matches!(file_kind(file), Ok(FileKind::Script { .. }))
 }
 
+/// A `raw{<…>}` kifejezés tartalma, ha egy `.vue` / `.html` fájl teljes szövege: a törzs `<`-rel kezdődik (script-tag
+/// nem), és a kifejezés egyetlen `raw{…}`.
+fn whole_file_raw(expr: &str, file: &str) -> Option<String> {
+    let lower = file.to_ascii_lowercase();
+    if !(lower.ends_with(".vue") || super::html_gen::is_html_file(&lower)) {
+        return None;
+    }
+    let body = expr.trim().strip_prefix("raw{")?.strip_suffix('}')?.trim();
+    body.starts_with('<').then(|| format!("{body}\n"))
+}
+
 pub(super) fn problem(p: &super::check::Problem) -> GenError {
     GenError::new(crate::tf!(
         "syntax error in {} at L{}: {} (nothing written)",
@@ -153,6 +164,12 @@ impl<'a> VueGenerator<'a> {
     }
 
     fn run_inner(&self, request: &GenRequest) -> GenResult<Output> {
+        // `--write x.vue|x.html 'raw{<…>}'`: kész fájlszöveg, nem script-tag — a fájl-ellenőrzés (SFC / HTML) fut rá
+        if let Target::Write { file } = &request.target {
+            if let Some(text) = whole_file_raw(&request.expr, file) {
+                return self.write_verbatim(file, text, request.mode);
+            }
+        }
         // HTML: `html:` fejű kifejezés vagy `.html` / `.htm` cél
         if super::html_gen::wants_html(request) {
             return self.run_html(request);

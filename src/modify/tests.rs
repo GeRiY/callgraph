@@ -1697,6 +1697,39 @@ fn a_range_past_the_end_is_clamped_with_a_note() {
     assert!(e.contains("past the end"), "{e}");
 }
 
+const VUE_SKELETON: &str =
+    "<script setup>\nconst a = 1\n</script>\n<template>\n  <p>{{ a }}</p>\n</template>\n";
+const VUE_BLOCK: &str =
+    "<script setup>\nconst b = 2\n</script>\n<template>\n  <p>{{ b }}</p>\n</template>";
+
+#[test]
+fn a_range_ending_before_a_repeated_tail_is_refused_and_star_replaces_the_whole_file() {
+    let fx = Fixture::new(&[("src/A.vue", VUE_SKELETON)]);
+    // az 1-5 tartomány egy sorral rövid: a `</template>` kétszer lenne a végén
+    let e = fx
+        .fail("src/A.vue", &format!("@@ 1-5 =\n{VUE_BLOCK}\n"))
+        .to_string();
+    assert!(e.contains("may end too early: L6 repeat"), "{e}");
+    assert_eq!(fx.get("src/A.vue"), VUE_SKELETON, "nothing may be written");
+    // `--force` felülírja az őrt
+    let forced = ModifyRequest {
+        force: true,
+        ..fx.request(Some("src/A.vue"), &format!("@@ 1-5 =\n{VUE_BLOCK}\n"))
+    };
+    fx.run_request(&forced).unwrap();
+    assert_eq!(fx.get("src/A.vue").matches("</template>").count(), 2);
+    // `@@ * =` (és `@@ all =`) az egész fájlt cseréli
+    for addr in ["*", "all"] {
+        let fx = Fixture::new(&[("src/A.vue", VUE_SKELETON)]);
+        let out = fx.run("src/A.vue", &format!("@@ {addr} =\n{VUE_BLOCK}\n"));
+        assert!(out[0].contains("syntax ok"), "{out:?}");
+        let text = fx.get("src/A.vue");
+        assert_eq!(text.matches("</template>").count(), 1, "{text}");
+        assert_eq!(text.matches("</script>").count(), 1, "{text}");
+        assert!(text.contains("const b = 2") && !text.contains("const a"));
+    }
+}
+
 #[test]
 fn a_whole_item_address_inserts_after_or_before_free_items() {
     let fx = Fixture::new(&[("src/x.rs", RS_ITEMS)]);

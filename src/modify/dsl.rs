@@ -447,6 +447,9 @@ fn symbol_ok(name: &str) -> bool {
 }
 
 fn parse_addr(text: &str, line: usize) -> Result<Addr, ParseError> {
+    if text == "*" || text == "all" {
+        return Ok(Addr::Lines(1, usize::MAX));
+    }
     if text == "0" {
         return Ok(Addr::Start);
     }
