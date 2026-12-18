@@ -125,7 +125,8 @@ EOF
 5. A new class, component or whole feature: `gen '<expression>'`. A rename across the project:
    `rename route|class|method <old> <new> --dry`, then without `--dry`.
 6. Wrong edit: `undo` reverts the last `modify` call (all of its files). `--dry` previews, `--diff` shows old / new.
-7. When done, run `impact` and report the tests it lists (the `run:` line). Do not run the test suite unless asked.
+7. When done, always run `impact`, also after a one-line edit, and report the tests it lists (the `run:` line). Do not
+   run the test suite unless asked.
 
 ## Rules
 
@@ -381,6 +382,8 @@ hooks:
 ```
 
 The hook accepts `callgraph ...`, `/path/to/callgraph ...` and `bash /path/to/callgraph.sh ...`, with a heredoc for `modify` edits. It checks the program name, not where the program lives: it is a guard rail against habits, not a sandbox. Tell the agent in its body which path to use, for example `bash ~/.claude/skills/callgraph/callgraph.sh`.
+
+Claude Code runs the hooks of an agent file in a project only if you have trusted that folder (it asks the first time you open it); in an untrusted folder the agent runs without the hook.
 
 ## Related
 

@@ -8,7 +8,7 @@ Kész fájlok Claude Code-hoz, amelyek leírják az AI agentnek, hogyan használ
 
 ## Ki micsoda
 
-Az agent egy külön utasításokkal és saját eszköz-listával dolgozó segéd (egy fájl a `.claude/agents/` mappában). A slash command egy elmentett prompt, amit `/név`-vel indítasz (fájl a `.claude/commands/` mappában), a skill pedig egy útmutató, amit az agent magától betölt, ha a feladat illik hozzá (`.claude/skills/<név>/SKILL.md`). A hook egy script, amely egy eszköz-hívás előtt vagy után fut, és vissza is utasíthatja azt.
+Az agent egy külön utasításokkal és saját eszköz-listával dolgozó segéd (egy fájl a `.claude/agents/` mappában). A slash command egy elmentett prompt, amit `/név`-vel indítasz (fájl a `.claude/commands/` mappában), a skill pedig egy útmutató, amit az agent magától is betölthet, ha a feladat illik hozzá, vagy ha megnevezed (`.claude/skills/<név>/SKILL.md`). A hook egy script, amely egy eszköz-hívás előtt vagy után fut, és vissza is utasíthatja azt.
 
 Minden recept feltételezi, hogy a callgraph [telepítve van](https://callgraph.eu/hu/#install). Ha az MCP-szerver be van állítva, az MCP-eszközöket használják, különben a `callgraph.sh` parancssort.
 

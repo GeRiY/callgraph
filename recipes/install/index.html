@@ -133,7 +133,7 @@ to find and understand code.
   <h2 id="h-check">Check that it works</h2>
   <ul>
     <li>The server: in Claude Code run <code>claude mcp list</code> (callgraph should be connected), or ask the agent to list callgraph's tools.</li>
-    <li>The command line: <code>bash ~/.claude/skills/callgraph/callgraph.sh locate refund</code> prints ranked files (use a word from your project).</li>
+    <li>The command line: <code>bash ~/.claude/skills/callgraph/callgraph.sh locate refund</code> (project install: <code>bash .claude/skills/callgraph/callgraph.sh</code>) prints ranked files (use a word from your project).</li>
     <li>The agents: ask for one by name ("Use the cg-explorer agent: where is X?"); Claude should hand the task to it. The commands appear when you type <code>/</code>.</li>
     <li>The habit: ask "where is X implemented?" in a new session. The first tool call should be <code>locate</code>, not Grep.</li>
     <li>The rules: if the agent still greps first, check that the rules text is in <code>CLAUDE.md</code> and that the session was restarted after you added it.</li>

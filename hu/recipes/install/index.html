@@ -133,7 +133,7 @@ to find and understand code.
   <h2 id="h-check">Ellenőrzés</h2>
   <ul>
     <li>A szerver: Claude Code-ban <code>claude mcp list</code> (a callgraph legyen connected), vagy kérd meg az agentet, hogy sorolja fel a callgraph eszközeit.</li>
-    <li>A parancssor: a <code>bash ~/.claude/skills/callgraph/callgraph.sh locate refund</code> rangsorolt fájlokat ír (használj egy szót a saját projektedből).</li>
+    <li>A parancssor: a <code>bash ~/.claude/skills/callgraph/callgraph.sh locate refund</code> (projekt-telepítésnél <code>bash .claude/skills/callgraph/callgraph.sh</code>) rangsorolt fájlokat ír (használj egy szót a saját projektedből).</li>
     <li>Az agentek: kérj egyet név szerint („Use the cg-explorer agent: where is X?”); Claude-nak át kell adnia neki a feladatot. A commandok a <code>/</code> beírásakor jelennek meg.</li>
     <li>A szokás: egy új sessionben kérdezd meg, hol van megvalósítva valami. Az első eszköz-hívás <code>locate</code> legyen, nem Grep.</li>
     <li>A szabályok: ha az agent még mindig grep-pel kezd, nézd meg, hogy a szabály-szöveg a <code>CLAUDE.md</code>-ben van-e, és hogy a hozzáadás után újraindítottad-e a sessiont.</li>

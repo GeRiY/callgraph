@@ -44,7 +44,8 @@ EOF
 5. A new class, component or whole feature: `gen '<expression>'`. A rename across the project:
    `rename route|class|method <old> <new> --dry`, then without `--dry`.
 6. Wrong edit: `undo` reverts the last `modify` call (all of its files). `--dry` previews, `--diff` shows old / new.
-7. When done, run `impact` and report the tests it lists (the `run:` line). Do not run the test suite unless asked.
+7. When done, always run `impact`, also after a one-line edit, and report the tests it lists (the `run:` line). Do not
+   run the test suite unless asked.
 
 ## Rules
 

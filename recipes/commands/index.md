@@ -104,7 +104,7 @@ run: php artisan test --filter 'test_can_filter_to_view_deleted_organizations|te
 
 ## /trace: a route end to end
 
-Route, middleware, action, validation rules, models, page and props in at most 30 lines, then the side effects it can cause.
+Route, middleware, action, FormRequest rules, models, page and props in at most 30 lines, then the side effects it can cause.
 
 `.claude/commands/trace.md`:
 

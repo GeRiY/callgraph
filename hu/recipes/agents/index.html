@@ -168,7 +168,8 @@ EOF
 5. A new class, component or whole feature: `gen '&lt;expression&gt;'`. A rename across the project:
    `rename route|class|method &lt;old&gt; &lt;new&gt; --dry`, then without `--dry`.
 6. Wrong edit: `undo` reverts the last `modify` call (all of its files). `--dry` previews, `--diff` shows old / new.
-7. When done, run `impact` and report the tests it lists (the `run:` line). Do not run the test suite unless asked.
+7. When done, always run `impact`, also after a one-line edit, and report the tests it lists (the `run:` line). Do not
+   run the test suite unless asked.
 
 ## Rules
 
@@ -381,6 +382,7 @@ hooks:
           command: "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/callgraph-only.py\""
 ---</code></pre>
   <p>A hook ezeket engedi: <code>callgraph ...</code>, <code>/path/to/callgraph ...</code> és <code>bash /path/to/callgraph.sh ...</code>, a <code>modify</code> szerkesztésekhez heredoc-kal. A program nevét nézi, nem a helyét: a megszokás ellen véd, nem sandbox. Írd bele az agent szövegébe, melyik útvonalat használja, például <code>bash ~/.claude/skills/callgraph/callgraph.sh</code>.</p>
+  <p>Egy projektbeli agent-fájl hookjait a Claude Code csak akkor futtatja, ha megbízhatónak jelölted a mappát (az első megnyitáskor kérdezi); nem megbízható mappában az agent hook nélkül fut.</p>
 </section>
 
 <section id="related" aria-labelledby="h-related">

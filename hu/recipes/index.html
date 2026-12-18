@@ -65,7 +65,7 @@
 
 <section id="what" aria-labelledby="h-what">
   <h2 id="h-what">Ki micsoda</h2>
-  <p>Az agent egy külön utasításokkal és saját eszköz-listával dolgozó segéd (egy fájl a <code>.claude/agents/</code> mappában). A slash command egy elmentett prompt, amit <code>/név</code>-vel indítasz (fájl a <code>.claude/commands/</code> mappában), a skill pedig egy útmutató, amit az agent magától betölt, ha a feladat illik hozzá (<code>.claude/skills/&lt;név&gt;/SKILL.md</code>). A hook egy script, amely egy eszköz-hívás előtt vagy után fut, és vissza is utasíthatja azt.</p>
+  <p>Az agent egy külön utasításokkal és saját eszköz-listával dolgozó segéd (egy fájl a <code>.claude/agents/</code> mappában). A slash command egy elmentett prompt, amit <code>/név</code>-vel indítasz (fájl a <code>.claude/commands/</code> mappában), a skill pedig egy útmutató, amit az agent magától is betölthet, ha a feladat illik hozzá, vagy ha megnevezed (<code>.claude/skills/&lt;név&gt;/SKILL.md</code>). A hook egy script, amely egy eszköz-hívás előtt vagy után fut, és vissza is utasíthatja azt.</p>
   <p>Minden recept feltételezi, hogy a callgraph <a href="/hu/#install">telepítve van</a>. Ha az MCP-szerver be van állítva, az MCP-eszközöket használják, különben a <code>callgraph.sh</code> parancssort.</p>
 </section>
 

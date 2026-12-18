@@ -104,7 +104,7 @@ run: php artisan test --filter 'test_can_filter_to_view_deleted_organizations|te
 
 ## /trace: egy route elejétől a végéig
 
-Route, middleware, action, validációs szabályok, modellek, oldal és props legfeljebb 30 sorban, utána a mellékhatások.
+Route, middleware, action, FormRequest-szabályok, modellek, oldal és props legfeljebb 30 sorban, utána a mellékhatások.
 
 `.claude/commands/trace.md`:
 

@@ -8,7 +8,7 @@ Ready-made files for Claude Code that tell an AI agent how to use callgraph: fin
 
 ## What is what
 
-An agent is a helper with its own instructions and its own list of tools (a file in `.claude/agents/`). A slash command is a saved prompt that you start with `/name` (a file in `.claude/commands/`), and a skill is a how-to that the agent loads by itself when the task fits (`.claude/skills/<name>/SKILL.md`). A hook is a script that runs before or after a tool call and can refuse it.
+An agent is a helper with its own instructions and its own list of tools (a file in `.claude/agents/`). A slash command is a saved prompt that you start with `/name` (a file in `.claude/commands/`), and a skill is a how-to that the agent can load by itself when the task fits, or when you name it (`.claude/skills/<name>/SKILL.md`). A hook is a script that runs before or after a tool call and can refuse it.
 
 All recipes assume that callgraph is [installed](https://callgraph.eu/#install). They use the MCP tools when the server is set up, and the `callgraph.sh` command line otherwise.
 

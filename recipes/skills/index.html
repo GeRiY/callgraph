@@ -184,7 +184,7 @@ bash &lt;skill&gt;/callgraph.sh gen 'comp:useOrders&gt;ref:items:list&lt;Order&g
 
 <section id="cg-modify" aria-labelledby="h-cg-modify">
   <h2 id="h-cg-modify">cg-modify: edit by address</h2>
-  <p>The edit syntax in one place for the agent: addresses, operations, the version check, the answer to read instead of the file, <code>undo</code>. Use it for any agent (also the built-in ones) that should edit with <code>modify</code>. See <a href="/modify/">modify</a> for the full description.</p>
+  <p>The edit syntax in one place for the agent: addresses, operations, the version check, the answer to read instead of the file, <code>undo</code>. Use it for any agent (also the built-in ones) that should edit with <code>modify</code>. For a small edit Claude often picks its own edit tool without loading the skill: name the skill in the task ("Use the cg-modify skill"). See <a href="/modify/">modify</a> for the full description.</p>
   <p class="label">.claude/skills/cg-modify/SKILL.md</p>
 <pre class="code"><code>---
 name: cg-modify

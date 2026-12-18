@@ -157,7 +157,7 @@ Write a useOrders composable for the /api/orders routes and an OrderList compone
 
 ## cg-modify: edit by address
 
-The edit syntax in one place for the agent: addresses, operations, the version check, the answer to read instead of the file, `undo`. Use it for any agent (also the built-in ones) that should edit with `modify`. See [modify](https://callgraph.eu/modify/) for the full description.
+The edit syntax in one place for the agent: addresses, operations, the version check, the answer to read instead of the file, `undo`. Use it for any agent (also the built-in ones) that should edit with `modify`. For a small edit Claude often picks its own edit tool without loading the skill: name the skill in the task ("Use the cg-modify skill"). See [modify](https://callgraph.eu/modify/) for the full description.
 
 `.claude/skills/cg-modify/SKILL.md`:
 

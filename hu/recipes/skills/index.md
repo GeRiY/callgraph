@@ -157,7 +157,7 @@ Write a useOrders composable for the /api/orders routes and an OrderList compone
 
 ## cg-modify: szerkesztés cím alapján
 
-A szerkesztési szintaxis egy helyen az agentnek: címek, műveletek, verzió-ellenőrzés, a fájl helyett a válasz elolvasása, `undo`. Bármelyik agentnél használható (a beépítetteknél is), amelyik `modify`-jal szerkesszen. A teljes leírás: [modify](https://callgraph.eu/hu/modify/).
+A szerkesztési szintaxis egy helyen az agentnek: címek, műveletek, verzió-ellenőrzés, a fájl helyett a válasz elolvasása, `undo`. Bármelyik agentnél használható (a beépítetteknél is), amelyik `modify`-jal szerkesszen. Kis szerkesztésnél Claude gyakran a saját szerkesztő eszközét választja a skill betöltése nélkül: nevezd meg a skillt a feladatban („Use the cg-modify skill”). A teljes leírás: [modify](https://callgraph.eu/hu/modify/).
 
 `.claude/skills/cg-modify/SKILL.md`:
 

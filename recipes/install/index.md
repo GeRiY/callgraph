@@ -101,7 +101,7 @@ For VS Code and GitHub Copilot, `setup --client vscode` writes a short block to 
 ## Check that it works
 
 - The server: in Claude Code run `claude mcp list` (callgraph should be connected), or ask the agent to list callgraph's tools.
-- The command line: `bash ~/.claude/skills/callgraph/callgraph.sh locate refund` prints ranked files (use a word from your project).
+- The command line: `bash ~/.claude/skills/callgraph/callgraph.sh locate refund` (project install: `bash .claude/skills/callgraph/callgraph.sh`) prints ranked files (use a word from your project).
 - The agents: ask for one by name ("Use the cg-explorer agent: where is X?"); Claude should hand the task to it. The commands appear when you type `/`.
 - The habit: ask "where is X implemented?" in a new session. The first tool call should be `locate`, not Grep.
 - The rules: if the agent still greps first, check that the rules text is in `CLAUDE.md` and that the session was restarted after you added it.

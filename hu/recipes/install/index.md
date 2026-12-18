@@ -101,7 +101,7 @@ VS Code-hoz és GitHub Copilothoz a `setup --client vscode` egy rövid blokkot �
 ## Ellenőrzés
 
 - A szerver: Claude Code-ban `claude mcp list` (a callgraph legyen connected), vagy kérd meg az agentet, hogy sorolja fel a callgraph eszközeit.
-- A parancssor: a `bash ~/.claude/skills/callgraph/callgraph.sh locate refund` rangsorolt fájlokat ír (használj egy szót a saját projektedből).
+- A parancssor: a `bash ~/.claude/skills/callgraph/callgraph.sh locate refund` (projekt-telepítésnél `bash .claude/skills/callgraph/callgraph.sh`) rangsorolt fájlokat ír (használj egy szót a saját projektedből).
 - Az agentek: kérj egyet név szerint („Use the cg-explorer agent: where is X?”); Claude-nak át kell adnia neki a feladatot. A commandok a `/` beírásakor jelennek meg.
 - A szokás: egy új sessionben kérdezd meg, hol van megvalósítva valami. Az első eszköz-hívás `locate` legyen, nem Grep.
 - A szabályok: ha az agent még mindig grep-pel kezd, nézd meg, hogy a szabály-szöveg a `CLAUDE.md`-ben van-e, és hogy a hozzáadás után újraindítottad-e a sessiont.

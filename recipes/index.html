@@ -65,7 +65,7 @@
 
 <section id="what" aria-labelledby="h-what">
   <h2 id="h-what">What is what</h2>
-  <p>An agent is a helper with its own instructions and its own list of tools (a file in <code>.claude/agents/</code>). A slash command is a saved prompt that you start with <code>/name</code> (a file in <code>.claude/commands/</code>), and a skill is a how-to that the agent loads by itself when the task fits (<code>.claude/skills/&lt;name&gt;/SKILL.md</code>). A hook is a script that runs before or after a tool call and can refuse it.</p>
+  <p>An agent is a helper with its own instructions and its own list of tools (a file in <code>.claude/agents/</code>). A slash command is a saved prompt that you start with <code>/name</code> (a file in <code>.claude/commands/</code>), and a skill is a how-to that the agent can load by itself when the task fits, or when you name it (<code>.claude/skills/&lt;name&gt;/SKILL.md</code>). A hook is a script that runs before or after a tool call and can refuse it.</p>
   <p>All recipes assume that callgraph is <a href="/#install">installed</a>. They use the MCP tools when the server is set up, and the <code>callgraph.sh</code> command line otherwise.</p>
 </section>
 
