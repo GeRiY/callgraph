@@ -446,7 +446,7 @@ fn search_limit_maps_to_the_limit_flag_unless_full() {
     let params = |full| SearchParams {
         kind: SearchKind::Strings,
         pattern: "label".into(),
-        path: Some("src/BigSamples.js".into()),
+        path: Some("BigSamples.js".into()),
         project: None,
         layer: None,
         full,
@@ -455,7 +455,7 @@ fn search_limit_maps_to_the_limit_flag_unless_full() {
     let q = ShowQuery::search(params(false)).unwrap();
     assert_eq!(
         q.to_args(&root()).unwrap(),
-        s(&["--strings", "label", "--limit", "5", "src/BigSamples.js"])
+        s(&["--strings", "label", "--limit", "5", "BigSamples.js"])
     );
     let q = ShowQuery::search(params(true)).unwrap();
     assert_eq!(
