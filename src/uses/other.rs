@@ -190,7 +190,6 @@ fn is_rust(path: &Path) -> bool {
 
 /// A JS / TS / Vue és Python fájlok érintései `root` alatt (a hatókör-szűrés a hívóé).
 pub(super) fn scan(root: &Path, query: &Query) -> Found {
-    let name = query.name();
     let bare = matches!(query, Query::Bare(_));
     let name = query.name();
     let files: Vec<_> = files_under(root, &EXTS)
