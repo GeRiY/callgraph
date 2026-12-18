@@ -1,4 +1,4 @@
-> Four ready .claude/agents files: cg-explorer (read-only navigation), cg-editor (edits with modify), cg-reviewer (impact and trace on the git diff), cg-test-finder. One curl line each.
+> Four .claude/agents files: cg-explorer (read-only), cg-editor (edits with modify), cg-reviewer (impact on the diff), cg-test-finder. One curl line each.
 
 Source: https://callgraph.eu/recipes/agents/
 

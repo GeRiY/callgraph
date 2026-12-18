@@ -1,4 +1,4 @@
-> Négy kész .claude/agents fájl: cg-explorer (csak olvas), cg-editor (modify-jal szerkeszt), cg-reviewer (impact és trace a git diffen), cg-test-finder. Fájlonként egy curl sor.
+> Négy .claude/agents fájl: cg-explorer (csak olvas), cg-editor (modify-jal ír), cg-reviewer (impact a diffen), cg-test-finder. Egy curl sor mind.
 
 Source: https://callgraph.eu/hu/recipes/agents/
 

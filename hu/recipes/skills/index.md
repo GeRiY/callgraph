@@ -1,4 +1,4 @@
-> A CLAUDE.md-szöveg, amitől az agentek előbb a callgraphot használják, és skillek Laravel-funkcióhoz, Vue composable-höz REST-klienssel és modify-szerkesztéshez.
+> A CLAUDE.md-szöveg, amitől az agentek előbb a callgraphot használják, és skillek Laravel-funkcióhoz, Vue composable-höz és modify-szerkesztéshez.
 
 Source: https://callgraph.eu/hu/recipes/skills/
 

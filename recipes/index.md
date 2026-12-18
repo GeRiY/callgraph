@@ -1,4 +1,4 @@
-> Ready-made Claude Code agents, slash commands, skills and CLAUDE.md rules that make an AI agent use callgraph: find code, change it safely, review a change.
+> Ready-made Claude Code agents, slash commands, skills and CLAUDE.md rules that tell an AI agent how to use callgraph: find code, change it, review it.
 
 Source: https://callgraph.eu/recipes/
 

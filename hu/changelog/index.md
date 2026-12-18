@@ -8,6 +8,66 @@ Minden kiadás dátummal, a legújabb elöl: mi új, mi változott és mi javult
 
 [A legújabb verzió telepítése](https://callgraph.eu/hu/#install)[Legfrissebb kiadás a GitHubon](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.8.0 — 2026-12-18
+
+[Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.8.0)
+
+### Új
+
+- **A `trace` és a `callers` a composable-n át követi az API-ig:** a composable eredményén át használt tagja (`const { load } = useContacts(); load()`, `const c = useContacts(); c.load()`, vagy átnevezett visszatérés: `{ reload: load }`) a composable belső függvényére oldódik fel. A `trace` egy Vue oldalról a composable-on és annak `fetch` / `axios` hívásán át eljut az API route-ig és a controllerig, a `trace --effects` pedig a kliens HTTP-hívást `http GET /api/contacts → ContactsApiController@index` alakban mutatja.
+
+- **A JS/TS függvény `trace` célpont lehet:** a `file.ts::useContacts.load` vagy a rövid név is elfogadott.
+
+- **A `modify` dokumentációja kapott egy „Examples: task → one call” részt** (`guide {topic: "modify"}`, `skill/ref/modify.md`).
+
+- **A `gen laravel:X[api]` egy lépésben ír REST API-t és klienst:** `laravel:Contact[api]>index+show+create(name:str,email?:email)+edit+destroy` megírja a FormRequesteket, egy API controllert (`app/Http/Controllers/Api/`, JSON válaszok, 201 / noContent), explicit route-okat a `routes/api.php`-ba (ha nincs, létrehozza; nevek: `api.<ms>.*`, a `prefix=v1` támogatott), a Laravel 11 `bootstrap/app.php`-ban felveszi vagy kikommentezi az `api:` útvonalsort, valamint egy kliens composable-t `resources/js/composables/use<Ms>.ts|js` (TS interfészek `<M>` / `<M>Input`; `items` / `item` / `loading` / `errors`; `load` / `get` / `create` / `update` / `remove`; axios vagy fetch a projekt szerint; a 422 az `errors`-t tölti). A `client=ts|js|none` választja a klienst. A kimenet végén `✓ client ↔ routes` és `✓ payload ↔ rules` ellenőrzés áll, egyetlen `undo` pedig az összes fájlt visszaállítja.
+
+- **A `modify` létrehozza a hiányzó fájlt:** ha minden szerkesztés beszúrás az elejére vagy a végére (`@@ 0 > …`), a fájl létrejön (a válasz fejléce: `created <path>@<rev> · N lines`), az `undo` pedig újra törli. A `gen 'raw{…}' --write` bármilyen kiterjesztést elfogad, és meglévő fájlt soha nem ír felül.
+
+- **A `gen` és a `modify` figyelmeztet a route nélküli kliens-hívásra:** ha az új kliens HTTP-kód (`fetch` / `axios` …) olyan API URL-t hív, amit egy route sem szolgál ki, `nincs route ehhez: GET /api/contact (L12) — erre gondoltál: /api/contacts?` sor jelenik meg (rossz metódusnál is). Legfeljebb 3 sor; PHP route nélküli projektben néma.
+
+- **Rust `--uses` és `search kind=uses`:** egy típus-, trait-, függvény- vagy modulnév listázza a definíciókat, az impl-eket, a létrehozásokat, a típus-pozíciókat, a `use` elemeket és a hívásokat. Az `Enum::Variant` a definíciót, a létrehozásokat és a mintaolvasásokat mutatja. A `Struct.field` szétválasztja az írásokat (értékadás, `&mut`, struct literál) és az olvasásokat (olvasás, minta, makró-argumentum). A `field Struct.field` Rustnál erre esik vissza.
+
+- **A `modify` figyelmeztet, ha egy szerkesztés használaton kívül hagyott egy importot (Rust):** `⚠ unused import(s) after the edit: …`.
+
+- **Újabb `modify` címek:** a `@@ /regex/` az egyetlen illeszkedő sort választja (0 vagy több találatnál listázza a sorokat), a `/regex/+N` az utána lévő N-edik sor, a `method/regex/` pedig az első találat az adott metóduson belül. A `name>` és a `name<` egy egész függvény, metódus, struct, enum vagy impl után vagy elé szúr be (a doksi és az attribútumok fölé). A `mod$` a záró tesztmodul előtti hely, az `1-$` pedig a fájl végéig tart. A fájl végén túli tartományvéget megvágja, és jelzi.
+
+- **Rust holt kód az `--format unused`-ban:** Rust könyvtáron jelzi azokat a privát és `pub(crate)` függvényeket és metódusokat, amelyeket nem-teszt kód nem hív (magas bizonyosság; csak bizonytalan hívó esetén közepes; a csak tesztből hívottak külön szerepelnek). A sima `pub` elemek, a `main`, a tesztek, a makrók, az olyan attribútumos elemek, mint a `#[no_mangle]` vagy az `extern`, valamint az értékként vagy makró-argumentumban használt nevek kimaradnak.
+
+- **Az `--format hotspots` a leghosszabb függvényeket is listázza:** könyvtáron `--limit N`-nel (vagy `--full`-lal) kiírja a leghosszabb függvényeket is (`file:Lstart-end name lines`, az első N, alapból 20), és a függvénysorokat könyvtáranként.
+
+### Változás
+
+- **A `gen` az egysoros `{body}`-t soronként egy utasítással írja ki:** PHP-ban, JS/TS-ben, React-ben és a `php{…}` route-blokkokban. A több sorba írt törzset változatlanul hagyja. A hosszú (80 karakternél hosszabb) `type:` interfészt tagonként egy sorba írja.
+
+- **A `modify` a `s///`-nél csak a megváltozott sorokat mutatja:** hosszú törzsnél a válasz a módosult sorokat listázza (legfeljebb 3), a fejléc pedig `1 edit`-et ír `1 edits` helyett.
+
+- **A `modify` az objektumliterálok, closure-ök, composable-ök és store-ok tagjait puszta névvel címezi:** `handleSubmit`, `authService.login`. A kebab-case nevű modulok (`use-form.ts`) és a névtelen osztályok metódusai (`return new class extends Migration { up() / down() }`) is működnek.
+
+- **Érthetőbb `modify` üzenetek:** a cím nélküli `s///` egyértelmű hibát ad; a figyelmeztetés jelzi, ha egy beszúrás elválaszt egy attribútumot vagy doksi-kommentet a tárgyától; a szintaxis-védelem elutasításakor tipp: a tartomány talán egy sorral rövidebb. A jelentés `L<régi>→L<új>` alakban mutatja az elmozdult tartományokat, és kiírja a fájl új sorszámát.
+
+- **A `modify` Markdown, YAML, TOML és szövegfájlokba szó szerint szúr be:** a szomszéd sorok behúzását nem másolja.
+
+- **A `locate --all` legfeljebb 40 fájlt mutat:** (MCP `all=true`) széles kifejezésnél elhagyja a legjobb pontszám tizede alatti fájlokat, és `… N more below score X (narrow the query)` sorral zár.
+
+- **A `file::TypeName` a típus tartományát írja ki:** ha metódusnév helyén struct, enum, trait vagy osztály neve áll (MCP `method_body` / `outline` is), a „nincs ilyen metódus” helyett a típus sortartománya jelenik meg.
+
+- **Az `--format arch` réteget képez, ha nincs elnevezett:** ha nem ismer fel elnevezett rétegeket, a rétegek a könyvtárak közti hívásokból jönnek (szintek, a körök összevonva), és a fejléc ezt jelzi.
+
+### Javítás
+
+- **A `gen` a nem egyértelmű rövid nevet típusként használva a jó osztályt importálja:** a Laravel controllerben a `Request $r` az `Illuminate\Http\Request`-et importálja Facade helyett.
+
+- **A `gen` elfogadja a string-literál argumentumú TS generikus típusokat:** `Omit<Contact,'id'>`, `Pick<…,'a'|'b'>`, `Record<str,int>`.
+
+- **A `modify` helyesen húz be:** a `Class$` osztályszintű attribútum után, az üres sor utáni beszúrásnál és a fluent lánc utolsó sora (`->name('x');`) után.
+
+- **A `modify` elutasítja a `fn{}`-t kifejezés-törzsű nyílfüggvényen,** ahelyett hogy egy beágyazott callbacket szerkesztene.
+
+- **Egy túlterhelt TS függvény `modify`-jal való törlése a túlterhelés-szignatúráit is törli.**
+
+- **A `trace` Windowson is követi a composable-t:** egy Vue oldalról a `trace` a composable-on át eljut az API route-ig (az oldal → composable kapcsolat elveszett, ha az import kiterjesztés nélkül oldódott fel).
+
 ## v1.7.0 — 2026-12-17
 
 [Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.7.0)

@@ -8,6 +8,66 @@ Every release with its date, newest first: what was added, changed and fixed. Do
 
 [Install the latest version](https://callgraph.eu/#install)[Latest release on GitHub](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.8.0 — 2026-12-18
+
+[Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.8.0)
+
+### Added
+
+- **`trace` and `callers` follow a composable to the API:** a composable's member used through its result (`const { load } = useContacts(); load()`, `const c = useContacts(); c.load()`, or a renamed return `{ reload: load }`) resolves to the composable's inner function. `trace` walks from a Vue page through the composable and its `fetch` / `axios` call to the API route and the controller, and `trace --effects` shows the client HTTP call as `http GET /api/contacts → ContactsApiController@index`.
+
+- **A JS/TS function is a `trace` target:** `file.ts::useContacts.load` or the short name is accepted.
+
+- **`modify` docs have an "Examples: task → one call" section** (`guide {topic: "modify"}`, `skill/ref/modify.md`).
+
+- **`gen laravel:X[api]` writes a REST API and its client in one step:** `laravel:Contact[api]>index+show+create(name:str,email?:email)+edit+destroy` writes the FormRequests, an API controller (`app/Http/Controllers/Api/`, JSON responses, 201 / noContent), explicit routes in `routes/api.php` (created if missing, names `api.<ms>.*`, `prefix=v1` is supported), adds or uncomments the `api:` routing line in the Laravel 11 `bootstrap/app.php`, and a client composable `resources/js/composables/use<Ms>.ts|js` (TS interfaces `<M>` / `<M>Input`; `items` / `item` / `loading` / `errors`; `load` / `get` / `create` / `update` / `remove`; axios or fetch as the project uses; a 422 fills `errors`). `client=ts|js|none` picks the client. The output ends with `✓ client ↔ routes` and `✓ payload ↔ rules`, and one `undo` reverts all the files.
+
+- **`modify` creates a missing file:** when every edit is an insert at the start or end (`@@ 0 > …`), the file is created (the answer header says `created <path>@<rev> · N lines`) and `undo` deletes it again. `gen 'raw{…}' --write` accepts any file extension and never overwrites an existing file.
+
+- **`gen` and `modify` warn about a client call without a route:** when new client HTTP code (`fetch` / `axios` …) calls an API URL that no route serves, a line like `⚠ no route for GET /api/contact (L12) — did you mean /api/contacts?` appears (a wrong method is reported too). At most 3 lines; silent in projects without PHP routes.
+
+- **Rust `--uses` and `search kind=uses`:** a type, trait, function or module name lists its definitions, impls, constructions, type positions, `use` items and calls. `Enum::Variant` lists the definition, constructions and pattern reads. `Struct.field` splits writes (assignments, `&mut`, struct literals) from reads (reads, patterns, macro arguments). `field Struct.field` falls back to this for Rust.
+
+- **`modify` warns about an import an edit left unused (Rust):** `⚠ unused import(s) after the edit: …`.
+
+- **More `modify` addresses:** `@@ /regex/` picks the single matching line (with 0 or several matches it lists the lines), `/regex/+N` is N lines after it, and `method/regex/` is the first match inside that method. `name>` and `name<` insert after or before a whole function, method, struct, enum or impl (above its docs and attributes). `mod$` is the place before the trailing test module, and `1-$` means to the end of the file. A range end past the end of the file is clamped, with a note.
+
+- **Rust dead code in `--format unused`:** on a Rust directory it reports private and `pub(crate)` functions and methods that no non-test code calls (high confidence; only uncertain callers = medium; test-only callers are listed apart). Plain `pub` items, `main`, tests, macros, items with attributes such as `#[no_mangle]` or `extern`, and names used as a value or inside a macro argument are skipped.
+
+- **`--format hotspots` lists the longest functions:** on a directory with `--limit N` (or `--full`) it also prints the longest functions (`file:Lstart-end name lines`, top N, default 20) and the function lines per directory.
+
+### Changed
+
+- **`gen` writes a one-line `{body}` one statement per line:** in PHP, JS/TS, React and `php{…}` route blocks. A body written on several lines is kept as it is. A long `type:` interface (over 80 characters) is written one member per line.
+
+- **`modify` shows only the changed lines of a `s///`:** over a long body the answer lists the changed lines (up to 3), and the header says `1 edit` instead of `1 edits`.
+
+- **`modify` addresses members of object literals, closures, composables and stores by their bare name:** `handleSubmit`, `authService.login`. Modules with a kebab-case name (`use-form.ts`) work, and so do the methods of an anonymous class (`return new class extends Migration { up() / down() }`).
+
+- **Clearer `modify` messages:** `s///` without an address gives a clear error; an insert that separates an attribute or doc comment from its item warns; a syntax-guard refusal hints that the range may end one line short. The report shows `L<old>→L<new>` for moved ranges and the file's new line count.
+
+- **`modify` writes inserts into Markdown, YAML, TOML and text files verbatim:** no indentation is copied from the neighbouring lines.
+
+- **`locate --all` shows at most 40 files:** (MCP `all=true`) for a broad term it drops files under a tenth of the top score and ends with `… N more below score X (narrow the query)`.
+
+- **`file::TypeName` prints the type's span:** a struct, enum, trait or class name where a method name is expected (also MCP `method_body` / `outline`) shows the type's line range instead of "no such method".
+
+- **`--format arch` derives layers when none are named:** if no named layers are recognised, the layers come from the calls between directories (levels, cycles merged), and the header says so.
+
+### Fixed
+
+- **`gen` imports the right class for an ambiguous short name used as a type:** `Request $r` in a Laravel controller imports `Illuminate\Http\Request` instead of a Facade.
+
+- **`gen` accepts TS generic types with string-literal arguments:** `Omit<Contact,'id'>`, `Pick<…,'a'|'b'>`, `Record<str,int>`.
+
+- **`modify` indents correctly:** after a class-level attribute for `Class$`, for an insert after a blank line, and after the last line of a fluent chain (`->name('x');`).
+
+- **`modify` refuses `fn{}` on an expression-bodied arrow function** instead of editing a nested callback.
+
+- **Deleting an overloaded TS function with `modify` also removes its overload signatures.**
+
+- **`trace` follows a composable on Windows:** from a Vue page, `trace` reaches the API route through the composable (the page → composable link was lost when the import resolved without its file extension).
+
 ## v1.7.0 — 2026-12-17
 
 [Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.7.0)

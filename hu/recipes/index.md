@@ -1,4 +1,4 @@
-> Kész Claude Code agentek, slash commandok, skillek és CLAUDE.md-szabályok, amelyekkel az AI agent használja a callgraphot: kódkeresés, biztonságos módosítás, változás átnézése.
+> Kész Claude Code agentek, slash commandok, skillek és CLAUDE.md-szabályok a callgraph használatához: kódkeresés, módosítás, változás átnézése.
 
 Source: https://callgraph.eu/hu/recipes/
 
