@@ -818,6 +818,8 @@ impl<'a> Matcher<'a> {
                         flat.contains(&term.lower).then_some(Kind::StringLit)
                     }
                     TermKind::Route(name) => (value.trim() == name.as_str()).then_some(route_kind),
+                    // a fájlnév-minta csak fájlnévre illik, stringre nem
+                    TermKind::Glob => None,
                 };
                 if let Some(kind) = kind {
                     let symbol = Symbol::Str {
@@ -874,7 +876,7 @@ impl<'a> Matcher<'a> {
             for (i, term) in self.terms.iter().enumerate() {
                 match term.kind {
                     TermKind::Name => {}
-                    TermKind::Phrase => continue,
+                    TermKind::Phrase | TermKind::Glob => continue,
                     // a JS-ben a `route('név')` hívás célja `route::név` (Ziggy)
                     TermKind::Route(_) => {
                         if lower == term.lower {

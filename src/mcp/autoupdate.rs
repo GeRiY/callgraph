@@ -196,30 +196,6 @@ fn failed_line(current: &Version, message: &str) -> String {
     )
 }
 
-/// Egysoros alak (a hibaüzenetek több sorosak is lehetnek; a kliensek soronként naplózzák a stderr-t).
-fn one_line(text: &str) -> String {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn updated_line(current: &Version, version: &Version) -> String {
-    crate::tf!(
-        "callgraph: auto-update {current} → {version} installed; restarting the MCP server",
-        "callgraph: automatikus frissítés {current} → {version} telepítve; az MCP-szerver újraindul"
-    )
-}
-
-fn failed_line(current: &Version, message: &str) -> String {
-    crate::tf!(
-        "callgraph: auto-update skipped, continuing with {current}: {}",
-        "callgraph: az automatikus frissítés elmaradt, a(z) {current} fut tovább: {}",
-        one_line(message)
-    )
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // 2. Értesítés (mindkét módban)
 
