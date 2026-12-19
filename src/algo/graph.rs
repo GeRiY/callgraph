@@ -100,6 +100,9 @@ pub(crate) struct Edge {
     /// A ciklus bizonytalan (`LoopFact::unsure`: ismeretlen metódus soronkénti closure-je): a jel `×loop?`. Csak
     /// `in_loop` mellett igaz. Ez is belefér a 16 bájtba.
     pub loop_guess: bool,
+    /// Hivatkozás, nem hívás (`Call::is_reference`: `Foo::bar(...)`, `[Foo::class, 'bar']`): a hívó nem feltétlenül
+    /// hívja meg; az `impact` a tesztet `via reference`-ként jelöli.
+    pub reference: bool,
 }
 
 /// Egy bekötés-él (event → figyelő) többlet-adata, amely nem fér az `Edge` 16 bájtjába.
@@ -430,6 +433,8 @@ struct Builder<'a> {
     in_loop: bool,
     /// Az éppen felvett hívás ciklusa bizonytalan-e (`Edge::loop_guess`).
     loop_guess: bool,
+    /// Az éppen felvett hívás hivatkozás-e (`Edge::reference`).
+    reference: bool,
     /// A `config/<név>.php` fájlok a rekordok közt: név → a fájlok sorszámai (az első dinamikus hívásnál épül).
     config_index: Option<HashMap<String, Vec<usize>>>,
     /// A beolvasott konfig-fájlok a fájl sorszáma szerint (`None`: nem olvasható).
@@ -506,6 +511,7 @@ impl<'a> Builder<'a> {
             wire_notes: HashMap::new(),
             in_loop: false,
             loop_guess: false,
+            reference: false,
             config_index: None,
             configs: HashMap::new(),
         }
@@ -1103,6 +1109,7 @@ impl<'a> Builder<'a> {
                 category,
                 in_loop: self.in_loop,
                 loop_guess: self.in_loop && self.loop_guess,
+                reference: self.reference,
             },
         ));
     }
@@ -1126,6 +1133,7 @@ impl<'a> Builder<'a> {
                 let site = (fi as u32, call.line);
                 self.in_loop = call.in_loop;
                 self.loop_guess = crate::model::loop_guess(&graph.loops, call);
+                self.reference = call.is_reference();
                 // PHP: a dinamikus hívás (`app($class)->{$method}()`) találgatott céljai: a metódus által olvasott
                 // konfig-kulcs / konstans-térkép osztályai, vagy a saját osztály előtag szerinti metódusai; a
                 // jelölés (a `Leaf` él) megmarad mellette
@@ -1196,6 +1204,7 @@ impl<'a> Builder<'a> {
             }
         }
         self.in_loop = false;
+        self.reference = false;
         self.loop_guess = false;
     }
 
@@ -1540,6 +1549,7 @@ impl<'a> Builder<'a> {
                     (false, false) => false,
                 };
                 a.1.in_loop |= b.1.in_loop;
+                a.1.reference &= b.1.reference;
             }
             same
         });

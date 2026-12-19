@@ -83,6 +83,8 @@ pub(crate) struct Caller {
     pub uncertain: bool,
     /// The qualified name (`App\Booking\Repository::find`, `module.Type::name`), the file for top-level code.
     pub fqn: String,
+    /// The link is a reference (`Foo::bar(...)`, `[Foo::class, 'bar']`), not a call: JSON `"via": "reference"`, text `(ref)`.
+    pub reference: bool,
 }
 
 impl Caller {
@@ -260,6 +262,7 @@ fn sort_rows(
             level: row.level,
             uncertain: row.guessed,
             fqn: String::new(),
+            reference: row.reference,
         };
         let in_test_module = entry
             .container
@@ -278,7 +281,10 @@ fn sort_rows(
                 && seen.level == entry.level
         });
         match same {
-            Some(at) => list[at].uncertain &= entry.uncertain,
+            Some(at) => {
+                list[at].uncertain &= entry.uncertain;
+                list[at].reference &= entry.reference;
+            }
             None => list.push(entry),
         }
     }
@@ -495,6 +501,7 @@ fn graph_tests(root: &Path, calls: &CallGraph, sources: &[NodeId]) -> (Vec<Calle
                 level: hit.hops as usize,
                 uncertain: hit.uncertain,
                 fqn: String::new(),
+                reference: hit.reference,
             }
         })
         .collect();
@@ -512,6 +519,9 @@ fn merge_tests(tests: &mut Vec<Caller>, found: Vec<Caller>) {
             Some(seen) => {
                 if test.level < seen.level {
                     seen.level = test.level;
+                    seen.reference = test.reference;
+                } else if test.level == seen.level {
+                    seen.reference &= test.reference;
                 }
                 seen.uncertain &= test.uncertain;
             }

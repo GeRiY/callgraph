@@ -60,6 +60,8 @@ pub(crate) struct TestHit {
     pub hops: u32,
     /// Csak név szerinti találgatás élén át érhető el.
     pub uncertain: bool,
+    /// A legrövidebb út hivatkozás-élen (`Edge::reference`) át vezet: a kapcsolat nem garantált hívás.
+    pub reference: bool,
 }
 
 /// A futtatható teszt neve-e (`path` a tesztfájl, `name` a metódus; `__top__`: a fájl felső szintje).
@@ -103,16 +105,18 @@ pub(crate) fn tests_reaching(graph: &CallGraph, sources: &[NodeId]) -> (Vec<Test
     let (guessed, traversal) = walk_back(graph, sources, true);
     let mut hits: Vec<TestHit> = guessed
         .into_iter()
-        .map(|(node, hops)| match sure.get(&node) {
-            Some(&certain) => TestHit {
+        .map(|(node, (hops, reference))| match sure.get(&node) {
+            Some(&(certain, reference)) => TestHit {
                 node,
                 hops: certain,
                 uncertain: false,
+                reference,
             },
             None => TestHit {
                 node,
                 hops,
                 uncertain: true,
+                reference,
             },
         })
         .collect();
@@ -120,19 +124,20 @@ pub(crate) fn tests_reaching(graph: &CallGraph, sources: &[NodeId]) -> (Vec<Test
     (hits, traversal)
 }
 
-/// Szélességi bejárás a hívók felé (`guess`: a találgatott éleken át is); a futtatható tesztnél megáll.
+/// Visszafelé bejárás: az elért futtatható csomópontok (távolság, a legrövidebb út hivatkozás-élen át vezet-e).
 fn walk_back(
     graph: &CallGraph,
     sources: &[NodeId],
     guess: bool,
-) -> (HashMap<NodeId, u32>, Traversal) {
+) -> (HashMap<NodeId, (u32, bool)>, Traversal) {
     let mut seen: HashSet<NodeId> = sources.iter().copied().collect();
-    let mut queue: VecDeque<(NodeId, u32)> = sources.iter().map(|&node| (node, 0)).collect();
+    let mut queue: VecDeque<(NodeId, u32, bool)> =
+        sources.iter().map(|&node| (node, 0, false)).collect();
     let mut found = HashMap::new();
     let mut traversal = Traversal::default();
-    while let Some((node, hops)) = queue.pop_front() {
+    while let Some((node, hops, reference)) = queue.pop_front() {
         if is_runnable(graph, node) {
-            found.entry(node).or_insert(hops);
+            found.entry(node).or_insert((hops, reference));
             continue;
         }
         let limit = if hops >= MAX_HOPS {
@@ -157,7 +162,7 @@ fn walk_back(
                 continue;
             }
             if seen.insert(caller) {
-                queue.push_back((caller, hops + 1));
+                queue.push_back((caller, hops + 1, reference || edge.reference));
             }
         }
     }

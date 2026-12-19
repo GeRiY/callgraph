@@ -134,10 +134,11 @@ fn capped(items: &[String], max: usize) -> String {
 
 fn caller_text(caller: &Caller) -> String {
     let mark = if caller.uncertain { "?" } else { "" };
+    let reference = if caller.reference { " (ref)" } else { "" };
     if caller.name == "__top__" {
-        format!("{} L{}{mark}", caller.file, caller.line)
+        format!("{} L{}{mark}{reference}", caller.file, caller.line)
     } else {
-        format!("{} L{}{mark}", caller.who(), caller.line)
+        format!("{} L{}{mark}{reference}", caller.who(), caller.line)
     }
 }
 
@@ -149,7 +150,8 @@ fn test_text(test: &Caller) -> String {
     } else {
         String::new()
     };
-    format!("{}{mark}{hops}", test.who_in_file())
+    let reference = if test.reference { " (ref)" } else { "" };
+    format!("{}{mark}{hops}{reference}", test.who_in_file())
 }
 
 fn file_head(file: &FileReport) -> String {
@@ -401,7 +403,7 @@ fn compact(report: &Report) -> String {
 }
 
 fn caller_json(caller: &Caller) -> Value {
-    json!({
+    let mut value = json!({
         "level": caller.level,
         "file": caller.file,
         "container": caller.container,
@@ -410,7 +412,12 @@ fn caller_json(caller: &Caller) -> Value {
         "uncertain": caller.uncertain,
         "fqn": caller.fqn,
         "id": symbol_id(&caller.file, &caller.fqn),
-    })
+    });
+    // hivatkozás (nem hívás): `via: "reference"`; hívásnál a mező hiányzik
+    if caller.reference {
+        value["via"] = json!("reference");
+    }
+    value
 }
 
 /// The traversal limits of a search: `complete` / `truncated`, the `reasons` (`max_hops`, `max_visited`,
@@ -629,6 +636,7 @@ mod tests {
             level,
             uncertain,
             fqn: format!("{container}::{name}"),
+            reference: false,
         }
     }
 
@@ -809,5 +817,16 @@ mod tests {
         assert_eq!(out.lines().count(), 10);
         assert!(out.contains("+21"), "{out}");
         assert_eq!(cap_at(long.clone(), 10, true), long);
+    }
+
+    #[test]
+    fn a_reference_is_marked_in_text_and_via_in_json() {
+        let mut reference = caller("app/A.php", "A", "wire", 7, 1, false);
+        reference.reference = true;
+        let plain = caller("app/A.php", "A", "run", 9, 1, false);
+        assert_eq!(caller_text(&reference), "A::wire L7 (ref)");
+        assert_eq!(caller_text(&plain), "A::run L9");
+        assert_eq!(caller_json(&reference)["via"], "reference");
+        assert!(caller_json(&plain).get("via").is_none());
     }
 }

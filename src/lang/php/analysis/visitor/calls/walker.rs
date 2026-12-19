@@ -261,7 +261,8 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         }
         self.enter_method_callback(s, n);
     }
-    /// Első osztályú callable (`$this->m(...)`): a referencia sima `method_call`-ként rögzíti, argumentumok nélkül.
+    /// Első osztályú callable (`$this->m(...)`, `$obj->m(...)`): hivatkozás (`handler`), nem hívás — az `impact`, a
+    /// hívó-lista és a `--grep` látja, a `(ref)` jelöli; argumentumok nélkül.
     fn walk_in_method_partial_application(
         &self,
         n: &MethodPartialApplication<'arena>,
@@ -269,6 +270,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
     ) {
         if let ClassLikeMemberSelector::Identifier(m) = &n.method {
             let x = self.push(s, n, "method_call", super::lossy(m.value));
+            s.calls[x].handler = Some(true);
             s.calls[x].on = Some(match super::strip(n.object) {
                 Expression::Variable(Variable::Direct(v)) if v.name == b"$this" => "this".into(),
                 Expression::Variable(Variable::Direct(v)) => super::lossy(v.name),
@@ -280,6 +282,37 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         } else {
             let text = self.span_text(n.object, &n.method);
             self.push_dynamic(s, n, &text);
+        }
+    }
+    /// `Foo::m(...)`, `self::m(...)`, `static::m(...)`, `parent::m(...)`: statikus metódus-hivatkozás, a feloldás mint a
+    /// `static_call`-nál (import / névtér; `self` / `static` / `parent` a saját osztályra).
+    fn walk_in_static_method_partial_application(
+        &self,
+        n: &StaticMethodPartialApplication<'arena>,
+        s: &mut State,
+    ) {
+        let ClassLikeMemberSelector::Identifier(name) = &n.method else {
+            let text = self.span_text(n.class, &n.method);
+            self.push_dynamic(s, n, &text);
+            return;
+        };
+        if let Some(c) = self.class(n.class) {
+            let m = super::lossy(name.value);
+            let x = self.push(s, n, "static_call", format!("{}::{m}", shown(&c)));
+            s.calls[x].resolved = Some(format!("{}::{m}", s.resolver.resolve_class(&c)));
+            s.calls[x].handler = Some(true);
+        }
+    }
+    /// `foo(...)`, `strlen(...)`: függvény-hivatkozás.
+    fn walk_in_function_partial_application(
+        &self,
+        n: &FunctionPartialApplication<'arena>,
+        s: &mut State,
+    ) {
+        if let Expression::Identifier(i) = super::strip(n.function) {
+            let name: String = super::lossy(i.value()).trim_start_matches('\\').into();
+            let x = self.push(s, n, "func_call", name);
+            s.calls[x].handler = Some(true);
         }
     }
     fn walk_in_null_safe_method_call(&self, n: &NullSafeMethodCall<'arena>, s: &mut State) {

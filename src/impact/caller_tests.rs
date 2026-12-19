@@ -178,3 +178,49 @@ fn php_symbols_carry_their_namespace_in_the_fqn_and_the_id() {
         "app/Billing/Repository.php#App\\Billing\\Repository::find"
     );
 }
+
+const RESOURCES: &str = "<?php\nnamespace App\\Booking;\n\nfinal class BookingResources\n{\n    public static function appointmentService(AppointmentRepository $repository): AppointmentService\n    {\n        return new AppointmentService($repository);\n    }\n}\n";
+
+const COMPOSITION: &str = "<?php\nnamespace App\\Booking;\n\nfinal class Composition\n{\n    public static function build($resources)\n    {\n        $resources->factory(AppointmentService::class, BookingResources::appointmentService(...));\n    }\n}\n";
+
+const COMPOSITION_TEST: &str = "<?php\nnamespace Tests\\Booking;\n\nuse App\\Booking\\Composition;\nuse PHPUnit\\Framework\\TestCase;\n\nclass CompositionTest extends TestCase\n{\n    public function test_builds_the_resources()\n    {\n        Composition::build(new \\stdClass());\n    }\n}\n";
+
+#[test]
+fn a_php_first_class_callable_reference_reaches_the_test_via_reference() {
+    let project = TempProject::new(&[
+        ("app/Booking/BookingResources.php", RESOURCES),
+        ("app/Booking/Composition.php", COMPOSITION),
+        ("tests/Booking/CompositionTest.php", COMPOSITION_TEST),
+    ]);
+    let symbols = project.changed("app/Booking/BookingResources.php", 8);
+    assert_eq!(symbols.len(), 1);
+    let symbol = &symbols[0];
+    // a kompozíciós hely a metódus hivatkozója (nem hívás)
+    assert_eq!(symbol.callers.len(), 1, "{:?}", symbol.callers);
+    assert_eq!(symbol.callers[0].who(), "Composition::build");
+    assert!(symbol.callers[0].reference);
+    // a teszt a hivatkozáson át érhető el
+    let test = symbol
+        .tests
+        .iter()
+        .find(|test| test.name == "test_builds_the_resources")
+        .unwrap_or_else(|| panic!("{:?}", symbol.tests));
+    assert!(test.reference, "{test:?}");
+}
+
+const WIRING: &str = "<?php\nnamespace App\\Booking;\n\nclass Wiring\n{\n    public function build()\n    {\n        $a = self::helper(...);\n        $b = $this->other(...);\n        self::plain();\n        return [$a, $b];\n    }\n\n    public static function helper() { return 1; }\n\n    public function other() { return 2; }\n\n    public static function plain() { return 3; }\n}\n";
+
+#[test]
+fn self_and_this_references_resolve_and_a_plain_call_has_no_via() {
+    let project = TempProject::new(&[("app/Booking/Wiring.php", WIRING)]);
+    let referenced = |line: u32| {
+        let symbols = project.changed("app/Booking/Wiring.php", line);
+        assert_eq!(symbols.len(), 1);
+        assert_eq!(symbols[0].callers.len(), 1, "{:?}", symbols[0].callers);
+        assert_eq!(symbols[0].callers[0].who(), "Wiring::build");
+        symbols[0].callers[0].reference
+    };
+    assert!(referenced(14), "self::helper(...)");
+    assert!(referenced(16), "$this->other(...)");
+    assert!(!referenced(18), "self::plain() is a real call");
+}

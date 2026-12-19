@@ -442,3 +442,56 @@ fn fully_qualified_class_is_global() {
         "{got:?}"
     );
 }
+
+/// Az első osztályú callable-hivatkozások: `(target, resolved, handler)`.
+fn references(body: &str) -> Vec<(String, Option<String>, Option<bool>)> {
+    calls(body)
+        .into_iter()
+        .filter(|c| c.kind != "dynamic_call" && c.category != "dynamic_call")
+        .map(|c| (c.target, c.resolved, c.handler))
+        .collect()
+}
+
+#[test]
+fn first_class_callable_forms_are_reference_edges() {
+    // statikus: a feloldás az importból / névtérből, mint a hívásnál; nincs argumentum
+    let found = calls("$x = Foo::make(...);");
+    let call = found.iter().find(|c| c.target == "Foo::make").unwrap();
+    assert_eq!(call.kind, "static_call");
+    assert_eq!(call.handler, Some(true), "{call:?}");
+    assert_eq!(call.args, None);
+    assert!(call.is_reference());
+    // `self::m(...)`, `static::m(...)`: a saját osztály
+    for form in ["self", "static"] {
+        let found = calls(&format!("$x = {form}::make(...);"));
+        let call = found
+            .iter()
+            .find(|c| c.target == format!("{form}::make"))
+            .unwrap();
+        assert!(call.is_reference(), "{call:?}");
+        assert!(
+            call.resolved.as_deref().unwrap().ends_with("::make"),
+            "{call:?}"
+        );
+    }
+    // `$this->m(...)` és `$obj->m(...)`
+    let found = calls("$a = $this->run(...);\n$b = $obj->go(...);");
+    for name in ["run", "go"] {
+        let call = found.iter().find(|c| c.target == name).unwrap();
+        assert_eq!(call.kind, "method_call");
+        assert!(call.is_reference(), "{call:?}");
+    }
+    // függvény: `strlen(...)`
+    let found = calls("$x = strlen(...);");
+    let call = found.iter().find(|c| c.target == "strlen").unwrap();
+    assert!(call.is_reference(), "{call:?}");
+}
+
+#[test]
+fn a_plain_call_is_not_a_reference() {
+    let found = references("Foo::make(1);\n$this->run();\nstrlen('x');");
+    assert!(!found.is_empty());
+    for (target, _, handler) in &found {
+        assert_eq!(*handler, None, "{target}");
+    }
+}

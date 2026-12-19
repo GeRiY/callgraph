@@ -16,6 +16,7 @@ Who writes a property (`$x->status = …`, also `.=`, `??=`, `[]=`, `++`, `unset
 writes and reads per method in any PHP project (`--strings` only finds string literals, `--grep` only calls).
 `Foo::class`, `[Foo::class, 'm']` (resolves to `Foo::m`) and `Route::get($uri, Foo::class)` (`Foo::__invoke`) are
 reference edges marked `(ref)`: `--grep Foo` and `locate Foo` also find the routes / config / bindings that name it.
+First-class callables (`Foo::m(...)`, `self::m(...)`, `$o->m(...)`, `f(...)`) are reference edges too: callers / `--grep` list the site with `(ref)`, `impact` reaches tests through it (text `(ref)`, JSON `"via": "reference"`, absent for real calls).
 
 **Framework views** (`--format …`): `routes`, `middleware`, `validation`, `jobs`, `events`, `providers`,
 `magic`, `di`, `views`. Run them on a directory (e.g. `bash $CG --project myapp routes --format routes`). Laravel +
