@@ -707,6 +707,7 @@ mod tests {
             level,
             uncertain,
             fqn: String::new(),
+            reference: false,
         };
         let mut tests = vec![test("test_a", 2, true), test("test_a", 3, false)];
         merge_tests(
