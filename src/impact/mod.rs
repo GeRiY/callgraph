@@ -365,7 +365,7 @@ fn analyse(
                 }
                 _ => Vec::new(),
             };
-            let (callers, mut tests, route_entries) = sort_rows(root, rows, &key, &touched);
+            let (mut callers, mut tests, route_entries) = sort_rows(root, rows, &key, &touched);
             if let (Some(calls), Some(own)) = (calls, nodes.get(&file.path)) {
                 let sources = sources_of(calls, own, &touched);
                 let (found, walk) = graph_tests(root, calls, &sources);
