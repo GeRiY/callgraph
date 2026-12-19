@@ -6,6 +6,30 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+### Új
+
+- **Az `impact --format json` megmondja, mennyire teljes az eredmény:** szimbólumonként és legfelül `traversal`
+  (`complete`, `truncated`, `reasons`: `max_hops` / `max_visited` / `max_searched` / `max_name_only`, `visited`,
+  `maxHops`), `unanalyzed` (a `unsupported`, a `syntax_error` sorszámmal, vagy `unmapped` fájlok), `unmapped`
+  módosított tartományok és `uncertainEdges`. A szöveges kimenet megjegyzést ír, ha a teszt-keresés elérte a hop /
+  látogatás korlátot. (A GitHub #3 issue-ból, PHP teszt-impact integráció.)
+- **Teljes nevek az `impact` JSON-ban:** minden módosított szimbólumnak, hívónak és tesztnek van `fqn`-je és kanonikus
+  `id`-ja (`<fájl>#<fqn>`), PHP-ban például `App\Booking\Repository::find`.
+- **A PHP first-class callable hivatkozás-él:** a `Class::m(...)`, `self::` / `static::` / `parent::`,
+  `$this->m(...)` és `f(...)` látszik a `find_callers`-ben és az `impact`-ban; az `impact` szövegben `(ref)`,
+  JSON-ban `"via": "reference"` jelöli.
+- **PHP attribútumok az `outline`-ban és az `impact`-ban:** osztályokon, metódusokon, tulajdonságokon és
+  paramétereken, névvel, teljes névvel, argumentumokkal (a nevesítettek is, szó szerint) és sorszámmal. Az
+  `outline --format json` tartalmaz `attributes` és `paramAttributes` mezőt; a szöveges outline tömören mutatja
+  osztályoknál és metódusoknál. A tesztfájlban lévő `#[Test]` metódus futtatható teszt akkor is, ha a neve nem
+  `test`-tel kezdődik.
+- **A PHP closure-ök és nyílfüggvények gráf-csomópontok:** azonosító `{closure@14}` (`Class::method.{closure@14}`),
+  tartománnyal, paraméterekkel, visszatérési típussal, `use` változókkal és saját kimenő hívásokkal. Az outline a
+  befoglaló metódus alatt listázza őket azzal a hívással, aminek átadják (`factory(AppointmentService::class)`), a
+  rövid egysorosakat számmá vonja össze; a JSON-ban `closures`. A Pest `test()` / `it()` closure-ök önálló futtatható
+  tesztek, az `impact` a pontos Pest tesztet nevezi meg; a `describe` konténer, a `beforeEach` / `afterEach` segéd.
+  A `method_body` és a `modify` elfogadja a `{closure@N}` címet.
+
 ## [1.8.1] — 2026-12-19
 
 ### Új
