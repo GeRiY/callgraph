@@ -14,9 +14,9 @@ pub(super) struct OrderedGraph<'a> {
     /// a verzió ne ismétlődjön hívásonként. Üres: nem kerül a kimenetbe.
     packages: std::collections::BTreeMap<String, String>,
     containers: Containers<'a>,
-    properties: &'a [crate::model::Property],
+    properties: Listed<'a, crate::model::Property>,
     constants: &'a [crate::model::Constant],
-    methods: &'a [crate::model::Method],
+    methods: Listed<'a, crate::model::Method>,
     calls: Calls<'a>,
     control_flow: &'a [crate::model::ControlFlow],
     strings: &'a [crate::model::StringLit],
@@ -84,6 +84,8 @@ enum Containers<'a> {
 struct ContainerJson<'a> {
     #[serde(flatten)]
     container: &'a crate::model::Container,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    attributes: &'a [crate::model::Attribute],
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<serde_json::Value>,
 }
@@ -91,22 +93,93 @@ struct ContainerJson<'a> {
 impl<'a> Containers<'a> {
     fn of(row: &'a QueryResult) -> Self {
         let graph = &row.graph;
-        let Some(laravel) = row.laravel.as_ref() else {
+        let laravel = row.laravel.as_ref();
+        if laravel.is_none() && graph.attributes.is_empty() {
             return Self::Plain(&graph.containers);
-        };
+        }
         let items: Vec<ContainerJson<'a>> = graph
             .containers
             .iter()
             .map(|container| ContainerJson {
                 container,
-                model: laravel.model_json(graph.namespace.as_deref(), &container.name),
+                attributes: graph.attributes_of("class", None, &container.name, container.line),
+                model: laravel
+                    .and_then(|l| l.model_json(graph.namespace.as_deref(), &container.name)),
             })
             .collect();
-        if items.iter().any(|item| item.model.is_some()) {
+        if items
+            .iter()
+            .any(|item| item.model.is_some() || !item.attributes.is_empty())
+        {
             Self::Models(items)
         } else {
             Self::Plain(&graph.containers)
         }
+    }
+}
+/// Egy bejegyzés a PHP-attribútumaival (`attributes`; a metódusnál a paraméterekéi: `paramAttributes`); ha nincs,
+/// a kulcsok kimaradnak.
+#[derive(serde::Serialize)]
+struct WithAttrs<'a, T: serde::Serialize> {
+    #[serde(flatten)]
+    item: &'a T,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    attributes: &'a [crate::model::Attribute],
+    #[serde(rename = "paramAttributes", skip_serializing_if = "Vec::is_empty")]
+    params: Vec<crate::model::ParamAttrs<'a>>,
+}
+
+/// Bejegyzés-lista: attribútum nélküli fájlnál a sima szeletet írja (a kimenet bájtra változatlan).
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum Listed<'a, T: serde::Serialize> {
+    Plain(&'a [T]),
+    Attributed(Vec<WithAttrs<'a, T>>),
+}
+
+impl<'a> Listed<'a, crate::model::Method> {
+    fn methods(graph: &'a crate::model::FileGraph) -> Self {
+        if graph.attributes.is_empty() {
+            return Self::Plain(&graph.methods);
+        }
+        Self::Attributed(
+            graph
+                .methods
+                .iter()
+                .map(|m| {
+                    let container = m.container.as_deref();
+                    WithAttrs {
+                        item: m,
+                        attributes: graph.attributes_of("method", container, &m.name, m.line),
+                        params: graph.param_attributes_of(container, &m.name, m.line),
+                    }
+                })
+                .collect(),
+        )
+    }
+}
+
+impl<'a> Listed<'a, crate::model::Property> {
+    fn properties(graph: &'a crate::model::FileGraph) -> Self {
+        if graph.attributes.is_empty() {
+            return Self::Plain(&graph.properties);
+        }
+        Self::Attributed(
+            graph
+                .properties
+                .iter()
+                .map(|p| WithAttrs {
+                    item: p,
+                    attributes: graph.attributes_of(
+                        "property",
+                        p.container.as_deref(),
+                        &p.name,
+                        p.line,
+                    ),
+                    params: Vec::new(),
+                })
+                .collect(),
+        )
     }
 }
 
@@ -298,9 +371,9 @@ pub(super) fn ordered_graph(row: &QueryResult) -> OrderedGraph<'_> {
             .filter_map(|found| Some((found.name, found.version?)))
             .collect(),
         containers: Containers::of(row),
-        properties: &graph.properties,
+        properties: Listed::properties(graph),
         constants: &graph.constants,
-        methods: &graph.methods,
+        methods: Listed::methods(graph),
         calls: if graph.module.is_some() {
             Calls::Js(
                 graph

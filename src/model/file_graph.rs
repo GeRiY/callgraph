@@ -4,9 +4,10 @@ use serde::de::{MapAccess, SeqAccess, Visitor};
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use super::ParamAttrs;
 use super::{
-    Call, Comment, Constant, Container, ControlFlow, FrameworkFacts, LoopFact, Method, ParseError,
-    Property, StringLit, Write,
+    AttrSite, Attribute, Call, Comment, Constant, Container, ControlFlow, FrameworkFacts, LoopFact,
+    Method, ParseError, Property, StringLit, Write,
 };
 
 /// Egy PHP-fájl elemzésének eredménye (immutábilis; `FileGraphBuilder` állítja össze).
@@ -47,9 +48,74 @@ pub struct FileGraph {
     /// pack rekordjába igen.
     #[serde(default, skip_serializing)]
     pub loops: Vec<LoopFact>,
+    /// PHP-attribútumok deklarációnként: a JSON-ba a bejegyzésekre fűzve (`attributes`) kerül, külön kulcsként nem.
+    #[serde(default, skip_serializing)]
+    pub attributes: Vec<AttrSite>,
 }
 
 impl FileGraph {
+    /// Egy osztály / metódus / property attribútumai (üres, ha nincs): `kind` = `class` | `method` | `property`.
+    pub fn attributes_of(
+        &self,
+        kind: &str,
+        container: Option<&str>,
+        name: &str,
+        line: u32,
+    ) -> &[Attribute] {
+        self.attributes
+            .iter()
+            .find(|s| {
+                s.param.is_none()
+                    && s.kind == kind
+                    && s.container.as_deref() == container
+                    && s.name == name
+                    && s.line == line
+            })
+            .map_or(&[], |s| s.attributes.as_slice())
+    }
+
+    /// Egy metódus paramétereinek attribútumai (`$változó` szerint).
+    pub fn param_attributes_of(
+        &self,
+        container: Option<&str>,
+        name: &str,
+        line: u32,
+    ) -> Vec<ParamAttrs<'_>> {
+        self.attributes
+            .iter()
+            .filter(|s| {
+                s.kind == "param"
+                    && s.container.as_deref() == container
+                    && s.name == name
+                    && s.line == line
+            })
+            .filter_map(|s| {
+                Some(ParamAttrs {
+                    param: s.param.as_deref()?,
+                    attributes: &s.attributes,
+                })
+            })
+            .collect()
+    }
+    /// Egy metódus (`container` + név) vagy, `container: None` és `kind` = `class` esetén, egy osztály attribútumai
+    /// a sor nélkül (az impactnak: a hívó sora nem a deklaráció sora).
+    pub fn attributes_named(
+        &self,
+        kind: &str,
+        container: Option<&str>,
+        name: &str,
+    ) -> Vec<Attribute> {
+        self.attributes
+            .iter()
+            .find(|s| {
+                s.param.is_none()
+                    && s.kind == kind
+                    && s.container.as_deref() == container
+                    && s.name == name
+            })
+            .map(|s| s.attributes.clone())
+            .unwrap_or_default()
+    }
     /// A `c` container-é-e a `container` nevű, `line` sorú elem (metódus, hívás, property…). Alapból név szerint;
     /// ha egy azonos nevű container a másikba ágyazódik (JS/TS: a fájlnévről elnevezett `module X` és benne a
     /// `class X`), a belső tartománya a belsőé, a többi a külsőé — így minden elem pontosan egy alatt jelenik meg.

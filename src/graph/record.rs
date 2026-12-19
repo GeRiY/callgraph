@@ -115,6 +115,8 @@ impl FileFacts {
             facts: source.facts.clone(),
             // a ciklus-tények kicsik; a hívásgráf lusta-betöltés élei ebből épülnek
             loops: source.loops.clone(),
+            // a PHP-attribútumok kicsik; a `#[Test]` jelölés és az impact tesztjei ebből jönnek
+            attributes: source.attributes.clone(),
         };
         Self {
             graph,

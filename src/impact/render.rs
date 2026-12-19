@@ -402,7 +402,7 @@ fn compact(report: &Report) -> String {
     out
 }
 
-fn caller_json(caller: &Caller) -> Value {
+pub(super) fn caller_json(caller: &Caller) -> Value {
     let mut value = json!({
         "level": caller.level,
         "file": caller.file,
@@ -416,6 +416,9 @@ fn caller_json(caller: &Caller) -> Value {
     // hivatkozás (nem hívás): `via: "reference"`; hívásnál a mező hiányzik
     if caller.reference {
         value["via"] = json!("reference");
+    }
+    if !caller.attributes.is_empty() {
+        value["attributes"] = json!(caller.attributes);
     }
     value
 }
@@ -436,7 +439,7 @@ fn route_json(route: &RouteFact) -> Value {
     json!({"verb": route.verb, "uri": route.uri, "name": route.name})
 }
 
-fn symbol_json(file: &str, symbol: &SymbolReport) -> Value {
+pub(super) fn symbol_json(file: &str, symbol: &SymbolReport) -> Value {
     let touched = &symbol.touched;
     // callers / tests reached only through name-guess edges
     let uncertain = symbol
@@ -447,7 +450,7 @@ fn symbol_json(file: &str, symbol: &SymbolReport) -> Value {
         .count();
     let mut traversal = traversal_json(&symbol.traversal);
     traversal["uncertainEdges"] = json!(uncertain);
-    json!({
+    let mut value = json!({
         "kind": match touched.kind {
             Kind::Method => "method",
             Kind::Class => "class",
@@ -470,7 +473,12 @@ fn symbol_json(file: &str, symbol: &SymbolReport) -> Value {
         "traversal": traversal,
         "callers": symbol.callers.iter().map(caller_json).collect::<Vec<_>>(),
         "tests": symbol.tests.iter().map(caller_json).collect::<Vec<_>>(),
-    })
+    });
+    // a PHP-attribútumok (`#[Test]` …) csak ha vannak: a kimenet additív
+    if !symbol.attributes.is_empty() {
+        value["attributes"] = json!(symbol.attributes);
+    }
+    value
 }
 
 /// Files without a full analysis (`syntax_error` with its line, `unsupported`, `unmapped`).
@@ -637,6 +645,7 @@ mod tests {
             uncertain,
             fqn: format!("{container}::{name}"),
             reference: false,
+            attributes: Vec::new(),
         }
     }
 
@@ -654,6 +663,7 @@ mod tests {
             touched,
             fqn: "OrganizationsController::destroy".into(),
             traversal: Traversal::default(),
+            attributes: Vec::new(),
             callers: vec![
                 caller("app/A.php", "A", "edit", 71, 1, false),
                 caller("app/B.php", "B", "index", 20, 1, true),

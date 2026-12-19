@@ -25,6 +25,8 @@ impl Formatter for GrepOutline {
     }
 }
 
+/// Az attribútum-előtag legfeljebb ennyi karakter egy sorban (`…` a vágásnál).
+const ATTR_CAP: usize = 60;
 /// A `--grep` outline a megadott forrássor-tárral (a projekt-gráf tárolt hívás-soraival előtöltve is lehet);
 /// `marks`: a jegyzet-jelölők (`  📝 N`) a `FILE` és a metódus-sorok végén.
 pub(crate) fn grep_outline(
@@ -141,9 +143,16 @@ fn outline(
             !methods.is_empty() && methods.iter().all(|m| m.kind.as_deref() == Some("test"));
         let collapsed = test_module && row.methods.is_none() && methods.len() >= COLLAPSE_TESTS;
         let tests_mark = if test_module { " [tests]" } else { "" };
+        // PHP-attribútumok az osztály sorának elején (attribútum nélkül nincs előtag)
+        let attrs = g.attributes_of("class", None, &c.name, c.line);
+        let attr_tag = if attrs.is_empty() {
+            String::new()
+        } else {
+            format!("{} ", crate::model::compact_attributes(attrs, ATTR_CAP))
+        };
         writeln!(
             s,
-            "{} {}{}{}{}{tests_mark}  L{}-{}",
+            "{attr_tag}{} {}{}{}{}{tests_mark}  L{}-{}",
             c.kind, c.name, extends, implements, traits, c.line, c.end_line
         )
         .unwrap();
@@ -176,6 +185,14 @@ fn outline(
         for m in methods {
             let mut b = String::new();
             method_line(&mut b, m);
+            // PHP-attribútumok a metódus-sor elején (`  #[Test] name()  L…`)
+            let attrs = g.attributes_of("method", m.container.as_deref(), &m.name, m.line);
+            if !attrs.is_empty() && b.starts_with("  ") {
+                b.insert_str(
+                    2,
+                    &format!("{} ", crate::model::compact_attributes(attrs, ATTR_CAP)),
+                );
+            }
             // React: a custom hook is marked, a function component lists its props
             if super::outline_members::is_react_hook(g, m) {
                 b.pop();

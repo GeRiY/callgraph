@@ -320,3 +320,55 @@ fn the_compact_cap_keeps_a_grouped_module_whole() {
         "{text}"
     );
 }
+fn php(source: &str) -> QueryResult {
+    let graph = crate::lang::php::PhpBackend::with_defaults()
+        .analyze_source("tests/AppointmentTest.php", source.as_bytes())
+        .graph;
+    QueryResult::new(graph, None)
+}
+
+#[test]
+fn php_attributes_prefix_class_and_method_lines_only() {
+    let text = plain(&[php(
+        "<?php\nnamespace App\\Tests;\nuse Kaly\\Attributes\\Test;\nuse Kaly\\Attributes\\Dataset;\n#[Group('booking'), Covers(AppointmentService::class)]\nfinal class AppointmentTest {\n    #[Inject] private AppointmentService $service;\n    #[Test]\n    #[Dataset('appointments', limit: 3)]\n    public function cancellation(#[FromContainer] AppointmentService $service, #[Env('TZ')] string $tz = 'UTC'): void {}\n}\n",
+    )]);
+    assert!(
+        text.contains(
+            "#[Group('booking')] #[Covers(AppointmentService::class)] class AppointmentTest"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("  #[Test] #[Dataset('appointments', limit: 3)] cancellation"),
+        "{text}"
+    );
+    // parameters and properties only in the JSON
+    assert!(
+        !text.contains("FromContainer") && !text.contains("Inject"),
+        "{text}"
+    );
+    let json = super::json::Json.format(&[php(
+        "<?php\nclass A {\n    #[Inject] private $s;\n    public function f(#[Env('TZ')] $tz) {}\n}\n",
+    )], Lang::En);
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let graph = if value.is_array() { &value[0] } else { &value };
+    assert_eq!(graph["properties"][0]["attributes"][0]["name"], "Inject");
+    assert_eq!(graph["methods"][0]["paramAttributes"][0]["param"], "$tz");
+    assert_eq!(
+        graph["methods"][0]["paramAttributes"][0]["attributes"][0]["args"][0]["value"],
+        "'TZ'"
+    );
+    assert!(graph["methods"][0].get("attributes").is_none());
+}
+
+#[test]
+fn a_php_file_without_attributes_has_no_attribute_text_or_keys() {
+    let source = "<?php\nclass A {\n    private $s;\n    public function f($tz) {}\n}\n";
+    let text = plain(&[php(source)]);
+    assert!(!text.contains("#["), "{text}");
+    let json = super::json::Json.format(&[php(source)], Lang::En);
+    assert!(
+        !json.contains("attributes") && !json.contains("paramAttributes"),
+        "{json}"
+    );
+}

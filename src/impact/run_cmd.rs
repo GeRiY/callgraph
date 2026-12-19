@@ -197,12 +197,12 @@ fn command(runner: Runner, picked: &Picked) -> String {
 /// futtatható nevek (segédek) és az ismeretlen futtatójú fájlok kimaradnak.
 pub(crate) fn commands<'a>(
     root: &Path,
-    tests: impl IntoIterator<Item = (&'a str, &'a str)>,
+    tests: impl IntoIterator<Item = (&'a str, &'a str, bool)>,
 ) -> Vec<String> {
     let runners = detect(root);
     let mut by_runner: Vec<(Runner, Picked)> = Vec::new();
-    for (file, name) in tests {
-        if !super::test_reach::runnable_name(file, name) {
+    for (file, name, attribute_test) in tests {
+        if !attribute_test && !super::test_reach::runnable_name(file, name) {
             continue;
         }
         let Some(runner) = runner_of(&runners, file) else {
@@ -286,6 +286,12 @@ mod tests {
     #[test]
     fn unknown_runner_gives_no_command() {
         let root = std::env::temp_dir().join("callgraph-run-cmd-none-xyz");
-        assert!(commands(&root, [("tests/Feature/OrderTest.php", "test_place")]).is_empty());
+        assert!(
+            commands(
+                &root,
+                [("tests/Feature/OrderTest.php", "test_place", false)]
+            )
+            .is_empty()
+        );
     }
 }

@@ -60,6 +60,8 @@ pub(crate) const FLAG_TEST: u8 = 2;
 pub(crate) const FLAG_STATIC: u8 = 4;
 /// Nincs definíciója: a fájl szintű (`__top__`) hívóhely.
 pub(crate) const FLAG_SYNTHETIC: u8 = 8;
+/// Futtatható teszt a neve ellenére: `#[Test]` attribútumú PHP-metódus (a név nem `test…`-tel kezdődik).
+pub(crate) const FLAG_ATTR_TEST: u8 = 16;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Node {
@@ -544,6 +546,15 @@ impl<'a> Builder<'a> {
                 self.add_js_file(fi);
                 self.add_member_aliases(fi, graph);
             }
+            // `#[Test]` attribútumú metódusok (container, név, sor): a tesztfájlban a név nélkül is futtathatók
+            let attr_tests: HashSet<(Option<&str>, &str, u32)> = graph
+                .attributes
+                .iter()
+                .filter(|s| {
+                    s.kind == "method" && s.attributes.iter().any(crate::model::is_test_attribute)
+                })
+                .map(|s| (s.container.as_deref(), s.name.as_str(), s.line))
+                .collect();
             for method in &graph.methods {
                 let name = plain_name(&method.name);
                 let container = method.container.as_deref().map(plain_name);
@@ -558,6 +569,15 @@ impl<'a> Builder<'a> {
                 }
                 if test_file || method.kind.as_deref() == Some("test") {
                     flags |= FLAG_TEST;
+                }
+                if test_file
+                    && attr_tests.contains(&(
+                        method.container.as_deref(),
+                        method.name.as_str(),
+                        method.line,
+                    ))
+                {
+                    flags |= FLAG_ATTR_TEST;
                 }
                 if method.is_static {
                     flags |= FLAG_STATIC;

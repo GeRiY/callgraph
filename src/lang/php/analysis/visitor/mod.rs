@@ -1,5 +1,6 @@
 //! Visitor-réteg: az AST bejárása szempontonként; mindegyik a `FileGraphBuilder`-be gyűjt.
 
+mod attributes;
 mod calls;
 mod comments;
 mod constants;
@@ -14,6 +15,7 @@ mod strings;
 mod structure;
 mod writes;
 
+pub use attributes::AttributesVisitor;
 pub use calls::CallsVisitor;
 pub use comments::CommentsVisitor;
 pub use constants::ConstantsVisitor;
@@ -51,5 +53,6 @@ pub fn default_visitors() -> Vec<Box<dyn FileVisitor>> {
         Box::new(ConstantsVisitor),
         Box::new(WritesVisitor),
         Box::new(PropertiesVisitor),
+        Box::new(AttributesVisitor),
     ]
 }

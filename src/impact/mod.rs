@@ -85,6 +85,8 @@ pub(crate) struct Caller {
     pub fqn: String,
     /// The link is a reference (`Foo::bar(...)`, `[Foo::class, 'bar']`), not a call: JSON `"via": "reference"`, text `(ref)`.
     pub reference: bool,
+    /// The PHP attributes of the test method (`#[Test]`, `#[Dataset(..)]`): JSON `attributes`; empty: none.
+    pub attributes: Vec<crate::model::Attribute>,
 }
 
 impl Caller {
@@ -120,6 +122,8 @@ pub(crate) struct SymbolReport {
     pub facts: links::Facts,
     /// The qualified name of the symbol (the file for file-level code).
     pub fqn: String,
+    /// The PHP attributes of the changed class / method: JSON `attributes`; empty: none.
+    pub attributes: Vec<crate::model::Attribute>,
     /// Why the caller / test search stopped early (empty: complete).
     pub traversal: Traversal,
 }
@@ -263,6 +267,7 @@ fn sort_rows(
             uncertain: row.guessed,
             fqn: String::new(),
             reference: row.reference,
+            attributes: Vec::new(),
         };
         let in_test_module = entry
             .container
@@ -397,12 +402,29 @@ fn analyse(
                     &caller.name,
                 );
             }
+            for test in tests.iter_mut() {
+                test.attributes = graph
+                    .slim_graph(&root.join(&test.file).to_string_lossy())
+                    .map(|other| {
+                        other.attributes_named("method", test.container.as_deref(), &test.name)
+                    })
+                    .unwrap_or_default();
+            }
             let fqn = qualified(
                 &file.path,
                 own_ns.as_deref(),
                 touched.container.as_deref(),
                 &touched.name,
             );
+            let attributes = match touched.kind {
+                Kind::Method => file_graph.attributes_named(
+                    "method",
+                    touched.container.as_deref(),
+                    &touched.name,
+                ),
+                Kind::Class => file_graph.attributes_named("class", None, &touched.name),
+                Kind::File => Vec::new(),
+            };
             symbols.push(SymbolReport {
                 touched,
                 callers,
@@ -411,6 +433,7 @@ fn analyse(
                 fqn,
                 traversal,
                 facts: links::Facts::default(),
+                attributes,
             });
         }
         reports.push(FileReport {
@@ -502,6 +525,7 @@ fn graph_tests(root: &Path, calls: &CallGraph, sources: &[NodeId]) -> (Vec<Calle
                 uncertain: hit.uncertain,
                 fqn: String::new(),
                 reference: hit.reference,
+                attributes: Vec::new(),
             }
         })
         .collect();
@@ -634,7 +658,11 @@ pub fn run(root: &Path, request: &Request, stdin: &mut dyn Read) -> Result<Strin
             .iter()
             .flat_map(|file| &file.symbols)
             .flat_map(|symbol| &symbol.tests)
-            .map(|test| (test.file.as_str(), test.name.as_str())),
+            .map(|test| {
+                // `#[Test]`: runnable whatever the name is
+                let attribute_test = test.attributes.iter().any(crate::model::is_test_attribute);
+                (test.file.as_str(), test.name.as_str(), attribute_test)
+            }),
     );
     let report = Report {
         root: root.to_path_buf(),
@@ -708,6 +736,7 @@ mod tests {
             uncertain,
             fqn: String::new(),
             reference: false,
+            attributes: Vec::new(),
         };
         let mut tests = vec![test("test_a", 2, true), test("test_a", 3, false)];
         merge_tests(

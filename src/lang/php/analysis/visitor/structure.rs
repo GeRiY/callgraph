@@ -106,7 +106,7 @@ fn text(id: &[u8]) -> String {
     String::from_utf8_lossy(id).into_owned()
 }
 
-fn ident(id: &Identifier<'_>) -> String {
+pub(super) fn ident(id: &Identifier<'_>) -> String {
     text(id.value()).trim_start_matches('\\').to_string()
 }
 
@@ -277,7 +277,7 @@ fn names<'a, 'arena: 'a>(
         .collect()
 }
 
-fn collect_use(u: &Use<'_>, resolver: &mut NameResolver, b: &mut FileGraphBuilder) {
+pub(super) fn collect_use(u: &Use<'_>, resolver: &mut NameResolver, b: &mut FileGraphBuilder) {
     let mut add = |prefix: Option<String>, item: &UseItem<'_>| {
         let name = ident(&item.name);
         let full = match &prefix {

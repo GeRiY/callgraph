@@ -40,3 +40,7 @@ URI, handler, `name=`, `[middleware]`, `file:line`; a controller group's string 
 array (`foreach (config('catalogue.pages') as $name => $page) Route::get($page['uri'], $page['action'])->name($name)`) are
 expanded (a `component` key marks the Inertia page as rendered). A `config/*.php` or `lang/*/*.php` file (`return [ … ]`)
 outlines as key paths (`pages.home.uri = '/'`).
+PHP attributes (`#[Test]`, `#[Dataset('x', limit: 3)]`): the text outline prefixes class and method lines (`  #[Test] cancellation()`, cut at ~60 chars);
+`--format json` adds `attributes: [{name, fqn, args: [{name?, value}], line}]` to classes, methods and properties, and
+`paramAttributes: [{param, attributes}]` to methods (args are verbatim source, `fqn` resolved through `use` / namespace). `impact --json`
+puts `attributes` on a changed symbol and on each test; a `#[Test]` method in a test file is a runnable test whatever its name.

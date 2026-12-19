@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::algo::{CallGraph, Certainty, FLAG_SYNTHETIC, FLAG_TEST, NodeId};
+use crate::algo::{CallGraph, Certainty, FLAG_ATTR_TEST, FLAG_SYNTHETIC, FLAG_TEST, NodeId};
 use crate::locate::rank::is_test_path;
 
 /// Legfeljebb ennyi ugrás a változott szimbólumtól a tesztig.
@@ -95,7 +95,7 @@ pub(crate) fn is_runnable(graph: &CallGraph, node: NodeId) -> bool {
     } else {
         &*info.name
     };
-    runnable_name(graph.node_file(node), name)
+    info.has(FLAG_ATTR_TEST) || runnable_name(graph.node_file(node), name)
 }
 
 /// A `sources`-t a hívókon át elérő futtatható tesztek: a legrövidebb ugrásszám, előbb a biztos, aztán az

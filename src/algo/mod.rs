@@ -23,6 +23,6 @@ pub(crate) mod unused;
 pub(crate) use entry::{EntryKind, entry_kinds};
 #[allow(unused_imports)]
 pub(crate) use graph::{
-    CallGraph, Certainty, Edge, FLAG_SYNTHETIC, FLAG_TEST, Node, NodeId, NodeKind, category_name,
-    is_config_read,
+    CallGraph, Certainty, Edge, FLAG_ATTR_TEST, FLAG_SYNTHETIC, FLAG_TEST, Node, NodeId, NodeKind,
+    category_name, is_config_read,
 };

@@ -224,3 +224,39 @@ fn self_and_this_references_resolve_and_a_plain_call_has_no_via() {
     assert!(referenced(16), "$this->other(...)");
     assert!(!referenced(18), "self::plain() is a real call");
 }
+#[test]
+fn a_test_attribute_method_is_a_runnable_test_with_its_attributes() {
+    let project = TempProject::new(&[
+        (
+            "app/AppointmentService.php",
+            "<?php\nnamespace App;\n\nclass AppointmentService\n{\n    public function cancel($id)\n    {\n        return $id;\n    }\n}\n",
+        ),
+        (
+            "tests/AppointmentTest.php",
+            "<?php\nnamespace Tests;\n\nuse App\\AppointmentService;\nuse PHPUnit\\Framework\\Attributes\\Test;\n\nfinal class AppointmentTest\n{\n    #[Test]\n    public function cancellation(AppointmentService $service)\n    {\n        $service->cancel(1);\n    }\n}\n",
+        ),
+    ]);
+    let symbols = project.changed("app/AppointmentService.php", 8);
+    assert_eq!(symbols.len(), 1);
+    let test = symbols[0]
+        .tests
+        .iter()
+        .find(|test| test.name == "cancellation")
+        .expect("the #[Test] method reaches the changed method");
+    assert_eq!(test.attributes[0].name, "Test");
+    assert_eq!(
+        test.attributes[0].fqn,
+        "PHPUnit\\Framework\\Attributes\\Test"
+    );
+    // the JSON entry of a test carries the attributes; a plain caller / symbol has no key
+    let json = super::render::caller_json(test);
+    assert_eq!(
+        json["attributes"][0]["fqn"],
+        "PHPUnit\\Framework\\Attributes\\Test"
+    );
+    assert!(
+        super::render::symbol_json("app/AppointmentService.php", &symbols[0])
+            .get("attributes")
+            .is_none()
+    );
+}

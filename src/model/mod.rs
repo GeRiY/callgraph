@@ -1,5 +1,6 @@
 //! A JSON-séma serde-structokként, a `golden/ref.jsonl` `graph` objektumával 1:1.
 
+mod attribute;
 mod builder;
 mod call;
 mod comment;
@@ -15,6 +16,9 @@ mod property;
 mod string_lit;
 mod write;
 
+pub use attribute::{
+    AttrArg, AttrSite, Attribute, ParamAttrs, compact as compact_attributes, is_test_attribute,
+};
 pub use builder::FileGraphBuilder;
 pub use call::{
     AUTH_USER_ROOT, Call, CallForm, DYNAMIC_CALL, DYNAMIC_KIND, KNOWN_CATEGORIES,
