@@ -96,3 +96,85 @@ fn name_only_callers_are_dropped_when_a_certain_caller_exists() {
     // `Help::only(&self)` has only a name-only caller: it stays, marked uncertain
     assert_eq!(project.callers_at(17), [("page::maybe".to_owned(), true)]);
 }
+
+/// A Rust project with `target()`, a chain of `links` functions above it and one `#[test]` calling the top.
+fn chain(links: usize) -> TempProject {
+    let mut chain = "pub fn target() {}\n".to_owned();
+    for n in 1..=links {
+        let below = if n == 1 {
+            "target".to_owned()
+        } else {
+            format!("c{}", n - 1)
+        };
+        chain.push_str(&format!("fn c{n}() {{\n    {below}();\n}}\n"));
+    }
+    let top = if links == 0 {
+        "target".to_owned()
+    } else {
+        format!("c{links}")
+    };
+    chain.push_str(&format!(
+        "#[cfg(test)]\nmod tests {{\n    use super::*;\n\n    #[test]\n    fn deep() {{\n        {top}();\n    }}\n}}\n"
+    ));
+    TempProject::new(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
+        ),
+        ("src/lib.rs", "mod chain;\n"),
+        ("src/chain.rs", chain.as_str()),
+    ])
+}
+
+#[test]
+fn a_test_chain_longer_than_the_hop_limit_is_reported_truncated() {
+    let long = chain(super::test_reach::MAX_HOPS as usize + 2).changed("src/chain.rs", 1);
+    assert_eq!(long.len(), 1);
+    assert!(!long[0].traversal.complete());
+    assert!(long[0].traversal.reasons.contains(&"max_hops"));
+    let short = chain(1).changed("src/chain.rs", 1);
+    assert!(short[0].traversal.complete(), "{:?}", short[0].traversal);
+    assert!(short[0].tests.iter().any(|test| test.name == "deep"));
+}
+
+#[test]
+fn a_file_with_a_syntax_error_is_marked() {
+    let project = TempProject::new(&[("src/broken.rs", "pub fn a() {\n    let x = ;\n")]);
+    let diff = FileDiff {
+        path: "src/broken.rs".to_owned(),
+        old_path: None,
+        status: Status::Modified,
+        binary: false,
+        added: vec![(1, 1)],
+        removed_after: Vec::new(),
+    };
+    let (reports, _) = analyse(&project.0, &Analyzer::with_defaults(), &[diff], 1).unwrap();
+    assert!(reports[0].syntax_error.is_some());
+}
+
+#[test]
+fn php_symbols_carry_their_namespace_in_the_fqn_and_the_id() {
+    let repository = |space: &str| {
+        format!(
+            "<?php\nnamespace App\\{space};\n\nclass Repository\n{{\n    public function find($id)\n    {{\n        return $id;\n    }}\n}}\n"
+        )
+    };
+    let project = TempProject::new(&[
+        ("app/Booking/Repository.php", repository("Booking").as_str()),
+        ("app/Billing/Repository.php", repository("Billing").as_str()),
+        (
+            "app/Http/Service.php",
+            "<?php\nnamespace App\\Http;\n\nuse App\\Billing\\Repository;\n\nclass Service\n{\n    public function run(Repository $r)\n    {\n        return $r->find(1);\n    }\n}\n",
+        ),
+    ]);
+    let booking = project.changed("app/Booking/Repository.php", 8);
+    assert_eq!(booking[0].fqn, "App\\Booking\\Repository::find");
+    let billing = project.changed("app/Billing/Repository.php", 8);
+    assert_eq!(billing[0].fqn, "App\\Billing\\Repository::find");
+    assert_eq!(billing[0].callers.len(), 1);
+    assert_eq!(billing[0].callers[0].fqn, "App\\Http\\Service::run");
+    assert_eq!(
+        super::symbol_id("app/Billing/Repository.php", &billing[0].fqn),
+        "app/Billing/Repository.php#App\\Billing\\Repository::find"
+    );
+}

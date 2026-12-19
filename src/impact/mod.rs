@@ -28,6 +28,7 @@ use crate::project::ProjectStore;
 pub use diff::DiffSource;
 use diff::{FileDiff, Status};
 use map::{Kind, Touched};
+use test_reach::Traversal;
 
 /// The deepest caller level (`--depth`).
 pub const MAX_DEPTH: usize = 3;
@@ -80,6 +81,8 @@ pub(crate) struct Caller {
     pub level: usize,
     /// A name-only match (receiver type unknown): shown with `?`.
     pub uncertain: bool,
+    /// The qualified name (`App\Booking\Repository::find`, `module.Type::name`), the file for top-level code.
+    pub fqn: String,
 }
 
 impl Caller {
@@ -113,6 +116,10 @@ pub(crate) struct SymbolReport {
     /// References from route files (`Route::get(.., [X::class, 'm'])`): the route entry, not a caller.
     pub route_entries: usize,
     pub facts: links::Facts,
+    /// The qualified name of the symbol (the file for file-level code).
+    pub fqn: String,
+    /// Why the caller / test search stopped early (empty: complete).
+    pub traversal: Traversal,
 }
 
 /// A changed file the index knows.
@@ -126,6 +133,12 @@ pub(crate) struct FileReport {
     pub page: Option<links::PageFact>,
 }
 
+/// A changed file the report could not analyze (`unsupported`, `unmapped`; a syntax error is on the `FileReport`).
+pub(crate) struct Unanalyzed {
+    pub file: String,
+    pub reason: &'static str,
+}
+
 /// The whole answer.
 pub(crate) struct Report {
     pub root: PathBuf,
@@ -137,8 +150,52 @@ pub(crate) struct Report {
     pub depth: usize,
     /// The command lines running the tests of the change (only for a known test runner).
     pub run: Vec<String>,
+    /// Changed files without a (full) analysis, with the reason.
+    pub unanalyzed: Vec<Unanalyzed>,
 }
 
+/// The qualified name of a symbol: `ns\Class::method` (PHP), `ns.Class::method` / `ns::Class::method` (others); with
+/// nothing better known `Class::method`; no name (file-level code): the file.
+pub(crate) fn qualified(
+    file: &str,
+    namespace: Option<&str>,
+    container: Option<&str>,
+    name: &str,
+) -> String {
+    if name.is_empty() || name == "__top__" {
+        return file.to_owned();
+    }
+    let namespace = namespace
+        .map(|space| space.trim_matches('\\'))
+        .filter(|space| !space.is_empty());
+    let sep = if file.ends_with(".php") {
+        "\\"
+    } else if namespace.is_some_and(|space| space.contains("::")) {
+        "::"
+    } else {
+        "."
+    };
+    let head = match (namespace, container) {
+        (Some(space), Some(class)) => format!("{space}{sep}{class}"),
+        (Some(space), None) => space.to_owned(),
+        (None, Some(class)) => class.to_owned(),
+        (None, None) => String::new(),
+    };
+    match (head.is_empty(), container.is_some()) {
+        (true, _) => name.to_owned(),
+        (false, true) => format!("{head}::{name}"),
+        (false, false) => format!("{head}{sep}{name}"),
+    }
+}
+
+/// The stable symbol id: `<file>#<fqn>` (the file alone for file-level code).
+pub(crate) fn symbol_id(file: &str, fqn: &str) -> String {
+    if fqn == file {
+        file.to_owned()
+    } else {
+        format!("{file}#{fqn}")
+    }
+}
 /// The project-relative, `/`-separated path of an indexed file.
 fn relative(root: &Path, file: &str) -> String {
     let path = Path::new(file);
@@ -202,6 +259,7 @@ fn sort_rows(
             line: row.line,
             level: row.level,
             uncertain: row.guessed,
+            fqn: String::new(),
         };
         let in_test_module = entry
             .container
@@ -259,6 +317,7 @@ fn analyse(
     let mut reports = Vec::new();
     let mut unmapped = Vec::new();
     let mut searched = 0;
+    let mut spaces: HashMap<String, Option<String>> = HashMap::new();
     for file in code {
         let key = root.join(&file.path).to_string_lossy().into_owned();
         let Some(file_graph) = graph.slim_graph(&key) else {
@@ -270,7 +329,9 @@ fn analyse(
             continue;
         }
         let mut symbols = Vec::new();
+        let own_ns = file_graph.namespace.clone();
         for touched in map::touched(file_graph, &file.added, &file.removed_after) {
+            let mut traversal = Traversal::default();
             let rows = match pattern_of(&touched) {
                 Some(pattern) if searched < MAX_SEARCHED => {
                     searched += 1;
@@ -291,22 +352,58 @@ fn analyse(
                         && rows.is_empty()
                     {
                         let extra = index.name_matches(&pattern, &touched.name, &file.path);
+                        if extra.len() > MAX_NAME_ONLY {
+                            traversal.note("max_name_only");
+                        }
                         rows.extend(extra.into_iter().take(MAX_NAME_ONLY));
                     }
                     rows
+                }
+                Some(_) => {
+                    traversal.note("max_searched");
+                    Vec::new()
                 }
                 _ => Vec::new(),
             };
             let (callers, mut tests, route_entries) = sort_rows(root, rows, &key, &touched);
             if let (Some(calls), Some(own)) = (calls, nodes.get(&file.path)) {
                 let sources = sources_of(calls, own, &touched);
-                merge_tests(&mut tests, graph_tests(root, calls, &sources));
+                let (found, walk) = graph_tests(root, calls, &sources);
+                traversal.merge(&walk);
+                merge_tests(&mut tests, found);
             }
+            spaces
+                .entry(file.path.clone())
+                .or_insert_with(|| own_ns.clone());
+            for caller in callers.iter_mut().chain(tests.iter_mut()) {
+                let space = spaces
+                    .entry(caller.file.clone())
+                    .or_insert_with(|| {
+                        graph
+                            .slim_graph(&root.join(&caller.file).to_string_lossy())
+                            .and_then(|other| other.namespace.clone())
+                    })
+                    .clone();
+                caller.fqn = qualified(
+                    &caller.file,
+                    space.as_deref(),
+                    caller.container.as_deref(),
+                    &caller.name,
+                );
+            }
+            let fqn = qualified(
+                &file.path,
+                own_ns.as_deref(),
+                touched.container.as_deref(),
+                &touched.name,
+            );
             symbols.push(SymbolReport {
                 touched,
                 callers,
                 tests,
                 route_entries,
+                fqn,
+                traversal,
                 facts: links::Facts::default(),
             });
         }
@@ -372,11 +469,12 @@ fn sources_of(calls: &CallGraph, nodes: &[NodeId], touched: &Touched) -> Vec<Nod
 }
 
 /// The tests reaching `sources` in the call graph, as caller entries (`level`: the hops).
-fn graph_tests(root: &Path, calls: &CallGraph, sources: &[NodeId]) -> Vec<Caller> {
+fn graph_tests(root: &Path, calls: &CallGraph, sources: &[NodeId]) -> (Vec<Caller>, Traversal) {
     if sources.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Traversal::default());
     }
-    test_reach::tests_reaching(calls, sources)
+    let (hits, traversal) = test_reach::tests_reaching(calls, sources);
+    let tests = hits
         .into_iter()
         .map(|hit| {
             let info = calls.node(hit.node);
@@ -396,9 +494,11 @@ fn graph_tests(root: &Path, calls: &CallGraph, sources: &[NodeId]) -> Vec<Caller
                 line: info.line,
                 level: hit.hops as usize,
                 uncertain: hit.uncertain,
+                fqn: String::new(),
             }
         })
-        .collect()
+        .collect();
+    (tests, traversal)
 }
 
 /// The graph's tests merged into the callers' tests (one entry per file and name: the fewest hops, certain if either
@@ -460,14 +560,31 @@ pub fn run(root: &Path, request: &Request, stdin: &mut dyn Read) -> Result<Strin
     let mut code: Vec<FileDiff> = Vec::new();
     let mut other: Vec<String> = Vec::new();
     let mut deleted: Vec<String> = Vec::new();
+    let mut unanalyzed: Vec<Unanalyzed> = Vec::new();
     for file in files {
         let analysable = analyzer
             .registry()
             .for_path(Path::new(&file.path))
             .is_some_and(|language| language.role() != LanguageRole::Document);
         if file.binary || !analysable {
+            // a document is skipped on purpose; data or code the index has no language for is reported
+            if file.binary
+                || analyzer
+                    .registry()
+                    .for_path(Path::new(&file.path))
+                    .is_none()
+            {
+                unanalyzed.push(Unanalyzed {
+                    file: file.path.clone(),
+                    reason: "unsupported",
+                });
+            }
             other.push(file.path);
         } else if file.status == Status::Deleted {
+            unanalyzed.push(Unanalyzed {
+                file: file.path.clone(),
+                reason: "unmapped",
+            });
             deleted.push(file.path);
         } else {
             code.push(file);
@@ -478,6 +595,12 @@ pub fn run(root: &Path, request: &Request, stdin: &mut dyn Read) -> Result<Strin
     } else {
         analyse(root, analyzer, &code, depth)?
     };
+    for path in &unmapped {
+        unanalyzed.push(Unanalyzed {
+            file: path.clone(),
+            reason: "unsupported",
+        });
+    }
     other.extend(unmapped);
     // the framework tables (routes, pages, validation) once, after the graph lock is gone
     if reports.iter().any(|file| !file.symbols.is_empty()) {
@@ -508,6 +631,7 @@ pub fn run(root: &Path, request: &Request, stdin: &mut dyn Read) -> Result<Strin
         files: reports,
         other,
         deleted,
+        unanalyzed,
         depth,
         run,
     };
@@ -572,6 +696,7 @@ mod tests {
             line: 3,
             level,
             uncertain,
+            fqn: String::new(),
         };
         let mut tests = vec![test("test_a", 2, true), test("test_a", 3, false)];
         merge_tests(

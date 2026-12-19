@@ -195,6 +195,10 @@ app/Models/Organization.php
 
 `--compact` = one line per changed symbol with counts; `--format json` = the structured object (`summary`, `files[].symbols[]` with
 `callers`, `tests`, `routes`, `pages`, `rules`). Above 400 lines the text becomes the compact form (`--full` lifts the cap).
+JSON, additive: every symbol / caller / test has `fqn` (PHP `App\Booking\Repository::find`) and `id` (`<file>#<fqn>`); a symbol has
+`uncertainEdges` (name-guess callers / tests) and `traversal` `{complete, truncated, reasons: max_hops|max_visited|max_searched|max_name_only, visited, maxHops}`;
+top level `traversal` (aggregate), `unanalyzed` `[{file, reason: syntax_error(+line)|unsupported|unmapped}]`, `unmapped` (changed ranges outside any symbol).
+Text: `note: test search stopped at the hop/visit limit …` when truncated.
 MCP: the `impact` tool (`diff`, `staged`, `depth`, `project`).
 
 ## Quick commands

@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use super::diff::Status;
 use super::links::RouteFact;
 use super::map::Kind;
-use super::{Caller, FileReport, Report, Request, SymbolReport, by_level};
+use super::test_reach::{MAX_HOPS, Traversal};
+use super::{Caller, FileReport, Report, Request, SymbolReport, by_level, symbol_id};
 use crate::i18n::{Lang, lang};
 use crate::query::OutputLimit;
 
@@ -297,6 +298,22 @@ fn tail_text(report: &Report, out: &mut String) {
             )
         );
     }
+    let cut = report
+        .files
+        .iter()
+        .flat_map(|file| &file.symbols)
+        .filter(|symbol| symbol.traversal.test_search_cut())
+        .count();
+    if cut > 0 {
+        let _ = writeln!(
+            out,
+            "{}",
+            crate::tf!(
+                "note: test search stopped at the hop/visit limit for {cut} symbol(s); results may be incomplete",
+                "megjegyzés: a tesztkeresés {cut} szimbólumnál elérte az ugrás-/látogatáskorlátot; az eredmény hiányos lehet"
+            )
+        );
+    }
 }
 
 /// The full text.
@@ -391,6 +408,20 @@ fn caller_json(caller: &Caller) -> Value {
         "caller": caller.name,
         "line": caller.line,
         "uncertain": caller.uncertain,
+        "fqn": caller.fqn,
+        "id": symbol_id(&caller.file, &caller.fqn),
+    })
+}
+
+/// The traversal limits of a search: `complete` / `truncated`, the `reasons` (`max_hops`, `max_visited`,
+/// `max_searched`, `max_name_only`), the nodes `visited` and the hop limit.
+fn traversal_json(traversal: &Traversal) -> Value {
+    json!({
+        "complete": traversal.complete(),
+        "truncated": !traversal.complete(),
+        "reasons": traversal.reasons,
+        "visited": traversal.visited,
+        "maxHops": MAX_HOPS,
     })
 }
 
@@ -398,8 +429,17 @@ fn route_json(route: &RouteFact) -> Value {
     json!({"verb": route.verb, "uri": route.uri, "name": route.name})
 }
 
-fn symbol_json(symbol: &SymbolReport) -> Value {
+fn symbol_json(file: &str, symbol: &SymbolReport) -> Value {
     let touched = &symbol.touched;
+    // callers / tests reached only through name-guess edges
+    let uncertain = symbol
+        .callers
+        .iter()
+        .chain(&symbol.tests)
+        .filter(|caller| caller.uncertain)
+        .count();
+    let mut traversal = traversal_json(&symbol.traversal);
+    traversal["uncertainEdges"] = json!(uncertain);
     json!({
         "kind": match touched.kind {
             Kind::Method => "method",
@@ -408,6 +448,8 @@ fn symbol_json(symbol: &SymbolReport) -> Value {
         },
         "container": touched.container,
         "name": touched.name,
+        "fqn": symbol.fqn,
+        "id": symbol_id(file, &symbol.fqn),
         "start": touched.start,
         "end": touched.end,
         "changed": touched.changed.iter().map(|(a, b)| json!([a, b])).collect::<Vec<_>>(),
@@ -417,14 +459,63 @@ fn symbol_json(symbol: &SymbolReport) -> Value {
         "requests": symbol.facts.requests,
         "rules": symbol.facts.rules,
         "routeEntries": symbol.route_entries,
+        "uncertainEdges": uncertain,
+        "traversal": traversal,
         "callers": symbol.callers.iter().map(caller_json).collect::<Vec<_>>(),
         "tests": symbol.tests.iter().map(caller_json).collect::<Vec<_>>(),
     })
 }
 
+/// Files without a full analysis (`syntax_error` with its line, `unsupported`, `unmapped`).
+fn unanalyzed_json(report: &Report) -> Vec<Value> {
+    let mut out: Vec<Value> = report
+        .unanalyzed
+        .iter()
+        .map(|item| json!({"file": item.file, "reason": item.reason}))
+        .collect();
+    for file in &report.files {
+        if let Some(line) = file.syntax_error {
+            out.push(json!({"file": file.path, "reason": "syntax_error", "line": line}));
+        }
+    }
+    out
+}
+
+/// Changed line ranges outside every symbol (file-level code, or lines removed after one), per file.
+fn unmapped_json(report: &Report) -> Vec<Value> {
+    let mut out = Vec::new();
+    for file in &report.files {
+        for symbol in &file.symbols {
+            let touched = &symbol.touched;
+            if touched.kind == Kind::File {
+                out.push(json!({
+                    "file": file.path,
+                    "changed": touched.changed.iter().map(|(a, b)| json!([a, b])).collect::<Vec<_>>(),
+                    "removedAfter": touched.removed_after,
+                }));
+            }
+        }
+    }
+    out
+}
+
 /// The structured object of `--format json`.
 fn to_json(report: &Report) -> String {
     let t = totals(report);
+    let mut traversal = Traversal::default();
+    for symbol in report.files.iter().flat_map(|file| &file.symbols) {
+        traversal.merge(&symbol.traversal);
+    }
+    let mut traversal = traversal_json(&traversal);
+    traversal["uncertainEdges"] = json!(
+        report
+            .files
+            .iter()
+            .flat_map(|file| &file.symbols)
+            .flat_map(|symbol| symbol.callers.iter().chain(&symbol.tests))
+            .filter(|caller| caller.uncertain)
+            .count()
+    );
     let files: Vec<Value> = report
         .files
         .iter()
@@ -444,7 +535,7 @@ fn to_json(report: &Report) -> String {
                     "renderedBy": page.rendered_by,
                     "routes": page.routes.iter().map(route_json).collect::<Vec<_>>(),
                 })),
-                "symbols": file.symbols.iter().map(symbol_json).collect::<Vec<_>>(),
+                "symbols": file.symbols.iter().map(|symbol| symbol_json(&file.path, symbol)).collect::<Vec<_>>(),
             })
         })
         .collect();
@@ -461,6 +552,9 @@ fn to_json(report: &Report) -> String {
         },
         "files": files,
         "deleted": report.deleted,
+        "traversal": traversal,
+        "unanalyzed": unanalyzed_json(report),
+        "unmapped": unmapped_json(report),
         "other": report.other,
         "run": report.run,
     });
@@ -534,6 +628,7 @@ mod tests {
             line,
             level,
             uncertain,
+            fqn: format!("{container}::{name}"),
         }
     }
 
@@ -549,6 +644,8 @@ mod tests {
         };
         let symbol = SymbolReport {
             touched,
+            fqn: "OrganizationsController::destroy".into(),
+            traversal: Traversal::default(),
             callers: vec![
                 caller("app/A.php", "A", "edit", 71, 1, false),
                 caller("app/B.php", "B", "index", 20, 1, true),
@@ -582,6 +679,7 @@ mod tests {
             }],
             other: vec!["README.md".into(), "composer.json".into()],
             deleted: Vec::new(),
+            unanalyzed: Vec::new(),
             depth: 2,
             run: vec!["php artisan test --filter 'test_delete'".into()],
         }
@@ -606,6 +704,42 @@ mod tests {
         assert_eq!(symbol["tests"][1]["level"], 3);
         assert_eq!(value["run"][0], "php artisan test --filter 'test_delete'");
         assert_eq!(value["other"][0], "README.md");
+    }
+
+    #[test]
+    fn json_marks_truncation_unanalyzed_files_and_names() {
+        let mut report = sample();
+        let mut cut = Traversal::default();
+        cut.note("max_hops");
+        report.files[0].symbols[0].traversal = cut;
+        report.files[0].syntax_error = Some(7);
+        report.unanalyzed.push(crate::impact::Unanalyzed {
+            file: "data.bin".into(),
+            reason: "unsupported",
+        });
+        let value: Value =
+            serde_json::from_str(&render(&report, &Request { json: true, ..en() })).unwrap();
+        let symbol = &value["files"][0]["symbols"][0];
+        assert_eq!(symbol["traversal"]["complete"], false);
+        assert_eq!(symbol["traversal"]["reasons"][0], "max_hops");
+        assert_eq!(symbol["traversal"]["maxHops"], 8);
+        assert_eq!(symbol["uncertainEdges"], 2);
+        assert_eq!(value["traversal"]["truncated"], true);
+        assert_eq!(value["unanalyzed"][0]["reason"], "unsupported");
+        assert_eq!(value["unanalyzed"][1]["reason"], "syntax_error");
+        assert_eq!(value["unanalyzed"][1]["line"], 7);
+        assert_eq!(symbol["fqn"], "OrganizationsController::destroy");
+        assert_eq!(
+            symbol["id"],
+            "app/Http/Controllers/OrganizationsController.php#OrganizationsController::destroy"
+        );
+        assert_eq!(symbol["callers"][0]["fqn"], "A::edit");
+        assert_eq!(symbol["callers"][0]["id"], "app/A.php#A::edit");
+        assert!(
+            text(&report)
+                .contains("note: test search stopped at the hop/visit limit for 1 symbol(s)")
+        );
+        assert!(!text(&sample()).contains("note: test search"));
     }
 
     #[test]
@@ -658,6 +792,7 @@ mod tests {
             root: PathBuf::from("/p"),
             files: Vec::new(),
             other: Vec::new(),
+            unanalyzed: Vec::new(),
             deleted: Vec::new(),
             depth: 1,
             run: Vec::new(),

@@ -13,11 +13,45 @@ use crate::algo::{CallGraph, Certainty, FLAG_SYNTHETIC, FLAG_TEST, NodeId};
 use crate::locate::rank::is_test_path;
 
 /// Legfeljebb ennyi ugrás a változott szimbólumtól a tesztig.
-const MAX_HOPS: u32 = 8;
+pub(crate) const MAX_HOPS: u32 = 8;
 
 /// Egy bejárás legfeljebb ennyi csomópontot érint (egy mindenhonnan hívott segédfüggvény se tartson soká).
 const MAX_VISITED: usize = 20_000;
 
+/// Egy visszafelé bejárás teljessége: miért állt le korán (`max_hops`, `max_visited`, …), és hány csomópontot érintett.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Traversal {
+    pub reasons: Vec<&'static str>,
+    pub visited: usize,
+}
+
+impl Traversal {
+    pub(crate) fn note(&mut self, reason: &'static str) {
+        if !self.reasons.contains(&reason) {
+            self.reasons.push(reason);
+        }
+    }
+
+    /// Nem állt le korán.
+    pub(crate) fn complete(&self) -> bool {
+        self.reasons.is_empty()
+    }
+
+    /// A teszt-keresés (nem a hívó-keresés) érte el a korlátot.
+    pub(crate) fn test_search_cut(&self) -> bool {
+        self.reasons
+            .iter()
+            .any(|reason| matches!(*reason, "max_hops" | "max_visited"))
+    }
+
+    /// Több szimbólum összesítése.
+    pub(crate) fn merge(&mut self, other: &Traversal) {
+        for reason in &other.reasons {
+            self.note(reason);
+        }
+        self.visited += other.visited;
+    }
+}
 /// Egy elért teszt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TestHit {
@@ -64,9 +98,10 @@ pub(crate) fn is_runnable(graph: &CallGraph, node: NodeId) -> bool {
 
 /// A `sources`-t a hívókon át elérő futtatható tesztek: a legrövidebb ugrásszám, előbb a biztos, aztán az
 /// ugrásszám, végül a csomópont szerint rendezve. Egy forrás, ami maga is teszt, 0 ugrással szerepel.
-pub(crate) fn tests_reaching(graph: &CallGraph, sources: &[NodeId]) -> Vec<TestHit> {
-    let sure = walk_back(graph, sources, false);
-    let mut hits: Vec<TestHit> = walk_back(graph, sources, true)
+pub(crate) fn tests_reaching(graph: &CallGraph, sources: &[NodeId]) -> (Vec<TestHit>, Traversal) {
+    let (sure, _) = walk_back(graph, sources, false);
+    let (guessed, traversal) = walk_back(graph, sources, true);
+    let mut hits: Vec<TestHit> = guessed
         .into_iter()
         .map(|(node, hops)| match sure.get(&node) {
             Some(&certain) => TestHit {
@@ -82,20 +117,39 @@ pub(crate) fn tests_reaching(graph: &CallGraph, sources: &[NodeId]) -> Vec<TestH
         })
         .collect();
     hits.sort_by_key(|hit| (hit.hops, hit.uncertain, hit.node));
-    hits
+    (hits, traversal)
 }
 
 /// Szélességi bejárás a hívók felé (`guess`: a találgatott éleken át is); a futtatható tesztnél megáll.
-fn walk_back(graph: &CallGraph, sources: &[NodeId], guess: bool) -> HashMap<NodeId, u32> {
+fn walk_back(
+    graph: &CallGraph,
+    sources: &[NodeId],
+    guess: bool,
+) -> (HashMap<NodeId, u32>, Traversal) {
     let mut seen: HashSet<NodeId> = sources.iter().copied().collect();
     let mut queue: VecDeque<(NodeId, u32)> = sources.iter().map(|&node| (node, 0)).collect();
     let mut found = HashMap::new();
+    let mut traversal = Traversal::default();
     while let Some((node, hops)) = queue.pop_front() {
         if is_runnable(graph, node) {
             found.entry(node).or_insert(hops);
             continue;
         }
-        if hops >= MAX_HOPS || seen.len() >= MAX_VISITED {
+        let limit = if hops >= MAX_HOPS {
+            Some("max_hops")
+        } else if seen.len() >= MAX_VISITED {
+            Some("max_visited")
+        } else {
+            None
+        };
+        if let Some(reason) = limit {
+            // csak ha a csomópontnak lett volna még hívója: különben a bejárás így is teljes
+            if graph
+                .callers(node)
+                .any(|(_, edge)| guess || edge.certainty != Certainty::Guess)
+            {
+                traversal.note(reason);
+            }
             continue;
         }
         for (caller, edge) in graph.callers(node) {
@@ -107,7 +161,8 @@ fn walk_back(graph: &CallGraph, sources: &[NodeId], guess: bool) -> HashMap<Node
             }
         }
     }
-    found
+    traversal.visited = seen.len();
+    (found, traversal)
 }
 
 /// Mennyire érik el a tesztek a csomópontot.
