@@ -171,6 +171,7 @@ mod tests {
             writes: vec![],
             module: None,
             sfc: None,
+            attributes: Vec::new(),
             binary: false,
             parse_errors: Vec::new(),
             facts: None,

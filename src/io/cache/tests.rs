@@ -54,6 +54,7 @@ fn graph(name: &str) -> crate::model::FileGraph {
         writes: vec![],
         module: None,
         sfc: None,
+        attributes: Vec::new(),
         binary: false,
         parse_errors: Vec::new(),
         facts: None,

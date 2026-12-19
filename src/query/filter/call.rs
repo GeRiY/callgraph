@@ -199,6 +199,7 @@ mod tests {
             strings: Vec::new(),
             writes: Vec::new(),
             sfc: None,
+            attributes: Vec::new(),
             binary: false,
             parse_errors: Vec::new(),
             facts: None,

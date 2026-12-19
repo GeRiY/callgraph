@@ -44,9 +44,9 @@ impl serde::Serialize for OrderedGraph<'_> {
             m.serialize_entry("packages", &self.packages)?;
         }
         m.serialize_entry("containers", &self.containers)?;
-        m.serialize_entry("properties", self.properties)?;
+        m.serialize_entry("properties", &self.properties)?;
         m.serialize_entry("constants", self.constants)?;
-        m.serialize_entry("methods", self.methods)?;
+        m.serialize_entry("methods", &self.methods)?;
         m.serialize_entry("calls", &self.calls)?;
         if js {
             m.serialize_entry("comments", &self.comments)?;
