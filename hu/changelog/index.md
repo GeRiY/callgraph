@@ -8,6 +8,42 @@ Minden kiadás dátummal, a legújabb elöl: mi új, mi változott és mi javult
 
 [A legújabb verzió telepítése](https://callgraph.eu/hu/#install)[Legfrissebb kiadás a GitHubon](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.8.1 — 2026-12-19
+
+[Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.8.1)
+
+### Új
+
+- **A `search kind=strings` CSS egyedi tulajdonságokat, import útvonalakat és CSS szabályokat is talál:** a `--z-modal` listázza a definíciót és a `var(--z-modal)` használatokat css / scss / less fájlokban és Vue `<style>` blokkokban; az import útvonal `import` fajtával jelenik meg; egy osztálynév a CSS szabályait `css` fajtával listázza (`.css` fájlokból és Vue `<style>` blokkokból). Az üres strings keresés jelzi, ha a név kulcsként / azonosítóként létezik (használd a `kind=uses`-t).
+
+- **Egy `.vue` fájl `outline`-ja listázza a `<style>` blokkjait:** scoped / lang, a szelektorokkal és sorszámaikkal.
+
+- **`find_callers` csak fájlúttal:** egy `.vue` komponensre (vagy bármely fájlra) listázza az őt importáló, regisztráló vagy renderelő fájlokat. Korábban hiba volt.
+
+- **A `modify` az egész fájlt cseréli:** a `@@ * =` (vagy `@@ all =`) a teljes fájlt az új szövegre cseréli.
+
+- **A `gen` `vue:` többet fogad el:** `props:name:T` és `emits:name`, valamint script tagok közvetlenül a `vue:Name>` alatt `(script>…)` nélkül. A nyelvtani hiba most teljes, működő példát mutat.
+
+### Változás
+
+- **A `search kind=strings` kimenete minden úton korlátozott:** fájlonként legfeljebb 40, összesen 120 találat, egy `… N more` sorral (egy fájlnál korábban 600 sor jött). A csak számjegyben különböző stringek egy sorba olvadnak (`L2-L601 ×600 "Sample label #"`). Új `limit` paraméter (CLI: `--limit N`). Útvonal nélkül a `--strings` a projektgyökérben keres.
+
+- **A `search kind=uses` pontosabb JS / TS / Vue esetén:** az `obj.prop` feloldja a JS objektumtagokat (kulcs, olvasás, írás, destrukturálás); egy puszta név def / import / register (komponensek, `app.component`) / tpl (template tag) / call / read sorokat listáz; a név egészében egyezik (az `XyzCard` nem illik a `Card`-ra); a záró sor megszámolja a megmaradt, csak névvel jelzett hivatkozásokat. PHP nélküli projekt nem kap PHP-üzenetet.
+
+- **Az MCP `--auto-update` többé nem blokkolja a szerver indulását:** az új verzió korábban a szerver válasza előtt töltődött le, ami túllépheti a kliens MCP indítási időkorlátját, és az eszközök eltűnnek („No such tool”). A frissítés most a háttérben töltődik le, és az MCP szerver újraindításakor lép érvénybe; az eszközválaszok egyszeri értesítést mutatnak. A `project` paraméter létező abszolút könyvtárútvonalat is elfogad.
+
+- **Az MCP `outline` útvonalaként megadott glob a `locate '<glob>'`-ot javasolja.**
+
+### Javítás
+
+- **A `locate` fájlneveket is talál:** a fájlnév-minta vagy glob (`*Samples.js`, `Samples.js`, `src/**/Foo.vue`) korábban „no match”-et adott; most listázza az egyező fájlokat, elöl a pontos `Name.ext`-et.
+
+- **A `--`-sal kezdődő vagy szóközt tartalmazó mintájú `search kind=uses`** többé nem ad csak CLI-használati sort.
+
+- **A `gen` a `.vue` / `.html` fájlba írt `raw{…}`-t komponensként ellenőrzi:** csak a `<script>` blokk megy JS / TS ellenőrzésre, nem a teljes szöveg JSX-ként. A `.blade.php` nyers szövegét nem ellenőrzi PHP-ként.
+
+- **A `modify` elutasítja a valószínű hibákat:** a tartománycserét elutasítja, ha a tartomány utáni sorok az új szöveg végét ismétlik („the range may end too early”; a `--force` mégis ír), és az operációnak tűnő, cím nélküli sort (`s/…/…/` stb.) elutasítja ahelyett, hogy szövegként a fájlba írná.
+
 ## v1.8.0 — 2026-12-18
 
 [Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.8.0)
