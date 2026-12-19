@@ -728,6 +728,7 @@ mod tests {
             end: 2,
             changed: vec![(1, 1)],
             removed_after: Vec::new(),
+            label: None,
         }
     }
 
