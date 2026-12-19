@@ -420,6 +420,9 @@ pub(super) fn caller_json(caller: &Caller) -> Value {
     if !caller.attributes.is_empty() {
         value["attributes"] = json!(caller.attributes);
     }
+    if let Some(label) = &caller.label {
+        value["label"] = json!(label);
+    }
     value
 }
 
@@ -646,6 +649,7 @@ mod tests {
             fqn: format!("{container}::{name}"),
             reference: false,
             attributes: Vec::new(),
+            label: None,
         }
     }
 
@@ -658,6 +662,7 @@ mod tests {
             end: 99,
             changed: vec![(96, 96)],
             removed_after: Vec::new(),
+            label: None,
         };
         let symbol = SymbolReport {
             touched,

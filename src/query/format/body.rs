@@ -106,7 +106,17 @@ impl Formatter for Body {
             let lines = source_lines(row);
             let syntax = Syntax::for_path(&row.graph.file);
             let methods = row.methods.as_ref().map_or_else(
-                || row.graph.methods.iter().collect::<Vec<_>>(),
+                || {
+                    row.graph
+                        .methods
+                        .iter()
+                        .filter(|m| {
+                            row.graph
+                                .closure_of(m.container.as_deref(), &m.name)
+                                .is_none()
+                        })
+                        .collect::<Vec<_>>()
+                },
                 |selected| {
                     row.graph
                         .methods

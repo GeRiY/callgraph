@@ -87,11 +87,16 @@ pub(crate) struct Caller {
     pub reference: bool,
     /// The PHP attributes of the test method (`#[Test]`, `#[Dataset(..)]`): JSON `attributes`; empty: none.
     pub attributes: Vec<crate::model::Attribute>,
+    /// A Pest-teszt-closure leírása (`test('cancellation')`): a `{closure@N}` helyett ez látszik; különben `None`.
+    pub label: Option<String>,
 }
 
 impl Caller {
     /// `Type::method`, `function`, or the file for top-level code.
     pub(crate) fn who(&self) -> String {
+        if let Some(label) = &self.label {
+            return label.clone();
+        }
         if self.name == "__top__" {
             return self.file.clone();
         }
@@ -106,7 +111,11 @@ impl Caller {
         if self.name == "__top__" {
             return self.file.clone();
         }
-        format!("{}::{}", self.file, self.name)
+        format!(
+            "{}::{}",
+            self.file,
+            self.label.as_deref().unwrap_or(&self.name)
+        )
     }
 }
 
@@ -254,7 +263,9 @@ fn sort_rows(
             continue;
         }
         // `Route::post('/x', [X::class, 'm'])`: the route entry (shown as the route), not a caller
-        if row.caller == "__top__" && (file.starts_with("routes/") || file.contains("/routes/")) {
+        if (row.caller == "__top__" || crate::model::is_closure_name(&row.caller))
+            && (file.starts_with("routes/") || file.contains("/routes/"))
+        {
             route_entries += 1;
             continue;
         }
@@ -268,6 +279,7 @@ fn sort_rows(
             fqn: String::new(),
             reference: row.reference,
             attributes: Vec::new(),
+            label: None,
         };
         let in_test_module = entry
             .container
@@ -401,6 +413,15 @@ fn analyse(
                     caller.container.as_deref(),
                     &caller.name,
                 );
+                if crate::model::is_closure_name(&caller.name) {
+                    caller.label = graph
+                        .slim_graph(&root.join(&caller.file).to_string_lossy())
+                        .and_then(|other| {
+                            other.closure_of(caller.container.as_deref(), &caller.name)
+                        })
+                        .filter(|meta| meta.role.as_deref() == Some("test"))
+                        .map(|meta| meta.display().to_owned());
+                }
             }
             for test in tests.iter_mut() {
                 test.attributes = graph
@@ -526,6 +547,7 @@ fn graph_tests(root: &Path, calls: &CallGraph, sources: &[NodeId]) -> (Vec<Calle
                 fqn: String::new(),
                 reference: hit.reference,
                 attributes: Vec::new(),
+                label: None,
             }
         })
         .collect();
@@ -661,7 +683,13 @@ pub fn run(root: &Path, request: &Request, stdin: &mut dyn Read) -> Result<Strin
             .map(|test| {
                 // `#[Test]`: runnable whatever the name is
                 let attribute_test = test.attributes.iter().any(crate::model::is_test_attribute);
-                (test.file.as_str(), test.name.as_str(), attribute_test)
+                // a Pest-closure teszt a fájlját futtatja (a neve nem szűrhető)
+                let name = if crate::model::is_closure_name(&test.name) {
+                    "__top__"
+                } else {
+                    test.name.as_str()
+                };
+                (test.file.as_str(), name, attribute_test)
             }),
     );
     let report = Report {
@@ -737,6 +765,7 @@ mod tests {
             fqn: String::new(),
             reference: false,
             attributes: Vec::new(),
+            label: None,
         };
         let mut tests = vec![test("test_a", 2, true), test("test_a", 3, false)];
         merge_tests(

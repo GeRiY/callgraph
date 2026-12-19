@@ -29,15 +29,18 @@ pub(crate) struct Touched {
     pub changed: Vec<(u32, u32)>,
     /// New-side lines after which lines were only removed inside the symbol.
     pub removed_after: Vec<u32>,
+    /// A Pest-teszt leírása (`test('cancellation')`), ha a változott szimbólum ilyen closure.
+    pub label: Option<String>,
 }
 
 impl Touched {
     /// `Type::name()`, `name()`, `class Name` or `file-level code`.
     pub(crate) fn label(&self) -> String {
         match self.kind {
-            Kind::Method => match &self.container {
-                Some(container) => format!("{container}::{}()", self.name),
-                None => format!("{}()", self.name),
+            Kind::Method => match (&self.label, &self.container) {
+                (Some(label), _) => label.clone(),
+                (None, Some(container)) => format!("{container}::{}()", self.name),
+                (None, None) => format!("{}()", self.name),
             },
             Kind::Class => format!("class {}", self.name),
             Kind::File => crate::t!("file-level code", "fájl-szintű kód").to_owned(),
@@ -96,6 +99,7 @@ struct Span {
     name: String,
     start: u32,
     end: u32,
+    label: Option<String>,
 }
 
 impl Span {
@@ -127,6 +131,10 @@ fn spans_of(graph: &FileGraph) -> Vec<Span> {
             name: method.name.clone(),
             start: method.line,
             end: method.end_line.unwrap_or(method.line).max(method.line),
+            label: graph
+                .closure_of(method.container.as_deref(), &method.name)
+                .filter(|c| c.role.as_deref() == Some("test"))
+                .map(|c| c.display().to_owned()),
         });
     }
     for container in &graph.containers {
@@ -141,6 +149,7 @@ fn spans_of(graph: &FileGraph) -> Vec<Span> {
             name: container.name.clone(),
             start: container.line,
             end: container.end_line.max(container.line),
+            label: None,
         });
     }
     spans
@@ -172,6 +181,7 @@ fn entry<'a>(
                 start: spans[index].start,
                 end: spans[index].end,
                 changed: Vec::new(),
+                label: spans[index].label.clone(),
                 removed_after: Vec::new(),
             },
             None => Touched {
@@ -182,6 +192,7 @@ fn entry<'a>(
                 end: 0,
                 changed: Vec::new(),
                 removed_after: Vec::new(),
+                label: None,
             },
         })
 }

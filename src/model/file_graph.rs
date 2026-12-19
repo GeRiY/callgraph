@@ -6,8 +6,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::ParamAttrs;
 use super::{
-    AttrSite, Attribute, Call, Comment, Constant, Container, ControlFlow, FrameworkFacts, LoopFact,
-    Method, ParseError, Property, StringLit, Write,
+    AttrSite, Attribute, Call, ClosureMeta, Comment, Constant, Container, ControlFlow,
+    FrameworkFacts, LoopFact, Method, ParseError, Property, StringLit, Write,
 };
 
 /// Egy PHP-fájl elemzésének eredménye (immutábilis; `FileGraphBuilder` állítja össze).
@@ -51,6 +51,9 @@ pub struct FileGraph {
     /// PHP-attribútumok deklarációnként: a JSON-ba a bejegyzésekre fűzve (`attributes`) kerül, külön kulcsként nem.
     #[serde(default, skip_serializing)]
     pub attributes: Vec<AttrSite>,
+    /// A PHP-closure / nyíl-függvény csomópontok többletadata (maguk a csomópontok a `methods` közt): a JSON-ba nem kerül.
+    #[serde(default, skip_serializing)]
+    pub closures: Vec<ClosureMeta>,
 }
 
 impl FileGraph {
@@ -115,6 +118,15 @@ impl FileGraph {
             })
             .map(|s| s.attributes.clone())
             .unwrap_or_default()
+    }
+    /// Egy closure-csomópont (`Method`) többletadata (`container` + teljes név); más metódusnál `None`.
+    pub fn closure_of(&self, container: Option<&str>, name: &str) -> Option<&ClosureMeta> {
+        if !super::is_closure_name(name) {
+            return None;
+        }
+        self.closures
+            .iter()
+            .find(|c| c.name == name && c.container.as_deref() == container)
     }
     /// A `c` container-é-e a `container` nevű, `line` sorú elem (metódus, hívás, property…). Alapból név szerint;
     /// ha egy azonos nevű container a másikba ágyazódik (JS/TS: a fájlnévről elnevezett `module X` és benne a

@@ -45,6 +45,15 @@ impl<'a> ParsedFile<'a> {
         self.file.line_number(offset) + 1
     }
 
+    /// 1-alapú oszlop (bájtokban a sor elejétől) egy bájt-offsethez.
+    pub fn column_of(&self, offset: u32) -> u32 {
+        let at = (offset as usize).min(self.source.len());
+        let start = self.source[..at]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |i| i + 1);
+        (at - start) as u32 + 1
+    }
     /// Egy node kezdő és záró sora (1-alapú, a záró offset exkluzív).
     pub fn lines_of(&self, node: &impl HasSpan) -> (u32, u32) {
         let span = node.span();

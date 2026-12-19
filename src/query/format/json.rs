@@ -17,6 +17,8 @@ pub(super) struct OrderedGraph<'a> {
     properties: Listed<'a, crate::model::Property>,
     constants: &'a [crate::model::Constant],
     methods: Listed<'a, crate::model::Method>,
+    /// A PHP-closure / nyíl-függvény csomópontok (a `methods`-ból kihagyva); üres: nem kerül a kimenetbe.
+    closures: Vec<ClosureJson<'a>>,
     calls: Calls<'a>,
     control_flow: &'a [crate::model::ControlFlow],
     strings: &'a [crate::model::StringLit],
@@ -47,6 +49,9 @@ impl serde::Serialize for OrderedGraph<'_> {
         m.serialize_entry("properties", &self.properties)?;
         m.serialize_entry("constants", self.constants)?;
         m.serialize_entry("methods", &self.methods)?;
+        if !self.closures.is_empty() {
+            m.serialize_entry("closures", &self.closures)?;
+        }
         m.serialize_entry("calls", &self.calls)?;
         if js {
             m.serialize_entry("comments", &self.comments)?;
@@ -117,6 +122,68 @@ impl<'a> Containers<'a> {
         }
     }
 }
+/// Egy closure-csomópont a JSON-ban: a `Method` alakja + a többletadat; az `id` a `<fájl>#<fqn>` alak.
+#[derive(serde::Serialize)]
+struct ClosureJson<'a> {
+    id: String,
+    fqn: String,
+    /// A rövid azonosító (`{closure@14}`).
+    name: &'a str,
+    container: &'a Option<String>,
+    /// A befoglaló szimbólum: metódus / függvény, `__top__` (fájl-szint) vagy a befoglaló closure neve.
+    enclosing: &'a str,
+    line: u32,
+    #[serde(rename = "endLine")]
+    end_line: Option<u32>,
+    column: u32,
+    #[serde(rename = "static")]
+    is_static: bool,
+    arrow: bool,
+    params: &'a [String],
+    #[serde(rename = "returnType")]
+    return_type: &'a Option<String>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    uses: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: &'a Option<String>,
+}
+
+impl<'a> ClosureJson<'a> {
+    fn all(graph: &'a crate::model::FileGraph) -> Vec<Self> {
+        graph
+            .methods
+            .iter()
+            .filter_map(|m| {
+                let meta = graph.closure_of(m.container.as_deref(), &m.name)?;
+                let fqn = crate::impact::qualified(
+                    &graph.file,
+                    graph.namespace.as_deref(),
+                    m.container.as_deref(),
+                    &m.name,
+                );
+                Some(Self {
+                    id: crate::impact::symbol_id(&graph.file, &fqn),
+                    fqn,
+                    name: meta.short(),
+                    container: &m.container,
+                    enclosing: &meta.enclosing,
+                    line: m.line,
+                    end_line: m.end_line,
+                    column: meta.column,
+                    is_static: m.is_static,
+                    arrow: meta.arrow,
+                    params: &m.params,
+                    return_type: &m.return_type,
+                    uses: &meta.uses,
+                    label: &meta.label,
+                    role: &meta.role,
+                })
+            })
+            .collect()
+    }
+}
 /// Egy bejegyzés a PHP-attribútumaival (`attributes`; a metódusnál a paraméterekéi: `paramAttributes`); ha nincs,
 /// a kulcsok kimaradnak.
 #[derive(serde::Serialize)]
@@ -139,13 +206,14 @@ enum Listed<'a, T: serde::Serialize> {
 
 impl<'a> Listed<'a, crate::model::Method> {
     fn methods(graph: &'a crate::model::FileGraph) -> Self {
-        if graph.attributes.is_empty() {
+        if graph.attributes.is_empty() && graph.closures.is_empty() {
             return Self::Plain(&graph.methods);
         }
         Self::Attributed(
             graph
                 .methods
                 .iter()
+                .filter(|m| graph.closure_of(m.container.as_deref(), &m.name).is_none())
                 .map(|m| {
                     let container = m.container.as_deref();
                     WithAttrs {
@@ -374,6 +442,7 @@ pub(super) fn ordered_graph(row: &QueryResult) -> OrderedGraph<'_> {
         properties: Listed::properties(graph),
         constants: &graph.constants,
         methods: Listed::methods(graph),
+        closures: ClosureJson::all(graph),
         calls: if graph.module.is_some() {
             Calls::Js(
                 graph

@@ -460,9 +460,17 @@ fn range(text: &str, line: usize) -> Result<(usize, usize), ParseError> {
 }
 
 fn symbol_ok(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('-')
-        && name
+    // a closure-cím (`{closure@14}`, `Osztály::m.{closure@14:2}`) egy névtag: a jelölő egy betű az ellenőrzéshez
+    let mut plain = name.to_owned();
+    while let Some(at) = plain.find(crate::model::CLOSURE_MARK) {
+        let Some(len) = plain[at..].find('}') else {
+            break;
+        };
+        plain.replace_range(at..=at + len, "c");
+    }
+    !plain.is_empty()
+        && !plain.starts_with('-')
+        && plain
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '\\' | '.' | '$' | '-'))
 }
@@ -496,6 +504,7 @@ fn parse_addr(text: &str, line: usize) -> Result<Addr, ParseError> {
     if let Some((name, rel)) = text.rsplit_once(':')
         && !name.ends_with(':')
         && rel.starts_with(|c: char| c.is_ascii_digit())
+        && !rel.ends_with('}')
     {
         let (a, b) = range(rel, line)?;
         return checked(name, line).map(|n| Addr::MethodLines(n.to_owned(), a, b));

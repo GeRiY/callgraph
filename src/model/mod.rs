@@ -3,6 +3,7 @@
 mod attribute;
 mod builder;
 mod call;
+mod closure;
 mod comment;
 mod constant;
 mod container;
@@ -24,6 +25,7 @@ pub use call::{
     AUTH_USER_ROOT, Call, CallForm, DYNAMIC_CALL, DYNAMIC_KIND, KNOWN_CATEGORIES,
     category_language, category_rank,
 };
+pub use closure::{CLOSURE_MARK, ClosureMeta, is_closure_name, short_closure_name, within_caller};
 pub use comment::Comment;
 pub use constant::Constant;
 pub use container::Container;

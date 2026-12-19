@@ -1,4 +1,5 @@
 use super::{
+    closures::Shape,
     docs::ClassDocs,
     helpers::Collector,
     state::{FnFrame, State},
@@ -180,6 +181,14 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         }
     }
     fn walk_in_closure(&self, n: &Closure<'arena>, s: &mut State) {
+        let shape = Shape {
+            arrow: false,
+            is_static: n.r#static.is_some(),
+            params: &n.parameter_list,
+            ret: &n.return_type_hint,
+            uses: Self::closure_uses(n),
+        };
+        self.enter_closure_node(s, n, shape);
         self.register_callable_params(s, &n.parameter_list);
         self.shadow_params(s, &n.parameter_list);
         s.closure_depth += 1;
@@ -187,8 +196,17 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
     fn walk_out_closure(&self, _: &Closure<'arena>, s: &mut State) {
         s.closure_depth = s.closure_depth.saturating_sub(1);
         self.unshadow_params(s);
+        self.leave_closure_node(s);
     }
     fn walk_in_arrow_function(&self, n: &ArrowFunction<'arena>, s: &mut State) {
+        let shape = Shape {
+            arrow: true,
+            is_static: n.r#static.is_some(),
+            params: &n.parameter_list,
+            ret: &n.return_type_hint,
+            uses: Vec::new(),
+        };
+        self.enter_closure_node(s, n, shape);
         self.register_callable_params(s, &n.parameter_list);
         self.shadow_params(s, &n.parameter_list);
         s.closure_depth += 1;
@@ -196,11 +214,13 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
     fn walk_out_arrow_function(&self, _: &ArrowFunction<'arena>, s: &mut State) {
         s.closure_depth = s.closure_depth.saturating_sub(1);
         self.unshadow_params(s);
+        self.leave_closure_node(s);
     }
     fn walk_in_function_call(&self, n: &FunctionCall<'arena>, s: &mut State) {
         if let Expression::Identifier(i) = super::strip(n.function) {
             let name: String = super::lossy(i.value()).trim_start_matches('\\').into();
             let x = self.push(s, n, "func_call", name.clone());
+            self.note_closure_args(s, &name, true, &n.argument_list);
             s.calls[x].args = self.args(&n.argument_list);
             // `call_user_func($x)`, `app($var)`… — a hívás marad, mellé a dinamikus jelölés
             self.dynamic_named_function(s, n, &name);
@@ -226,6 +246,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         self.note_load(s, n);
         if let ClassLikeMemberSelector::Identifier(m) = &n.method {
             let x = self.push(s, n, "method_call", super::lossy(m.value));
+            self.note_closure_args(s, &super::lossy(m.value), false, &n.argument_list);
             // több soros láncnál (`X::make()\n->to()\n->send()`) a hívás sora a `->név(` sora, nem a lánc eleje
             s.calls[x].line = self.parsed.lines_of(&n.method).0;
             s.calls[x].on = Some(match super::strip(n.object) {
@@ -318,6 +339,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
     fn walk_in_null_safe_method_call(&self, n: &NullSafeMethodCall<'arena>, s: &mut State) {
         if let ClassLikeMemberSelector::Identifier(m) = &n.method {
             let x = self.push(s, n, "nullsafe_method_call", super::lossy(m.value));
+            self.note_closure_args(s, &super::lossy(m.value), false, &n.argument_list);
             s.calls[x].line = self.parsed.lines_of(&n.method).0;
             s.calls[x].on = Some(match super::strip(n.object) {
                 Expression::Variable(Variable::Direct(v)) if v.name == b"$this" => "this".into(),
@@ -354,6 +376,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         if let Some(c) = self.class(n.class) {
             let m = super::lossy(name.value);
             let x = self.push(s, n, "static_call", format!("{}::{m}", shown(&c)));
+            self.note_closure_args(s, &m, false, &n.argument_list);
             s.calls[x].resolved = Some(format!("{}::{m}", s.resolver.resolve_class(&c)));
             s.calls[x].args = self.args(&n.argument_list);
             self.invokable_route(s, n, &c, &m);

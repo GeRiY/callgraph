@@ -14,6 +14,7 @@ mod json;
 mod lines;
 mod method_index;
 mod outline;
+mod outline_closures;
 mod outline_config;
 mod outline_members;
 mod outline_procedural;
@@ -32,6 +33,8 @@ pub(crate) mod top_level;
 
 #[cfg(test)]
 mod document_tests;
+#[cfg(test)]
+mod outline_closures_tests;
 #[cfg(test)]
 mod outline_marks_tests;
 #[cfg(test)]

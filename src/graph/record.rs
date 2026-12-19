@@ -117,6 +117,8 @@ impl FileFacts {
             loops: source.loops.clone(),
             // a PHP-attribútumok kicsik; a `#[Test]` jelölés és az impact tesztjei ebből jönnek
             attributes: source.attributes.clone(),
+            // a PHP-closure csomópontok többletadata (kicsi): az outline, az impact címkéi és a tesztszerepek ebből jönnek
+            closures: source.closures.clone(),
         };
         Self {
             graph,

@@ -99,6 +99,7 @@ fn graph(file: &str, calls: Vec<Call>) -> FileGraph {
         writes: Vec::new(),
         sfc: None,
         attributes: Vec::new(),
+        closures: Vec::new(),
         binary: false,
         parse_errors: Vec::new(),
         facts: None,

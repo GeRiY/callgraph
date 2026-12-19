@@ -10,7 +10,13 @@ use crate::query::snippet::{self, SourceLines};
 
 /// A PHP-fájl felső szintű függvényei (`function f() {}`, konténer nélkül): `functions (N):` és soronként
 /// `név(paraméterek)  Lx-y`. Más nyelvnél, vagy ha nincs függvény, nem ír semmit.
-pub(super) fn functions(row: &QueryResult, s: &mut String) {
+pub(super) fn functions(row: &QueryResult, s: &mut String, lang: Lang) {
+    listed_functions(row, s, lang);
+    // a fájl szintű closure-ök (Pest-tesztek, route-closure-ök): a függvények után
+    super::outline_closures::file_level(row, lang, s);
+}
+
+fn listed_functions(row: &QueryResult, s: &mut String, lang: Lang) {
     let g = &row.graph;
     if !g.file.to_ascii_lowercase().ends_with(".php") {
         return;
@@ -31,6 +37,7 @@ pub(super) fn functions(row: &QueryResult, s: &mut String) {
         super::outline::method_line(&mut line, m);
         s.push_str("  ");
         s.push_str(&line);
+        super::outline_closures::lines(g, None, &m.name, 4, lang, s);
     }
 }
 
@@ -45,7 +52,9 @@ pub(super) fn procedural(
     show_std: bool,
 ) {
     let g = &row.graph;
-    let listed = |c: &crate::model::Call| show_std || !super::outline::is_std_category(&c.category);
+    let listed = |c: &crate::model::Call| {
+        c.kind != "closure" && (show_std || !super::outline::is_std_category(&c.category))
+    };
     let calls = source.map(|lines| (row, lines));
     // PHP konfig- / nyelvfájl (`return [ … ];`): a kulcs-útvonalak, mint a JSON-fájlnál
     let keys = super::outline_config::keys(row, lang);
@@ -57,7 +66,7 @@ pub(super) fn procedural(
         if let Some(keys) = keys {
             s.push_str(&keys);
         }
-        functions(row, s);
+        functions(row, s, lang);
         return;
     }
     s.push_str(lang.pick(
@@ -67,12 +76,12 @@ pub(super) fn procedural(
     if let Some(keys) = keys {
         s.push_str(&keys);
     }
-    functions(row, s);
+    functions(row, s, lang);
     // az elmaradt szabványkönyvtári / beépített hívások egyedi céljai
     let hidden: BTreeSet<String> = g
         .calls
         .iter()
-        .filter(|&c| !listed(c))
+        .filter(|&c| !listed(c) && c.kind != "closure")
         .map(call_target)
         .collect();
     category_lines(row, s, lang, &listed);

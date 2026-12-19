@@ -174,6 +174,7 @@ fn graph(file: &str) -> FileGraph {
         writes: Vec::new(),
         sfc: None,
         attributes: Vec::new(),
+        closures: Vec::new(),
         binary: false,
         parse_errors: Vec::new(),
         facts: None,

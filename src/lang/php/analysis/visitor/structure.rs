@@ -359,7 +359,7 @@ fn container(
 }
 
 /// Típus-szöveg a referencia alakjában: a név eleji `\` elmarad (`?\Foo|\Bar` → `?Foo|Bar`).
-fn hint_text(parsed: &ParsedFile<'_>, hint: &impl HasSpan) -> String {
+pub(super) fn hint_text(parsed: &ParsedFile<'_>, hint: &impl HasSpan) -> String {
     let raw = parsed.text(hint.span());
     let mut out = String::with_capacity(raw.len());
     let mut prev = '|';
@@ -375,7 +375,7 @@ fn hint_text(parsed: &ParsedFile<'_>, hint: &impl HasSpan) -> String {
 
 /// Paraméter a referencia (pretty-print) alakjában: `Type readonly &...$name = default`;
 /// a láthatóság-módosító (promoted ctor) elmarad, a `readonly` megmarad.
-fn param(parsed: &ParsedFile<'_>, p: &FunctionLikeParameter<'_>) -> String {
+pub(super) fn param(parsed: &ParsedFile<'_>, p: &FunctionLikeParameter<'_>) -> String {
     let mut out = String::new();
     if let Some(h) = &p.hint {
         out.push_str(&hint_text(parsed, h));

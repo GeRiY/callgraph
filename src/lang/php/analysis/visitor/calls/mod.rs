@@ -1,5 +1,8 @@
 //! Hívások gyűjtése és kategorizálása.
 
+mod closures;
+#[cfg(test)]
+mod closures_tests;
 mod docs;
 #[cfg(test)]
 mod docs_tests;
@@ -44,19 +47,15 @@ impl FileVisitor for CallsVisitor {
             resolver,
             imports,
             framework: detector.detect(dir),
+            pest: crate::locate::rank::is_test_path(&ctx.path),
             ..State::default()
         };
         ast_walker::walk_program(&collector, p.program, &mut state);
         let calls = std::mem::take(&mut state.calls);
         // a ciklus-tények: csak amelyikben van iterációnként futó hívás vagy reláció-elérés
         for fact in std::mem::take(&mut state.loops) {
-            let used = !fact.lazy.is_empty()
-                || calls.iter().any(|call| {
-                    call.in_loop
-                        && call.caller == fact.caller
-                        && call.container == fact.container
-                        && (fact.line..=fact.end_line).contains(&call.line)
-                });
+            let used =
+                !fact.lazy.is_empty() || calls.iter().any(|call| call.in_loop && fact.holds(call));
             if used {
                 b.loop_fact(fact);
             }
@@ -64,6 +63,14 @@ impl FileVisitor for CallsVisitor {
         for mut call in calls {
             categorize(&mut call, &state);
             b.call(call);
+        }
+        // a closure-csomópontok és a befoglalótól vezető hivatkozás-éleik (a kategória már kész)
+        for (method, meta) in std::mem::take(&mut state.closure_nodes) {
+            b.method(method);
+            b.closure_meta(meta);
+        }
+        for edge in std::mem::take(&mut state.closure_edges) {
+            b.call(edge);
         }
     }
 }

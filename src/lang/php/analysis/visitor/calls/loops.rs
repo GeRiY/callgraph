@@ -714,10 +714,15 @@ impl Collector<'_, '_> {
 
     /// A változó kulcsa a `State::shapes`-ben: metódusonként külön (`osztály\0metódus\0$változó`).
     fn shape_key(&self, s: &State, var: &str) -> String {
+        // closure-ben a külső metódus (a `use ($orders)`-szel átvett változó alakja megmarad)
+        let owner = s
+            .closure_frames
+            .first()
+            .map_or(s.caller.as_deref(), |outer| outer.as_deref());
         format!(
             "{}\0{}\0{var}",
             s.container.as_deref().unwrap_or(""),
-            s.caller.as_deref().unwrap_or("")
+            owner.unwrap_or("")
         )
     }
 

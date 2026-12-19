@@ -135,6 +135,9 @@ fn outline(
             .iter()
             .filter(|m| g.owns(c, m.container.as_deref(), m.line))
             .filter(|m| row.methods.as_ref().is_none_or(|ms| ms.contains(&m.name)))
+            .filter(|m| {
+                row.methods.is_some() || g.closure_of(m.container.as_deref(), &m.name).is_none()
+            })
             .collect();
         methods.sort_by_key(|m| m.line);
         // csupa teszt-függvényű konténer (Rust `mod tests`): `[tests]` jelölés; kijelölés nélkül, ha sok a teszt,
@@ -298,6 +301,8 @@ fn outline(
                 }
                 .unwrap();
             }
+            // a metódus alatt a benne írt closure-ök (a hívásaik a closure saját sorában)
+            super::outline_closures::lines(g, m.container.as_deref(), &m.name, 4, lang, &mut b);
             blocks.push((m, b));
         }
         // `--full`, a `--grep` nézet és a kijelölt metódusok: minden tag külön
@@ -309,7 +314,7 @@ fn outline(
             super::series::write_methods(&mut s, &blocks, true, lang);
         }
     }
-    super::outline_procedural::functions(row, &mut s);
+    super::outline_procedural::functions(row, &mut s, lang);
     std_hidden_line(&mut s, &hidden, lang);
     folded.hint(&mut s, lang);
     s
@@ -522,6 +527,7 @@ pub(crate) fn method_calls<'g>(g: &'g FileGraph, m: &Method) -> Vec<&'g Call> {
         .iter()
         .filter(|c| c.caller.as_deref() == Some(&m.name))
         .filter(|c| c.container.as_deref() == m.container.as_deref())
+        .filter(|c| c.kind != "closure")
         .collect()
 }
 
@@ -616,6 +622,8 @@ pub(super) fn categories(
         .filter(|c| c.container.as_deref() == m.container.as_deref())
         // a HTML belépő-import sora már a metódus-sor (`import /src/main.ts`)
         .filter(|c| c.kind != crate::lang::html::IMPORT_KIND)
+        // a closure-t a befoglalójával összekötő hivatkozás-él nem hívás: a closure-sor adja
+        .filter(|c| c.kind != "closure")
     {
         if !show_std && is_std_category(&c.category) {
             hidden.insert(c.resolved.as_deref().unwrap_or(&c.target));

@@ -6,7 +6,7 @@ use crate::lang::php::{
     categorize::{CallInfo, CategoryChain},
     framework::{FrameworkStrategy, GenericStrategy},
 };
-use crate::model::{Call, LoopFact};
+use crate::model::{Call, ClosureMeta, LoopFact, Method};
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -47,6 +47,18 @@ pub(super) struct State {
     /// A reláción át típusos helyi változók (`foreach ($order->orderItems as $item)`): `$változó` → késleltetett
     /// lánc-típus (`App\Models\Order::*orderItems`), amelyet az index old fel a modell relációiból. Metódusonként.
     pub(super) relation_vars: HashMap<String, String>,
+    /// A megnyitott closure-csomópontok keretei (a legbelső a végén): a belépés előtti hívó.
+    pub(super) closure_frames: Vec<Option<String>>,
+    /// Az egy sorra eső azonos nevű closure-ök száma (a `{closure@14:2}` utótaghoz): teljes alapnév → darab.
+    pub(super) closure_counts: HashMap<String, u32>,
+    /// A closure-csomópontok (a `Method`-bejegyzés és a többletadata), a belépés sorrendjében.
+    pub(super) closure_nodes: Vec<(Method, ClosureMeta)>,
+    /// A closure-t a befoglaló metódusával / closure-jével összekötő él (`kind` = `closure`), a kategorizálás után fűzzük a hívásokhoz.
+    pub(super) closure_edges: Vec<Call>,
+    /// Hívás-argumentumként átadott closure kezdő offsete → (a hívás címkéje, Pest-szerep).
+    pub(super) closure_labels: HashMap<u32, (String, Option<&'static str>)>,
+    /// Tesztfájl: a `test()` / `it()` / `describe()` closure-ei Pest-csomópontok.
+    pub(super) pest: bool,
 }
 
 /// Egy lekérdezés-lánc (`Order::with('customer')->latest()->get()`) ismert adatai.
@@ -114,6 +126,12 @@ impl Default for State {
             query_vars: HashMap::new(),
             shapes: HashMap::new(),
             relation_vars: HashMap::new(),
+            closure_frames: Vec::new(),
+            closure_counts: HashMap::new(),
+            closure_nodes: Vec::new(),
+            closure_edges: Vec::new(),
+            closure_labels: HashMap::new(),
+            pest: false,
         }
     }
 }

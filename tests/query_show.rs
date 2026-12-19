@@ -170,3 +170,26 @@ fn outline_hides_std_calls_unless_the_engine_is_asked_or_the_rows_are_filtered()
     assert!(!outline.contains("std calls"), "{outline}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn closure_addresses_select_just_the_closure_node() {
+    let dir = std::env::temp_dir().join(format!("callgraph-closuresel-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("a.php"),
+        "<?php\nclass A\n{\n    public function run($items)\n    {\n        return array_map(function ($x) {\n            return strlen($x);\n        }, $items);\n    }\n}\n",
+    )
+    .unwrap();
+    let engine = callgraph::query::QueryEngine::new(Some(&dir), None);
+    let pick = |sel: &str| {
+        engine
+            .query(&SelectorSet::parse(&[PathBuf::from(sel)]).unwrap())
+            .map(|rows| rows[0].methods.clone().unwrap())
+    };
+    // a rövid cím, a befoglalóval és az osztállyal minősített cím is a csomópont teljes nevére oldódik
+    assert_eq!(pick("a.php::{closure@6}").unwrap(), ["run.{closure@6}"]);
+    assert_eq!(pick("a.php::run.{closure@6}").unwrap(), ["run.{closure@6}"]);
+    assert_eq!(pick("a.php::A::{closure@6}").unwrap(), ["run.{closure@6}"]);
+    assert!(pick("a.php::{closure@7}").is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

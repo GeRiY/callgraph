@@ -1812,3 +1812,22 @@ fn an_addressless_operation_line_after_a_body_is_refused_unless_forced() {
     assert!(dsl::parse_with("@@ 1 = x\n@@ 2 s/b/B/", Some("a.php"), false).is_ok());
     assert!(dsl::parse_with(text, Some("a.php"), true).is_ok());
 }
+
+const CLOSURES: &str = "<?php\nclass Gate\n{\n    public function run($items)\n    {\n        return array_map(function ($x) {\n            return strlen($x);\n        }, $items);\n    }\n}\n";
+
+#[test]
+fn a_closure_address_edits_just_the_closure_lines() {
+    let f = Fixture::new(&[("a.php", CLOSURES)]);
+    f.run("a.php", "@@ {closure@6}:2 = return 0;");
+    let text = f.get("a.php");
+    assert_eq!(line_of(&text, 7), "            return 0;");
+    assert_eq!(
+        line_of(&text, 6),
+        "        return array_map(function ($x) {"
+    );
+    // a befoglalóval és az osztállyal minősített cím ugyanaz a csomópont
+    f.run("a.php", "@@ Gate::run.{closure@6}:2 = return 1;");
+    assert_eq!(line_of(&f.get("a.php"), 7), "            return 1;");
+    f.run("a.php", "@@ run.{closure@6}:2 = return 2;");
+    assert_eq!(line_of(&f.get("a.php"), 7), "            return 2;");
+}

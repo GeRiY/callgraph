@@ -90,6 +90,10 @@ pub(crate) fn is_runnable(graph: &CallGraph, node: NodeId) -> bool {
         return false;
     }
     let info = graph.node(node);
+    // Pest: a `test()` / `it()` closure maga a futtatható teszt (a helper és a tároló closure nem teszt-csomópont)
+    if info.has(FLAG_TEST) && crate::model::is_closure_name(&info.name) {
+        return true;
+    }
     let name = if info.has(FLAG_SYNTHETIC) {
         "__top__"
     } else {

@@ -260,3 +260,62 @@ fn a_test_attribute_method_is_a_runnable_test_with_its_attributes() {
             .is_none()
     );
 }
+
+const APPOINTMENTS: &str = "<?php\nnamespace App\\Booking;\n\nclass AppointmentService\n{\n    public function cancel(int $id): bool\n    {\n        return true;\n    }\n\n    public function book(int $id): bool\n    {\n        return false;\n    }\n}\n";
+
+const PEST_TESTS: &str = "<?php\nuse App\\Booking\\AppointmentService;\n\ntest('cancellation', function (AppointmentService $service): void {\n    expect($service->cancel(42))->toBeTrue();\n});\n\ntest('booking', function (AppointmentService $service): void {\n    expect($service->book(1))->toBeFalse();\n});\n";
+
+const FACTORY_CLASS: &str = "<?php\nnamespace App\\Booking;\n\nclass BookingResources\n{\n    public function register(Resources $resources): void\n    {\n        $resources->factory(AppointmentService::class,\n            fn (AppointmentRepository $repository): AppointmentService => new AppointmentService($repository));\n    }\n}\n";
+
+#[test]
+fn impact_on_a_service_method_reaches_only_the_pest_test_that_calls_it() {
+    let project = TempProject::new(&[
+        ("app/Booking/AppointmentService.php", APPOINTMENTS),
+        ("tests/Feature/CancelTest.php", PEST_TESTS),
+    ]);
+    let symbols = project.changed("app/Booking/AppointmentService.php", 8);
+    assert_eq!(symbols.len(), 1);
+    let tests: Vec<String> = symbols[0].tests.iter().map(|t| t.who()).collect();
+    assert_eq!(tests, ["test('cancellation')"], "{:?}", symbols[0].tests);
+    assert_eq!(symbols[0].tests[0].name, "{closure@4}");
+    assert_eq!(symbols[0].tests[0].fqn, "{closure@4}");
+}
+
+#[test]
+fn a_changed_line_inside_a_pest_closure_is_that_test() {
+    let project = TempProject::new(&[
+        ("app/Booking/AppointmentService.php", APPOINTMENTS),
+        ("tests/Feature/CancelTest.php", PEST_TESTS),
+    ]);
+    let symbols = project.changed("tests/Feature/CancelTest.php", 9);
+    assert_eq!(symbols.len(), 1);
+    assert_eq!(symbols[0].touched.label(), "test('booking')");
+    assert!(
+        symbols[0]
+            .tests
+            .iter()
+            .any(|t| t.who() == "test('booking')"),
+        "{:?}",
+        symbols[0].tests
+    );
+}
+
+#[test]
+fn a_changed_line_inside_a_closure_is_the_closure_called_through_its_method() {
+    let project = TempProject::new(&[("app/Booking/BookingResources.php", FACTORY_CLASS)]);
+    let symbols = project.changed("app/Booking/BookingResources.php", 9);
+    assert_eq!(symbols.len(), 1);
+    let symbol = &symbols[0];
+    assert_eq!(
+        symbol.touched.label(),
+        "BookingResources::register.{closure@9}()"
+    );
+    assert_eq!(
+        symbol.fqn,
+        "App\\Booking\\BookingResources::register.{closure@9}"
+    );
+    // a befoglaló metódus a hivatkozója (a closure le van írva, nem hívva)
+    assert_eq!(symbol.callers.len(), 1, "{:?}", symbol.callers);
+    assert_eq!(symbol.callers[0].who(), "BookingResources::register");
+    assert!(symbol.callers[0].reference);
+}

@@ -567,7 +567,11 @@ impl<'a> Builder<'a> {
                 if abstract_like {
                     flags |= FLAG_ABSTRACT;
                 }
-                if test_file || method.kind.as_deref() == Some("test") {
+                // a closure csak Pest-tesztként (`test()` / `it()`) teszt: a segéd, a tároló és a sima closure a befoglalóján át érhető el
+                let plain_closure = graph
+                    .closure_of(method.container.as_deref(), &method.name)
+                    .is_some_and(|c| c.role.as_deref() != Some("test"));
+                if (test_file && !plain_closure) || method.kind.as_deref() == Some("test") {
                     flags |= FLAG_TEST;
                 }
                 if test_file

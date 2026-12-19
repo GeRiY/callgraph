@@ -29,10 +29,12 @@ pub struct LoopFact {
 }
 
 impl LoopFact {
-    /// A hívás a ciklus sortartományában áll, ugyanabban a metódusban.
+    /// A hívás a ciklus sortartományában áll, ugyanabban a metódusban (vagy annak closure-jában: a closure hívásai a
+    /// closure saját nevén állnak, de a ciklus a befoglaló metódusé).
     pub fn holds(&self, call: &Call) -> bool {
         self.container == call.container
-            && self.caller == call.caller
+            && (self.caller == call.caller
+                || super::within_caller(call.caller.as_deref(), self.caller.as_deref()))
             && (self.line..=self.end_line).contains(&call.line)
     }
 }

@@ -688,7 +688,10 @@ fn add_containers(graph: &mut Cow<'_, FileGraph>, names: &[String]) {
 /// tárolóinak azonos nevű metódusai (a hívásaikkal, elágazásaikkal, stringjeikkel együtt) kikerülnek a sorból: a
 /// `groups.py::DynamicGroup.clean` csak a `DynamicGroup` `clean`-jét adja. Ha ugyanaz a név tároló nélkül is
 /// szerepel a kijelölésben (`a.py::clean,A.clean`), nincs szűkítés. A gráfból csak szűkítéskor lesz saját példány.
-fn qualified_selection(graph: &mut Cow<'_, FileGraph>, names: &[String]) -> Vec<String> {
+fn qualified_selection(graph: &mut Cow<'_, FileGraph>, asked: &[String]) -> Vec<String> {
+    // a closure-címek (`{closure@14}`, `Osztály::{closure@14}`) a csomópont teljes nevére
+    let expanded = expand_closures(graph, asked);
+    let names: &[String] = &expanded;
     let mut out: Vec<String> = Vec::with_capacity(names.len());
     // (metódusnév, a kért tároló) párok
     let mut narrowed: Vec<(&str, &str)> = Vec::new();
@@ -754,6 +757,40 @@ fn qualified_selection(graph: &mut Cow<'_, FileGraph>, names: &[String]) -> Vec<
     });
     own.writes
         .retain(|w| !dropped(w.container.as_deref(), &w.caller));
+    out
+}
+
+/// `{closure@14}` / `Osztály::{closure@14}` (a befoglaló nélküli rövid cím) → a teljes csomópont-név(ek)
+/// (`register.{closure@14}`); a pontos névvel megtalálható és minden más név változatlan.
+fn expand_closures(graph: &FileGraph, names: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(names.len());
+    for name in names {
+        let exact = graph.methods.iter().any(|m| &m.name == name);
+        if exact || !name.contains(crate::model::CLOSURE_MARK) {
+            out.push(name.clone());
+            continue;
+        }
+        let (class, short) = name
+            .rsplit_once("::")
+            .map_or((None, name.as_str()), |(class, short)| (Some(class), short));
+        let tail = format!(".{short}");
+        let hits: Vec<&str> = graph
+            .methods
+            .iter()
+            .filter(|m| graph.closure_of(m.container.as_deref(), &m.name).is_some())
+            .filter(|m| m.name == short || m.name.ends_with(&tail))
+            .filter(|m| class.is_none_or(|class| container_is(m.container.as_deref(), class)))
+            .map(|m| m.name.as_str())
+            .collect();
+        if hits.is_empty() {
+            out.push(name.clone());
+        }
+        for hit in hits {
+            if !out.iter().any(|seen| seen == hit) {
+                out.push(hit.to_owned());
+            }
+        }
+    }
     out
 }
 
