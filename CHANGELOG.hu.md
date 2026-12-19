@@ -6,6 +6,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+## [1.8.1] — 2026-12-19
+
 ### Új
 
 - **A `search kind=strings` CSS egyedi tulajdonságokat, import útvonalakat és CSS szabályokat is talál:** a
@@ -2203,7 +2205,8 @@ Első kiadás.
 - Beépített frissítés: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Előre fordított csomagok macOS-re (arm64, x86_64), Linuxra (x86_64, ARM64, statikus musl) és Windowsra.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.8.0...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.8.1...develop
+[1.8.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.8.1
 [1.8.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.8.0
 [1.7.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.7.0
 [1.6.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.6.1
