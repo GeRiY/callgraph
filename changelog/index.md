@@ -8,6 +8,30 @@ Every release with its date, newest first: what was added, changed and fixed. Do
 
 [Install the latest version](https://callgraph.eu/#install)[Latest release on GitHub](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.9.0 — 2026-12-20
+
+[Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.9.0)
+
+### Added
+
+- **`impact --format json` says how complete the result is:** per symbol and at top level, `traversal` (`complete`, `truncated`, `reasons` among `max_hops` / `max_visited` / `max_searched` / `max_name_only`, `visited`, `maxHops`), `unanalyzed` (files that are `unsupported`, have a `syntax_error` with its line, or are `unmapped`), `unmapped` changed ranges and `uncertainEdges`. The text output prints a note when the test search hit the hop / visit limit. (From GitHub issue #3, PHP test-impact integration.)
+
+- **Fully qualified names in `impact` JSON:** every changed symbol, caller and test has `fqn` and a canonical `id` (`<file>#<fqn>`), for example `App\Booking\Repository::find` in PHP.
+
+- **PHP first-class callables are references:** `Class::m(...)`, `self::` / `static::` / `parent::`, `$this->m(...)` and `f(...)` are seen by `find_callers` and `impact`; `impact` marks them `(ref)` in text and `"via": "reference"` in JSON.
+
+- **PHP attributes in `outline` and `impact`:** on classes, methods, properties and parameters, with name, fully qualified name, arguments (named ones too, verbatim) and line. `outline --format json` has `attributes` and `paramAttributes`; the text outline shows them compactly for classes and methods. A `#[Test]` method in a test file is a runnable test even if its name does not start with `test`.
+
+- **PHP closures and arrow functions are graph nodes:** id `{closure@14}` (`Class::method.{closure@14}`), with range, params, return type, `use` variables and their own outgoing calls. The outline lists them under the enclosing method with the call they are passed to (`factory(AppointmentService::class)`) and collapses short one-liners into a count; JSON has `closures`. Pest `test()` / `it()` closures are individual runnable tests, so `impact` names the exact Pest test; `describe` is a container, `beforeEach` / `afterEach` are helpers. `method_body` and `modify` accept `{closure@N}` addresses. Calls inside loop-style closures (`->each(function …)`, `collect()->map(...)`, `array_map(fn …)`, row callbacks such as `->column(fn ($row) => …)`) keep their "in a loop" mark, so `effects` still flags N+1-style queries there (`×loop` / `×loop?`) and the method-to-closure edge carries the loop mark.
+
+### Changed
+
+- **Text `outline` lists `Foo::class` on its own line:** the constant appears as a `class_ref` line instead of under `external_call … (ref)`.
+
+### Fixed
+
+- **PHP calls on a parenthesized `new` resolve:** `(new Foo())->bar()`, `(new Foo)?->bar()` and the first hop of `(new Foo)->a()->b()` now resolve to `Foo::bar`, like `$x = new Foo(); $x->bar()`, so `impact` and `find_callers` see these calls.
+
 ## v1.8.1 — 2026-12-19
 
 [Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.8.1)

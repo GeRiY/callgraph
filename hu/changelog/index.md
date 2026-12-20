@@ -8,6 +8,30 @@ Minden kiadás dátummal, a legújabb elöl: mi új, mi változott és mi javult
 
 [A legújabb verzió telepítése](https://callgraph.eu/hu/#install)[Legfrissebb kiadás a GitHubon](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.9.0 — 2026-12-20
+
+[Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.9.0)
+
+### Új
+
+- **Az `impact --format json` megmondja, mennyire teljes az eredmény:** szimbólumonként és legfelül `traversal` (`complete`, `truncated`, `reasons`: `max_hops` / `max_visited` / `max_searched` / `max_name_only`, `visited`, `maxHops`), `unanalyzed` (a `unsupported`, a `syntax_error` sorszámmal, vagy `unmapped` fájlok), `unmapped` módosított tartományok és `uncertainEdges`. A szöveges kimenet megjegyzést ír, ha a teszt-keresés elérte a hop / látogatás korlátot. (A GitHub #3 issue-ból, PHP teszt-impact integráció.)
+
+- **Teljes nevek az `impact` JSON-ban:** minden módosított szimbólumnak, hívónak és tesztnek van `fqn`-je és kanonikus `id`-ja (`<fájl>#<fqn>`), PHP-ban például `App\Booking\Repository::find`.
+
+- **A PHP first-class callable hivatkozás-él:** a `Class::m(...)`, `self::` / `static::` / `parent::`, `$this->m(...)` és `f(...)` látszik a `find_callers`-ben és az `impact`-ban; az `impact` szövegben `(ref)`, JSON-ban `"via": "reference"` jelöli.
+
+- **PHP attribútumok az `outline`-ban és az `impact`-ban:** osztályokon, metódusokon, tulajdonságokon és paramétereken, névvel, teljes névvel, argumentumokkal (a nevesítettek is, szó szerint) és sorszámmal. Az `outline --format json` tartalmaz `attributes` és `paramAttributes` mezőt; a szöveges outline tömören mutatja osztályoknál és metódusoknál. A tesztfájlban lévő `#[Test]` metódus futtatható teszt akkor is, ha a neve nem `test`-tel kezdődik.
+
+- **A PHP closure-ök és nyílfüggvények gráf-csomópontok:** azonosító `{closure@14}` (`Class::method.{closure@14}`), tartománnyal, paraméterekkel, visszatérési típussal, `use` változókkal és saját kimenő hívásokkal. Az outline a befoglaló metódus alatt listázza őket azzal a hívással, aminek átadják (`factory(AppointmentService::class)`), a rövid egysorosakat számmá vonja össze; a JSON-ban `closures`. A Pest `test()` / `it()` closure-ök önálló futtatható tesztek, az `impact` a pontos Pest tesztet nevezi meg; a `describe` konténer, a `beforeEach` / `afterEach` segéd. A `method_body` és a `modify` elfogadja a `{closure@N}` címet. A ciklus-jellegű closure-ökben (`->each(function …)`, `collect()->map(...)`, `array_map(fn …)`, sor-callbackek, pl. `->column(fn ($row) => …)`) lévő hívások megtartják a „ciklusban van” jelölést, így az `effects` továbbra is jelzi az N+1-szerű lekérdezéseket (`×loop` / `×loop?`), és a metódus–closure él is viseli a ciklus-jelölést.
+
+### Változás
+
+- **A szöveges `outline` a `Foo::class` konstanst külön sorban listázza:** `class_ref` sorként jelenik meg, nem az `external_call … (ref)` alatt.
+
+### Javítás
+
+- **A PHP zárójelezett `new`-on hívott metódusok feloldódnak:** a `(new Foo())->bar()`, `(new Foo)?->bar()` és a `(new Foo)->a()->b()` első lépése mostantól `Foo::bar`-ra oldódik, mint a `$x = new Foo(); $x->bar()`, így az `impact` és a `find_callers` látja ezeket a hívásokat.
+
 ## v1.8.1 — 2026-12-19
 
 [Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.8.1)
