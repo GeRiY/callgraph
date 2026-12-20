@@ -26,7 +26,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   with the call they are passed to (`factory(AppointmentService::class)`) and collapses short one-liners into a
   count; JSON has `closures`. Pest `test()` / `it()` closures are individual runnable tests, so `impact` names the
   exact Pest test; `describe` is a container, `beforeEach` / `afterEach` are helpers. `method_body` and `modify`
-  accept `{closure@N}` addresses.
+  accept `{closure@N}` addresses. Calls inside loop-style closures (`->each(function …)`, `collect()->map(...)`,
+  `array_map(fn …)`, row callbacks such as `->column(fn ($row) => …)`) keep their "in a loop" mark, so `effects` still
+  flags N+1-style queries there (`×loop` / `×loop?`) and the method-to-closure edge carries the loop mark.
+
+### Changed
+
+- **Text `outline` lists `Foo::class` on its own line:** the constant appears as a `class_ref` line instead of under
+  `external_call … (ref)`.
+
+### Fixed
+
+- **PHP calls on a parenthesized `new` resolve:** `(new Foo())->bar()`, `(new Foo)?->bar()` and the first hop of
+  `(new Foo)->a()->b()` now resolve to `Foo::bar`, like `$x = new Foo(); $x->bar()`, so `impact` and `find_callers`
+  see these calls.
 
 ## [1.8.1] — 2026-12-19
 

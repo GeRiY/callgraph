@@ -28,7 +28,21 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   befoglaló metódus alatt listázza őket azzal a hívással, aminek átadják (`factory(AppointmentService::class)`), a
   rövid egysorosakat számmá vonja össze; a JSON-ban `closures`. A Pest `test()` / `it()` closure-ök önálló futtatható
   tesztek, az `impact` a pontos Pest tesztet nevezi meg; a `describe` konténer, a `beforeEach` / `afterEach` segéd.
-  A `method_body` és a `modify` elfogadja a `{closure@N}` címet.
+  A `method_body` és a `modify` elfogadja a `{closure@N}` címet. A ciklus-jellegű closure-ökben
+  (`->each(function …)`, `collect()->map(...)`, `array_map(fn …)`, sor-callbackek, pl. `->column(fn ($row) => …)`)
+  lévő hívások megtartják a „ciklusban van” jelölést, így az `effects` továbbra is jelzi az N+1-szerű lekérdezéseket
+  (`×loop` / `×loop?`), és a metódus–closure él is viseli a ciklus-jelölést.
+
+### Változás
+
+- **A szöveges `outline` a `Foo::class` konstanst külön sorban listázza:** `class_ref` sorként jelenik meg, nem az
+  `external_call … (ref)` alatt.
+
+### Javítás
+
+- **A PHP zárójelezett `new`-on hívott metódusok feloldódnak:** a `(new Foo())->bar()`, `(new Foo)?->bar()` és a
+  `(new Foo)->a()->b()` első lépése mostantól `Foo::bar`-ra oldódik, mint a `$x = new Foo(); $x->bar()`, így az
+  `impact` és a `find_callers` látja ezeket a hívásokat.
 
 ## [1.8.1] — 2026-12-19
 
