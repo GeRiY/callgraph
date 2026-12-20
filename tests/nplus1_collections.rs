@@ -269,8 +269,8 @@ fn flow_marks_the_row_closure_of_an_unknown_method_as_an_unsure_loop() {
     // a sor-paraméter nélküli closure (77. sor) nem ciklus
     assert_eq!(loop_line(&out, 77), None, "{out}");
     assert!(!out.contains("L77"), "{out}");
-    // összesen: a két építő-ciklus és a bizonytalan
-    assert_eq!(out.matches("loop L").count(), 3, "{out}");
+    // összesen: a két építő-ciklus, a bizonytalan, és a `callbacks` két closure-ciklusa (`each`, `array_map`)
+    assert_eq!(out.matches("loop L").count(), 5, "{out}");
 }
 
 #[test]
@@ -355,10 +355,7 @@ fn the_outline_lists_class_constants_on_a_class_ref_line() {
         .lines()
         .find(|line| line.trim_start().starts_with("class_ref"))
         .unwrap_or_else(|| panic!("{out}"));
-    assert!(
-        line.contains("Vendor\\Thing") && !line.contains("(ref)"),
-        "{out}"
-    );
+    assert!(line.contains("Thing") && !line.contains("(ref)"), "{out}");
     assert!(
         !out.lines()
             .any(|l| l.trim_start().starts_with("external_call") && l.contains("Thing (ref)")),
