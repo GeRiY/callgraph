@@ -270,3 +270,11 @@ fn the_logged_in_user_starts_a_deferred_chain() {
     assert_eq!(on("tags").as_deref(), Some("<expr>ret:@auth::user"));
     assert!(!crate::model::AUTH_USER_ROOT.contains(['<', '>', '\\']));
 }
+
+/// `(new Book())->coverUrl()`, `(new Book)?->coverUrl()`, `new Book()->coverUrl()`: a fogadó típusa a példányosított osztály.
+#[test]
+fn a_method_called_on_a_new_expression_resolves_to_the_instantiated_class() {
+    let body = "class C {\n  function a() {\n    (new Book())->coverUrl();\n    (new Book)?->coverUrl();\n    new Book()->coverUrl();\n    (new Book())->coverUrl()->next();\n  }\n}\n";
+    assert_eq!(cover(body), vec![COVER.to_string(); 4]);
+    assert_eq!(resolved(body, "next"), vec![unresolved()]);
+}

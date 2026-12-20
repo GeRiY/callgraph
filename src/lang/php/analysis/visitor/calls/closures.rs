@@ -148,7 +148,13 @@ impl Collector<'_, '_> {
         self.push(s, node, "closure", name.clone());
         if let Some(mut edge) = s.calls.pop() {
             edge.handler = Some(true);
-            edge.in_loop = false;
+            // ciklus-keret (`each`, `array_map`, sor-callback) törzse: a closure ciklus-csomópont, a hivatkozás-él is
+            // ciklusban van (a `loop_guess` a ciklus-tényből jön); egyéb closure: nem ciklus
+            let end = node.span().end.offset;
+            edge.in_loop = s
+                .loop_frames
+                .iter()
+                .any(|frame| start <= frame.body.0 && frame.body.1 <= end);
             edge.category = "internal_helper".into();
             edge.resolved = Some(crate::index::symbol_key(
                 &namespace,

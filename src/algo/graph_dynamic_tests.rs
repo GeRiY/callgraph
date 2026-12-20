@@ -433,14 +433,21 @@ fn a_call_in_a_row_closure_of_an_unknown_method_is_a_guessed_loop_edge() {
         .map(|edge| (edge.call_site.1, edge.in_loop, edge.loop_guess))
         .collect();
     edges.sort_unstable();
-    // the arrow function on line 5 is its own node: its call belongs to the closure, not to `run`
+    // the arrow function on line 5 is its own node: its call is in the closure, the closure edge is the guessed loop
     assert_eq!(edges, [(7, true, false), (9, false, false)]);
     let closure = graph.node_of("App\\Report::run.{closure@5}").unwrap();
-    let inner: Vec<u32> = graph
+    let reference: Vec<(u32, bool, bool)> = graph
+        .callees(run)
+        .iter()
+        .filter(|edge| edge.to == closure)
+        .map(|edge| (edge.call_site.1, edge.in_loop, edge.loop_guess))
+        .collect();
+    assert_eq!(reference, [(5, true, true)]);
+    let inner: Vec<(u32, bool, bool)> = graph
         .callees(closure)
         .iter()
         .filter(|edge| edge.to == helper)
-        .map(|edge| edge.call_site.1)
+        .map(|edge| (edge.call_site.1, edge.in_loop, edge.loop_guess))
         .collect();
-    assert_eq!(inner, [5]);
+    assert_eq!(inner, [(5, true, true)]);
 }

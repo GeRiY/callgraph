@@ -176,6 +176,10 @@ impl Collector<'_, '_> {
                 .container_type(s, e)
                 .or_else(|| self.this_call_type(s, e))
                 .or_else(|| self.builtin_return_type(s, e)),
+            // `(new Foo())->bar()`, `new Foo()->bar()`: a példányosított osztály, mint a `$x = new Foo` változóé
+            Expression::Instantiation(i) => {
+                self.class(i.class).map(|c| s.resolver.resolve_class(&c))
+            }
             _ => None,
         }
     }

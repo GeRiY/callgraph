@@ -635,11 +635,15 @@ pub(super) fn categories(
         } else if c.kind == "const_fetch" && c.category == "external_call" {
             // az enum-eset / osztály-konstans olvasása nem hívás: külön sor (a json kategóriája változatlan)
             "const_use".to_owned()
+        } else if c.kind == "class_ref" && c.category == "external_call" && !c.target.contains("::")
+        {
+            // az `X::class` osztály-hivatkozás, nem hívás: külön sor, `(ref)` jel nélkül
+            "class_ref".to_owned()
         } else {
             c.category.clone()
         };
         let mut target = shown_target(row, c, lang);
-        if c.is_reference() {
+        if c.is_reference() && column != "class_ref" {
             target.push_str(snippet::REF_MARK);
         }
         grouped

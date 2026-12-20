@@ -121,6 +121,19 @@ class LookupReport
         $table->column(fn ($row) => Order::where('id', $row->id)->first());
         $table->footer(fn () => Order::where('paid', true)->count());
     }
+
+    public function callbacks(array $ids): array
+    {
+        collect($ids)->each(function ($id) {
+            Order::where('id', $id)->first();
+        });
+        return array_map(fn ($id) => Customer::where('id', $id)->first(), $ids);
+    }
+
+    public function bindings($resources): void
+    {
+        $resources->factory(\\Vendor\\Thing::class, fn () => new Order());
+    }
 }
 ";
 
@@ -316,4 +329,39 @@ fn effects_mark_the_query_of_a_row_closure_as_an_uncertain_loop() {
     assert!(out.contains("×loop?"), "{out}");
     // a bizonytalan ciklusnak nincs belépő helye (az a segédmetóduson át elért hatásé): nincs `←`
     assert!(!out.contains("←"), "{out}");
+}
+
+/// A `each(function …)` / `array_map(fn …)` closure saját csomópont, de a lekérdezése a befoglaló metódus ciklusában marad.
+#[test]
+fn effects_keep_the_loop_mark_of_queries_in_each_and_array_map_closures() {
+    let project = Project::new();
+    let out = project.effects("callbacks");
+    let loops = out
+        .lines()
+        .filter(|line| line.starts_with("db read") && line.contains("×loop"))
+        .count();
+    assert!(loops >= 1, "{out}");
+    assert!(out.contains("Order::where"), "{out}");
+    assert!(out.contains("Customer::where"), "{out}");
+    assert!(out.matches("×loop").count() >= 2, "{out}");
+}
+
+/// Az `X::class` osztály-hivatkozás nem hívás: a szöveges outline külön `class_ref` sora, `(ref)` jel nélkül.
+#[test]
+fn the_outline_lists_class_constants_on_a_class_ref_line() {
+    let project = Project::new();
+    let out = project.run(&["show", "app/Reporting/LookupReport.php"]);
+    let line = out
+        .lines()
+        .find(|line| line.trim_start().starts_with("class_ref"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        line.contains("Vendor\\Thing") && !line.contains("(ref)"),
+        "{out}"
+    );
+    assert!(
+        !out.lines()
+            .any(|l| l.trim_start().starts_with("external_call") && l.contains("Thing (ref)")),
+        "{out}"
+    );
 }
