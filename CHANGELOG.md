@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+## [1.9.0] — 2026-12-20
+
 ### Added
 
 - **`impact --format json` says how complete the result is:** per symbol and at top level, `traversal`
@@ -2106,7 +2108,8 @@ First release.
 - Built-in update: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Prebuilt packages for macOS (arm64, x86_64), Linux (x86_64, ARM64, static musl) and Windows.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.8.1...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.9.0...develop
+[1.9.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.9.0
 [1.8.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.8.1
 [1.8.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.8.0
 [1.7.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.7.0
