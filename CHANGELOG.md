@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+### Fixed
+
+- **Dependency updates for published security advisories:** `pulldown-cmark` 0.13.6 (RUSTSEC-2026-0414 and
+  RUSTSEC-2026-0433: crafted wikilink input could cause excessive work) and `serde_json` 1.0.157 (RUSTSEC-2026-0650:
+  deeply nested JSON could overflow the stack; also RUSTSEC-2026-0649 and RUSTSEC-2026-0659). No change in behaviour.
+- **MCP library update:** `rmcp` 3.9.0 (RUSTSEC-2026-0462, which affects HTTP clients; callgraph uses stdio, so it
+  was not exposed).
+
 ## [1.9.0] — 2026-12-20
 
 ### Added
