@@ -10,22 +10,26 @@
   <a href="https://callgraph.eu/hu/profile/">Projekt-profil</a> · <a href="https://callgraph.eu/hu/changelog/">Változásnapló</a>
 </p>
 
+**Ki hívja a `User::isDemoUser`-t?** Egy hívás, fájlolvasás nélkül (valódi kimenet a [pingcrm](https://github.com/inertiajs/pingcrm) Laravel-demóalkalmazáson):
+
+```text
+$ callgraph callers app/Models/User.php::isDemoUser
+app/Models/User.php  User::isDemoUser()  L71-74
+== level 1 — direct callers
+  app/Http/Controllers/UsersController.php  UsersController::update()  L80-106
+    L82 │ if (App::environment('demo') && $user->isDemoUser()) {
+  app/Http/Controllers/UsersController.php  UsersController::destroy()  L108-117
+    L110 │ if (App::environment('demo') && $user->isDemoUser()) {
+```
+
+Ugyanezt adja az MCP `find_callers` eszköze is, így az agentnek nem kell megnyitnia a fájlokat.
+
 <p align="center">
   <a href="https://github.com/GeRiY/callgraph/actions/workflows/release.yml"><img alt="build" src="https://github.com/GeRiY/callgraph/actions/workflows/release.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/GeRiY/callgraph/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/GeRiY/callgraph"></a>
   <a href="LICENSE"><img alt="licenc: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="platformok" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey">
 </p>
-
-<div align="center">
-
-[![M8ven Score](https://m8ven.ai/badge/mcp/geriy-callgraph-96dgjx?v=dd506132eff002dd067b90a1092601d3)](https://m8ven.ai/mcp/geriy-callgraph-96dgjx?s=readme) [![M8ven Live](https://m8ven.ai/badge/mcp/geriy-callgraph-96dgjx?variant=verified)](https://m8ven.ai/mcp/geriy-callgraph-96dgjx?s=readme)
-
-[![callgraph MCP server](https://mcprush.com/badge/callgraph-mcp/card.svg)](https://mcprush.com/to/callgraph-mcp?ref=badge)
-
-[![GeRiY/callgraph MCP server](https://glama.ai/mcp/servers/GeRiY/callgraph/badges/score.svg)](https://glama.ai/mcp/servers/GeRiY/callgraph)
-
-</div>
 
 <p align="center">
   <a href="#gyors-kezdés">Gyors kezdés</a> ·
@@ -606,6 +610,18 @@ Refaktornál a kimenetnek bájtra azonosnak kell maradnia (`tools/identity_check
 
 A sérülékenységeket privátban jelezd, a
 [GitHub Security Advisories](https://github.com/GeRiY/callgraph/security/advisories/new) oldalon, ne nyilvános issue-ban — lásd [`SECURITY.md`](SECURITY.md).
+
+## Katalógusokban
+
+<div align="center">
+
+[![M8ven Score](https://m8ven.ai/badge/mcp/geriy-callgraph-96dgjx?v=dd506132eff002dd067b90a1092601d3)](https://m8ven.ai/mcp/geriy-callgraph-96dgjx?s=readme) [![M8ven Live](https://m8ven.ai/badge/mcp/geriy-callgraph-96dgjx?variant=verified)](https://m8ven.ai/mcp/geriy-callgraph-96dgjx?s=readme)
+
+[![callgraph MCP server](https://mcprush.com/badge/callgraph-mcp/card.svg)](https://mcprush.com/to/callgraph-mcp?ref=badge)
+
+[![GeRiY/callgraph MCP server](https://glama.ai/mcp/servers/GeRiY/callgraph/badges/score.svg)](https://glama.ai/mcp/servers/GeRiY/callgraph)
+
+</div>
 
 ## Szerző
 
