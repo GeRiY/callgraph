@@ -6,6 +6,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+## [1.9.1] — 2026-12-22
+
 ### Javítás
 
 - **Függőségfrissítések nyilvános biztonsági figyelmeztetések miatt:** `pulldown-cmark` 0.13.6 (RUSTSEC-2026-0414 és
@@ -2254,7 +2256,8 @@ Első kiadás.
 - Beépített frissítés: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Előre fordított csomagok macOS-re (arm64, x86_64), Linuxra (x86_64, ARM64, statikus musl) és Windowsra.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.9.0...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.9.1...develop
+[1.9.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.9.1
 [1.9.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.9.0
 [1.8.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.8.1
 [1.8.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.8.0

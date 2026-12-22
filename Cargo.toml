@@ -1,6 +1,6 @@
 [package]
 name = "callgraph"
-version = "1.9.0"
+version = "1.9.1"
 edition = "2024"
 license = "MIT"
 description = "PHP projekt-gráf elemző (callgraph Rust-port), JSONL kimenettel"
