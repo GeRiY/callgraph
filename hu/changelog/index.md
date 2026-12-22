@@ -8,6 +8,16 @@ Minden kiadás dátummal, a legújabb elöl: mi új, mi változott és mi javult
 
 [A legújabb verzió telepítése](https://callgraph.eu/hu/#install)[Legfrissebb kiadás a GitHubon](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.9.1 — 2026-12-22
+
+[Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.9.1)
+
+### Javítás
+
+- **Függőségfrissítések nyilvános biztonsági figyelmeztetések miatt:** `pulldown-cmark` 0.13.6 (RUSTSEC-2026-0414 és RUSTSEC-2026-0433: egy szándékosan összeállított wikilink-bemenet túlzott számítást okozhatott) és `serde_json` 1.0.157 (RUSTSEC-2026-0650: a mélyen egymásba ágyazott JSON verem-túlcsordulást okozhatott; továbbá RUSTSEC-2026-0649 és RUSTSEC-2026-0659). A működés nem változik.
+
+- **MCP-könyvtár frissítése:** `rmcp` 3.9.0 (RUSTSEC-2026-0462, ami a HTTP-klienseket érinti; a callgraph stdio-t használ, így nem volt kitéve).
+
 ## v1.9.0 — 2026-12-20
 
 [Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.9.0)

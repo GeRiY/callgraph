@@ -8,6 +8,16 @@ Every release with its date, newest first: what was added, changed and fixed. Do
 
 [Install the latest version](https://callgraph.eu/#install)[Latest release on GitHub](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.9.1 — 2026-12-22
+
+[Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.9.1)
+
+### Fixed
+
+- **Dependency updates for published security advisories:** `pulldown-cmark` 0.13.6 (RUSTSEC-2026-0414 and RUSTSEC-2026-0433: crafted wikilink input could cause excessive work) and `serde_json` 1.0.157 (RUSTSEC-2026-0650: deeply nested JSON could overflow the stack; also RUSTSEC-2026-0649 and RUSTSEC-2026-0659). No change in behaviour.
+
+- **MCP library update:** `rmcp` 3.9.0 (RUSTSEC-2026-0462, which affects HTTP clients; callgraph uses stdio, so it was not exposed).
+
 ## v1.9.0 — 2026-12-20
 
 [Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.9.0)

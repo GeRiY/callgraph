@@ -5,9 +5,18 @@
   <link rel="self" type="application/atom+xml" href="https://callgraph.eu/changelog/feed.xml"/>
   <link rel="alternate" type="text/html" href="https://callgraph.eu/changelog/"/>
   <id>https://callgraph.eu/changelog/</id>
-  <updated>2026-12-20T00:00:00Z</updated>
+  <updated>2026-12-22T00:00:00Z</updated>
   <author><name>Gergő Makra</name></author>
   <icon>https://callgraph.eu/assets/favicon.svg</icon>
+  <entry>
+    <title>callgraph v1.9.1</title>
+    <link rel="alternate" type="text/html" href="https://callgraph.eu/changelog/#v1.9.1"/>
+    <link rel="related" type="text/html" href="https://github.com/GeRiY/callgraph/releases/tag/v1.9.1"/>
+    <id>https://github.com/GeRiY/callgraph/releases/tag/v1.9.1</id>
+    <updated>2026-12-22T00:00:00Z</updated>
+    <published>2026-12-22T00:00:00Z</published>
+    <content type="html">&lt;h3&gt;Fixed&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;&lt;b&gt;Dependency updates for published security advisories:&lt;/b&gt; &lt;code&gt;pulldown-cmark&lt;/code&gt; 0.13.6 (RUSTSEC-2026-0414 and RUSTSEC-2026-0433: crafted wikilink input could cause excessive work) and &lt;code&gt;serde_json&lt;/code&gt; 1.0.157 (RUSTSEC-2026-0650: deeply nested JSON could overflow the stack; also RUSTSEC-2026-0649 and RUSTSEC-2026-0659). No change in behaviour.&lt;/li&gt;&lt;li&gt;&lt;b&gt;MCP library update:&lt;/b&gt; &lt;code&gt;rmcp&lt;/code&gt; 3.9.0 (RUSTSEC-2026-0462, which affects HTTP clients; callgraph uses stdio, so it was not exposed).&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
   <entry>
     <title>callgraph v1.9.0</title>
     <link rel="alternate" type="text/html" href="https://callgraph.eu/changelog/#v1.9.0"/>
