@@ -172,9 +172,10 @@ fn the_layout_view_lists_folders_to_a_depth_with_counts() {
         ("docs/sub/deep/d.rs", "pub fn d() {}\n"),
     ]);
     let out = project.run(&["show", "docs", "--format", "layout", "--depth", "1"]);
-    assert!(out.contains("docs/  1 files — a.rs"), "{out}");
+    // a saját és az összes szám külön: `1 files (+3 in sub/)`
+    assert!(out.contains("docs/  1 files (+3 in sub/) — a.rs"), "{out}");
     assert!(
-        out.contains("docs/sub/  1 files — b.rs  ▸ 1 sub-folders (2 files): deep/"),
+        out.contains("docs/sub/  1 files (+2 in deep/) — b.rs"),
         "{out}"
     );
     // a mélyebb fájlok nevei nem szerepelnek

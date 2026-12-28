@@ -584,6 +584,25 @@ fn a_writing_route_without_any_authorization_is_a_finding() {
 }
 
 #[test]
+fn a_relation_create_without_authorization_is_a_finding() {
+    // `Auth::user()->account->contacts()->create([...])`: a lánc `HasMany::create`-re oldódik (db write)
+    let relation_create = inst(
+        "OrderController",
+        "store",
+        12,
+        "create",
+        "Auth::user()->account->contacts()",
+        Some("Illuminate\\Database\\Eloquent\\Relations\\HasMany::create"),
+        Some("[]"),
+    );
+    let files = [controller(vec![relation_create])];
+    let report = scan(&files, &[route("POST", &["auth"], "store")], &[]);
+    assert_eq!(report.findings.len(), 1, "{report:?}");
+    assert_eq!(report.findings[0].action, "OrderController@store");
+    assert_eq!(report.checked, 1);
+}
+
+#[test]
 fn get_routes_and_routes_without_a_db_write_are_ignored() {
     let files = [controller(vec![create(12)])];
     assert!(

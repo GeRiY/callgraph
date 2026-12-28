@@ -10,7 +10,7 @@
 //! import, a csomag-mappa vagy az egyedi név alapján. A kliens-oldali HTTP-kérés (`axios.post('/api/refunds')`) egy
 //! szintetikus útvonal-csomóponton (`POST /api/refunds`, a route sorában) át éri el a controller-akciót (`wire_http`).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use crate::index::{
@@ -117,6 +117,8 @@ pub(crate) struct WireNote {
     pub registered: Option<(u32, u32)>,
     /// A szolgáltató bekötése, amely az interfész-hívást erre az élre szűkítette: (fájl sorszáma, sor).
     pub binding: Option<(u32, u32)>,
+    /// A bekötés futásidőben választ (closure / több szolgáltató): 0 nem, 1 closure, 2 egyéb.
+    pub runtime: u8,
 }
 
 /// A `WireNote` kulcsa: (hívó, hívott, hívási hely).
@@ -390,6 +392,11 @@ impl CallGraph {
         Some(crate::index::provider_label(self.file(file), line))
     }
 
+    /// A bekötés futásidőben választ-e (`WireNote::runtime`): 0 nem, 1 closure, 2 egyéb.
+    pub(crate) fn binding_runtime(&self, from: NodeId, edge: &Edge) -> u8 {
+        self.wire_note(from, edge).map_or(0, |note| note.runtime)
+    }
+
     /// A csomópont hívói: (hívó, az él — `to` a csomópont maga).
     pub(crate) fn callers(&self, node: NodeId) -> impl Iterator<Item = (NodeId, &Edge)> {
         let from = self.back_offsets[node.at()] as usize;
@@ -454,6 +461,9 @@ struct Builder<'a> {
     /// Az éppen feloldott hívás interfész-hívása a szolgáltató-bekötés szerint egyetlen megvalósításra szűkült:
     /// (a megvalósítás, a bekötés sorszáma a `wiring.bindings()`-ben). A `resolve` állítja, az `add_calls` olvassa.
     bound: Cell<Option<(NodeId, usize)>>,
+    /// Az éppen feloldott hívás futásidőben választott bekötés szerinti (`?`) megvalósításai:
+    /// (a megvalósítás, a bekötés sorszáma, a `WireNote::runtime` értéke).
+    runtime: RefCell<Vec<(NodeId, usize, u8)>>,
 }
 
 /// A fájlban nyersen álló osztálynév teljes neve: a vezető `\\` globális, különben az import (az első szegmens
@@ -530,6 +540,7 @@ impl<'a> Builder<'a> {
             config_index: None,
             configs: HashMap::new(),
             bound: Cell::new(None),
+            runtime: RefCell::new(Vec::new()),
         }
     }
 
@@ -914,23 +925,50 @@ impl<'a> Builder<'a> {
                 self.bound.set(Some((target, at)));
                 out.push((target, Certainty::Via));
             }
+            let runtime = if bound.is_none() {
+                self.runtime_binding(owner)
+            } else {
+                None
+            };
             out.extend(
                 others
                     .into_iter()
                     .filter(|&other| Some(other) != bound.map(|(target, _)| target))
-                    .map(|other| {
-                        let certainty = if bound.is_some() {
-                            Certainty::Guess
-                        } else {
-                            Certainty::Via
+                    .filter_map(|other| {
+                        let Some((at, kind, names, complete)) = &runtime else {
+                            let certainty = if bound.is_some() {
+                                Certainty::Guess
+                            } else {
+                                Certainty::Via
+                            };
+                            return Some((other, certainty));
                         };
-                        (other, certainty)
+                        // a closure által megnevezett osztályok közül választ; teljes listánál a többi kiesik
+                        let named = self.owners[other.at()]
+                            .as_deref()
+                            .is_some_and(|class| names.contains(&normalize_type(class)));
+                        if !names.is_empty() && !named && *complete {
+                            return None;
+                        }
+                        self.runtime.borrow_mut().push((other, *at, *kind));
+                        Some((other, Certainty::Guess))
                     }),
             );
         }
         out
     }
 
+    /// Az absztrakció futásidőben választott bekötése (closure, több szolgáltató): (a bekötés sorszáma, 1 closure /
+    /// 2 egyéb, a megnevezett konkrét osztályok, a lista teljes-e).
+    fn runtime_binding(&self, owner: &str) -> Option<(usize, u8, HashSet<String>, bool)> {
+        let rt = self.wiring.runtime_binding(owner)?;
+        Some((
+            rt.at,
+            if rt.closure { 1 } else { 2 },
+            rt.names.into_iter().collect(),
+            rt.complete,
+        ))
+    }
     /// A szolgáltató-bekötés által kijelölt megvalósítás: az `owner` absztrakció egyetlen, nem dinamikus
     /// bekötésének konkrét osztálya `method` metódusának definíciója (maga az osztály, vagy a legközelebbi őse,
     /// amelyik megadja). (megvalósítás, a bekötés sorszáma); nincs bekötés, vagy a konkrét osztály nem ad
@@ -1267,6 +1305,7 @@ impl<'a> Builder<'a> {
                     None => call,
                 };
                 self.bound.set(None);
+                self.runtime.borrow_mut().clear();
                 let found = match scope {
                     Some(found) => vec![found],
                     None => self.resolve(namespace, call, php, fi, graph),
@@ -1283,8 +1322,24 @@ impl<'a> Builder<'a> {
                             event: None,
                             registered: None,
                             binding: Some((provider, line)),
+                            runtime: 0,
                         },
                     );
+                }
+                for (to, at, runtime) in self.runtime.take() {
+                    if let Some(&provider) =
+                        self.file_at.get(self.wiring.bindings()[at].site.0.as_str())
+                    {
+                        self.wire_notes.insert(
+                            (from, to, site),
+                            WireNote {
+                                event: None,
+                                registered: None,
+                                binding: Some((provider, self.wiring.bindings()[at].site.1)),
+                                runtime,
+                            },
+                        );
+                    }
                 }
                 if found.is_empty() {
                     let target = call.resolved.as_deref().unwrap_or(&call.target);
@@ -1546,6 +1601,7 @@ impl<'a> Builder<'a> {
                         event: link.event_name.as_deref().map(Box::from),
                         registered,
                         binding: None,
+                        runtime: 0,
                     },
                 );
             }

@@ -1,6 +1,6 @@
 //! A projekt-indexből készített fordított hívó-lekérdezés.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use regex::RegexBuilder;
@@ -73,6 +73,9 @@ pub(super) struct Edge {
     form: CallForm,
     /// PHP: a feloldatlan metódushívás fogadója (`Call::on`: `$order`, `this->order`) — a `≈` előléptetéshez.
     receiver: Option<Box<str>>,
+    /// PHP: a `$this->prop->m()` fogadó property-jének deklarált osztálya (utolsó névszegmens, kisbetűvel): ha nem a
+    /// keresett típus családja, a hívás nem jelölt a név szerinti (`?`) egyezések közt.
+    receiver_type: Option<Box<str>>,
     /// A hívó sorszáma: az egymást követő, azonos hívójú (fájl, konténer, hívó, kulcs, típus) élek közös száma.
     /// Azonos szám ⇒ azonos hívó, így a hívó szülő-élei (a `callbacks` kivételével) csak ettől függnek. Ugyanannak
     /// a hívónak nem szomszédos élei kaphatnak más számot: az csak kevesebb megosztás, nem hiba.
@@ -132,8 +135,51 @@ pub(crate) struct CallerIndex {
     /// Normalizált absztrakció-kulcs → (a szolgáltató-bekötés konkrét osztálya, a bekötés helye `AppServiceProvider L23`):
     /// az interfészen át illesztett hívó csak a bekötött osztályé biztos.
     narrowed: HashMap<String, (String, String)>,
+    /// Normalizált absztrakció-kulcs → a futásidőben választott bekötése: (a megnevezett konkrét osztályok, a lista teljes-e,
+    /// a bekötés helye, closure-e). Az interfészen át illesztett hívó csak találgatás (`?`).
+    runtime: HashMap<String, (BTreeSet<String>, bool, String, bool)>,
 }
 
+/// PHP: a `$this->prop->m()` hívás fogadójának (a property deklarált típusának) osztálya: az utolsó névszegmens
+/// kisbetűvel. Skalár / uniós / önhivatkozó típusnál és nem egyszerű property-láncnál `None`.
+fn property_receiver_type(
+    graph: &crate::model::FileGraph,
+    call: &crate::model::Call,
+) -> Option<Box<str>> {
+    let prop = call.on.as_deref()?.strip_prefix("this->")?;
+    if prop.is_empty() || !prop.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let declared = graph
+        .properties
+        .iter()
+        .find(|p| p.container == call.container && p.name.trim_start_matches('$') == prop)?
+        .type_hint
+        .as_deref()?;
+    let ty = declared.trim_start_matches('?').trim_start_matches('\\');
+    let last = ty.rsplit('\\').next()?.to_ascii_lowercase();
+    let plain = !last.is_empty() && last.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let builtin = matches!(
+        last.as_str(),
+        "string"
+            | "int"
+            | "float"
+            | "bool"
+            | "array"
+            | "callable"
+            | "iterable"
+            | "object"
+            | "mixed"
+            | "self"
+            | "static"
+            | "closure"
+            | "null"
+            | "false"
+            | "true"
+            | "parent"
+    );
+    (plain && !builtin && !ty.contains(['|', '&'])).then(|| Box::from(last.as_str()))
+}
 /// Az él indexe 32 biten (az élek száma a memória miatt messze ez alatt marad).
 fn index_of(at: usize) -> u32 {
     at as u32
@@ -304,6 +350,9 @@ impl CallerIndex {
                     receiver: (call.resolved.is_none() && path.ends_with(".php"))
                         .then(|| call.on.as_deref().map(Box::from))
                         .flatten(),
+                    receiver_type: (call.resolved.is_none() && path.ends_with(".php"))
+                        .then(|| property_receiver_type(graph, call))
+                        .flatten(),
                     group: 0,
                 });
             }
@@ -347,6 +396,7 @@ impl CallerIndex {
                 rewritten: true,
                 form: CallForm::Unknown,
                 receiver: None,
+                receiver_type: None,
                 group: 0,
             });
         }
@@ -394,6 +444,22 @@ impl CallerIndex {
                 ))
             })
             .collect();
+        let runtime: HashMap<String, (BTreeSet<String>, bool, String, bool)> = wiring
+            .runtime_keys()
+            .filter_map(|key| {
+                let found = wiring.runtime_binding(key)?;
+                let site = &wiring.bindings()[found.at].site;
+                Some((
+                    key.to_owned(),
+                    (
+                        found.names,
+                        found.complete,
+                        super::wiring::provider_label(&site.0, site.1),
+                        found.closure,
+                    ),
+                ))
+            })
+            .collect();
         Self {
             edges,
             reverse,
@@ -403,6 +469,7 @@ impl CallerIndex {
             shapes,
             by_bare: OnceLock::new(),
             narrowed,
+            runtime,
         }
     }
 
@@ -699,11 +766,18 @@ impl CallerIndex {
             return Vec::new();
         };
         let own_elsewhere = |edge: &Edge| {
-            if kin.is_empty()
-                || edge.form != CallForm::Dot
-                || edge.rewritten
-                || edge.lookup == edge.row.target
+            if kin.is_empty() || edge.form != CallForm::Dot || edge.rewritten {
+                return false;
+            }
+            // a property típusa ismert, és nem a keresett típus családja
+            if let Some(ty) = edge.receiver_type.as_deref()
+                && !kin
+                    .iter()
+                    .any(|key| key.rsplit('\\').next().is_some_and(|last| last == ty))
             {
+                return true;
+            }
+            if edge.lookup == edge.row.target {
                 return false;
             }
             split_target(&edge.lookup)
@@ -750,6 +824,14 @@ impl CallerIndex {
         Some((format!("{concrete}::{method}"), place))
     }
 
+    /// A cél interfészének futásidőben választott bekötése (lásd `runtime`).
+    fn runtime_of(&self, target: &str) -> Option<&(BTreeSet<String>, bool, String, bool)> {
+        if self.runtime.is_empty() {
+            return None;
+        }
+        let (ty, _) = target.rsplit_once("::")?;
+        self.runtime.get(&normalize(ty))
+    }
     /// A minta hívói `depth` szintig, találgatás nélkül.
     pub fn callers(&self, pattern: &str, depth: usize) -> Result<Vec<CallerRow>> {
         self.callers_with_guess(pattern, depth, false)
@@ -840,7 +922,25 @@ impl CallerIndex {
                         (format!("{label} · binding {place}"), false)
                     }
                     Some(_) => (label.to_owned(), true),
-                    None => (label.to_owned(), false),
+                    None => match self.runtime_of(&edge.row.target) {
+                        // futásidőben választott bekötés: az interfész-hívás csak találgatás (`?`); a closure által
+                        // megnevezett teljes lista kizárja a többi megvalósítást
+                        Some((names, complete, place, closure)) => {
+                            let method = edge.row.target.rsplit("::").next().unwrap_or("");
+                            let named = names
+                                .iter()
+                                .any(|name| is_match(&format!("{name}::{method}")));
+                            if *complete && !names.is_empty() && !named {
+                                return None;
+                            }
+                            let what = if *closure { "closure " } else { "" };
+                            (
+                                format!("{label} · binding: {what}{place} (chosen at runtime)"),
+                                true,
+                            )
+                        }
+                        None => (label.to_owned(), false),
+                    },
                 };
                 Some(Hit {
                     at: index_of(at),

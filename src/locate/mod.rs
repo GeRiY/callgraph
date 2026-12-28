@@ -212,6 +212,18 @@ impl Locator {
         let shown = crate::query::strip_verbatim(&root);
         let branch = crate::query::branch::root_suffix(&self.root);
         let mut text = crate::tf!("root: {shown}{branch}\n", "gyökér: {shown}{branch}\n");
+        let hit: Vec<usize> = ranked.iter().flat_map(FileMatch::terms).collect();
+        let skipped = self.ignored_by_name(&terms, &hit);
+        // a nem kód fájlnév (`phpunit.xml`): nem indexelt, de létezik; a `.gitignore`-os külön sorban jön
+        let non_code: Vec<(usize, String)> = self
+            .non_code_files(&terms, &ranked)
+            .into_iter()
+            .filter(|(_, path)| {
+                !skipped
+                    .iter()
+                    .any(|name| format!("./{}", name.replace('\\', "/")) == *path)
+            })
+            .collect();
         let report = Report {
             terms: &terms,
             ranked: &ranked,
@@ -219,12 +231,11 @@ impl Locator {
             notes: &notes,
             root: &self.root,
             ignored: &ignored,
+            non_code: &non_code,
         };
         text.push_str(&report.render());
         // a találat nélküli kifejezés fájlnévként a `.gitignore` által kizárt fájlokon: nem indexeltek (nem rangsorolt), de
         // az `outline <mappa>` listázza őket — egy sor jelzi, hol vannak
-        let hit: Vec<usize> = ranked.iter().flat_map(FileMatch::terms).collect();
-        let skipped = self.ignored_by_name(&terms, &hit);
         if !skipped.is_empty() {
             let shown = skipped
                 .iter()
@@ -285,6 +296,35 @@ impl Locator {
         found
     }
 
+    /// Az indexelés nélküli, nem kód fájlnév-kifejezések (`phpunit.xml`, `.env.example`): a gyökérben vagy két szinttel
+    /// lejjebb létező pontos nevű fájl. (kifejezés sorszáma, `./út`)
+    fn non_code_files(&self, terms: &[Term], ranked: &[FileMatch]) -> Vec<(usize, String)> {
+        let mut found = Vec::new();
+        for (at, term) in terms.iter().enumerate() {
+            let raw = term.raw.trim_start_matches("./");
+            let dotted = raw
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| !ext.is_empty() && ext.len() <= 8);
+            if matches!(term.kind, TermKind::Route(_))
+                || raw.is_empty()
+                || raw.contains(['/', '\\', ' ', ':'])
+                || !(raw.starts_with('.') || dotted)
+            {
+                continue;
+            }
+            let lower = raw.to_lowercase();
+            if ranked
+                .iter()
+                .any(|file| file.path.to_lowercase().ends_with(&lower))
+            {
+                continue;
+            }
+            if let Some(path) = named_file(&self.root, &lower) {
+                found.push((at, path));
+            }
+        }
+        found
+    }
     /// Az út a gyökérhez képest (a fájlnév- és út-egyezéshez).
     fn relative(&self, path: &Path) -> String {
         path.strip_prefix(&self.root)
@@ -347,4 +387,34 @@ pub(crate) fn usage() -> &'static str {
         "callgraph locate <term>... [--all] [--project <alias|dir>]  (names and domain terms from the task: functions, classes, files, columns, routes; \"a quoted phrase\" = one term, matched as a whole against strings; route::<name> = a route name: its definition and route() calls, route:GET:/uri = the route line; --name = a CSS custom property)",
         "callgraph locate <kifejezés>... [--all] [--project <alias|mappa>]  (a feladat nevei és fogalmai: függvények, osztályok, fájlok, oszlopok, útvonalak; \"idézőjeles kifejezés\" = egyetlen kifejezés, egészében a stringekre illesztve; route::<név> = útvonalnév: a definíciója és a route() hívásai, route:GET:/uri = a route sora; --nev = CSS custom property)"
     )
+}
+
+/// A `lower` nevű (kis-nagybetűt nem számító) fájl a gyökérben vagy két szinttel lejjebb: `./út` `/` jelekkel.
+/// A `.git`, `vendor` és `node_modules` kimarad.
+fn named_file(root: &Path, lower: &str) -> Option<String> {
+    let mut level = vec![(root.to_path_buf(), String::from("."))];
+    for _ in 0..3 {
+        let mut next = Vec::new();
+        for (dir, shown) in &level {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            let mut entries: Vec<_> = entries.flatten().collect();
+            entries.sort_by_key(|entry| entry.file_name());
+            for entry in entries {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_file() && name.to_lowercase() == lower {
+                    return Some(format!("{shown}/{name}"));
+                }
+                if kind.is_dir() && !matches!(name.as_str(), ".git" | "vendor" | "node_modules") {
+                    next.push((entry.path(), format!("{shown}/{name}")));
+                }
+            }
+        }
+        level = next;
+    }
+    None
 }

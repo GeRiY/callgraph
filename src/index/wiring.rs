@@ -152,6 +152,17 @@ pub(crate) enum BindKind {
     Instance,
 }
 
+/// Egy absztrakció futásidőben választott bekötése (closure, több szolgáltató, elágazás).
+pub(crate) struct RuntimeBinding {
+    /// A (jelző) bekötés indexe a `bindings`-ben.
+    pub at: usize,
+    pub closure: bool,
+    /// A bekötések által megnevezett konkrét osztályok (normalizált nevek).
+    pub names: BTreeSet<String>,
+    /// A `names` teljes: más osztály nem jöhet szóba.
+    pub complete: bool,
+}
+
 /// Egy szolgáltató (service provider) konténer-bekötése: az absztrakció és a konkrét osztály.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Binding {
@@ -168,6 +179,12 @@ pub(crate) struct Binding {
     pub dynamic: bool,
     /// A szolgáltató osztály teljes neve.
     pub provider: String,
+    /// A dinamikus bekötés closure-je által megnevezett osztályok (`app(X::class)`, `new X`).
+    pub names: Vec<String>,
+    /// A `names` teljes: a closure nem hív idegen kódot (a név nélküli osztály nem jöhet szóba).
+    pub names_complete: bool,
+    /// A konkrét osztályt closure választja.
+    pub closure: bool,
 }
 
 impl BindKind {
@@ -214,6 +231,9 @@ pub(crate) struct PhpWiring {
     bindings: Vec<Binding>,
     /// Normalizált absztrakció-kulcs → az egyetlen, nem dinamikus bekötése (`bindings` indexe).
     bound: HashMap<String, usize>,
+    /// Normalizált absztrakció-kulcs → a futásidőben választott bekötései (dinamikus, vagy több szolgáltatótól
+    /// különböző konkrét osztállyal): a `bindings` indexei.
+    runtime: HashMap<String, Vec<usize>>,
 }
 
 impl PhpWiring {
@@ -341,6 +361,44 @@ impl PhpWiring {
         Some((at, &self.bindings[at]))
     }
 
+    /// Az absztrakció futásidőben választott bekötései (`bound` nincs): (a bekötés indexe, a bekötés).
+    fn runtime_list(&self, abstract_key: &str) -> Vec<(usize, &Binding)> {
+        self.runtime
+            .get(abstract_key)
+            .map(|list| list.iter().map(|&at| (at, &self.bindings[at])).collect())
+            .unwrap_or_default()
+    }
+
+    /// A futásidőben választott bekötések absztrakció-kulcsai.
+    pub(crate) fn runtime_keys(&self) -> impl Iterator<Item = &str> {
+        self.runtime.keys().map(String::as_str)
+    }
+
+    /// Az absztrakció futásidőben választott bekötésének összegzése (nincs: `None`).
+    pub(crate) fn runtime_binding(&self, abstract_key: &str) -> Option<RuntimeBinding> {
+        let list = self.runtime_list(abstract_key);
+        let &(at, first) = list.iter().find(|(_, b)| b.dynamic).or(list.first())?;
+        let mut names = BTreeSet::new();
+        let mut complete = true;
+        for (_, binding) in &list {
+            match &binding.concrete_key {
+                Some(concrete) => {
+                    names.insert(normalize(concrete));
+                }
+                None => {
+                    names.extend(binding.names.iter().map(|n| normalize(n)));
+                    complete &= binding.names_complete && !binding.names.is_empty();
+                }
+            }
+        }
+        Some(RuntimeBinding {
+            at,
+            closure: first.closure,
+            names,
+            complete,
+        })
+    }
+
     /// A szűkítő (egyetlen, nem dinamikus) bekötések: (normalizált absztrakció-kulcs, a bekötés).
     pub(crate) fn narrowing(&self) -> impl Iterator<Item = (&str, &Binding)> {
         self.bound
@@ -395,6 +453,7 @@ impl PhpWiring {
                 (&a.site.0, &a.provider, a.site.1).cmp(&(&b.site.0, &b.provider, b.site.1))
             }),
         }
+        let mut runtime: HashMap<String, Vec<usize>> = HashMap::new();
         let mut by_abstract: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (at, binding) in found.iter().enumerate() {
             if binding.context.is_none() {
@@ -417,6 +476,7 @@ impl PhpWiring {
                 }
             }
             if last.iter().any(|&at| found[at].dynamic) {
+                runtime.insert(key, last);
                 continue;
             }
             let concretes: BTreeSet<String> = last
@@ -428,8 +488,11 @@ impl PhpWiring {
                 && let Some(&at) = last.last()
             {
                 self.bound.insert(key, at);
+            } else {
+                runtime.insert(key, last);
             }
         }
+        self.runtime = runtime;
         self.bindings = found;
     }
 
@@ -860,17 +923,32 @@ impl PhpWiring {
         let lower = name.to_ascii_lowercase();
         let subjects: Vec<String> = match call.kind.as_str() {
             "static_call" if is_dispatch(&lower) => match static_parts_in(graph, call) {
-                // `Event::dispatch(new E)` / `Bus::dispatch(new J)`: az átadott objektum az alany
-                Some((class, _)) if class.ends_with("\\Event") || class.ends_with("\\Bus") => {
+                // `Event::dispatch(new E)` / `Bus::dispatch(new J)` / egy `Dispatcher` homlokzat: az átadott objektum az alany
+                Some((class, _))
+                    if ["\\Event", "\\Bus", "\\Dispatcher", "\\Queue"]
+                        .iter()
+                        .any(|suffix| class.ends_with(suffix)) =>
+                {
                     created(graph, call)
                 }
                 Some((class, _)) => vec![class],
                 None => Vec::new(),
             },
-            "func_call" if lower == "event" || lower == "dispatch" || lower == "dispatch_sync" => {
+            "func_call"
+                if matches!(
+                    lower.as_str(),
+                    "event" | "dispatch" | "dispatch_sync" | "dispatch_now"
+                ) =>
+            {
                 created(graph, call)
             }
             "method_call" if lower == "notify" || lower == "notifynow" => created(graph, call),
+            // `$dispatcher->dispatch(new J)` / `dispatchNow(new J)`: a hívás sorában létrehozott objektum az alany
+            "method_call" | "nullsafe_method_call"
+                if is_dispatch(&lower) || lower == "dispatchnow" =>
+            {
+                created(graph, call)
+            }
             "static_call" if lower == "send" && call.target.starts_with("Notification::") => {
                 created(graph, call)
             }
@@ -1034,7 +1112,12 @@ fn glob_matches(pattern: &str, text: &str) -> bool {
 fn is_dispatch(lower: &str) -> bool {
     matches!(
         lower,
-        "dispatch" | "dispatchif" | "dispatchunless" | "dispatchsync" | "dispatchafterresponse"
+        "dispatch"
+            | "dispatchif"
+            | "dispatchunless"
+            | "dispatchsync"
+            | "dispatchnow"
+            | "dispatchafterresponse"
     )
 }
 
@@ -1519,6 +1602,9 @@ fn provider_bindings(
                 kind,
                 site: (path.to_owned(), pair[0].0),
                 dynamic: false,
+                names: Vec::new(),
+                names_complete: false,
+                closure: false,
                 provider: qualify(namespace, container),
             });
         }
@@ -1568,6 +1654,17 @@ fn provider_bindings(
             },
             (_, [first, ..]) => (first.clone(), None),
         };
+        let (names, names_complete, closure) = match (concrete.is_none(), kind) {
+            (true, BindKind::Instance) | (false, _) => (Vec::new(), false, false),
+            (true, _) => match closure_scan(graph, call, end) {
+                Some(scan) => (
+                    scan.created.union(&scan.referenced).cloned().collect(),
+                    !scan.opaque,
+                    true,
+                ),
+                None => (Vec::new(), false, false),
+            },
+        };
         out.push(Binding {
             abstract_key,
             dynamic: concrete.is_none(),
@@ -1576,6 +1673,9 @@ fn provider_bindings(
             kind,
             site: (path.to_owned(), call.line),
             provider: qualify(namespace, container),
+            names,
+            names_complete,
+            closure,
         });
     }
 }
@@ -1583,7 +1683,17 @@ fn provider_bindings(
 /// A bekötő hívás closure-argumentumának konkrét osztálya. `None`: nincs closure az argumentumok közt;
 /// `Some(None)`: dinamikus (több vagy nincs `new`, elágazás, beágyazott closure, `->driver()` jellegű hívás);
 /// `Some(Some(B))`: a closure törzse pontosan egy `new B(…)` (vagy egy `$app->make(B::class)` / `B::class`).
-fn closure_concrete(graph: &FileGraph, bind: &Call, end: u32) -> Option<Option<String>> {
+/// A closure-bekötés törzsének ujjlenyomata.
+struct ClosureScan {
+    created: BTreeSet<String>,
+    referenced: BTreeSet<String>,
+    /// beágyazott closure vagy idegen hívás: a megnevezett osztályok nem teljesek
+    opaque: bool,
+    /// elágazás is van a törzsben
+    branching: bool,
+}
+
+fn closure_scan(graph: &FileGraph, bind: &Call, end: u32) -> Option<ClosureScan> {
     let closure = graph.methods.iter().find(|m| {
         m.kind.as_deref() == Some("closure")
             && m.container == bind.container
@@ -1599,20 +1709,30 @@ fn closure_concrete(graph: &FileGraph, bind: &Call, end: u32) -> Option<Option<S
             c.container == bind.container && c.caller.as_deref() == Some(closure.name.as_str())
         })
         .collect();
-    let complex = own.iter().any(|c| c.kind == "closure" || foreign_call(c))
-        || graph.control_flow.iter().any(|f| {
-            f.container == bind.container && f.caller.as_deref() == Some(closure.name.as_str())
-        });
+    let opaque = own.iter().any(|c| c.kind == "closure" || foreign_call(c));
+    let branching = graph.control_flow.iter().any(|f| {
+        f.container == bind.container && f.caller.as_deref() == Some(closure.name.as_str())
+    });
     let names = |kind: &str| -> BTreeSet<String> {
         own.iter()
             .filter(|c| c.kind == kind)
             .filter_map(|c| ref_name(graph, c))
             .collect()
     };
-    let (created, referenced) = (names("new"), names("class_ref"));
-    Some(match (complex, created.len(), referenced.len()) {
-        (false, 1, _) => created.into_iter().next(),
-        (false, 0, 1) => referenced.into_iter().next(),
+    Some(ClosureScan {
+        created: names("new"),
+        referenced: names("class_ref"),
+        opaque,
+        branching,
+    })
+}
+
+fn closure_concrete(graph: &FileGraph, bind: &Call, end: u32) -> Option<Option<String>> {
+    let scan = closure_scan(graph, bind, end)?;
+    let complex = scan.opaque || scan.branching;
+    Some(match (complex, scan.created.len(), scan.referenced.len()) {
+        (false, 1, _) => scan.created.into_iter().next(),
+        (false, 0, 1) => scan.referenced.into_iter().next(),
         _ => None,
     })
 }

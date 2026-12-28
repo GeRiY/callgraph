@@ -190,6 +190,19 @@ fn unknown(file: &ConfigFile, path: &[String], key: &str) -> String {
 /// A `--uses <config.kulcs>` találatai.
 pub(super) fn run(root: &Path, input: &str) -> Outcome {
     let key = input.trim();
+    // a dokumentált `config.app.name` / `config:app.name` alak is: a `config.` előtag nélkül keres
+    let stripped = key
+        .strip_prefix("config.")
+        .or_else(|| key.strip_prefix("config:"))
+        .filter(|rest| !rest.is_empty());
+    let first = run_key(root, key);
+    match (first, stripped) {
+        (Outcome::No, Some(rest)) => run_key(root, rest),
+        (first, _) => first,
+    }
+}
+
+fn run_key(root: &Path, key: &str) -> Outcome {
     let Some((name, path)) = config::split_key(key) else {
         return Outcome::No;
     };

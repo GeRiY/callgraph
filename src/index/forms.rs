@@ -108,8 +108,10 @@ fn compatible(family: Family, form: CallForm, shape: DefShape) -> bool {
         (Family::Rust, CallForm::Func, shape) => shape == DefShape::Free,
         // `Type::m(x)`: UFCS — példány-metódus is lehet
         (Family::Rust, CallForm::Static, _) => true,
-        // PHP: `$x->m()` és `X::m()` (`parent::m()`, `static::m()`) metódust hív, `m()` függvényt
-        (Family::Php, CallForm::Dot | CallForm::Static, shape) => shape != DefShape::Free,
+        // PHP: `$x->m()` példány-metódust hív (a statikust `X::m()` / `parent::m()`: `$this->app->make()` nem a
+        // projekt statikus `make`-je), `X::m()` metódust, `m()` szabad függvényt
+        (Family::Php, CallForm::Dot, shape) => shape == DefShape::Instance,
+        (Family::Php, CallForm::Static, shape) => shape != DefShape::Free,
         (Family::Php, CallForm::Func, shape) => shape == DefShape::Free,
         // JS / TS: a puszta `m()` nem osztály-példány metódusa; a `x.m()` modul-névtér függvénye is lehet
         (Family::Js, CallForm::Func, shape) => shape != DefShape::Instance,
@@ -378,10 +380,12 @@ mod tests {
             &["Cart"],
         );
         let shapes = DefShapes::from_graphs([("/p/a.php", &php), ("/p/a.ts", &js)], None);
-        // PHP: `$x->helper()` nem a `helper()` függvény; `$x->make()` statikus metódust is hívhat
+        // PHP: `$x->helper()` nem a `helper()` függvény; `$x->make()` nem a statikus `Order::make`
         assert!(!shapes.allows_name("/p/b.php", "helper", CallForm::Dot));
         assert!(shapes.allows_name("/p/b.php", "helper", CallForm::Func));
-        assert!(shapes.allows_name("/p/b.php", "make", CallForm::Dot));
+        assert!(!shapes.allows_name("/p/b.php", "make", CallForm::Dot));
+        assert!(shapes.allows_name("/p/b.php", "make", CallForm::Static));
+        assert!(shapes.allows_name("/p/b.php", "cancel", CallForm::Dot));
         assert!(!shapes.allows_name("/p/b.php", "cancel", CallForm::Func));
         // JS: a puszta `total()` nem a `Cart` példány-metódusa; a `x.sum()` modul-függvény is lehet
         assert!(!shapes.allows_name("/p/b.vue", "total", CallForm::Func));

@@ -35,6 +35,18 @@ impl Command for UsesCommand {
         let root = super::project_root(&self.home, self.project.as_deref())?;
         let lang = crate::i18n::lang();
         let packages = crate::packages::open(&root);
+        // `config.app.name` / `config:app.name` / `env.APP_NAME`: konfig-kulcs / környezeti változó, nem csomagnév
+        let term = self.package.trim();
+        if let Some(rest) = ["config.", "config:", "env.", "env:"]
+            .iter()
+            .find_map(|prefix| term.strip_prefix(prefix))
+            .filter(|rest| !rest.is_empty())
+        {
+            let key = if term.starts_with("env") { rest } else { term };
+            let text = crate::uses::run(&root, &root, key, false);
+            out.write_all(text.as_bytes())?;
+            return Ok(0);
+        }
         let query = UsageQuery::new(&packages, &root, &self.package);
         let text = if query.needs_files() {
             let analyzer = Analyzer::with_defaults();

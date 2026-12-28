@@ -132,6 +132,26 @@ fn capped(items: &[String], max: usize) -> String {
     text
 }
 
+/// Az azonos szövegű sorok egybe, a darabszámmal (`<anonymous>::up L10 (ref) ×33`); az első előfordulás helyén.
+fn collapse(items: Vec<String>) -> Vec<String> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for item in items {
+        match counts.iter_mut().find(|(seen, _)| *seen == item) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((item, 1)),
+        }
+    }
+    counts
+        .into_iter()
+        .map(|(item, count)| {
+            if count > 1 {
+                format!("{item} ×{count}")
+            } else {
+                item
+            }
+        })
+        .collect()
+}
 fn caller_text(caller: &Caller) -> String {
     let mark = if caller.uncertain { "?" } else { "" };
     let reference = if caller.reference { " (ref)" } else { "" };
@@ -185,7 +205,7 @@ fn routes_text(routes: &[RouteFact], indent: &str, out: &mut String) {
     }
 }
 
-fn symbol_text(symbol: &SymbolReport, out: &mut String) {
+fn symbol_text(symbol: &SymbolReport, seen_tests: &mut Option<String>, out: &mut String) {
     let touched = &symbol.touched;
     let mut head = vec![touched.label()];
     if !touched.span().is_empty() {
@@ -230,7 +250,8 @@ fn symbol_text(symbol: &SymbolReport, out: &mut String) {
         );
     }
     for (level, callers) in levels {
-        let items: Vec<String> = callers.iter().map(|caller| caller_text(caller)).collect();
+        let items: Vec<String> =
+            collapse(callers.iter().map(|caller| caller_text(caller)).collect());
         if level == 1 {
             let _ = writeln!(
                 out,
@@ -244,13 +265,24 @@ fn symbol_text(symbol: &SymbolReport, out: &mut String) {
     }
     if !symbol.tests.is_empty() {
         let items: Vec<String> = symbol.tests.iter().map(test_text).collect();
-        let _ = writeln!(
-            out,
-            "    {} ({}): {}",
-            crate::t!("tests", "tesztek"),
-            items.len(),
-            capped(&items, MAX_LIST)
-        );
+        // az azonos tesztlistát fájlonként egyszer írjuk ki
+        let key = items.join("\n");
+        if seen_tests.as_deref() == Some(key.as_str()) {
+            let _ = writeln!(
+                out,
+                "    {}",
+                crate::t!("tests: same as above", "tesztek: mint fent")
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "    {} ({}): {}",
+                crate::t!("tests", "tesztek"),
+                items.len(),
+                capped(&items, MAX_LIST)
+            );
+            *seen_tests = Some(key);
+        }
     }
 }
 
@@ -338,6 +370,7 @@ fn text(report: &Report) -> String {
     let mut out = root_line(report);
     out.push_str(&header(report));
     for file in &report.files {
+        let mut seen_tests = None;
         out.push_str(&file_head(file));
         out.push('\n');
         file_page_text(file, &mut out);
@@ -345,7 +378,7 @@ fn text(report: &Report) -> String {
             let _ = writeln!(out, "  {line}");
         }
         for symbol in &file.symbols {
-            symbol_text(symbol, &mut out);
+            symbol_text(symbol, &mut seen_tests, &mut out);
         }
     }
     run_text(report, &mut out);
@@ -740,6 +773,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn identical_callers_collapse_and_a_repeated_test_list_is_printed_once() {
+        let items = vec!["a L1".to_owned(), "b".to_owned(), "a L1".to_owned()];
+        assert_eq!(collapse(items), vec!["a L1 ×2".to_owned(), "b".to_owned()]);
+        let report = sample();
+        let symbol = &report.files[0].symbols[0];
+        let (mut seen, mut out) = (None, String::new());
+        symbol_text(symbol, &mut seen, &mut out);
+        symbol_text(symbol, &mut seen, &mut out);
+        assert_eq!(out.matches("(2):").count(), 1, "{out}");
+        assert!(
+            out.contains("same as above") || out.contains("mint fent"),
+            "{out}"
+        );
+    }
     fn en() -> Request {
         Request::default()
     }

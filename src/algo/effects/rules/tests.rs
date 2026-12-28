@@ -28,6 +28,34 @@ fn eloquent_writes_and_reads_need_a_model_receiver() {
 }
 
 #[test]
+fn a_write_on_a_relation_or_builder_chain_is_a_db_write() {
+    for class in [
+        "Illuminate\\Database\\Eloquent\\Relations\\HasMany",
+        "Illuminate\\Database\\Eloquent\\Relations\\BelongsToMany",
+        "Illuminate\\Database\\Eloquent\\Builder",
+    ] {
+        for verb in ["create", "save", "sync", "attach", "updateOrCreate"] {
+            assert_eq!(
+                php(&format!("{class}::{verb}"), "external_call"),
+                Some((Effect::DbWrite, false)),
+                "{class}::{verb}"
+            );
+        }
+    }
+    // a reláción hívott olvasás nem írás; nem relációs vendor-osztály `create`-je sem
+    assert_eq!(
+        php(
+            "Illuminate\\Database\\Eloquent\\Relations\\HasMany::first",
+            "external_call"
+        ),
+        None
+    );
+    assert_eq!(
+        php("Illuminate\\Support\\Collection::create", "external_call"),
+        None
+    );
+}
+#[test]
 fn facades_and_functions_are_classified() {
     let cases = [
         ("Illuminate\\Support\\Facades\\DB::table", Effect::DbRead),

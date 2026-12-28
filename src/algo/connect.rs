@@ -142,7 +142,17 @@ fn attach(
         if best.len() > NODE_CAP {
             break;
         }
+        let reached = best[&node].2;
         for step in neighbors(graph, node, guess, keep) {
+            // Regisztráló csomóponton (route-/listener-tábla) át nincs út előbb felfelé, aztán lefelé.
+            if reached.is_some_and(|prev| {
+                !prev.forward
+                    && step.forward
+                    && prev.edge.category >= FIRST_WIRE
+                    && step.edge.category >= FIRST_WIRE
+            }) {
+                continue;
+            }
             let enter = if targets.contains(&step.to) {
                 0
             } else {
@@ -160,7 +170,10 @@ fn attach(
 
 fn build(graph: &CallGraph, terminals: &[Vec<NodeId>], depth: usize, guess: bool) -> Connected {
     let all: HashSet<NodeId> = terminals.iter().flatten().copied().collect();
-    let keep = |node: NodeId| !graph.node(node).has(FLAG_TEST) || all.contains(&node);
+    let keep = |node: NodeId| {
+        let n = graph.node(node);
+        all.contains(&node) || (!n.has(FLAG_TEST) && &*n.name != "__top__")
+    };
     let root = terminals[0][0];
     let mut found = Connected {
         root,

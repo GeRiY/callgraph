@@ -226,3 +226,35 @@ fn a_known_external_receiver_is_not_a_name_only_candidate() {
     let who: Vec<&str> = found.uncertain.iter().map(|r| r.caller.as_str()).collect();
     assert_eq!(who, ["unknown"], "{who:?}");
 }
+
+#[test]
+fn a_php_receiver_typed_as_another_class_is_not_a_name_only_caller() {
+    use crate::lang::php::PhpBackend;
+    let php = |path: &str, text: &str| {
+        PhpBackend::with_defaults()
+            .analyze_source(path, text.as_bytes())
+            .graph
+    };
+    let job = php(
+        "/p/app/Jobs/ScrobbleJob.php",
+        "<?php\nnamespace App\\Jobs;\nclass ScrobbleJob {\n    public function handle() {}\n}\n",
+    );
+    let scanner = php(
+        "/p/app/Scanner.php",
+        "<?php\nnamespace App;\nuse App\\Handlers\\FileHandler;\nclass Scanner {\n    public function __construct(private FileHandler $fileHandler) {}\n    public function run($p, $job) {\n        $this->fileHandler->handle($p);\n        $job->handle();\n    }\n}\n",
+    );
+    let index = CallerIndex::build([
+        ("/p/app/Jobs/ScrobbleJob.php", &job),
+        ("/p/app/Scanner.php", &scanner),
+    ]);
+    let kin = ["app\\jobs\\scrobblejob".to_owned()];
+    let rows = index.name_matches_of(
+        r"(?-i)(^|\W)ScrobbleJob::handle$",
+        "handle",
+        "/p/app/Jobs/ScrobbleJob.php",
+        &kin,
+    );
+    // a `$this->fileHandler` típusa ismert (`FileHandler`), a `$job` ismeretlen: csak az utóbbi sor jelölt
+    let lines: Vec<u32> = rows.iter().map(|row| row.line).collect();
+    assert_eq!(lines, vec![8], "{rows:?}");
+}

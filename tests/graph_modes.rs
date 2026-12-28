@@ -2609,3 +2609,19 @@ fn g3_an_effect_kind_names_where_all_its_calls_can_be_guarded() {
         "{out}"
     );
 }
+
+#[test]
+fn a_job_dispatched_through_a_facade_or_an_instance_is_wired_to_its_handle() {
+    let job = "<?php namespace App\\Jobs; class SbJob { public function handle(): void { } }";
+    let facade = "<?php namespace App\\Http\\Controllers; use App\\Facades\\Dispatcher; use App\\Jobs\\SbJob; class SbFacadeController { public function run() { Dispatcher::dispatch(new SbJob()); } }";
+    let instance = "<?php namespace App\\Http\\Controllers; use App\\Jobs\\SbJob; class SbInstanceController { public function run($bus) { $bus->dispatchNow(new SbJob()); } }";
+    let project = Project::laravel(&[
+        ("app/Jobs/SbJob.php", job),
+        ("app/Http/Controllers/SbFacadeController.php", facade),
+        ("app/Http/Controllers/SbInstanceController.php", instance),
+    ]);
+    for controller in ["SbFacadeController::run", "SbInstanceController::run"] {
+        let out = project.trace(&[controller, "--to", "SbJob::handle"]);
+        assert!(out.contains("job →"), "{controller}: {out}");
+    }
+}

@@ -200,3 +200,21 @@ fn the_result_is_deterministic_and_the_tree_is_capped_without_full() {
     );
     assert!(all.lines().count() > MAX_LINES, "{all}");
 }
+
+#[test]
+fn a_file_level_registration_node_is_never_an_intermediate_node() {
+    // a route-fájl `__top__` csomópontja „hívja” az összes akciót: két akció között nem kapcsolat
+    let files = vec![
+        class("/p/app/A.php", "A", &[("m", 5, &[])]),
+        class("/p/app/B.php", "B", &[("m", 5, &[])]),
+        class(
+            "/p/app/R.php",
+            "R",
+            &[("__top__", 5, &[("App\\A::m", 10), ("App\\B::m", 11)])],
+        ),
+    ];
+    let graph = CallGraph::build(borrowed(&files));
+    let out = text(&graph, &["A", "B"], 6, &no_links);
+    assert!(out.contains("missing: B"), "{out}");
+    assert!(!out.contains("__top__"), "{out}");
+}

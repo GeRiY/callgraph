@@ -305,15 +305,39 @@ fn a_dynamic_binding_does_not_narrow() {
         7,
         true,
     )]);
+    // a closure futásidőben választ: minden megvalósítás `?`, a bekötés helyével
     assert_eq!(
         certainty(&graph, PAY, "App\\Stripe::charge"),
-        Some(Certainty::Via)
+        Some(Certainty::Guess)
     );
     assert_eq!(
         certainty(&graph, PAY, "App\\Paypal::charge"),
-        Some(Certainty::Via)
+        Some(Certainty::Guess)
     );
-    assert_eq!(note(&graph, PAY, "App\\Stripe::charge"), None);
+    assert_eq!(
+        note(&graph, PAY, "App\\Stripe::charge").as_deref(),
+        Some("AppServiceProvider L7")
+    );
+    let pay = graph.node_of(PAY).unwrap();
+    let stripe = graph.node_of("App\\Stripe::charge").unwrap();
+    let edge = graph.callees(pay).iter().find(|e| e.to == stripe).unwrap();
+    assert_eq!(graph.binding_runtime(pay, edge), 1);
+}
+
+#[test]
+fn a_closure_naming_its_classes_keeps_only_those_as_guesses() {
+    let (path, mut file) = provider(APP_PROVIDER, "AppServiceProvider", "", 7, true);
+    file.calls.retain(|c| c.target != "driver");
+    let mut call = class_ref("App\\Stripe", "AppServiceProvider", 7);
+    call.caller = Some("register.{closure@7}".to_owned());
+    file.calls.push(call);
+    let graph = project(vec![(path, file)]);
+    assert_eq!(
+        certainty(&graph, PAY, "App\\Stripe::charge"),
+        Some(Certainty::Guess)
+    );
+    // a teljes lista: a meg nem nevezett megvalósítás kiesik
+    assert_eq!(certainty(&graph, PAY, "App\\Paypal::charge"), None);
 }
 
 #[test]
@@ -330,11 +354,14 @@ fn two_providers_with_different_concretes_do_not_narrow() {
     ]);
     assert_eq!(
         certainty(&graph, PAY, "App\\Stripe::charge"),
-        Some(Certainty::Via)
+        Some(Certainty::Guess)
     );
     assert_eq!(
         certainty(&graph, PAY, "App\\Paypal::charge"),
-        Some(Certainty::Via)
+        Some(Certainty::Guess)
     );
-    assert_eq!(note(&graph, PAY, "App\\Paypal::charge"), None);
+    assert_eq!(
+        note(&graph, PAY, "App\\Paypal::charge").as_deref(),
+        Some("AppServiceProvider L7")
+    );
 }

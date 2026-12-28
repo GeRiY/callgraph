@@ -730,6 +730,8 @@ pub fn run(root: &Path, request: &Request, stdin: &mut dyn Read) -> Result<Strin
             .iter()
             .flat_map(|file| &file.symbols)
             .flat_map(|symbol| &symbol.tests)
+            // a név szerint találgatott (`?`) teszt nem kerül a futtatási parancsba
+            .filter(|test| !test.uncertain)
             .map(|test| {
                 // `#[Test]`: runnable whatever the name is
                 let attribute_test = test.attributes.iter().any(crate::model::is_test_attribute);

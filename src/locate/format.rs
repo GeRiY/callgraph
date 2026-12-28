@@ -31,6 +31,8 @@ pub(crate) struct Report<'a> {
     pub root: &'a std::path::Path,
     /// A figyelmen kívül hagyott töltelékszavak (a fejlécben; üresen nem jelenik meg).
     pub ignored: &'a [String],
+    /// A találat nélküli, de létező, nem indexelt (nem kód) fájlnév-kifejezések: (kifejezés sorszáma, `./út`).
+    pub non_code: &'a [(usize, String)],
 }
 
 impl Report<'_> {
@@ -244,7 +246,15 @@ impl Report<'_> {
                 .map(|(_, term)| term.raw.clone())
                 .collect()
         };
-        let missing = names(&|count| count == 0);
+        let mut missing = names(&|count| count == 0);
+        // a nem kód fájl (`phpunit.xml`) nem „nincs találat”: egy sor mondja meg, hol van
+        for (at, path) in self.non_code {
+            missing.retain(|raw| *raw != self.terms[*at].raw);
+            out.push_str(&crate::tf!(
+                "not indexed (non-code file): {path}\n",
+                "nem indexelt (nem kód fájl): {path}\n"
+            ));
+        }
         if !missing.is_empty() {
             let list = missing.join(", ");
             out.push_str(&crate::tf!("no match: {list}\n", "nincs találat: {list}\n"));

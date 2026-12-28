@@ -306,6 +306,36 @@ const MODEL_WRITES: &[&str] = &[
     "truncate",
 ];
 
+/// Reláció / lekérdező-láncon hívott író igék (kisbetűvel): `create`, `save`, `sync`, `attach`, ...
+const RELATION_WRITES: &[&str] = &[
+    "create",
+    "createmany",
+    "createquietly",
+    "save",
+    "savemany",
+    "savequietly",
+    "update",
+    "updateorcreate",
+    "updateorinsert",
+    "firstorcreate",
+    "forcecreate",
+    "delete",
+    "forcedelete",
+    "insert",
+    "insertgetid",
+    "insertorignore",
+    "upsert",
+    "sync",
+    "syncwithoutdetaching",
+    "attach",
+    "detach",
+    "toggle",
+    "associate",
+    "dissociate",
+    "increment",
+    "decrement",
+    "truncate",
+];
 /// Eloquent-olvasás (kisbetűvel).
 const MODEL_READS: &[&str] = &[
     "find",
@@ -759,6 +789,17 @@ pub(crate) fn short(class_path: &str) -> &str {
     class_path.rsplit('\\').next().unwrap_or(class_path)
 }
 
+/// Az Eloquent reláció- vagy lekérdező-osztálya (a visszatérési típus vagy a lánc feloldása után): az író igéik
+/// adatbázis-írások.
+fn is_relation_class(class_path: &str) -> bool {
+    let class_path = class_path.trim_start_matches('\\');
+    class_path.starts_with("Illuminate\\Database\\Eloquent\\Relations\\")
+        || matches!(
+            class_path,
+            "Illuminate\\Database\\Eloquent\\Builder" | "Illuminate\\Database\\Query\\Builder"
+        )
+}
+
 /// A levél neve lezáró / összesítő metódus-e (`?::count`, `…\HasMany::exists`): a reláció-lánc lekérdezése lefut.
 pub(crate) fn relation_terminal(text: &str) -> bool {
     let (_, method) = split_text(text);
@@ -870,6 +911,11 @@ fn classify_php(text: &str, category: &str) -> Option<Verdict> {
     ) && let Some(effect @ (Effect::Event | Effect::Queue)) = namespace_effect(class_path)
     {
         return Verdict::sure(effect);
+    }
+    // reláció / lekérdező (`$account->contacts()->create(..)`, `Model::query()->where(..)->update(..)`): az író ige
+    // db write, a lánc gyökerének biztos feloldása esetén biztos
+    if RELATION_WRITES.contains(&method.as_str()) && is_relation_class(class_path) {
+        return Verdict::sure(Effect::DbWrite);
     }
     // Eloquent: modell-kategóriájú vagy `Models` névterű osztály
     let model = matches!(category, "model_use" | "orm_relation")

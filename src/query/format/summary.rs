@@ -271,12 +271,10 @@ impl super::Formatter for Layout {
 /// A `layout` nézet sorainak felső korlátja.
 pub(crate) const LAYOUT_MAX: usize = 60;
 
-/// Egy mappa a `layout` nézetben: a benne közvetlenül álló fájlok, és a mélységhatár alatti almappák.
+/// Egy mappa a `layout` nézetben: a benne közvetlenül álló fájlok (a mélyebb fájlokat a `layout` számolja).
 struct LayoutDir<'a> {
     key: String,
     direct: Vec<&'a str>,
-    subs: Vec<&'a str>,
-    below: usize,
 }
 
 /// Mappa-elrendezés: a mappák az első `depth` szintig, mappánként a közvetlen fájlok nevei, a mélyebb részből csak az
@@ -330,52 +328,84 @@ pub(crate) fn layout(rows: &[QueryResult], lang: Lang, depth: usize, max: usize)
                 dirs.push(LayoutDir {
                     key,
                     direct: Vec::new(),
-                    subs: Vec::new(),
-                    below: 0,
                 });
                 dirs.len() - 1
             }
         };
-        let dir = &mut dirs[at];
-        match parts.get(depth) {
-            Some(sub) => {
-                dir.below += 1;
-                if !dir.subs.contains(sub) {
-                    dir.subs.push(sub);
-                }
+        if parts.len() <= depth {
+            dirs[at].direct.push(name);
+        }
+    }
+    // a saját fájl nélküli, de almappás mappák (`app/Http/`) is kapnak sort: az összesítésük
+    let shown: Vec<String> = dirs.iter().map(|dir| dir.key.clone()).collect();
+    for key in &shown {
+        let segments: Vec<&str> = key.trim_end_matches('/').split('/').collect();
+        for len in base.max(1)..segments.len() {
+            let ancestor = format!("{}/", segments[..len].join("/"));
+            if !dirs.iter().any(|dir| dir.key == ancestor) {
+                dirs.push(LayoutDir {
+                    key: ancestor,
+                    direct: Vec::new(),
+                });
             }
-            None => dir.direct.push(name),
         }
     }
     dirs.sort_by(|a, b| a.key.cmp(&b.key));
-    let (files, subs) = match lang {
-        Lang::En => ("files", "sub-folders"),
+    let (files_word, subs) = match lang {
+        Lang::En => ("files", "subfolders"),
         Lang::Hu => ("fájl", "almappa"),
     };
     let mut out = String::new();
     for dir in dirs.iter().take(max) {
         write!(out, "{}", dir.key).unwrap();
-        if !dir.direct.is_empty() {
-            let n = dir.direct.len();
-            write!(out, "  {n} {files} — ").unwrap();
+        let head: Vec<&str> = if dir.key == "./" {
+            Vec::new()
+        } else {
+            dir.key.trim_end_matches('/').split('/').collect()
+        };
+        // a mappa alatti (almappákban álló) fájlok és a közvetlen almappák
+        let mut kids: Vec<&str> = Vec::new();
+        let mut below = 0usize;
+        for (_, parts) in &files {
+            if parts.len() > head.len() && parts[..head.len()] == head[..] {
+                below += 1;
+                let kid = parts[head.len()];
+                if !kids.contains(&kid) {
+                    kids.push(kid);
+                }
+            }
+        }
+        kids.sort_unstable();
+        let list = if kids.len() <= 6 {
+            format!("{}/", kids.join("/, "))
+        } else {
+            format!("{}/, … +{}", kids[..4].join("/, "), kids.len() - 4)
+        };
+        let n = dir.direct.len();
+        if n > 0 {
+            write!(out, "  {n} {files_word}").unwrap();
+            if below > 0 {
+                let into = if kids.len() <= 2 {
+                    list.clone()
+                } else {
+                    format!("{} {subs}", kids.len())
+                };
+                write!(out, " (+{below} in {into})").unwrap();
+            }
+            write!(out, " — ").unwrap();
             if n <= 6 {
                 write!(out, "{}", dir.direct.join(", ")).unwrap();
             } else {
                 write!(out, "{}, … +{}", dir.direct[..4].join(", "), n - 4).unwrap();
             }
-        }
-        if !dir.subs.is_empty() {
-            let n = dir.subs.len();
-            let below = dir.below;
-            write!(out, "  ▸ {n} {subs} ({below} {files}): ").unwrap();
-            if n <= 6 {
-                write!(out, "{}", dir.subs.join("/, ")).unwrap();
-            } else {
-                write!(out, "{}/, … +{}", dir.subs[..4].join("/, "), n - 4).unwrap();
-            }
-            if n <= 6 {
-                out.push('/');
-            }
+        } else if below > 0 {
+            let k = kids.len();
+            let line = crate::tfl!(
+                lang,
+                "{below} files in {k} subfolders: {list}",
+                "{below} fájl {k} almappában: {list}"
+            );
+            write!(out, "  {line}").unwrap();
         }
         out.push('\n');
     }
