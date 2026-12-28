@@ -73,7 +73,7 @@ pub(crate) struct OutlineParams {
     /// Only files of this layer (see `project_profile`), e.g. `service`, `controller:js`.
     #[serde(default)]
     pub layer: Option<String>,
-    /// No 400-line cap.
+    /// No 400-line cap (can be 10k+ chars).
     #[serde(default)]
     pub full: bool,
     /// layout: folder levels (default 1).
@@ -131,7 +131,7 @@ pub(crate) struct MethodBodyParams {
     /// Exact source (blank lines, docblock kept).
     #[serde(default)]
     pub raw: bool,
-    /// No 400-line cap.
+    /// No 400-line cap (can be 10k+ chars).
     #[serde(default)]
     pub full: bool,
 }
@@ -196,7 +196,7 @@ pub(crate) struct FindCallersParams {
     /// Names + lines, no call-site code (also at depth 1).
     #[serde(default)]
     pub compact: bool,
-    /// No 400-line cap.
+    /// No 400-line cap (can be 10k+ chars).
     #[serde(default)]
     pub full: bool,
 }
@@ -234,7 +234,7 @@ pub(crate) struct FrameworkViewParams {
     pub path: String,
     #[serde(default)]
     pub project: Option<String>,
-    /// No 400-line cap.
+    /// No 400-line cap (can be 10k+ chars).
     #[serde(default)]
     pub full: bool,
 }

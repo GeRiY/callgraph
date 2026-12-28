@@ -283,9 +283,16 @@ struct LayoutDir<'a> {
 /// almappák és a bennük lévő fájlok száma (a tartalmuk nélkül). Legfeljebb `max` sor, a maradék `+N` jelzéssel.
 pub(crate) fn layout(rows: &[QueryResult], lang: Lang, depth: usize, max: usize) -> String {
     let depth = depth.max(1);
+    let cwd = std::env::current_dir()
+        .ok()
+        .map(|dir| format!("{}/", dir.to_string_lossy().trim_end_matches(['/', '\\'])));
     let mut dirs: Vec<LayoutDir<'_>> = Vec::new();
     for row in rows {
         let file = row.graph.file.as_str();
+        let file = cwd
+            .as_deref()
+            .and_then(|prefix| file.strip_prefix(prefix))
+            .unwrap_or(file);
         let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
         let parts: Vec<&str> = dir_of(file)
             .trim_end_matches(['/', '\\'])
