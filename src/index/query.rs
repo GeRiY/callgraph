@@ -1036,7 +1036,7 @@ impl CallerIndex {
                         let ty = row.target.rsplit_once("::").map_or("", |(ty, _)| ty);
                         let ty = ty.rsplit(['\\', '.']).next().unwrap_or(ty);
                         let what = if *closure { "closure " } else { "" };
-                        row.via = Some(format!("{ty} · binding: {what}{place} {tail}").into());
+                        row.via = Some(format!("{ty} · binding: {what}{place} {tail}"));
                     }
                     demoted.push(row);
                     false
