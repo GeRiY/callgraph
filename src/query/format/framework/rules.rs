@@ -23,7 +23,7 @@ fn bind_texts(g: &FileGraph) -> std::collections::HashMap<u32, String> {
     if g.framework.as_deref() != Some("laravel") {
         return std::collections::HashMap::new();
     }
-    let wiring = crate::index::wiring::PhpWiring::of_bindings(&[(g.file.as_str(), g)], &|_| None);
+    let wiring = crate::index::PhpWiring::of_bindings(&[(g.file.as_str(), g)], &|_| None);
     wiring
         .bindings()
         .iter()

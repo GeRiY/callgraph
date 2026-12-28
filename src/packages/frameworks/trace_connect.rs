@@ -101,31 +101,32 @@ fn answer(
     format!("{text}{}", unknown.concat())
 }
 
-fn unknown_line(target: &str, lang: Lang) -> String {
-    /// Az ismeretlen név sora a legközelebbi szimbólum-nevekkel (mint a sima `trace` ismeretlen célja).
-    fn unknown_hint(graph: &CallGraph, target: &str, lang: Lang) -> String {
-        let labels: Vec<String> = graph
-            .ids()
-            .filter(|&id| {
-                let node = graph.node(id);
-                !node.is_leaf() && !node.has(crate::algo::FLAG_SYNTHETIC)
-            })
-            .map(|id| effects::def_label(graph, id))
-            .collect();
-        let near = super::trace::closest(target, &labels);
-        if near.is_empty() {
-            return unknown_line(target, lang);
-        }
-        let list = near.join(", ");
-        format!(
-            "{}\n",
-            crate::tfl!(
-                lang,
-                "? unknown target '{target}' (skipped), closest: {list}",
-                "? ismeretlen cél: '{target}' (kihagyva), legközelebbi: {list}"
-            )
-        )
+/// Az ismeretlen név sora a legközelebbi szimbólum-nevekkel (mint a sima `trace` ismeretlen célja).
+fn unknown_hint(graph: &CallGraph, target: &str, lang: Lang) -> String {
+    let labels: Vec<String> = graph
+        .ids()
+        .filter(|&id| {
+            let node = graph.node(id);
+            !node.is_leaf() && !node.has(crate::algo::FLAG_SYNTHETIC)
+        })
+        .map(|id| effects::def_label(graph, id))
+        .collect();
+    let near = super::trace::closest(target, &labels);
+    if near.is_empty() {
+        return unknown_line(target, lang);
     }
+    let list = near.join(", ");
+    format!(
+        "{}\n",
+        crate::tfl!(
+            lang,
+            "? unknown target '{target}' (skipped), closest: {list}",
+            "? ismeretlen cél: '{target}' (kihagyva), legközelebbi: {list}"
+        )
+    )
+}
+
+fn unknown_line(target: &str, lang: Lang) -> String {
     let line = crate::tfl!(
         lang,
         "? unknown target '{target}' (skipped)",
