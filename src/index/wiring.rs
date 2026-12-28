@@ -1511,7 +1511,7 @@ fn provider_bindings(
             })
             .filter_map(|c| Some((c.line, ref_name(graph, c)?)))
             .collect();
-        for pair in refs.chunks_exact(2) {
+        for pair in refs.as_chunks::<2>().0 {
             out.push(Binding {
                 abstract_key: pair[0].1.clone(),
                 concrete_key: Some(pair[1].1.clone()),

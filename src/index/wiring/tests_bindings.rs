@@ -34,7 +34,7 @@ fn method(container: &str, name: &str, line: u32, kind: Option<&str>) -> Method 
 
 /// Egy szolgáltató-fájl: a `class` a `ServiceProvider`-ből származik, `register` metódussal a 12. sorban.
 fn provider(class: &str) -> FileGraph {
-    let mut graph = FileGraphBuilder::new(&format!("app/Providers/{class}.php")).build();
+    let mut graph = FileGraphBuilder::new(format!("app/Providers/{class}.php")).build();
     graph.namespace = Some("App\\Providers".to_owned());
     graph.containers.push(Container {
         kind: "class".to_owned(),
