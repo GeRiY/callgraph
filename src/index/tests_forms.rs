@@ -202,3 +202,27 @@ fn definition_callers_split_certain_and_uncertain() {
     assert_eq!(of("text"), (vec!["show".to_owned()], Vec::new()));
     assert_eq!(of("rank"), (vec!["sorted".to_owned()], Vec::new()));
 }
+
+/// Idegen típus builder-lánca (`Command::new(..).arg(..).args(..)`) és típusos lokális nem jelölt: csak a
+/// típus nélküli fogadó (`x.args()`) marad név szerinti, bizonytalan hívó.
+#[test]
+fn a_known_external_receiver_is_not_a_name_only_candidate() {
+    let own = graph_of(
+        "/p/src/call.rs",
+        "pub struct Call;\n\nimpl Call {\n    pub fn args(&self) -> u8 {\n        1\n    }\n}\n",
+    );
+    let user = graph_of(
+        "/p/src/user.rs",
+        "use std::process::Command;\n\n\
+         pub fn chain() {\n    Command::new(\"x\").arg(\"y\").args([\"z\"]);\n}\n\n\
+         pub fn local() {\n    let mut c = Command::new(\"x\");\n    c.args([\"z\"]);\n}\n\n\
+         pub fn unknown(x: &Unknown) {\n    x.args();\n}\n",
+    );
+    let index = CallerIndex::build([("/p/src/call.rs", &own), ("/p/src/user.rs", &user)]);
+    let method = own.methods.iter().find(|m| m.name == "args").unwrap();
+    let found = index
+        .definition_callers("/p/src/call.rs", &own, method, 1)
+        .unwrap();
+    let who: Vec<&str> = found.uncertain.iter().map(|r| r.caller.as_str()).collect();
+    assert_eq!(who, ["unknown"], "{who:?}");
+}

@@ -31,6 +31,7 @@ fn output(method_at: usize, depth: usize) -> String {
         shorten: &shorten,
         source: &SourceLines::default(),
         lang: Lang::En,
+        full: false,
     })
 }
 
@@ -190,6 +191,7 @@ fn a_probable_caller_gets_its_own_section_before_the_uncertain_one() {
         shorten: &shorten,
         source: &SourceLines::default(),
         lang: Lang::En,
+        full: false,
     });
     assert!(out.contains("== probable (≈) — "), "{out}");
     assert!(out.contains("app/Svc.php  Svc::run()"), "{out}");
@@ -231,6 +233,7 @@ fn a_route_or_top_level_caller_is_one_place_line() {
         shorten: &shorten,
         source: &SourceLines::default(),
         lang: Lang::En,
+        full: false,
     });
     // a procedurális függvény a puszta nevén áll, a fájl-szintű hívó `fájl:sor (top-level)` — nincs `__top__`
     assert!(
@@ -425,4 +428,56 @@ fn the_whole_output_is_capped_unless_full() {
     // `--full` és a korláton belüli kimenet: változatlan
     assert_eq!(capped(text.clone(), 4, true, Lang::En), text);
     assert_eq!(capped(text.clone(), 10, false, Lang::En), text);
+}
+
+/// A bizonytalan szakasz `--full` nélkül levágott, `+N` jelzéssel; `--full`-lal teljes.
+#[test]
+fn the_uncertain_section_is_capped_unless_full() {
+    let users: String = (0..20)
+        .map(|n| format!("pub fn f{n}(x: &Unknown) -> u8 {{\n    x.role.rank()\n}}\n"))
+        .collect();
+    let rank = graph_of("/p/src/rank.rs", RANK);
+    let users = graph_of("/p/src/users.rs", &users);
+    let index = CallerIndex::build([("/p/src/rank.rs", &rank), ("/p/src/users.rs", &users)]);
+    let method = &rank.methods[method_named("Role")];
+    let found = index
+        .definition_callers("/p/src/rank.rs", &rank, method, 1)
+        .unwrap();
+    let range = |_: &str, _: Option<&str>, _: &str| -> Option<(u32, u32)> { None };
+    let shorten = |_: &str, _: &str| -> Option<usize> { None };
+    let show = |full: bool| {
+        render(&View {
+            root: Path::new("/p"),
+            file: "/p/src/rank.rs",
+            method,
+            depth: 1,
+            found: &found,
+            range: &range,
+            shorten: &shorten,
+            source: &SourceLines::default(),
+            lang: Lang::En,
+            full,
+        })
+    };
+    let capped = show(false);
+    let section = capped.split_once("== uncertain (?)").unwrap().1;
+    assert!(section.contains("more lines (--full)"), "{capped}");
+    assert_eq!(section.lines().count(), 1 + UNCERTAIN_LINES + 1, "{capped}");
+    let all = show(true);
+    assert!(!all.contains("more lines"), "{all}");
+    assert!(all.contains("users::f19()"), "{all}");
+}
+
+/// `modul::függvény`: a szabad függvényt a fájl modulneve választja ki (fájlnév törzse, `mod.rs` mappája).
+#[test]
+fn a_module_prefix_selects_the_free_function_of_that_file() {
+    let source = "pub fn must_pass() -> u8 {\n    1\n}\n";
+    let dominators = graph_of("/p/src/dominators.rs", source);
+    let other = graph_of("/p/src/other.rs", source);
+    let nested = graph_of("/p/src/graph/mod.rs", source);
+    assert!(defines(&dominators, "dominators::must_pass"));
+    assert!(defines(&dominators, "algo::dominators::must_pass"));
+    assert!(!defines(&other, "dominators::must_pass"));
+    assert!(defines(&nested, "graph::must_pass"));
+    assert!(!defines(&nested, "mod::other_name"));
 }

@@ -24,6 +24,19 @@ use crate::lang::rs::parser::ParsedFile;
 use crate::lang::rs::resolve::{Resolution, Resolver, qualify_container};
 use crate::model::{Call, DYNAMIC_CALL, DYNAMIC_KIND, FileGraphBuilder};
 
+/// Az idegen builder-típusok (`std::process::Command`) `&mut Self`-et visszaadó lépései: a lánc típusa nem változik.
+const BUILDER_STEPS: &[&str] = &[
+    "arg",
+    "args",
+    "env",
+    "envs",
+    "env_clear",
+    "env_remove",
+    "current_dir",
+    "stdin",
+    "stdout",
+    "stderr",
+];
 /// A `calls` mezőt tölti (a kategorizáló a konstruktoron át jön).
 pub(crate) struct CallsVisitor {
     categorizer: Categorizer,
@@ -287,6 +300,29 @@ impl Collector<'_, '_> {
                 type_path(&found.field.ty, &HashSet::new())
             }
             _ => None,
+            // `Command::new("x")`: a konstruktor-hívás eredménye az `Típus` (a láncok gyökere)
+            Expr::Call(call) => {
+                let Expr::Path(p) = &*call.func else {
+                    return None;
+                };
+                let segs = segments(&p.path);
+                match segs.as_slice() {
+                    [.., owner, func]
+                        if p.qself.is_none()
+                            && owner != "Self"
+                            && owner.chars().next().is_some_and(char::is_uppercase)
+                            && matches!(func.as_str(), "new" | "default" | "from" | "builder") =>
+                    {
+                        Some(segs[..segs.len() - 1].to_vec())
+                    }
+                    _ => None,
+                }
+            }
+            // idegen (nem a fájlbeli) típus builder-lánca (`Command::new(..).arg(..).args(..)`): a típus marad
+            Expr::MethodCall(m) if BUILDER_STEPS.contains(&m.method.to_string().as_str()) => {
+                let ty = self.receiver_type(location, &m.receiver)?;
+                self.local_type(location, &ty).is_none().then_some(ty)
+            }
         }
     }
 

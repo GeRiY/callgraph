@@ -372,3 +372,38 @@ fn a_php_file_without_attributes_has_no_attribute_text_or_keys() {
         "{json}"
     );
 }
+
+/// Nagy Rust modulnál a záró sor az `api` nézetet is említi; kicsinél és más nyelvnél nem.
+#[test]
+fn a_large_rust_module_mentions_the_api_view() {
+    let rust = |file: &str, methods: u32, std_call: bool| {
+        let mut b = FileGraphBuilder::new(file);
+        b.container(container("struct", "Big", 1, 400));
+        for n in 0..methods {
+            b.method(method("Big", &format!("m{n}"), 3 + n * 4, None));
+        }
+        if std_call {
+            let mut c = call("method_call", "items.map", "native_rust", 5, None);
+            c.container = Some("Big".to_owned());
+            c.caller = Some("m0".to_owned());
+            b.call(c);
+        }
+        QueryResult::new(b.build(), None)
+    };
+    let text = plain(&[rust("src/big.rs", 30, false)]);
+    assert!(
+        text.ends_with("(--format api = public surface only)\n"),
+        "{text}"
+    );
+    let hu = Outline.format(&[rust("src/big.rs", 30, false)], Lang::Hu);
+    assert!(
+        hu.ends_with("(--format api = csak a publikus felület)\n"),
+        "{hu}"
+    );
+    // elmaradt std-hívásnál ugyanabban a sorban
+    let text = plain(&[rust("src/big.rs", 30, true)]);
+    assert!(text.contains("; --format api = public surface)"), "{text}");
+    // kis modul / más nyelv: nincs említés
+    assert!(!plain(&[rust("src/small.rs", 3, false)]).contains("--format api"));
+    assert!(!plain(&[rust("src/big.php", 30, false)]).contains("--format api"));
+}

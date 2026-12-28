@@ -88,7 +88,7 @@ pub(super) fn procedural(
     flow_lines(row, s, lang);
     calls_in_order(row, s, lang, calls, &listed);
     let hidden: Vec<String> = hidden.into_iter().collect();
-    super::outline::std_hidden_line(s, &hidden, lang);
+    super::outline::std_hidden_line(s, &hidden, lang, false);
 }
 
 /// A hívás célja: a feloldott név, különben a nyers.

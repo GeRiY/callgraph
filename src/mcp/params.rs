@@ -16,6 +16,7 @@ pub(crate) enum OutlineFormat {
     Api,
     Flow,
     Summary,
+    Layout,
     Hotspots,
     Arch,
     Unused,
@@ -63,7 +64,7 @@ pub(crate) struct OutlineParams {
     pub path: String,
     #[serde(default)]
     pub project: Option<String>,
-    /// api = public surface, flow = branches, arch = layers / cycles, unused = dead methods; default outline.
+    /// api = public surface, flow = branches, arch = layers / cycles, unused = dead methods, layout = folders with file counts (see depth); default outline.
     #[serde(default)]
     pub format: Option<OutlineFormat>,
     /// Only this method: its classified callees (files only).
@@ -75,6 +76,9 @@ pub(crate) struct OutlineParams {
     /// No 400-line cap (can be 10k+ chars).
     #[serde(default)]
     pub full: bool,
+    /// layout: folder levels to list (default 1).
+    #[serde(default)]
+    pub depth: Option<u8>,
 }
 
 // Egy név vagy névlista: az LLM-kliensek gyakran sima stringet küldenek tömb helyett (`"method": "parse"`).
@@ -213,7 +217,7 @@ pub(crate) struct SearchParams {
     /// Only files of this layer.
     #[serde(default)]
     pub layer: Option<String>,
-    /// Everything: no per-kind caps (uses), no match cap (strings) and no 400-line cap (can be 10k+ chars).
+    /// Everything: no per-kind caps (uses), no match cap and test files included (strings), no 400-line cap (can be 10k+ chars).
     #[serde(default)]
     pub full: bool,
     /// strings: max matches per file and in total (default 40 / 120); near-duplicates collapse to `L2-L601 ×600 "x #"`.
@@ -601,6 +605,7 @@ impl OutlineFormat {
             Self::Unused => "unused",
             Self::Clusters => "clusters",
             Self::Stats => "stats",
+            Self::Layout => "layout",
         }
     }
 }

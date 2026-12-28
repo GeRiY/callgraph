@@ -97,6 +97,9 @@ impl ShowQuery {
         let mut query = Self::new(p.project, p.path, p.full)
             .flag("--format", format)
             .layer(p.layer);
+        if let Some(depth) = p.depth.filter(|_| format == "layout") {
+            query = query.flag("--depth", depth.to_string());
+        }
         if let Some(method) = p.method.filter(|m| !m.is_empty()) {
             query.methods.push(method);
         }
@@ -173,6 +176,15 @@ impl ShowQuery {
             .filter(|m| !m.is_empty())
         {
             let Some(path) = p.path.filter(|path| !path.trim().is_empty()) else {
+                // `modul::függvény` / `Típus::metódus` fájl nélkül: a CLI `callers <cél>` alakja (a modul a fájl neve)
+                if method.contains("::") {
+                    let mut query = Self::new(p.project, String::new(), p.full);
+                    query.command = Subcommand::Callers;
+                    query
+                        .flags
+                        .extend(["--depth".into(), depth.to_string(), method]);
+                    return Ok(query);
+                }
                 return Err(crate::t!(
                     "'method' needs 'path': the file that defines the method.",
                     "A 'method' mellé 'path' kell: a metódust definiáló fájl."
@@ -475,10 +487,15 @@ impl ShowQuery {
     /// A `show` argumentumai (`show` és `--project`/`--label` nélkül): kapcsolók, majd a gyökéren belülre
     /// ellenőrzött cél(ok). A `locate`-nél csak a kapcsolók és a kifejezések.
     pub(crate) fn to_args(&self, root: &ProjectRoot) -> Result<Vec<String>, String> {
-        if matches!(
-            self.command,
-            Subcommand::Locate | Subcommand::Trace | Subcommand::Field | Subcommand::Impact
-        ) {
+        // `callers <modul::függvény>` (nincs `--def`, nincs fájl): a kapcsolók és a cél már a listában van
+        let bare_callers =
+            self.command == Subcommand::Callers && !self.flags.iter().any(|f| f == "--def");
+        if bare_callers
+            || matches!(
+                self.command,
+                Subcommand::Locate | Subcommand::Trace | Subcommand::Field | Subcommand::Impact
+            )
+        {
             return Ok(self.flags.clone());
         }
         let target = root.resolve(&self.path)?;

@@ -307,6 +307,8 @@ pub enum CliArgs {
         layers: LayerArgs,
         /// `--compact`: the `--grep --depth N` output as a file-grouped list without call-site code.
         compact: bool,
+        /// `--tests`: a `--strings` a tesztfájlok találatait is kiírja.
+        tests: bool,
     },
     /// `profile [--project <alias|mappa>] [--full] [--with-vendor] [--packages]`: a projekt-profil (architektúra,
     /// rétegek, minták); `with_vendor`: a beágyazott külső kód is számít; `packages`: a közvetlen függőségek listája.
@@ -682,6 +684,7 @@ impl CliArgs {
             notes: opts.notes,
             layers: opts.layers,
             compact: opts.compact,
+            tests: opts.tests,
         })
     }
 
@@ -1089,6 +1092,7 @@ struct ShowOpts {
     notes: Option<String>,
     layers: LayerArgs,
     compact: bool,
+    tests: bool,
 }
 
 impl ShowOpts {
@@ -1114,6 +1118,7 @@ impl ShowOpts {
             notes: None,
             layers: LayerArgs::default(),
             compact: false,
+            tests: false,
         };
         let mut i = 0;
         while i < args.len() {
@@ -1129,6 +1134,10 @@ impl ShowOpts {
     /// Az `i`. argumentum feldolgozása; a felhasznált argumentumok számát adja.
     fn take(&mut self, args: &[String], i: usize) -> Result<usize> {
         match args[i].as_str() {
+            "--tests" => {
+                self.tests = true;
+                Ok(1)
+            }
             "--compact" => {
                 self.compact = true;
                 Ok(1)

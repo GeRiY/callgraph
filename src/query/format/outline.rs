@@ -315,7 +315,13 @@ fn outline(
         }
     }
     super::outline_procedural::functions(row, &mut s, lang);
-    std_hidden_line(&mut s, &hidden, lang);
+    // nagy Rust modulnál az `api` nézet (csak a publikus felület) gyakran jobban illik, mint a teljes outline
+    let api = g.file.ends_with(".rs")
+        && g.methods.len() >= API_HINT_METHODS
+        && !row.std_calls
+        && source.is_none()
+        && row.methods.is_none();
+    std_hidden_line(&mut s, &hidden, lang, api);
     folded.hint(&mut s, lang);
     s
 }
@@ -358,13 +364,25 @@ pub(super) fn is_std_category(category: &str) -> bool {
 /// Ennyi különböző névig a záró sor a neveket mondja (`(+2 std: strtoupper, sum)`), fölötte csak a darabszámot.
 const STD_NAMED: usize = 3;
 
+/// Ennyi metódusnál nagyobb Rust fájl outline-jának záró sora az `api` nézetet is említi.
+const API_HINT_METHODS: usize = 25;
+
+/// A záró sor, ha nincs elmaradt std-hívás, de az `api` nézet illene a fájlhoz.
+const API_HINT: (&str, &str) = (
+    "(--format api = public surface only)\n",
+    "(--format api = csak a publikus felület)\n",
+);
+
 /// A fájl outline-jának záró sora, ha maradtak el szabványkönyvtári / beépített hívások (`hidden`: az elmaradt
 /// lista-elemek — metódusonként az egyedi célok; üresnél nincs sor). Legfeljebb három különböző névnél a rövid
 /// nevek állnak ott (`(+2 std: strtoupper, sum)`: a `--full` hívás megspórolható), különben a darabszám
 /// (`(+N std calls, --full)`).
-pub(super) fn std_hidden_line(s: &mut String, hidden: &[String], lang: Lang) {
+pub(super) fn std_hidden_line(s: &mut String, hidden: &[String], lang: Lang, api: bool) {
     let n = hidden.len();
     if n == 0 {
+        if api {
+            s.push_str(lang.pick(API_HINT.0, API_HINT.1));
+        }
         return;
     }
     // a rövid név: a fogadó / névtér nélkül (`items.map` → `map`, `std::mem::take` → `take`)
@@ -380,13 +398,21 @@ pub(super) fn std_hidden_line(s: &mut String, hidden: &[String], lang: Lang) {
         .collect();
     names.sort_unstable();
     names.dedup();
+    let tip = if api {
+        lang.pick(
+            "; --format api = public surface",
+            "; --format api = publikus felület",
+        )
+    } else {
+        ""
+    };
     if names.len() <= STD_NAMED {
-        s.push_str(&format!("(+{n} std: {})\n", names.join(", ")));
+        s.push_str(&format!("(+{n} std: {}{tip})\n", names.join(", ")));
     } else {
         s.push_str(&ltf!(
             lang,
-            "(+{n} std calls, --full)\n",
-            "(+{n} std hívás, --full)\n"
+            "(+{n} std calls, --full{tip})\n",
+            "(+{n} std hívás, --full{tip})\n"
         ));
     }
 }

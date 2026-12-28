@@ -77,31 +77,50 @@ impl<'s> Wanted<'s> {
         let line = self.line.is_none_or(|line| {
             method.line == line || method.name == format!("{}@L{line}", self.name)
         });
-        let container = self.container.is_none_or(|wanted| {
-            method.container.as_deref().is_some_and(|own| {
-                let own = plain_name(own);
-                let full = match graph.namespace.as_deref() {
-                    Some(namespace) if !namespace.is_empty() => format!("{namespace}\\{own}"),
-                    _ => own.to_owned(),
-                };
-                // csak a PHP osztálynevei kisbetű-érzéketlenek; JS / TS / Rust / Python alatt `a` ≠ `A`
-                if graph.file.to_ascii_lowercase().ends_with(".php") {
-                    let wanted = normalize_type(wanted);
-                    wanted == normalize_type(own) || wanted == normalize_type(&full)
-                } else {
-                    let exact = |name: &str| {
-                        name.trim_start_matches('\\')
-                            .replace(['\\', '.'], "::")
-                            .trim_start_matches("::")
-                            .to_owned()
+        let container = self
+            .container
+            .is_none_or(|wanted| match method.container.as_deref() {
+                // konténer nélküli (szabad) függvény: a `modul::név` a fájl moduljára (fájlnév / `mod.rs` mappája) illik
+                None => module_of(&graph.file).is_some_and(|module| {
+                    wanted
+                        .rsplit(['\\', ':', '.'])
+                        .find(|part| !part.is_empty())
+                        == Some(module)
+                }),
+                Some(own) => {
+                    let own = plain_name(own);
+                    let full = match graph.namespace.as_deref() {
+                        Some(namespace) if !namespace.is_empty() => format!("{namespace}\\{own}"),
+                        _ => own.to_owned(),
                     };
-                    let wanted = exact(wanted);
-                    wanted == exact(own) || wanted == exact(&full)
+                    // csak a PHP osztálynevei kisbetű-érzéketlenek; JS / TS / Rust / Python alatt `a` ≠ `A`
+                    if graph.file.to_ascii_lowercase().ends_with(".php") {
+                        let wanted = normalize_type(wanted);
+                        wanted == normalize_type(own) || wanted == normalize_type(&full)
+                    } else {
+                        let exact = |name: &str| {
+                            name.trim_start_matches('\\')
+                                .replace(['\\', '.'], "::")
+                                .trim_start_matches("::")
+                                .to_owned()
+                        };
+                        let wanted = exact(wanted);
+                        wanted == exact(own) || wanted == exact(&full)
+                    }
                 }
-            })
-        });
+            });
         line && container
     }
+}
+
+/// A fájl modulneve: a fájlnév törzse, `mod.rs` / `index.*` / `__init__.py` esetén a mappa neve.
+fn module_of(file: &str) -> Option<&str> {
+    let path = std::path::Path::new(file);
+    let stem = path.file_stem()?.to_str()?;
+    if matches!(stem, "mod" | "index" | "__init__") {
+        return path.parent()?.file_name()?.to_str();
+    }
+    Some(stem)
 }
 
 /// Definiálja-e a fájl a `Konténer::név` szelektort (konténer nélküli névnél `false`: az minta-keresés marad).
@@ -134,6 +153,8 @@ struct View<'a> {
     shorten: &'a ShortOf<'a>,
     source: &'a SourceLines,
     lang: Lang,
+    /// `--full`: a bizonytalan szakasz sem vágódik le.
+    full: bool,
 }
 
 impl CallersOfCommand {
@@ -321,6 +342,7 @@ impl CallersOfCommand {
                 shorten: &shorten,
                 source: &source,
                 lang,
+                full: self.full,
             }));
         }
         Ok(text)
@@ -1431,6 +1453,9 @@ fn linked(
     }
 }
 
+/// A bizonytalan (`?`) szakasz sorainak felső korlátja `--full` nélkül.
+const UNCERTAIN_LINES: usize = 12;
+
 /// A név szerint illeszkedő hívók két szakasza: a valószínűek (`≈`), utána a bizonytalanok (`?`).
 fn name_only_sections(view: &View<'_>, out: &mut String) {
     if !view.found.probable.is_empty() {
@@ -1449,7 +1474,23 @@ fn name_only_sections(view: &View<'_>, out: &mut String) {
             "== bizonytalan (?) — csak név szerinti egyezés, a fogadó típusa ismeretlen (lehet hamis)\n",
         ));
         let rows: Vec<&CallerRow> = view.found.uncertain.iter().collect();
-        grouped(view, &rows, out);
+        let mut section = String::new();
+        grouped(view, &rows, &mut section);
+        let total = section.lines().count();
+        if view.full || total <= UNCERTAIN_LINES {
+            out.push_str(&section);
+        } else {
+            for line in section.lines().take(UNCERTAIN_LINES) {
+                out.push_str(line);
+                out.push('\n');
+            }
+            let more = total - UNCERTAIN_LINES;
+            out.push_str(&tfl!(
+                view.lang,
+                "  … +{more} more lines (--full)\n",
+                "  … +{more} további sor (--full)\n"
+            ));
+        }
     }
 }
 

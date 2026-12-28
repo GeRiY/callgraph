@@ -29,11 +29,18 @@ pub struct ShowCommand {
     layers: crate::cli::LayerArgs,
     /// `--compact`: the `--grep --depth N` output without call-site code, grouped by file.
     compact: bool,
+    /// `--tests`: a `--strings` a tesztfájlok találatait is kiírja (alapból számláló sorra rövidülnek).
+    tests: bool,
 }
 impl ShowCommand {
     /// The `--compact` switch (default off: the output is unchanged).
     pub fn compact(mut self, on: bool) -> Self {
         self.compact = on;
+        self
+    }
+    /// A `--tests` kapcsoló (alapból ki: a tesztfájlok `--strings` találatai kimaradnak).
+    pub fn tests(mut self, on: bool) -> Self {
+        self.tests = on;
         self
     }
     #[allow(clippy::too_many_arguments)]
@@ -75,6 +82,7 @@ impl ShowCommand {
             notes,
             layers,
             compact: false,
+            tests: false,
         }
     }
 }
@@ -583,10 +591,15 @@ impl ShowCommand {
             return FormatterRegistry::format_with("lines", rows, Some(range), None);
         }
         if let Some(filter) = &self.strings {
-            return FormatterRegistry::format_strings(rows, filter, self.limit);
+            return FormatterRegistry::format_strings(rows, filter, self.limit, self.tests);
         }
         if let Some(filter) = &self.const_filter {
             return FormatterRegistry::format_with("const", rows, None, Some(filter));
+        }
+        if self.format == "layout" {
+            return Ok(FormatterRegistry::format_layout(
+                rows, self.depth, self.full,
+            ));
         }
         FormatterRegistry::format(&self.format, rows)
     }

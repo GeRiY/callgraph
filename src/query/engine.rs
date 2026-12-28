@@ -321,7 +321,7 @@ impl QueryEngine {
             }
             // egy struct / enum / impl / osztály neve metódus helyett: a konténer(ek) sortartománya pszeudo-metódusként
             if let Some(names) = &methods {
-                add_containers(&mut graph, names);
+                add_containers(&mut graph, &abs, names);
             }
             let methods = methods.map(|names| {
                 // névegyezés: egy név több metódusra is illeszkedhet (Rust: több impl, PHP/Swift: túlterhelés),
@@ -652,34 +652,60 @@ fn add_top_level(graph: &mut Cow<'_, FileGraph>, abs: &Path, names: &[String]) {
 /// A kért név, ha a fájlban nincs ilyen nevű metódus, de van ilyen nevű konténer (struct, enum, trait, osztály, Rust
 /// `impl`): minden ilyen konténer sortartománya egy pszeudo-metódus (a konténer fajtájával, `kind`), így a `--body`
 /// és az outline úgy írja ki, mint egy metódust; több `impl`-blokkot külön tartományként.
-fn add_containers(graph: &mut Cow<'_, FileGraph>, names: &[String]) {
+fn add_containers(graph: &mut Cow<'_, FileGraph>, abs: &Path, names: &[String]) {
     for name in names {
         if graph.methods.iter().any(|m| &m.name == name) {
             continue;
         }
-        let spans: Vec<Method> = graph
+        let mut spans: Vec<Method> = graph
             .containers
             .iter()
             .filter(|c| &c.name == name && c.end_line >= c.line)
-            .map(|c| Method {
-                container: None,
-                name: name.clone(),
-                line: c.line,
-                end_line: Some(c.end_line),
-                visibility: None,
-                is_static: false,
-                is_abstract: false,
-                kind: Some(c.kind.clone()),
-                params: Vec::new(),
-                return_type: None,
-                doc_types: None,
-                doc: None,
-                body: None,
-            })
+            .map(|c| pseudo_span(name, c.line, c.end_line, c.kind.clone()))
             .collect();
+        // Rust `type X = …;`: típus-alias — a gráfban konstans (csak kezdősorral): a vége az első `;`-s sor
+        if spans.is_empty() {
+            let aliases: Vec<u32> = graph
+                .constants
+                .iter()
+                .filter(|c| &c.name == name && c.kind == "type")
+                .map(|c| c.line)
+                .collect();
+            if !aliases.is_empty()
+                && let Ok(text) = std::fs::read_to_string(abs)
+            {
+                let lines: Vec<&str> = text.lines().collect();
+                for line in aliases {
+                    let from = line.saturating_sub(1) as usize;
+                    let end = (from..lines.len().min(from + 40))
+                        .find(|&at| lines[at].trim_end().ends_with(';'))
+                        .map_or(line, |at| at as u32 + 1);
+                    spans.push(pseudo_span(name, line, end, "type".to_owned()));
+                }
+            }
+        }
         if !spans.is_empty() {
             graph.to_mut().methods.extend(spans);
         }
+    }
+}
+
+/// Egy konténer / típus-alias sortartománya pszeudo-metódusként (`kind`: a fajtája).
+fn pseudo_span(name: &str, line: u32, end_line: u32, kind: String) -> Method {
+    Method {
+        container: None,
+        name: name.to_owned(),
+        line,
+        end_line: Some(end_line),
+        visibility: None,
+        is_static: false,
+        is_abstract: false,
+        kind: Some(kind),
+        params: Vec::new(),
+        return_type: None,
+        doc_types: None,
+        doc: None,
+        body: None,
     }
 }
 

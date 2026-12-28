@@ -43,6 +43,21 @@ fn outline_maps_format_method_and_full() {
 }
 
 #[test]
+fn outline_layout_maps_the_depth() {
+    let q = ShowQuery::outline(OutlineParams {
+        path: ".measure".into(),
+        format: Some(OutlineFormat::Layout),
+        depth: Some(2),
+        ..OutlineParams::default()
+    })
+    .unwrap();
+    assert_eq!(
+        q.to_args(&root()).unwrap(),
+        s(&["--format", "layout", "--depth", "2", ".measure"])
+    );
+}
+
+#[test]
 fn method_body_selects_every_method() {
     let q = ShowQuery::method_body(MethodBodyParams {
         path: "Cargo.toml".into(),
@@ -661,5 +676,26 @@ fn a_dash_pattern_goes_in_the_equals_form_so_it_is_not_read_as_a_flag() {
     assert_eq!(
         q.to_args(&root()).unwrap(),
         s(&["--uses", "two words", "."])
+    );
+}
+
+#[test]
+fn find_callers_with_a_module_method_and_no_path_is_the_bare_callers_form() {
+    let q = ShowQuery::find_callers(FindCallersParams {
+        method: Some("dominators::must_pass".into()),
+        ..FindCallersParams::default()
+    })
+    .unwrap();
+    assert_eq!(
+        q.to_args(&root()).unwrap(),
+        s(&["--depth", "1", "dominators::must_pass"])
+    );
+    // egyetlen név fájl nélkül továbbra is hiba
+    assert!(
+        ShowQuery::find_callers(FindCallersParams {
+            method: Some("must_pass".into()),
+            ..FindCallersParams::default()
+        })
+        .is_err()
     );
 }

@@ -258,3 +258,108 @@ pub(crate) fn folder_summary(rows: &[QueryResult], lang: Lang, max: usize) -> St
         depth -= 1;
     }
 }
+
+/// A `layout` nézet formázója (alap mélység 1; a `--depth N`-t a `FormatterRegistry::format_layout` adja).
+pub(crate) struct Layout;
+
+impl super::Formatter for Layout {
+    fn format(&self, rows: &[QueryResult], lang: Lang) -> String {
+        layout(rows, lang, 1, LAYOUT_MAX)
+    }
+}
+
+/// A `layout` nézet sorainak felső korlátja.
+pub(crate) const LAYOUT_MAX: usize = 60;
+
+/// Egy mappa a `layout` nézetben: a benne közvetlenül álló fájlok, és a mélységhatár alatti almappák.
+struct LayoutDir<'a> {
+    key: String,
+    direct: Vec<&'a str>,
+    subs: Vec<&'a str>,
+    below: usize,
+}
+
+/// Mappa-elrendezés: a mappák az első `depth` szintig, mappánként a közvetlen fájlok nevei, a mélyebb részből csak az
+/// almappák és a bennük lévő fájlok száma (a tartalmuk nélkül). Legfeljebb `max` sor, a maradék `+N` jelzéssel.
+pub(crate) fn layout(rows: &[QueryResult], lang: Lang, depth: usize, max: usize) -> String {
+    let depth = depth.max(1);
+    let mut dirs: Vec<LayoutDir<'_>> = Vec::new();
+    for row in rows {
+        let file = row.graph.file.as_str();
+        let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+        let parts: Vec<&str> = dir_of(file)
+            .trim_end_matches(['/', '\\'])
+            .split(['/', '\\'])
+            .filter(|segment| !segment.is_empty())
+            .collect();
+        let head = &parts[..parts.len().min(depth)];
+        let key = if head.is_empty() {
+            "./".to_owned()
+        } else {
+            format!("{}/", head.join("/"))
+        };
+        let at = match dirs.iter().position(|dir| dir.key == key) {
+            Some(at) => at,
+            None => {
+                dirs.push(LayoutDir {
+                    key,
+                    direct: Vec::new(),
+                    subs: Vec::new(),
+                    below: 0,
+                });
+                dirs.len() - 1
+            }
+        };
+        let dir = &mut dirs[at];
+        match parts.get(depth) {
+            Some(sub) => {
+                dir.below += 1;
+                if !dir.subs.contains(sub) {
+                    dir.subs.push(sub);
+                }
+            }
+            None => dir.direct.push(name),
+        }
+    }
+    dirs.sort_by(|a, b| a.key.cmp(&b.key));
+    let (files, subs) = match lang {
+        Lang::En => ("files", "sub-folders"),
+        Lang::Hu => ("fájl", "almappa"),
+    };
+    let mut out = String::new();
+    for dir in dirs.iter().take(max) {
+        write!(out, "{}", dir.key).unwrap();
+        if !dir.direct.is_empty() {
+            let n = dir.direct.len();
+            write!(out, "  {n} {files} — ").unwrap();
+            if n <= 6 {
+                write!(out, "{}", dir.direct.join(", ")).unwrap();
+            } else {
+                write!(out, "{}, … +{}", dir.direct[..4].join(", "), n - 4).unwrap();
+            }
+        }
+        if !dir.subs.is_empty() {
+            let n = dir.subs.len();
+            let below = dir.below;
+            write!(out, "  ▸ {n} {subs} ({below} {files}): ").unwrap();
+            if n <= 6 {
+                write!(out, "{}", dir.subs.join("/, ")).unwrap();
+            } else {
+                write!(out, "{}/, … +{}", dir.subs[..4].join("/, "), n - 4).unwrap();
+            }
+            if n <= 6 {
+                out.push('/');
+            }
+        }
+        out.push('\n');
+    }
+    if dirs.len() > max {
+        let rest = dirs.len() - max;
+        out.push_str(&crate::tfl!(
+            lang,
+            "… +{rest} more folders (a deeper path, or --full)\n",
+            "… +{rest} további mappa (mélyebb út, vagy --full)\n"
+        ));
+    }
+    out
+}

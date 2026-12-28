@@ -95,6 +95,7 @@ impl FormatterRegistry {
         registry.register("api", Box::new(api::Api));
         registry.register("stats", Box::new(stats::Stats));
         registry.register("summary", Box::new(summary::Summary));
+        registry.register("layout", Box::new(summary::Layout));
         registry.register("json", Box::new(json::Json));
         registry.register("jsonl", Box::new(json::Jsonl));
         registry.register("method-index", Box::new(method_index::MethodIndex));
@@ -188,12 +189,25 @@ impl FormatterRegistry {
         rows: &[QueryResult],
         filter: &str,
         limit: Option<usize>,
+        tests: bool,
     ) -> Result<String> {
         let registry = Self::with_defaults();
         Ok(strings::Strings {
             filter: filter.to_owned(),
             limit,
+            skip_tests: !tests,
         }
         .format(rows, registry.lang))
+    }
+
+    /// A `layout` nézet (`--format layout --depth N`): a mappák az első `depth` szintig; `full`: sor-korlát nélkül.
+    pub fn format_layout(rows: &[QueryResult], depth: usize, full: bool) -> String {
+        let registry = Self::with_defaults();
+        let max = if full {
+            usize::MAX
+        } else {
+            summary::LAYOUT_MAX
+        };
+        summary::layout(rows, registry.lang, depth, max)
     }
 }

@@ -15,9 +15,10 @@ use super::vue::{Problem, check_html, check_script_file, check_vue, is_html_file
 pub fn rel(root: &Path, file: &str) -> GenResult<String> {
     let outside = || {
         GenError::new(crate::tf!(
-            "{} is outside the project",
-            "{} a projekten kívül van",
-            file
+            "{} is outside the project (root: {}); to write under another root use --project <dir> (MCP: project)",
+            "{} a projekten kívül van (gyökér: {}); másik gyökérhez használd: --project <mappa> (MCP: project)",
+            file,
+            root.display()
         ))
     };
     let path = Path::new(file);

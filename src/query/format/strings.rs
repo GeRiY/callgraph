@@ -9,6 +9,8 @@ pub struct Strings {
     pub filter: String,
     /// Kért korlát (`--limit N` / MCP `limit`): fájlonként és összesen ennyi találat; `None` = az alapértelmezett.
     pub limit: Option<usize>,
+    /// Tesztfájlok találatainak kihagyása (számláló sorral); `--tests` / `--full` kapcsolja ki.
+    pub skip_tests: bool,
 }
 
 /// Alapértelmezett korlát: legfeljebb ennyi találat fájlonként, illetve összesen (a `--full` korlát nélkül).
@@ -35,6 +37,14 @@ impl Hit {
 
 /// A minta regex-jelzői: ha ezek valamelyike benne van, a minta kis-/nagybetű-független regex (a `.` nem jelző).
 const REGEX_META: [char; 12] = ['|', '^', '$', '(', ')', '[', ']', '\\', '*', '+', '?', '{'];
+
+/// Tesztfájl-e (`locate::rank::is_test_path`, kiegészítve a Rust `tests.rs` / `tests_*.rs` modulfájlokkal).
+fn is_test_file(path: &str) -> bool {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    crate::locate::rank::is_test_path(path)
+        || name == "tests.rs"
+        || (name.starts_with("tests_") && name.ends_with(".rs"))
+}
 
 /// Regex-nek szánt-e a minta (van benne a jelzők egyike).
 pub(crate) fn looks_like_regex(pattern: &str) -> bool {
@@ -378,7 +388,16 @@ fn digit_folds(hits: &[Hit], runs: &[Run]) -> Vec<Fold> {
 impl Formatter for Strings {
     fn format(&self, rows: &[QueryResult], lang: crate::i18n::Lang) -> String {
         let matcher = Matcher::new(&self.filter);
-        let hits = self.collect(&matcher, rows);
+        let all = self.collect(&matcher, rows);
+        // alapból a tesztfájlok találatai kimaradnak (egy számláló sor jelzi); `--full` / `--tests`: mind. Ha
+        // minden találat tesztfájlban van, azok maradnak (a kérdező nyilván ott keres)
+        let everything = rows.iter().any(|row| row.std_calls);
+        let (hits, in_tests): (Vec<Hit>, Vec<Hit>) =
+            if self.skip_tests && !everything && !all.iter().all(|hit| is_test_file(&hit.file)) {
+                all.into_iter().partition(|hit| !is_test_file(&hit.file))
+            } else {
+                (all, Vec::new())
+            };
         // érvénytelen regex: szó szerint kerestünk, egy sor tippel a végén
         let invalid = if matcher.invalid {
             crate::query::hint::invalid_strings_regex(lang)
@@ -483,6 +502,16 @@ impl Formatter for Strings {
                 lang,
                 "… {rest} more matches (narrow the pattern, or full=true)\n",
                 "… még {rest} találat (szűkítsd a mintát, vagy full=true)\n"
+            ));
+        }
+        if !in_tests.is_empty() {
+            let files: std::collections::HashSet<&str> =
+                in_tests.iter().map(|hit| hit.file.as_str()).collect();
+            let (n, m) = (in_tests.len(), files.len());
+            out.push_str(&ltf!(
+                lang,
+                "(tests: {n} hits in {m} files — add --tests)\n",
+                "(tesztek: {n} találat {m} fájlban — add --tests)\n"
             ));
         }
         out.push_str(invalid);

@@ -2085,3 +2085,44 @@ fn a_name_used_only_as_a_static_call_stays_ambiguous() {
     assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
     assert!(out.warnings[0].contains("Request"), "{:?}", out.warnings);
 }
+
+/// Az `undo <fájl>` az épp létrehozott fájlt törli (a napló alapján); egy későbbi mentés után a napló lejár.
+#[test]
+fn undo_of_a_file_the_last_write_created_deletes_it() {
+    use super::command::{EditCommand, Undo, WriteNew};
+    let fs = MemFs::with(&[("app/A.php", "x")]);
+    let clock = FixedClock(Cell::new(T0));
+    let e = env(&fs, &clock);
+    let new = || WriteNew {
+        rel: "app/New.php".to_owned(),
+        text: "<?php\n".to_owned(),
+    };
+    let undo = || Undo {
+        rel: Some("app/New.php".to_owned()),
+    };
+    new().execute(e).unwrap();
+    assert!(fs.get("app/New.php").is_some());
+    let message = undo().execute(e).unwrap();
+    assert!(message.contains("app/New.php"), "{message}");
+    assert!(fs.get("app/New.php").is_none());
+    // nincs mit újra visszavonni
+    assert!(undo().execute(e).is_err());
+    // egy későbbi szerkesztés (új mentés) után a naplóra már nem támaszkodunk
+    new().execute(e).unwrap();
+    clock.0.set(T0 + 10);
+    Backups::new(e).save("app/A.php", "x").unwrap();
+    assert!(undo().execute(e).is_err());
+    assert!(fs.get("app/New.php").is_some());
+}
+
+/// A gyökéren kívüli út hibája megmondja a gyökeret és a másik gyökér kapcsolóját.
+#[test]
+fn a_path_outside_the_root_names_the_root_and_the_project_switch() {
+    let error = super::target::rel(Path::new("/p"), "/elsewhere/x.php").unwrap_err();
+    let text = error.to_string();
+    assert!(
+        text.contains("/elsewhere/x.php") && text.contains("/p"),
+        "{text}"
+    );
+    assert!(text.contains("--project"), "{text}");
+}

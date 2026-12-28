@@ -38,6 +38,10 @@ use rank::{FileMatch, rank};
 use terms::{Term, TermKind, drop_stopwords, is_verb_uri};
 
 // a projekt fájljainak forrása: a `uses` csomag-használat is ezen át járja be a projekt-gráfot
+
+/// A `.gitignore` miatt kihagyott, névre egyező fájlok: a kiírtak és az összes (a maradék `+N`) felső korlátja.
+const IGNORED_SHOWN: usize = 5;
+const IGNORED_FOUND: usize = 50;
 pub(crate) use source::ProjectSource;
 
 /// A kiindulópont-kereső egy projekt-gyökérre.
@@ -213,11 +217,68 @@ impl Locator {
             ignored: &ignored,
         };
         text.push_str(&report.render());
+        // a találat nélküli kifejezés fájlnévként a `.gitignore` által kizárt fájlokon: nem indexeltek (nem rangsorolt), de
+        // az `outline <mappa>` listázza őket — egy sor jelzi, hol vannak
+        let hit: Vec<usize> = ranked.iter().flat_map(FileMatch::terms).collect();
+        let skipped = self.ignored_by_name(&terms, &hit);
+        if !skipped.is_empty() {
+            let shown = skipped
+                .iter()
+                .take(IGNORED_SHOWN)
+                .cloned()
+                .collect::<Vec<_>>();
+            let rest = skipped.len().saturating_sub(IGNORED_SHOWN);
+            let list = shown.join(", ");
+            text.push_str(&crate::tf!(
+                "(not indexed, ignored by .gitignore: {list})\n",
+                "(nem indexelt, a .gitignore kizárja: {list})\n"
+            ));
+            if rest > 0 {
+                text.push_str(&crate::tf!("  … +{rest} more\n", "  … +{rest} további\n"));
+            }
+        }
         text.push_str(&crate::query::format::parse_trailer(
             &issues,
             crate::i18n::lang(),
         ));
         Ok((text, issues.len()))
+    }
+
+    /// A `.gitignore` miatt nem indexelt fájlok, amelyek nevében szerepel egy találat nélküli kifejezés (a bejárás
+    /// csak ilyen kifejezésnél indul; a gyökérhez relatív utak, legfeljebb `IGNORED_FOUND`).
+    fn ignored_by_name(&self, terms: &[Term], hit: &[usize]) -> Vec<String> {
+        let missing: Vec<&str> = terms
+            .iter()
+            .enumerate()
+            .filter(|(at, term)| term.kind == TermKind::Name && !hit.contains(at))
+            .map(|(_, term)| term.lower.as_str())
+            .filter(|lower| !lower.is_empty())
+            .collect();
+        if missing.is_empty() {
+            return Vec::new();
+        }
+        let registry = self.analyzer.registry();
+        let walk = |gitignore: bool| {
+            crate::io::FileWalker::for_registry(registry)
+                .with_gitignore(gitignore)
+                .collect(std::slice::from_ref(&self.root), &mut |_| {})
+        };
+        let indexed: std::collections::HashSet<PathBuf> = walk(true).into_iter().collect();
+        let mut found: Vec<String> = walk(false)
+            .into_iter()
+            .filter(|path| !indexed.contains(path))
+            .filter(|path| {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                missing.iter().any(|lower| name.contains(lower))
+            })
+            .map(|path| self.relative(&path))
+            .collect();
+        found.sort();
+        found.truncate(IGNORED_FOUND);
+        found
     }
 
     /// Az út a gyökérhez képest (a fájlnév- és út-egyezéshez).
