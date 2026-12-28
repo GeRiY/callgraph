@@ -18,7 +18,7 @@ use super::text::snippet;
 use super::{Item, Kind};
 use crate::analysis::Analyzer;
 use crate::field::rel_path;
-use crate::index::{TypeHierarchy, normalize_type, plain_name, same_type};
+use crate::index::{PhpWiring, TypeHierarchy, normalize_type, plain_name, same_type};
 use crate::locate::ProjectSource;
 use crate::model::FileGraph;
 
@@ -444,6 +444,20 @@ fn collect(root: &Path, files: &[PhpFile<'_>], input: &str) -> Option<Found> {
     let hits = |keys: &[String]| keys.iter().any(|key| target_keys.contains(key.as_str()));
     let hierarchy = TypeHierarchy::from_graphs(files.iter().map(|(_, graph)| *graph));
     let configs = config::load_all(root);
+    // a szolgáltatók bekötései (a `$bindings` tömb és a bind-hívások): a bind-sor megmondja a konkrét osztályt
+    let records: Vec<(&str, &FileGraph)> = files
+        .iter()
+        .map(|(rel, graph)| (rel.as_str(), *graph))
+        .collect();
+    let wiring = PhpWiring::of_bindings(&records, &|rel| {
+        std::fs::read_to_string(root.join(rel)).ok()
+    });
+    let binding_at = |rel: &str, line: u32| {
+        wiring
+            .bindings()
+            .iter()
+            .find(|b| b.site.1 == line && b.site.0 == rel)
+    };
     let mut lines = Lines::default();
     let mut items: Vec<Item> = Vec::new();
     // amire van `new` / `::class` / statikus hívás / konfig-érték / típusjelzés (a konténer ebből példányosít)
@@ -530,7 +544,10 @@ fn collect(root: &Path, files: &[PhpFile<'_>], input: &str) -> Option<Found> {
             });
             let kind = match call.kind.as_str() {
                 "class_ref" => {
-                    if tagging.is_some() || binders.contains(&(call.caller.as_deref(), call.line)) {
+                    if tagging.is_some()
+                        || binders.contains(&(call.caller.as_deref(), call.line))
+                        || binding_at(rel, call.line).is_some()
+                    {
                         Kind::Bind
                     } else {
                         Kind::Static
@@ -550,12 +567,28 @@ fn collect(root: &Path, files: &[PhpFile<'_>], input: &str) -> Option<Found> {
                 continue;
             }
             let source = lines.snippet(root, rel, call.line);
+            let mut text = match tagging {
+                Some(tagging) => tagging.text(source),
+                None => source,
+            };
+            // az absztrakció bind-sora: a feloldott konkrét osztály (`⇒ StripeGateway`), ha a sor nem mondja
+            if matches!(kind, Kind::Bind)
+                && tagging.is_none()
+                && let Some(binding) = binding_at(rel, call.line)
+                && !binding.dynamic
+                && let Some(concrete) = &binding.concrete_key
+                && hits(&[normalize_type(&binding.abstract_key)])
+                && !text.contains(plain_name(concrete))
+            {
+                text.push_str(&format!(
+                    " ⇒ {}{}",
+                    plain_name(concrete),
+                    binding.kind.label()
+                ));
+            }
             items.push(Item {
                 kind,
-                text: match tagging {
-                    Some(tagging) => tagging.text(source),
-                    None => source,
-                },
+                text,
                 file: rel.clone(),
                 line: call.line,
                 unsure: false,

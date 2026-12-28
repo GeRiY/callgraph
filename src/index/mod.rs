@@ -26,4 +26,4 @@ pub(crate) use query::Uncertain;
 pub(crate) use query::symbol_key;
 pub(crate) use returns::ReturnTable;
 pub(crate) use uncertain::{UNKNOWN_RECEIVER, pattern_name, target_matches, uncertain_match};
-pub(crate) use wiring::{Link, LinkKind, Listener, PhpWiring};
+pub(crate) use wiring::{Link, LinkKind, Listener, PhpWiring, provider_label};

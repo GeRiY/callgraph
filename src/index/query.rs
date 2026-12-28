@@ -129,6 +129,9 @@ pub(crate) struct CallerIndex {
     /// A csak név szerint hívó (`guessable`, feloldatlan) élek a cél puszta neve szerint, az `edges` sorrendjében —
     /// a mély bejárás név szerinti szülő-jelöltjei. Az első `parents_of_with_skips` hívás építi.
     by_bare: OnceLock<HashMap<String, Vec<u32>>>,
+    /// Normalizált absztrakció-kulcs → (a szolgáltató-bekötés konkrét osztálya, a bekötés helye `AppServiceProvider L23`):
+    /// az interfészen át illesztett hívó csak a bekötött osztályé biztos.
+    narrowed: HashMap<String, (String, String)>,
 }
 
 /// Az él indexe 32 biten (az élek száma a memória miatt messze ez alatt marad).
@@ -379,6 +382,18 @@ impl CallerIndex {
             }
         }
         let callbacks = link_callbacks(&edges, &hierarchy);
+        let narrowed: HashMap<String, (String, String)> = wiring
+            .narrowing()
+            .filter_map(|(key, binding)| {
+                Some((
+                    key.to_owned(),
+                    (
+                        binding.concrete_key.clone()?,
+                        super::wiring::provider_label(&binding.site.0, binding.site.1),
+                    ),
+                ))
+            })
+            .collect();
         Self {
             edges,
             reverse,
@@ -387,6 +402,7 @@ impl CallerIndex {
             callbacks,
             shapes,
             by_bare: OnceLock::new(),
+            narrowed,
         }
     }
 
@@ -723,6 +739,18 @@ impl CallerIndex {
         rows
     }
 
+    /// A cél (`Ns\Interfész::metódus`) szolgáltató-bekötése: (a bekötött osztály azonos metódusa `Ns\Konkrét::metódus`
+    /// alakban, a bekötés helye). Nincs bekötés: `None`.
+    fn binding_of(&self, target: &str) -> Option<(String, &str)> {
+        if self.narrowed.is_empty() {
+            return None;
+        }
+        let (ty, method) = target.rsplit_once("::")?;
+        let (concrete, place) = self.narrowed.get(&normalize(ty))?;
+        Some((format!("{concrete}::{method}"), place))
+    }
+
+    /// A minta hívói `depth` szintig, találgatás nélkül.
     pub fn callers(&self, pattern: &str, depth: usize) -> Result<Vec<CallerRow>> {
         self.callers_with_guess(pattern, depth, false)
     }
@@ -804,11 +832,21 @@ impl CallerIndex {
                 let label = via
                     .via(&edge.row.target)
                     .or_else(|| own_target(edge).and_then(|o| via.via(o)))?;
+                // a szolgáltató-bekötés szerint az interfész más osztályra van kötve: a hívás csak találgatás (`?`)
+                let (label, guessed) = match self.binding_of(&edge.row.target) {
+                    Some((concrete, place))
+                        if is_match(&concrete) || via.via(&concrete).is_some() =>
+                    {
+                        (format!("{label} · binding {place}"), false)
+                    }
+                    Some(_) => (label.to_owned(), true),
+                    None => (label.to_owned(), false),
+                };
                 Some(Hit {
                     at: index_of(at),
                     via: Some(Arc::from(label)),
-                    guessed: false,
-                    tainted: false,
+                    guessed,
+                    tainted: guessed,
                 })
             }));
         }
@@ -831,9 +869,10 @@ impl CallerIndex {
         let mut demoted: Vec<CallerRow> = Vec::new();
         if let Some(judge) = judge {
             front.retain(|hit| match judge(&self.edges[hit.at as usize]) {
-                Verdict::Certain => true,
+                // a szolgáltató-bekötés szerint máshová kötött interfész-hívás (`guessed`) nem biztos hívó
+                Verdict::Certain if !hit.guessed => true,
                 Verdict::Skip => false,
-                Verdict::Uncertain => {
+                Verdict::Certain | Verdict::Uncertain => {
                     let mut row = self.row_of(hit, 1);
                     row.guessed = true;
                     demoted.push(row);

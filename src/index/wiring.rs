@@ -13,10 +13,10 @@
 //! annak a route-nak a controller-akcióját hívja, amelyre az ige és az URI illik (`…::laravel::ClientRequest`); a
 //! route-tábla ugyanaz, mint a `trace route:` táblája (csoport-előtagok, a `routes/api.php` `/api`-ja).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use super::hierarchy::TypeHierarchy;
+use super::hierarchy::{TypeHierarchy, normalize};
 use super::returns::{ReturnTable, relation_link};
 use crate::model::{Call, FileGraph};
 use crate::packages::frameworks::laravel::{Action, ClientRequest, Route, wayfinder};
@@ -142,6 +142,53 @@ pub(crate) struct Observer {
     pub via: String,
 }
 
+/// A konténer-bekötés fajtája.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BindKind {
+    Bind,
+    Singleton,
+    Scoped,
+    /// `instance(A::class, $obj)`: kész példány — a bekötés mindig dinamikus.
+    Instance,
+}
+
+/// Egy szolgáltató (service provider) konténer-bekötése: az absztrakció és a konkrét osztály.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Binding {
+    /// Az absztrakció (interfész / absztrakt osztály) teljes neve.
+    pub abstract_key: String,
+    /// A konkrét osztály teljes neve; `None`: dinamikus (a bekötésből nem derül ki).
+    pub concrete_key: Option<String>,
+    /// Kontextuális bekötés (`when(X)->needs(A)->give(B)`) osztálya; ma mindig `None`.
+    pub context: Option<String>,
+    pub kind: BindKind,
+    /// A bekötés helye: (a szolgáltató fájlja, sor).
+    pub site: (String, u32),
+    /// A konkrét osztály nem derül ki (`->driver()`-es vagy elágazó closure, `instance`).
+    pub dynamic: bool,
+    /// A szolgáltató osztály teljes neve.
+    pub provider: String,
+}
+
+impl BindKind {
+    /// A `--uses` bind-sor jelölése: a sima `bind` jelöletlen.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Bind => "",
+            Self::Singleton => " (singleton)",
+            Self::Scoped => " (scoped)",
+            Self::Instance => " (instance)",
+        }
+    }
+}
+
+/// A szolgáltató rövid neve (a fájlnévből: `app/Providers/AppServiceProvider.php` → `AppServiceProvider`) és a
+/// bekötés sora: `AppServiceProvider L23`.
+pub(crate) fn provider_label(file: &str, line: u32) -> String {
+    let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    let stem = name.strip_suffix(".php").unwrap_or(name);
+    format!("{stem} L{line}")
+}
 #[derive(Debug, Default)]
 struct ClassInfo {
     methods: BTreeSet<String>,
@@ -163,6 +210,10 @@ pub(crate) struct PhpWiring {
     observers: Vec<Observer>,
     links: Vec<Link>,
     http: Vec<HttpLink>,
+    /// A szolgáltatók bekötései, a szolgáltatók és a sorok sorrendjében.
+    bindings: Vec<Binding>,
+    /// Normalizált absztrakció-kulcs → az egyetlen, nem dinamikus bekötése (`bindings` indexe).
+    bound: HashMap<String, usize>,
 }
 
 impl PhpWiring {
@@ -184,6 +235,7 @@ impl PhpWiring {
         wiring.collect_routes(&php, &classes);
         wiring.collect_wayfinder(records, &classes);
         wiring.collect_http(records, &classes);
+        wiring.collect_bindings(&php, &|path| std::fs::read_to_string(path).ok());
         wiring
     }
 
@@ -275,6 +327,110 @@ impl PhpWiring {
     /// A kliens-oldali HTTP-kérések a route-jukkal (a bizonytalan egyezések is).
     pub(crate) fn http_links(&self) -> &[HttpLink] {
         &self.http
+    }
+
+    /// A szolgáltatók konténer-bekötései (a regisztrált szolgáltatókéi), sorrendben: a későbbi felülír.
+    pub(crate) fn bindings(&self) -> &[Binding] {
+        &self.bindings
+    }
+
+    /// Az absztrakció (normalizált kulcs) egyetlen, nem dinamikus bekötése: (a `bindings` indexe, a bekötés). Nincs,
+    /// ha nincs bekötve, dinamikus (closure, `instance`), vagy a szolgáltatók más-más konkrét osztályra kötik.
+    pub(crate) fn bound(&self, abstract_key: &str) -> Option<(usize, &Binding)> {
+        let at = *self.bound.get(abstract_key)?;
+        Some((at, &self.bindings[at]))
+    }
+
+    /// A szűkítő (egyetlen, nem dinamikus) bekötések: (normalizált absztrakció-kulcs, a bekötés).
+    pub(crate) fn narrowing(&self) -> impl Iterator<Item = (&str, &Binding)> {
+        self.bound
+            .iter()
+            .map(|(key, &at)| (key.as_str(), &self.bindings[at]))
+    }
+
+    /// Csak a konténer-bekötések: a `--uses` ezzel építi a táblát. `read`: a fájl forrása.
+    pub(crate) fn of_bindings(
+        php: &[(&str, &FileGraph)],
+        read: &dyn Fn(&str) -> Option<String>,
+    ) -> Self {
+        let mut wiring = Self::default();
+        wiring.collect_bindings(php, read);
+        wiring
+    }
+
+    /// A szolgáltatók bekötései (`$bindings` / `$singletons` tömb, `bind` / `singleton` / `scoped` / `instance`
+    /// hívás). Csak a regisztrált szolgáltató számít, ha a regisztráló lista látszik (`config/app.php`,
+    /// `bootstrap/providers.php`); a hívások sorait a fájl forrása adja (`read`), mert a gráfban nincs hívás-vég.
+    fn collect_bindings(
+        &mut self,
+        php: &[(&str, &FileGraph)],
+        read: &dyn Fn(&str) -> Option<String>,
+    ) {
+        let mut found: Vec<Binding> = Vec::new();
+        for &(path, graph) in php {
+            let containers = provider_containers(path, graph);
+            if containers.is_empty() {
+                continue;
+            }
+            let calls = graph.calls.iter().any(|c| binder_of(c).is_some());
+            let arrays = graph
+                .properties
+                .iter()
+                .any(|p| matches!(p.name.as_str(), "bindings" | "singletons"));
+            if !calls && !arrays {
+                continue;
+            }
+            let text = if calls { read(path) } else { None };
+            provider_bindings(path, graph, &containers, text.as_deref(), &mut found);
+        }
+        if found.is_empty() {
+            return;
+        }
+        match registered_providers(php) {
+            Some(list) => {
+                found.retain(|b| list.contains(&b.provider));
+                found.sort_by_key(|b| (list.iter().position(|p| *p == b.provider), b.site.1));
+            }
+            None => found.sort_by(|a, b| {
+                (&a.site.0, &a.provider, a.site.1).cmp(&(&b.site.0, &b.provider, b.site.1))
+            }),
+        }
+        let mut by_abstract: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (at, binding) in found.iter().enumerate() {
+            if binding.context.is_none() {
+                by_abstract
+                    .entry(normalize(&binding.abstract_key))
+                    .or_default()
+                    .push(at);
+            }
+        }
+        for (key, list) in by_abstract {
+            // szolgáltatónként az utolsó bekötés számít (a későbbi felülír)
+            let mut last: Vec<usize> = Vec::new();
+            for &at in &list {
+                match last
+                    .iter_mut()
+                    .find(|slot| found[**slot].provider == found[at].provider)
+                {
+                    Some(slot) => *slot = at,
+                    None => last.push(at),
+                }
+            }
+            if last.iter().any(|&at| found[at].dynamic) {
+                continue;
+            }
+            let concretes: BTreeSet<String> = last
+                .iter()
+                .filter_map(|&at| found[at].concrete_key.as_deref().map(normalize))
+                .collect();
+            // két szolgáltató két különböző konkrét osztályra: nem egyértelmű
+            if concretes.len() == 1
+                && let Some(&at) = last.last()
+            {
+                self.bound.insert(key, at);
+            }
+        }
+        self.bindings = found;
     }
 
     /// A JS / Vue fájlok és a PHP tesztfájlok (`$this->get('/x')`) HTTP-kérései a projekt route-táblájára illesztve.
@@ -1200,5 +1356,343 @@ fn listen_property(
     }
 }
 
+/// A `Providers` mappában álló fájl összes osztálya, máshol a `ServiceProvider`-ből származóké (nevek).
+fn provider_containers(path: &str, graph: &FileGraph) -> Vec<String> {
+    let unix = path.replace('\\', "/");
+    let by_path = unix.contains("app/Providers/");
+    graph
+        .containers
+        .iter()
+        .filter(|c| {
+            c.kind == "class"
+                && (by_path
+                    || c.extends
+                        .iter()
+                        .flatten()
+                        .any(|parent| parent.ends_with("ServiceProvider")))
+        })
+        .map(|c| c.name.clone())
+        .collect()
+}
+
+/// A konténer-bekötő hívás fajtája: `->bind|singleton|scoped(…)` (és `…If`), `->instance(…)` az `app` / `$app` /
+/// `$this->app` fogadón, vagy az `App::` homlokzaton.
+fn binder_of(call: &Call) -> Option<BindKind> {
+    let facade = match call.kind.as_str() {
+        "method_call" | "nullsafe_method_call" => false,
+        "static_call" => true,
+        _ => return None,
+    };
+    let name = call.target.rsplit("::").next().unwrap_or(&call.target);
+    let kind = match name.to_ascii_lowercase().as_str() {
+        "bind" | "bindif" => BindKind::Bind,
+        "singleton" | "singletonif" => BindKind::Singleton,
+        "scoped" | "scopedif" => BindKind::Scoped,
+        "instance" => BindKind::Instance,
+        _ => return None,
+    };
+    let on_app = if facade {
+        let target = call.resolved.as_deref().unwrap_or(&call.target);
+        target
+            .rsplit_once("::")
+            .is_some_and(|(class, _)| class.rsplit('\\').next() == Some("App"))
+    } else {
+        call.on
+            .as_deref()
+            .is_none_or(|on| on.to_ascii_lowercase().contains("app"))
+    };
+    on_app.then_some(kind)
+}
+
+/// Az `X::class` hivatkozás teljes neve; a `[X::class, 'm']` (`X::m`) nem osztály-hivatkozás.
+fn ref_name(graph: &FileGraph, call: &Call) -> Option<String> {
+    if call.target.contains("::") && call.resolved.is_none() {
+        return None;
+    }
+    let name = match call.resolved.as_deref() {
+        Some(resolved) => resolved.trim_start_matches('\\').to_owned(),
+        None => resolve(graph, &call.target),
+    };
+    (!name.contains("::")).then_some(name)
+}
+
+/// A regisztrált szolgáltatók, sorrendben: `config/app.php`, `bootstrap/providers.php`, `bootstrap/app.php`
+/// osztály-hivatkozásai és az `->register(X::class)` hívások. `None`, ha a lista nem látszik (egyik fájl sincs, vagy
+/// nincs benne szolgáltató): akkor minden szolgáltató számít.
+fn registered_providers(php: &[(&str, &FileGraph)]) -> Option<Vec<String>> {
+    let mut list: Vec<String> = Vec::new();
+    let mut listed = false;
+    for &(path, graph) in php {
+        let unix = path.replace('\\', "/");
+        let listing = [
+            "config/app.php",
+            "bootstrap/providers.php",
+            "bootstrap/app.php",
+        ]
+        .iter()
+        .any(|file| unix == *file || unix.ends_with(&format!("/{file}")));
+        let registers: HashSet<(Option<&str>, Option<&str>, u32)> = graph
+            .calls
+            .iter()
+            .filter(|c| {
+                c.kind == "method_call"
+                    && c.target.eq_ignore_ascii_case("register")
+                    && c.on
+                        .as_deref()
+                        .is_none_or(|on| on.to_ascii_lowercase().contains("app"))
+            })
+            .map(|c| (c.container.as_deref(), c.caller.as_deref(), c.line))
+            .collect();
+        for call in graph.calls.iter().filter(|c| c.kind == "class_ref") {
+            let by_register =
+                registers.contains(&(call.container.as_deref(), call.caller.as_deref(), call.line));
+            if !listing && !by_register {
+                continue;
+            }
+            let Some(name) = ref_name(graph, call) else {
+                continue;
+            };
+            listed |= listing && name.contains("Provider");
+            if !list.contains(&name) {
+                list.push(name);
+            }
+        }
+    }
+    listed.then_some(list)
+}
+
+/// Egy szolgáltató-fájl bekötései: a `$bindings` / `$singletons` tömb (a `class_ref`-ek párban, a property és a
+/// következő tag között), és a bind-hívások. `text`: a fájl forrása (a hívás sor-tartományához és az első
+/// argumentum sztring-voltához); nélküle a hívás csak a saját sora.
+fn provider_bindings(
+    path: &str,
+    graph: &FileGraph,
+    containers: &[String],
+    text: Option<&str>,
+    out: &mut Vec<Binding>,
+) {
+    let namespace = graph.namespace.as_deref().unwrap_or("");
+    let own = |container: Option<&str>| container.filter(|c| containers.iter().any(|x| x == c));
+    for prop in &graph.properties {
+        let kind = match prop.name.as_str() {
+            "bindings" => BindKind::Bind,
+            "singletons" => BindKind::Singleton,
+            _ => continue,
+        };
+        let Some(container) = own(prop.container.as_deref()) else {
+            continue;
+        };
+        // a tömb a következő tag soráig tart
+        let end = graph
+            .properties
+            .iter()
+            .filter(|p| p.container.as_deref() == Some(container))
+            .map(|p| p.line)
+            .chain(
+                graph
+                    .methods
+                    .iter()
+                    .filter(|m| m.container.as_deref() == Some(container))
+                    .map(|m| m.line),
+            )
+            .filter(|&line| line > prop.line)
+            .min()
+            .unwrap_or(u32::MAX);
+        let refs: Vec<(u32, String)> = graph
+            .calls
+            .iter()
+            .filter(|c| {
+                c.kind == "class_ref"
+                    && c.caller.as_deref() == Some("__top__")
+                    && c.container.as_deref() == Some(container)
+                    && (prop.line..end).contains(&c.line)
+            })
+            .filter_map(|c| Some((c.line, ref_name(graph, c)?)))
+            .collect();
+        for pair in refs.chunks_exact(2) {
+            out.push(Binding {
+                abstract_key: pair[0].1.clone(),
+                concrete_key: Some(pair[1].1.clone()),
+                context: None,
+                kind,
+                site: (path.to_owned(), pair[0].0),
+                dynamic: false,
+                provider: qualify(namespace, container),
+            });
+        }
+    }
+    let lines: Vec<&str> = text.map(|t| t.lines().collect()).unwrap_or_default();
+    for call in &graph.calls {
+        let Some(kind) = binder_of(call) else {
+            continue;
+        };
+        let Some(container) = own(call.container.as_deref()) else {
+            continue;
+        };
+        let name = call
+            .target
+            .rsplit("::")
+            .next()
+            .unwrap_or(&call.target)
+            .to_ascii_lowercase();
+        // a sztring-kulcsú bekötés (`bind('mailer', …)`) nem osztály-absztrakció
+        if first_argument_is_string(&lines, call.line, &name) {
+            continue;
+        }
+        let end = if lines.is_empty() {
+            call.line
+        } else {
+            call_end(&lines, call.line, &name)
+        };
+        let refs: Vec<String> = graph
+            .calls
+            .iter()
+            .filter(|c| {
+                c.kind == "class_ref"
+                    && c.container.as_deref() == Some(container)
+                    && c.caller == call.caller
+                    && (call.line..=end).contains(&c.line)
+            })
+            .filter_map(|c| ref_name(graph, c))
+            .collect();
+        let (abstract_key, concrete) = match (kind, refs.as_slice()) {
+            (_, []) => continue,
+            (BindKind::Instance, [first, ..]) => (first.clone(), None),
+            (_, [first, second]) => (first.clone(), Some(second.clone())),
+            (_, [first]) => match closure_concrete(graph, call, end) {
+                Some(concrete) => (first.clone(), concrete),
+                // `bind(A::class)`: önmagára köt, nincs mit szűkíteni
+                None => continue,
+            },
+            (_, [first, ..]) => (first.clone(), None),
+        };
+        out.push(Binding {
+            abstract_key,
+            dynamic: concrete.is_none(),
+            concrete_key: concrete,
+            context: None,
+            kind,
+            site: (path.to_owned(), call.line),
+            provider: qualify(namespace, container),
+        });
+    }
+}
+
+/// A bekötő hívás closure-argumentumának konkrét osztálya. `None`: nincs closure az argumentumok közt;
+/// `Some(None)`: dinamikus (több vagy nincs `new`, elágazás, beágyazott closure, `->driver()` jellegű hívás);
+/// `Some(Some(B))`: a closure törzse pontosan egy `new B(…)` (vagy egy `$app->make(B::class)` / `B::class`).
+fn closure_concrete(graph: &FileGraph, bind: &Call, end: u32) -> Option<Option<String>> {
+    let closure = graph.methods.iter().find(|m| {
+        m.kind.as_deref() == Some("closure")
+            && m.container == bind.container
+            && (bind.line..=end).contains(&m.line)
+            && graph
+                .closure_of(m.container.as_deref(), &m.name)
+                .is_some_and(|meta| Some(meta.enclosing.as_str()) == bind.caller.as_deref())
+    })?;
+    let own: Vec<&Call> = graph
+        .calls
+        .iter()
+        .filter(|c| {
+            c.container == bind.container && c.caller.as_deref() == Some(closure.name.as_str())
+        })
+        .collect();
+    let complex = own.iter().any(|c| c.kind == "closure" || foreign_call(c))
+        || graph.control_flow.iter().any(|f| {
+            f.container == bind.container && f.caller.as_deref() == Some(closure.name.as_str())
+        });
+    let names = |kind: &str| -> BTreeSet<String> {
+        own.iter()
+            .filter(|c| c.kind == kind)
+            .filter_map(|c| ref_name(graph, c))
+            .collect()
+    };
+    let (created, referenced) = (names("new"), names("class_ref"));
+    Some(match (complex, created.len(), referenced.len()) {
+        (false, 1, _) => created.into_iter().next(),
+        (false, 0, 1) => referenced.into_iter().next(),
+        _ => None,
+    })
+}
+
+/// A closure-törzs olyan metódus- / statikus hívása, amely nem a konténer feloldása (`make`, `get`, `resolve`):
+/// az eredmény nem biztos, hogy a hivatkozott osztály.
+fn foreign_call(call: &Call) -> bool {
+    let name = call.target.rsplit("::").next().unwrap_or(&call.target);
+    let resolver = matches!(
+        name.to_ascii_lowercase().as_str(),
+        "make" | "makewith" | "get" | "resolve"
+    );
+    match call.kind.as_str() {
+        "method_call" | "nullsafe_method_call" => !resolver,
+        "static_call" => {
+            let target = call.resolved.as_deref().unwrap_or(&call.target);
+            let on_app = target
+                .rsplit_once("::")
+                .is_some_and(|(class, _)| class.rsplit('\\').next() == Some("App"));
+            !(resolver && on_app)
+        }
+        _ => false,
+    }
+}
+
+/// A `line` sorban kezdődő `name(` hívás első argumentuma sztring-literál-e (idézőjellel kezdődik).
+fn first_argument_is_string(lines: &[&str], line: u32, name: &str) -> bool {
+    let first = (line as usize).saturating_sub(1);
+    let Some(text) = lines.get(first) else {
+        return false;
+    };
+    let lower = text.to_ascii_lowercase();
+    let Some(open) = lower.find(&format!("{name}(")) else {
+        return false;
+    };
+    let rest = &text[open + name.len() + 1..];
+    std::iter::once(rest)
+        .chain(lines.iter().skip(first + 1).copied())
+        .flat_map(str::chars)
+        .find(|c| !c.is_whitespace())
+        .is_some_and(|c| c == '\'' || c == '"')
+}
+
+/// A `line` sorban kezdődő `name(…)` hívás utolsó sora (a zárójelek párosításával; a string-literálok zárójelei nem
+/// számítanak). Ha a hívás nem található vagy nem zárul le a korláton belül, a kezdősor.
+fn call_end(lines: &[&str], line: u32, name: &str) -> u32 {
+    const MAX_LINES: usize = 60;
+    let first = (line as usize).saturating_sub(1);
+    let Some(start) = lines.get(first).and_then(|text| {
+        text.to_ascii_lowercase()
+            .find(&format!("{name}("))
+            .map(|at| at + name.len())
+    }) else {
+        return line;
+    };
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    for (offset, text) in lines.iter().skip(first).take(MAX_LINES).enumerate() {
+        let from = if offset == 0 { start } else { 0 };
+        let mut escaped = false;
+        for c in text[from..].chars() {
+            match quote {
+                Some(_) if escaped => escaped = false,
+                Some(_) if c == '\\' => escaped = true,
+                Some(open) if c == open => quote = None,
+                Some(_) => {}
+                None if c == '\'' || c == '"' => quote = Some(c),
+                None if c == '(' => depth += 1,
+                None if c == ')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return line + offset as u32;
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+    line
+}
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_bindings;

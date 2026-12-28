@@ -396,7 +396,12 @@ fn wire_text(
         Some(3) => crate::tfl!(lang, "notification →", "értesítés →"),
         // interfész / szülő → megvalósítás
         None if edge.certainty == Certainty::Via => {
-            crate::tfl!(lang, "implementation →", "megvalósítás →")
+            // a szolgáltató-bekötés szűkítette az interfész-hívást: a bekötés helye a sorban
+            let binding = graph
+                .binding_text(from, edge)
+                .map(|place| crate::tfl!(lang, " via binding {place}", " bekötés: {place}"))
+                .unwrap_or_default();
+            crate::tfl!(lang, "implementation →{binding}", "megvalósítás →{binding}")
         }
         _ => return None,
     })

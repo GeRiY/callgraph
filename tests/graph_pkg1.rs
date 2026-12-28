@@ -185,3 +185,95 @@ fn the_layout_view_lists_folders_to_a_depth_with_counts() {
         "{out}"
     );
 }
+
+/// Egy kis Laravel-projekt: interfész, két megvalósítás, a `bind` a szolgáltatóban (12. sor), és a controller, amely az
+/// interfészen át hív. Az `extra` további fájlokat ad a projekthez.
+fn gateway_project(extra: &[(&str, &str)]) -> Project {
+    let gateway = |name: &str| {
+        format!(
+            "<?php\nnamespace App\\Gateways;\n\nuse App\\Contracts\\PaymentGateway;\n\nclass {name} implements PaymentGateway\n{{\n    public function charge(int $amount): bool\n    {{\n        return $amount > 0;\n    }}\n}}\n"
+        )
+    };
+    let stripe = gateway("StripeGateway");
+    let paypal = gateway("PaypalGateway");
+    let mut files: Vec<(&str, &str)> = vec![
+        (
+            "app/Contracts/PaymentGateway.php",
+            "<?php\nnamespace App\\Contracts;\n\ninterface PaymentGateway\n{\n    public function charge(int $amount): bool;\n}\n",
+        ),
+        ("app/Gateways/StripeGateway.php", &stripe),
+        ("app/Gateways/PaypalGateway.php", &paypal),
+        (
+            "app/Providers/AppServiceProvider.php",
+            "<?php\nnamespace App\\Providers;\n\nuse App\\Contracts\\PaymentGateway;\nuse App\\Gateways\\StripeGateway;\nuse Illuminate\\Support\\ServiceProvider;\n\nclass AppServiceProvider extends ServiceProvider\n{\n    public function register(): void\n    {\n        $this->app->bind(PaymentGateway::class, StripeGateway::class);\n    }\n}\n",
+        ),
+        (
+            "app/Http/Controllers/PayController.php",
+            "<?php\nnamespace App\\Http\\Controllers;\n\nuse App\\Contracts\\PaymentGateway;\n\nclass PayController\n{\n    public function __construct(private PaymentGateway $gateway) {}\n\n    public function pay(int $amount): bool\n    {\n        return $this->gateway->charge($amount);\n    }\n}\n",
+        ),
+    ];
+    files.extend_from_slice(extra);
+    Project::files(&files)
+}
+
+#[test]
+fn a_container_binding_narrows_the_interface_call_to_the_bound_implementation() {
+    let project = gateway_project(&[]);
+    // a bekötött megvalósítás hívója biztos, a bekötés helyével
+    let out = project.run(&["callers", "app/Gateways/StripeGateway.php::charge"]);
+    assert!(out.contains("PayController.php:12"), "{out}");
+    assert!(out.contains("binding AppServiceProvider L12"), "{out}");
+    // a másik megvalósításnál a hívó csak találgatás: nincs bekötés-jelölés
+    let out = project.run(&["callers", "app/Gateways/PaypalGateway.php::charge"]);
+    assert!(out.contains("PayController.php:12"), "{out}");
+    assert!(!out.contains("binding"), "{out}");
+    // az út a controllertől a bekötött megvalósításig: a szűkített ugrás jelölve
+    let out = project.run(&[
+        "trace",
+        "PayController::pay",
+        "--to",
+        "StripeGateway::charge",
+    ]);
+    assert!(out.contains("via binding AppServiceProvider L12"), "{out}");
+}
+
+#[test]
+fn an_unbound_or_dynamically_bound_interface_keeps_every_implementation_certain() {
+    // nincs szolgáltató: minden megvalósítás `via`, bekötés-jelölés nélkül
+    let project = Project::files(&[
+        (
+            "app/Contracts/PaymentGateway.php",
+            "<?php\nnamespace App\\Contracts;\n\ninterface PaymentGateway\n{\n    public function charge(int $amount): bool;\n}\n",
+        ),
+        (
+            "app/Gateways/StripeGateway.php",
+            "<?php\nnamespace App\\Gateways;\n\nuse App\\Contracts\\PaymentGateway;\n\nclass StripeGateway implements PaymentGateway\n{\n    public function charge(int $amount): bool\n    {\n        return true;\n    }\n}\n",
+        ),
+        (
+            "app/Http/Controllers/PayController.php",
+            "<?php\nnamespace App\\Http\\Controllers;\n\nuse App\\Contracts\\PaymentGateway;\n\nclass PayController\n{\n    public function __construct(private PaymentGateway $gateway) {}\n\n    public function pay(int $amount): bool\n    {\n        return $this->gateway->charge($amount);\n    }\n}\n",
+        ),
+    ]);
+    let out = project.run(&["callers", "app/Gateways/StripeGateway.php::charge"]);
+    assert!(out.contains("PayController.php:12"), "{out}");
+    assert!(!out.contains("binding"), "{out}");
+    // a closure-es (`->driver()`) bekötés dinamikus: ugyanígy nincs szűkítés
+    let project = gateway_project(&[(
+        "app/Providers/DriverServiceProvider.php",
+        "<?php\nnamespace App\\Providers;\n\nuse App\\Contracts\\PaymentGateway;\nuse App\\Gateways\\PaymentManager;\nuse Illuminate\\Support\\ServiceProvider;\n\nclass DriverServiceProvider extends ServiceProvider\n{\n    public function register(): void\n    {\n        $this->app->bind(PaymentGateway::class, fn ($app) => $app->make(PaymentManager::class)->driver('card'));\n    }\n}\n",
+    )]);
+    let out = project.run(&["callers", "app/Gateways/PaypalGateway.php::charge"]);
+    assert!(out.contains("PayController.php:12"), "{out}");
+    assert!(!out.contains("binding"), "{out}");
+}
+
+#[test]
+fn the_unbound_implementation_is_not_reported_dead_only_because_of_the_binding() {
+    let project = gateway_project(&[]);
+    // a `PaypalGateway::charge` hívója a controller (`?`-es él): nem halott
+    let out = project.run(&["show", "app", "--format", "unused", "--full"]);
+    assert!(
+        !out.contains("PaypalGateway::charge  app/Gateways/PaypalGateway.php:"),
+        "{out}"
+    );
+}

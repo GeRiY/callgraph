@@ -10,6 +10,7 @@
 //! import, a csomag-mappa vagy az egyedi név alapján. A kliens-oldali HTTP-kérés (`axios.post('/api/refunds')`) egy
 //! szintetikus útvonal-csomóponton (`POST /api/refunds`, a route sorában) át éri el a controller-akciót (`wire_http`).
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use crate::index::{
@@ -114,6 +115,8 @@ pub(crate) struct WireNote {
     pub event: Option<Box<str>>,
     /// A figyelő kifejezett regisztrációjának helye: (fájl sorszáma, sor); auto-felismert figyelőnél `None`.
     pub registered: Option<(u32, u32)>,
+    /// A szolgáltató bekötése, amely az interfész-hívást erre az élre szűkítette: (fájl sorszáma, sor).
+    pub binding: Option<(u32, u32)>,
 }
 
 /// A `WireNote` kulcsa: (hívó, hívott, hívási hely).
@@ -310,7 +313,8 @@ pub(crate) struct CallGraph {
     /// `back[back_offsets[n]..back_offsets[n + 1]]` a `n` hívói: (hívó, az él indexe a `fwd_edges`-ben).
     back_offsets: Vec<u32>,
     back: Vec<(NodeId, u32)>,
-    /// A bekötés-élek többlet-adata (csak ahol van: string-nevű event, kifejezett regisztráció helye).
+    /// A bekötés-élek többlet-adata (csak ahol van: string-nevű event, kifejezett regisztráció helye, a szolgáltató-
+    /// bekötés, amely az interfész-hívást szűkítette).
     wire_notes: HashMap<WireKey, WireNote>,
 }
 
@@ -380,6 +384,12 @@ impl CallGraph {
         self.wire_notes.get(&(from, edge.to, edge.call_site))
     }
 
+    /// A szolgáltató-bekötés helye az élen: `AppServiceProvider L23`, ha az interfész-hívás a bekötés miatt szűkült.
+    pub(crate) fn binding_text(&self, from: NodeId, edge: &Edge) -> Option<String> {
+        let (file, line) = self.wire_note(from, edge)?.binding?;
+        Some(crate::index::provider_label(self.file(file), line))
+    }
+
     /// A csomópont hívói: (hívó, az él — `to` a csomópont maga).
     pub(crate) fn callers(&self, node: NodeId) -> impl Iterator<Item = (NodeId, &Edge)> {
         let from = self.back_offsets[node.at()] as usize;
@@ -441,6 +451,9 @@ struct Builder<'a> {
     config_index: Option<HashMap<String, Vec<usize>>>,
     /// A beolvasott konfig-fájlok a fájl sorszáma szerint (`None`: nem olvasható).
     configs: HashMap<usize, Option<ConfigFile>>,
+    /// Az éppen feloldott hívás interfész-hívása a szolgáltató-bekötés szerint egyetlen megvalósításra szűkült:
+    /// (a megvalósítás, a bekötés sorszáma a `wiring.bindings()`-ben). A `resolve` állítja, az `add_calls` olvassa.
+    bound: Cell<Option<(NodeId, usize)>>,
 }
 
 /// A fájlban nyersen álló osztálynév teljes neve: a vezető `\\` globális, különben az import (az első szegmens
@@ -516,6 +529,7 @@ impl<'a> Builder<'a> {
             reference: false,
             config_index: None,
             configs: HashMap::new(),
+            bound: Cell::new(None),
         }
     }
 
@@ -880,21 +894,66 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// A pontos találat; absztrakt / interfész metódusnál a megvalósításai is (`Via`).
+    /// A pontos találat; absztrakt / interfész metódusnál a megvalósításai is. Ha a szolgáltatók egyetlen,
+    /// nem dinamikus bekötése megmondja a konkrét osztályt (`bind(A::class, B::class)`), csak annak megvalósítása
+    /// `Via`, a többi megvalósítás `Guess` (a hívó mégis elérheti őket, ha a bekötés máshol más); dinamikus,
+    /// kétértelmű vagy hiányzó bekötésnél minden megvalósítás `Via`.
     fn with_implementers(&self, id: NodeId) -> Vec<(NodeId, Certainty)> {
         let mut out = vec![(id, Certainty::Certain)];
         if self.nodes[id.at()].has(FLAG_ABSTRACT)
             && let Some(owner) = &self.owners[id.at()]
         {
             let method = self.nodes[id.at()].name.to_ascii_lowercase();
+            let others: Vec<NodeId> = self
+                .implementers(owner, &method)
+                .into_iter()
+                .filter(|&other| other != id)
+                .collect();
+            let bound = self.bound_implementation(owner, &method, id);
+            if let Some((target, at)) = bound {
+                self.bound.set(Some((target, at)));
+                out.push((target, Certainty::Via));
+            }
             out.extend(
-                self.implementers(owner, &method)
+                others
                     .into_iter()
-                    .filter(|&other| other != id)
-                    .map(|other| (other, Certainty::Via)),
+                    .filter(|&other| Some(other) != bound.map(|(target, _)| target))
+                    .map(|other| {
+                        let certainty = if bound.is_some() {
+                            Certainty::Guess
+                        } else {
+                            Certainty::Via
+                        };
+                        (other, certainty)
+                    }),
             );
         }
         out
+    }
+
+    /// A szolgáltató-bekötés által kijelölt megvalósítás: az `owner` absztrakció egyetlen, nem dinamikus
+    /// bekötésének konkrét osztálya `method` metódusának definíciója (maga az osztály, vagy a legközelebbi őse,
+    /// amelyik megadja). (megvalósítás, a bekötés sorszáma); nincs bekötés, vagy a konkrét osztály nem ad
+    /// megvalósítást: `None`.
+    fn bound_implementation(
+        &self,
+        owner: &str,
+        method: &str,
+        interface: NodeId,
+    ) -> Option<(NodeId, usize)> {
+        let (at, binding) = self.wiring.bound(owner)?;
+        let concrete = normalize_type(binding.concrete_key.as_deref()?);
+        let defines = |key: &str| {
+            self.typed_first(key, method)
+                .filter(|&id| id != interface && !self.nodes[id.at()].has(FLAG_ABSTRACT))
+        };
+        let target = defines(&concrete).or_else(|| {
+            self.hierarchy
+                .related(&concrete, method)
+                .into_iter()
+                .find_map(|(key, _)| defines(&key))
+        })?;
+        Some((target, at))
     }
 
     /// Egy hívás feloldott céljai; üres: nincs, a cél `Leaf`.
@@ -1207,10 +1266,26 @@ impl<'a> Builder<'a> {
                     }
                     None => call,
                 };
+                self.bound.set(None);
                 let found = match scope {
                     Some(found) => vec![found],
                     None => self.resolve(namespace, call, php, fi, graph),
                 };
+                // a szolgáltató-bekötés által szűkített interfész-hívás: a bekötés helye az élen (`via binding …`)
+                if let Some((to, at)) = self.bound.take()
+                    && let Some(&provider) =
+                        self.file_at.get(self.wiring.bindings()[at].site.0.as_str())
+                {
+                    let line = self.wiring.bindings()[at].site.1;
+                    self.wire_notes.insert(
+                        (from, to, site),
+                        WireNote {
+                            event: None,
+                            registered: None,
+                            binding: Some((provider, line)),
+                        },
+                    );
+                }
                 if found.is_empty() {
                     let target = call.resolved.as_deref().unwrap_or(&call.target);
                     let text = if php && php_name_only(call) {
@@ -1470,6 +1545,7 @@ impl<'a> Builder<'a> {
                     WireNote {
                         event: link.event_name.as_deref().map(Box::from),
                         registered,
+                        binding: None,
                     },
                 );
             }
@@ -1615,3 +1691,7 @@ impl<'a> Builder<'a> {
 #[cfg(test)]
 #[path = "graph_dynamic_tests.rs"]
 mod dynamic_tests;
+
+#[cfg(test)]
+#[path = "graph_binding_tests.rs"]
+mod binding_tests;
