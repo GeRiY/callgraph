@@ -10,8 +10,8 @@ use super::CliArgs;
 /// The command usage (shared by the CLI and the error message).
 pub(crate) fn impact_usage() -> &'static str {
     crate::t!(
-        "callgraph impact [--diff [<range>|-]] [--staged] [--depth 1-3] [--project <alias|dir>] [--compact] [--format text|json] [--full]  (the changed symbols of the git diff with their callers, routes, pages and tests; default: working tree + index vs HEAD; --staged: the index; --diff main...HEAD or HEAD~3: a range; --diff -: a unified diff on stdin)",
-        "callgraph impact [--diff [<tartomány>|-]] [--staged] [--depth 1-3] [--project <alias|mappa>] [--compact] [--format text|json] [--full]  (a git diff módosult szimbólumai a hívóikkal, route-jaikkal, oldalaikkal és teszteikkel; alapból: munkafa + index a HEAD-hez képest; --staged: az index; --diff main...HEAD vagy HEAD~3: tartomány; --diff -: unified diff az stdin-en)"
+        "callgraph impact [--diff [<range>|-]] [--staged] [--depth 1-3] [--project <alias|dir>] [--compact] [--format text|json] [--full] [--no-cochange]  (the changed symbols of the git diff with their callers, routes, pages and tests; also the files usually changed together; default: working tree + index vs HEAD; --staged: the index; --diff main...HEAD or HEAD~3: a range; --diff -: a unified diff on stdin)",
+        "callgraph impact [--diff [<tartomány>|-]] [--staged] [--depth 1-3] [--project <alias|mappa>] [--compact] [--format text|json] [--full] [--no-cochange]  (a git diff módosult szimbólumai a hívóikkal, route-jaikkal, oldalaikkal és teszteikkel, és a vele együtt szokott fájlok; alapból: munkafa + index a HEAD-hez képest; --staged: az index; --diff main...HEAD vagy HEAD~3: tartomány; --diff -: unified diff az stdin-en)"
     )
 }
 
