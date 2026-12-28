@@ -55,13 +55,37 @@ pub(crate) struct FileFacts {
     pub snippets: Vec<(u32, String)>,
 }
 
+/// A hívás-célok rövid nevei, amelyeknek az első argumentuma a szűkített rekordban is megmarad (PHP): az ORM-író
+/// hívások (a tömeges értékadás ellenőrzéséhez) és a jogosultság-jellegű `middleware` / `abort_*` hívások.
+const RISK_CALLS: [&str; 14] = [
+    "create",
+    "forceCreate",
+    "fill",
+    "forceFill",
+    "update",
+    "updateOrCreate",
+    "firstOrCreate",
+    "firstOrNew",
+    "insert",
+    "upsert",
+    "make",
+    "middleware",
+    "abort_if",
+    "abort_unless",
+];
+
+/// A hívás célja (`Order::create`, `create`, `abort_if`) a megtartott nevek között van-e.
+fn risk_call(target: &str) -> bool {
+    let name = target.rsplit("::").next().unwrap_or(target);
+    RISK_CALLS.contains(&name)
+}
 impl FileFacts {
     /// A `facts.bin` szűkített rekordja — minden, amit a teljes hatókörű lekérdezések olvasnak: a hívó-index és a
     /// típus-hierarchia (névtér, konténerek, metódusok, hívások), a `--grep` outline (ugyanezek + a vezérlési ágak; a
     /// `--grep` szűrő a property-ket, konstansokat és kommenteket úgyis eldobja), a `--strings` (string-literálok), a
     /// `--const` (konstans-definíciók és `const_fetch` hívások), a `locate` (a property-k is: definícióként
     /// kereshetők, a doc-juk nélkül), a `uses` (az importok: a hívás nélküli, csak típus-hivatkozás), és a
-    /// hívás-sorok. Kimarad: kommentek, írások, SFC, a hívás-argumentumok, a property- és metódus-doc, a
+    /// hívás-sorok. Kimarad: kommentek, írások, SFC, a hívás-argumentumok (kivéve: Kotlin nav, JS hivatkozás, PHP ORM-író és jogosultság-hívások első argumentuma), a property- és metódus-doc, a
     /// metódus-törzs. Ha e lekérdezések egy itt kiürített
     /// mezőt kezdenének olvasni, a gráf–bejárás összevető teszt (`tests/project_graph.rs`) eltérést jelez.
     pub(crate) fn slim(&self) -> Self {
@@ -97,10 +121,18 @@ impl FileFacts {
                 .map(|call| crate::model::Call {
                     // a Kotlin navigációs él útvonala (`args[0]`) kell a hívó-indexnek (`route_target`); a JS
                     // hivatkozás-hívás `args`-a a visszaadott alias kulcsa (`{ refresh: load }`: a composable tagja)
-                    args: ((call.kind == "nav" && source.file.ends_with(".kt"))
-                        || (call.handler == Some(true) && call.kind == "func_call"))
-                        .then(|| call.args.clone())
-                        .flatten(),
+                    args: if (call.kind == "nav" && source.file.ends_with(".kt"))
+                        || (call.handler == Some(true) && call.kind == "func_call")
+                    {
+                        call.args.clone()
+                    } else if source.file.ends_with(".php") && risk_call(&call.target) {
+                        // a kockázat-nézet (`--format risks`): csak az ORM-író / jogosultság hívások első argumentuma
+                        call.args
+                            .as_ref()
+                            .map(|args| args.iter().take(1).cloned().collect())
+                    } else {
+                        None
+                    },
                     ..call.clone()
                 })
                 .collect(),

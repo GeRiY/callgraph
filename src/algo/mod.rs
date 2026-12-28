@@ -16,6 +16,7 @@ mod fixtures;
 mod graph;
 pub(crate) mod path;
 pub(crate) mod project;
+pub(crate) mod risks;
 #[cfg(test)]
 mod tests;
 pub(crate) mod unused;

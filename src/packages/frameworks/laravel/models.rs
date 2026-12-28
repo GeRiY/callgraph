@@ -566,6 +566,11 @@ impl Laravel {
         table
     }
 
+    /// A beolvasott modellek és a séma (a `scan_models` után); a kockázat-nézet (`--format risks`) olvassa.
+    pub(crate) fn model_data(&self) -> Option<&ModelData> {
+        self.models.data.as_ref()
+    }
+
     /// A modell az osztály teljes neve (`namespace` + `container`) szerint, és a séma.
     fn model_of(&self, namespace: Option<&str>, container: &str) -> Option<(&Model, &Schema)> {
         let data = self.models.data.as_ref()?;

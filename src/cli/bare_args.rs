@@ -229,11 +229,11 @@ fn is_help_form(args: &[String]) -> bool {
 }
 
 /// A projekt-gráfból számolt nézetek: nincsenek a formázó-registryben (`ShowCommand::graph_view`).
-const GRAPH_FORMATS: [&str; 3] = ["arch", "unused", "clusters"];
+const GRAPH_FORMATS: [&str; 4] = ["arch", "unused", "clusters", "risks"];
 
 /// A hibaüzenetben felsorolt (felhasználónak szánt) formátumok; a belső nevek (`grep-outline`, `method-index`,
 /// `body`, `jsonl`) érvényesek, de nem hirdetjük őket. Teszt őrzi, hogy mind létezik.
-pub(super) const FORMATS: &str = "outline|api|flow|arch|hotspots|unused|clusters|events|summary|layout|stats|coverage|json|mermaid|dot|routes|middleware|validation|jobs|providers|magic|di|views|inertia|ziggy|forms|models|i18n|classes|props|livewire|filament";
+pub(super) const FORMATS: &str = "outline|api|flow|arch|hotspots|unused|clusters|risks|events|summary|layout|stats|coverage|json|mermaid|dot|routes|middleware|validation|jobs|providers|magic|di|views|inertia|ziggy|forms|models|i18n|classes|props|livewire|filament";
 
 /// Gyakori, nem létező formátumnevek → a nézet, amelyik azt tudja (és hogy mit ad).
 const FORMAT_ALIASES: [(&[&str], &str, &str, &str); 7] = [
@@ -481,7 +481,7 @@ mod tests {
             );
         }
         let typo = unknown_format("hotspot", Lang::En).unwrap();
-        assert!(typo.starts_with("Unknown format: hotspot; did you mean hotspots? (outline|api|flow|arch|hotspots|unused|clusters|events|"), "{typo}");
+        assert!(typo.starts_with("Unknown format: hotspot; did you mean hotspots? (outline|api|flow|arch|hotspots|unused|clusters|risks|events|"), "{typo}");
         let other = unknown_format("nope", Lang::Hu).unwrap();
         assert!(
             other.starts_with("Ismeretlen formátum: nope (outline|"),

@@ -495,6 +495,12 @@ fn report(root: &Path, target: &Target) -> Option<String> {
     push(&mut lines, "seeder", &data.seeders, 1);
     push(&mut lines, "frontend", &front.hits, MAX_FRONT);
     access::lines(&access, &mut lines);
+    // a modell mezője tömegesen értékadható, ha egy szűretlen kérés-adattal író hívás védelem nélküli modellen áll
+    if !AUTO_COLUMNS.contains(&field.as_str())
+        && let Some(line) = crate::algo::risks::mass_assignable(root, model)
+    {
+        lines.push(line);
+    }
 
     // az ellenőrzőlista: ami egy testvér-mezőnél várható volna, de ennél nincs meg (a keretrendszer kezelte
     // oszlopnál — `id`, időbélyegek — nincs fillable / szabály / factory-kulcs elvárás)

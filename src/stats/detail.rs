@@ -15,7 +15,7 @@ const MAX_VARIANTS: usize = 300;
 
 /// A `--format` ismert nevei (a `bare_args::FORMATS` és a belső nevek): más érték `format_other` lesz, hogy a
 /// felhasználó által begépelt szöveg ne kerülhessen a fájlba.
-const FORMATS: [&str; 35] = [
+const FORMATS: [&str; 36] = [
     "outline",
     "api",
     "flow",
@@ -23,6 +23,7 @@ const FORMATS: [&str; 35] = [
     "hotspots",
     "unused",
     "clusters",
+    "risks",
     "events",
     "summary",
     "stats",

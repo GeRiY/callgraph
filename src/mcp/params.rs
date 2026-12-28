@@ -21,6 +21,7 @@ pub(crate) enum OutlineFormat {
     Arch,
     Unused,
     Clusters,
+    Risks,
     Stats,
 }
 
@@ -64,13 +65,13 @@ pub(crate) struct OutlineParams {
     pub path: String,
     #[serde(default)]
     pub project: Option<String>,
-    /// api = public surface, flow = branches, arch = layers / cycles, unused = dead methods, layout = folders + file counts; default outline.
+    /// api = public API, flow = branches, arch = layers/cycles, unused = dead code, layout = folders, risks = authz/mass-assign gaps
     #[serde(default)]
     pub format: Option<OutlineFormat>,
     /// Only this method: its classified callees (files only).
     #[serde(default)]
     pub method: Option<String>,
-    /// Only files of this layer (see `project_profile`), e.g. `service`, `controller:js`.
+    /// Only this layer (see `project_profile`), e.g. `service`, `controller:js`.
     #[serde(default)]
     pub layer: Option<String>,
     /// No 400-line cap (can be 10k+ chars).
@@ -604,6 +605,7 @@ impl OutlineFormat {
             Self::Arch => "arch",
             Self::Unused => "unused",
             Self::Clusters => "clusters",
+            Self::Risks => "risks",
             Self::Stats => "stats",
             Self::Layout => "layout",
         }

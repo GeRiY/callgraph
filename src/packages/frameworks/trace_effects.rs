@@ -339,7 +339,11 @@ fn class_target(target: &str) -> Option<(&str, &str)> {
 /// A kezdő metódusok: a route-ok akciói, különben a `Osztály::metódus` / `fájl::metódus` cél. A névteres cél pontos
 /// kulcsa mindent megelőz (a route-akciók a rövid név szerint illenek, egy másik névtér azonos nevű osztályára is);
 /// a rövid nevű célnál az akciók mellé a többi azonos nevű osztály is bekerül (a kétértelműség így kimondható).
-fn find_starts(graph: &CallGraph, actions: &[(String, String)], target: &str) -> Vec<NodeId> {
+pub(crate) fn find_starts(
+    graph: &CallGraph,
+    actions: &[(String, String)],
+    target: &str,
+) -> Vec<NodeId> {
     let mut out: Vec<NodeId> = Vec::new();
     let class_target = class_target(target);
     let namespaced = class_target.filter(|(class, _)| class.contains('\\'));

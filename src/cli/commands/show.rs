@@ -453,7 +453,7 @@ impl ShowCommand {
     ) -> Result<Option<i32>> {
         let plain = matches!(
             self.format.as_str(),
-            "arch" | "unused" | "hotspots" | "clusters"
+            "arch" | "unused" | "hotspots" | "clusters" | "risks"
         ) && self.grep.is_none()
             && self.category.is_none()
             && self.depth <= 1
@@ -550,6 +550,14 @@ impl ShowCommand {
                         lang,
                         "clusters: the project call graph is not available\n",
                         "clusters: a projekt hívásgráfja nem olvasható\n"
+                    )
+                }))),
+            "risks" => Some(Ok(crate::algo::risks::run(root, &scope, lang, self.full)
+                .unwrap_or_else(|| {
+                    crate::tfl!(
+                        lang,
+                        "risks: the project call graph is not available\n",
+                        "risks: a projekt hívásgráfja nem olvasható\n"
                     )
                 }))),
             "hotspots"
