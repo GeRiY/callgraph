@@ -108,30 +108,72 @@ fn neighbors(
     out
 }
 
-/// A fától a legolcsóbb úton elérhető cél (Dijkstra a fa minden csomópontjából); az út élei a fától a célig.
+/// A fa azon csomópontjai, ahová a fa valamelyik szimbólumától út vezet, amely már hívott felé lépett (hívó → hívott):
+/// onnan a fa nem bővülhet hívó felé. Egy kapcsolat előbb hívó felé, aztán hívott felé haladhat (`A ← X → B`: „X mindkettőt
+/// hívja"), de hívott után hívó felé nem (`A → Y ← B`: „mindketten hívják Y-t" nem összefüggés).
+fn down_nodes(found: &Connected) -> HashSet<NodeId> {
+    let mut adjacent: HashMap<NodeId, Vec<(NodeId, bool)>> = HashMap::new();
+    for (&child, step) in &found.parent {
+        adjacent
+            .entry(step.from)
+            .or_default()
+            .push((child, step.forward));
+        adjacent
+            .entry(child)
+            .or_default()
+            .push((step.from, !step.forward));
+    }
+    let mut down = HashSet::new();
+    for &(_, asked) in &found.hits {
+        let mut seen: HashSet<NodeId> = HashSet::from([asked]);
+        let mut stack = vec![(asked, false)];
+        while let Some((node, low)) = stack.pop() {
+            if low {
+                down.insert(node);
+            }
+            for &(next, toward_callee) in adjacent.get(&node).into_iter().flatten() {
+                if seen.insert(next) {
+                    stack.push((next, low || toward_callee));
+                }
+            }
+        }
+    }
+    down
+}
+
+/// A fától a legolcsóbb úton elérhető cél (Dijkstra a fa minden csomópontjából); az út élei a fától a célig. Az
+/// irány-szabály (lásd `down_nodes`): hívott felé lépés után nincs lépés hívó felé.
 fn attach(
     graph: &CallGraph,
     tree: &[NodeId],
+    down: &HashSet<NodeId>,
     targets: &HashSet<NodeId>,
     keep: &dyn Fn(NodeId) -> bool,
     depth: usize,
     guess: bool,
 ) -> Option<Vec<Step>> {
-    type Known = (u32, usize, Option<Step>);
-    let mut best: HashMap<NodeId, Known> = tree.iter().map(|&n| (n, (0, 0, None))).collect();
-    let mut heap: BinaryHeap<Reverse<(u32, NodeId)>> =
-        tree.iter().map(|&n| Reverse((0, n))).collect();
-    while let Some(Reverse((cost, node))) = heap.pop() {
-        let (known, hops, _) = best[&node];
+    // (csomópont, hívott felé léptünk-e már)
+    type State = (NodeId, bool);
+    type Known = (u32, usize, Option<(Step, bool)>);
+    let mut best: HashMap<State, Known> = tree
+        .iter()
+        .map(|&n| ((n, down.contains(&n)), (0, 0, None)))
+        .collect();
+    let mut heap: BinaryHeap<Reverse<(u32, NodeId, bool)>> = tree
+        .iter()
+        .map(|&n| Reverse((0, n, down.contains(&n))))
+        .collect();
+    while let Some(Reverse((cost, node, low))) = heap.pop() {
+        let (known, hops, reached) = best[&(node, low)];
         if cost > known {
             continue;
         }
         if targets.contains(&node) {
             let mut steps = Vec::new();
-            let mut at = node;
-            while let Some(step) = best[&at].2 {
+            let mut at = (node, low);
+            while let Some((step, before)) = best[&at].2 {
                 steps.push(step);
-                at = step.from;
+                at = (step.from, before);
             }
             steps.reverse();
             return Some(steps);
@@ -142,10 +184,12 @@ fn attach(
         if best.len() > NODE_CAP {
             break;
         }
-        let reached = best[&node].2;
         for step in neighbors(graph, node, guess, keep) {
+            if low && !step.forward {
+                continue;
+            }
             // Regisztráló csomóponton (route-/listener-tábla) át nincs út előbb felfelé, aztán lefelé.
-            if reached.is_some_and(|prev| {
+            if reached.is_some_and(|(prev, _)| {
                 !prev.forward
                     && step.forward
                     && prev.edge.category >= FIRST_WIRE
@@ -159,9 +203,10 @@ fn attach(
                 penalty(graph, step.to)
             };
             let next = cost + edge_cost(&step.edge) + enter;
-            if best.get(&step.to).is_none_or(|&(c, _, _)| next < c) {
-                best.insert(step.to, (next, hops + 1, Some(step)));
-                heap.push(Reverse((next, step.to)));
+            let state = (step.to, low || step.forward);
+            if best.get(&state).is_none_or(|&(c, _, _)| next < c) {
+                best.insert(state, (next, hops + 1, Some((step, low))));
+                heap.push(Reverse((next, state.0, state.1)));
             }
         }
     }
@@ -202,7 +247,8 @@ fn build(graph: &CallGraph, terminals: &[Vec<NodeId>], depth: usize, guess: bool
             .iter()
             .flat_map(|&i| terminals[i].iter().copied())
             .collect();
-        let Some(steps) = attach(graph, &found.order, &targets, &keep, depth, guess) else {
+        let down = down_nodes(&found);
+        let Some(steps) = attach(graph, &found.order, &down, &targets, &keep, depth, guess) else {
             break;
         };
         for step in steps {

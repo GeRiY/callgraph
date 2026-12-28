@@ -218,3 +218,26 @@ fn a_file_level_registration_node_is_never_an_intermediate_node() {
     assert!(out.contains("missing: B"), "{out}");
     assert!(!out.contains("__top__"), "{out}");
 }
+
+#[test]
+fn two_callers_of_one_callee_are_not_connected_but_two_callees_of_one_caller_are() {
+    // `A → Y ← B`: „mindketten hívják Y-t" nem összefüggés
+    let graph = graph(&[("A", &["Y"]), ("B", &["Y"]), ("Y", &[])]);
+    let symbols = symbols(&graph, &["A", "B"]);
+    let found = connect(&graph, &terminals(&symbols), 6);
+    assert_eq!(found.missing, vec![1], "{found:?}");
+    let out = text(&graph, &["A", "B"], 6, &no_links);
+    assert!(out.contains("missing: B"), "{out}");
+    // `A ← X → B`: „X mindkettőt hívja" igen
+    let graph = graph_of_common_caller();
+    let found = connect(&graph, &terminals(&symbols_of(&graph)), 6);
+    assert!(found.missing.is_empty(), "{found:?}");
+}
+
+fn graph_of_common_caller() -> CallGraph {
+    graph(&[("A", &[]), ("B", &[]), ("X", &["A", "B"])])
+}
+
+fn symbols_of(graph: &CallGraph) -> Vec<(&'static str, Vec<NodeId>)> {
+    symbols(graph, &["A", "B"])
+}

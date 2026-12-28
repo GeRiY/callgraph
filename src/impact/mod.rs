@@ -407,6 +407,10 @@ fn analyse(
                 traversal.merge(&walk);
                 merge_tests(&mut tests, found);
             }
+            // a változott tesztfájl saját metódusai nem „tesztjei” (egy tesztosztály nem a saját tesztje)
+            if crate::locate::rank::is_test_path(&file.path) {
+                tests.retain(|test| test.file != file.path);
+            }
             spaces
                 .entry(file.path.clone())
                 .or_insert_with(|| own_ns.clone());

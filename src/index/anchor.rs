@@ -293,6 +293,19 @@ impl<'a> Anchor<'a> {
         if self.shadowed(&edge.row.target) || self.shadowed(&edge.lookup) {
             return Verdict::Skip;
         }
+        // futásidőben választott bekötésű interfész (closure): a hívás ezt az osztályt csak egy futásnál éri el (`?`),
+        // akkor is, ha a rövid név azonos (`Contracts\Cache` ↔ `Cache`)
+        if let Some(owner) = self.kin.first() {
+            for target in [&edge.row.target, &edge.lookup] {
+                if let Some((ty, _)) = split_target(target)
+                    && !same_type(&ty, owner)
+                    && self.kin.iter().any(|key| same_type(&ty, key))
+                    && let Some(verdict) = self.index.runtime_verdict(&ty, owner)
+                {
+                    return verdict;
+                }
+            }
+        }
         // a modul-kulcsos cél (`lib/util.ts::név`) pontos: csak a `Konténer::név` alakú egyezés kétes
         if let Some(key) = &self.module_key
             && caller_file != self.file
@@ -591,6 +604,39 @@ mod tests {
             .unwrap();
         assert_eq!(callers(&found.certain), ["/p/app/Report.php"]);
         assert!(found.uncertain.is_empty());
+    }
+
+    #[test]
+    fn a_call_on_a_subclass_that_inherits_the_method_is_a_certain_caller() {
+        // `Repository::getOne` — a minta `(?-i)` jelzője nem zárhatja ki a kisbetűs metódusnevű rokon-keresést
+        let mut base = FileGraphBuilder::new("/p/app/Repository.php");
+        base.namespace_if_unset(Some("App".to_owned()));
+        base.container(container("class", "Repository"));
+        base.method(method("Repository", "getOne", 3));
+        let base = base.build();
+        let mut child = FileGraphBuilder::new("/p/app/PlaylistRepository.php");
+        child.namespace_if_unset(Some("App".to_owned()));
+        let mut playlist = container("class", "PlaylistRepository");
+        playlist.extends = Some(vec!["App\\Repository".to_owned()]);
+        child.container(playlist);
+        child.container(container("class", "Caller"));
+        child.method(method("Caller", "run", 7));
+        child.call(
+            Call::new("method_call", "getOne", "external_call")
+                .at(8)
+                .within(Some("Caller".to_owned()), Some("run".to_owned()))
+                .resolved(Some("App\\PlaylistRepository::getOne".to_owned())),
+        );
+        let child = child.build();
+        let index = CallerIndex::build([
+            ("/p/app/Repository.php", &base),
+            ("/p/app/PlaylistRepository.php", &child),
+        ]);
+        let get_one = base.methods.iter().find(|m| m.name == "getOne").unwrap();
+        let found = index
+            .definition_callers("/p/app/Repository.php", &base, get_one, 1)
+            .unwrap();
+        assert_eq!(callers(&found.certain), ["/p/app/PlaylistRepository.php"]);
     }
 
     #[test]

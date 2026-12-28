@@ -161,6 +161,8 @@ pub(crate) struct RuntimeBinding {
     pub names: BTreeSet<String>,
     /// A `names` teljes: más osztály nem jöhet szóba.
     pub complete: bool,
+    /// A megnevezett konkrét osztályok rövid, eredeti alakú nevei (a `names` sorrendjében, kiírásra).
+    pub labels: Vec<String>,
 }
 
 /// Egy szolgáltató (service provider) konténer-bekötése: az absztrakció és a konkrét osztály.
@@ -379,23 +381,34 @@ impl PhpWiring {
         let list = self.runtime_list(abstract_key);
         let &(at, first) = list.iter().find(|(_, b)| b.dynamic).or(list.first())?;
         let mut names = BTreeSet::new();
+        let mut labels: Vec<String> = Vec::new();
         let mut complete = true;
+        let short = |name: &str| -> String {
+            name.rsplit(['\\', '.', ':'])
+                .next()
+                .unwrap_or(name)
+                .to_owned()
+        };
         for (_, binding) in &list {
             match &binding.concrete_key {
                 Some(concrete) => {
                     names.insert(normalize(concrete));
+                    labels.push(short(concrete));
                 }
                 None => {
                     names.extend(binding.names.iter().map(|n| normalize(n)));
+                    labels.extend(binding.names.iter().map(|n| short(n)));
                     complete &= binding.names_complete && !binding.names.is_empty();
                 }
             }
         }
+        labels.dedup();
         Some(RuntimeBinding {
             at,
             closure: first.closure,
             names,
             complete,
+            labels,
         })
     }
 

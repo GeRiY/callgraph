@@ -162,8 +162,40 @@ fn caller_text(caller: &Caller) -> String {
     }
 }
 
-/// `file::test`, `?` when only a guessed call reaches the symbol, `(N hops)` beyond a direct call.
-fn test_text(test: &Caller) -> String {
+/// Generic names (framework hooks): a name-only (`?`) match on them says nothing about the changed symbol.
+fn generic_name(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "setup"
+            | "up"
+            | "down"
+            | "handle"
+            | "run"
+            | "boot"
+            | "register"
+            | "__construct"
+            | "__invoke"
+            | "render"
+            | "mount"
+    )
+}
+
+/// The tests of a symbol for the text: name-only (`?`) matches on generic names are dropped (counted in the
+/// second value).
+fn text_tests(tests: &[Caller]) -> (Vec<&Caller>, usize) {
+    let (kept, dropped): (Vec<&Caller>, Vec<&Caller>) = tests
+        .iter()
+        .partition(|test| !(test.uncertain && generic_name(&test.name)));
+    (kept, dropped.len())
+}
+
+/// One test without its file: `name`, `name?`, `name (2 hops)`, `name (ref)`.
+fn test_item(test: &Caller) -> String {
+    let name = if test.name == "__top__" {
+        "(file-level)"
+    } else {
+        test.label.as_deref().unwrap_or(&test.name)
+    };
     let mark = if test.uncertain { "?" } else { "" };
     let hops = if test.level > 1 {
         crate::tf!(" ({} hops)", " ({} lépés)", test.level)
@@ -171,7 +203,28 @@ fn test_text(test: &Caller) -> String {
         String::new()
     };
     let reference = if test.reference { " (ref)" } else { "" };
-    format!("{}{mark}{hops}{reference}", test.who_in_file())
+    format!("{name}{mark}{hops}{reference}")
+}
+
+/// The tests grouped by file, `tests/FooTest.php: a · b (2 hops)`, at most `max` names in all, then `+N`.
+fn tests_text(tests: &[&Caller], max: usize) -> String {
+    let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+    for test in tests.iter().take(max) {
+        let item = test_item(test);
+        match groups.iter_mut().find(|(file, _)| *file == test.file) {
+            Some((_, names)) => names.push(item),
+            None => groups.push((test.file.as_str(), vec![item])),
+        }
+    }
+    let mut text = groups
+        .iter()
+        .map(|(file, names)| format!("{file}: {}", names.join(" · ")))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    if tests.len() > max {
+        let _ = write!(text, " · +{}", tests.len() - max);
+    }
+    text
 }
 
 fn file_head(file: &FileReport) -> String {
@@ -263,10 +316,11 @@ fn symbol_text(symbol: &SymbolReport, seen_tests: &mut Option<String>, out: &mut
             let _ = writeln!(out, "    depth {level}: {}", capped(&items, MAX_LIST));
         }
     }
-    if !symbol.tests.is_empty() {
-        let items: Vec<String> = symbol.tests.iter().map(test_text).collect();
+    let (tests, name_only) = text_tests(&symbol.tests);
+    if !tests.is_empty() || name_only > 0 {
+        let items: Vec<String> = tests.iter().map(|test| test.who_in_file()).collect();
         // az azonos tesztlistát fájlonként egyszer írjuk ki
-        let key = items.join("\n");
+        let key = format!("{}\n{name_only}", items.join("\n"));
         if seen_tests.as_deref() == Some(key.as_str()) {
             let _ = writeln!(
                 out,
@@ -274,13 +328,15 @@ fn symbol_text(symbol: &SymbolReport, seen_tests: &mut Option<String>, out: &mut
                 crate::t!("tests: same as above", "tesztek: mint fent")
             );
         } else {
-            let _ = writeln!(
-                out,
-                "    {} ({}): {}",
-                crate::t!("tests", "tesztek"),
-                items.len(),
-                capped(&items, MAX_LIST)
-            );
+            let mut line = format!("    {}", crate::t!("tests", "tesztek"));
+            if !tests.is_empty() {
+                let _ = write!(line, " ({}): {}", tests.len(), tests_text(&tests, MAX_LIST));
+            }
+            if name_only > 0 {
+                let sep = if tests.is_empty() { ": " } else { " · " };
+                let _ = write!(line, "{sep}+{name_only} name-only ?");
+            }
+            let _ = writeln!(out, "{line}");
             *seen_tests = Some(key);
         }
     }
@@ -788,6 +844,29 @@ mod tests {
             "{out}"
         );
     }
+
+    #[test]
+    fn tests_are_grouped_by_file_and_generic_name_only_matches_are_counted() {
+        let mut report = sample();
+        report.files[0].symbols[0].tests = vec![
+            caller("tests/ATest.php", "ATest", "one", 1, 1, false),
+            caller("tests/ATest.php", "ATest", "two", 2, 2, false),
+            caller("tests/BTest.php", "BTest", "three", 3, 1, false),
+            caller("tests/CTest.php", "CTest", "setUp", 4, 1, true),
+            caller("tests/CTest.php", "CTest", "handle", 5, 1, true),
+        ];
+        let out = text(&report);
+        assert!(
+            out.contains("    tests (3): tests/ATest.php: one · two (2 hops) | tests/BTest.php: three · +2 name-only ?\n"),
+            "{out}"
+        );
+        // a JSON megtartja az alakját: minden teszt (a `uncertain` jelzővel) benne marad
+        let value: Value = serde_json::from_str(&to_json(&report)).unwrap();
+        assert_eq!(
+            value["files"][0]["symbols"][0]["tests"][3]["uncertain"],
+            true
+        );
+    }
     fn en() -> Request {
         Request::default()
     }
@@ -902,7 +981,7 @@ mod tests {
         assert!(out.contains("A::edit L71 · B::index L20?"), "{out}");
         assert!(out.contains("depth 2: C::run L3"), "{out}");
         assert!(
-            out.contains("    tests (2): tests/OrgTest.php::test_delete · tests/OrgTest.php::test_purge? (3 hops)\n"),
+            out.contains("    tests (2): tests/OrgTest.php: test_delete · test_purge? (3 hops)\n"),
             "{out}"
         );
         assert!(

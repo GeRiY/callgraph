@@ -477,6 +477,20 @@ fn field_reports_an_unknown_field_and_an_unknown_model_in_one_line() {
     );
 }
 
+#[test]
+fn a_field_that_is_not_a_column_is_called_a_computed_attribute_not_a_missing_list() {
+    let fixture = Fixture::laravel_with(&[(
+        "resources/js/types/client.ts",
+        "export interface Client {\n  id: number;\n  visits: number;\n}\n",
+    )]);
+    let out = fixture.run(&["field", "Client.visits"]);
+    assert!(
+        out.contains("not a column of clients (computed / selected attribute?)"),
+        "{out}"
+    );
+    assert!(!out.contains("missing:"), "{out}");
+}
+
 const PLAIN_ORDER: &str = r#"<?php
 namespace Shop;
 

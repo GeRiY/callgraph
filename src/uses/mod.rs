@@ -205,6 +205,54 @@ pub(crate) fn usage() -> &'static str {
     )
 }
 
+/// Az `env('NAME')` / `getenv('NAME')` olvasásai a PHP-fájlokban és a `NAME=` sorok a `.env*` fájlokban; nincs találat:
+/// `None`. Legfeljebb 20 sor.
+fn env_hits(root: &Path, name: &str, in_scope: &dyn Fn(&str) -> bool) -> Option<String> {
+    let reads = [
+        format!("env('{name}'"),
+        format!("env(\"{name}\""),
+        format!("getenv('{name}'"),
+        format!("getenv(\"{name}\""),
+    ];
+    let dotenv = format!("{name}=");
+    let mut files: Vec<String> = files_under(root, &["php"])
+        .iter()
+        .map(|path| rel_path(root, path))
+        .filter(|file| in_scope(file))
+        .collect();
+    files.sort();
+    let mut out = String::new();
+    let mut shown = 0usize;
+    let mut total = 0usize;
+    let dotenvs = [".env", ".env.example", ".env.testing", ".env.dusk.example"];
+    for file in files.iter().map(String::as_str).chain(dotenvs) {
+        let Ok(text) = std::fs::read_to_string(root.join(file)) else {
+            continue;
+        };
+        let env_file = file.starts_with(".env");
+        for (at, line) in text.lines().enumerate() {
+            let trimmed = line.trim();
+            let hit = if env_file {
+                trimmed.starts_with(&dotenv)
+            } else {
+                reads.iter().any(|read| line.contains(read.as_str()))
+            };
+            if hit {
+                total += 1;
+                if shown < 20 {
+                    shown += 1;
+                    out.push_str(&format!("{file}:{} │ {}\n", at + 1, trimmed));
+                }
+            }
+        }
+    }
+    (total > 0).then(|| {
+        if total > shown {
+            out.push_str(&format!("… +{} more\n", total - shown));
+        }
+        out
+    })
+}
 /// A teljes névvel kért osztály névtere: `App\Billing\Invoice::total` → `App\Billing`; rövid névnél `None`.
 fn namespace_of(input: &str) -> Option<String> {
     let input = input.trim();
@@ -309,6 +357,20 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
     {
         return finish(styles::items(&root, trimmed), None);
     }
+    // `env.APP_KEY` / `env:APP_KEY`: az `env('APP_KEY')` olvasásai és a `.env*` sorai; találat nélkül a szokásos út
+    if let Some(name) = trimmed
+        .strip_prefix("env.")
+        .or_else(|| trimmed.strip_prefix("env:"))
+        .filter(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        })
+        && let Some(text) = env_hits(&root, name, &in_scope)
+    {
+        return text;
+    }
     // konfig-kulcs (`workflow.actions`): ha a fájl megvan, de a kulcs nincs, előbb az `Osztály.x` mód próbálkozik
     let unknown_key = match keys::run(&root, input) {
         keys::Outcome::Found(items) => return finish(items, None),
@@ -322,6 +384,17 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
     let Some(query) = Query::parse(input) else {
         if let Some(line) = unknown_key {
             return line;
+        }
+        // `config.app.name` / `config:app.name`, konfig-fájl nélkül is: nincs találat (nem a súgó)
+        if let Some(rest) = trimmed
+            .strip_prefix("config.")
+            .or_else(|| trimmed.strip_prefix("config:"))
+            .filter(|rest| !rest.is_empty())
+        {
+            return crate::tf!(
+                "no hits for config key {rest} (searched config('{rest}'), Config::get, config()->get)\n",
+                "nincs találat a(z) {rest} konfig-kulcsra (keresve: config('{rest}'), Config::get, config()->get)\n"
+            );
         }
         // több szó: nem név — a szövegkereséshez a `--strings` való
         if input.trim().contains(char::is_whitespace) {

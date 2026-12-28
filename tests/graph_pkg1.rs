@@ -285,6 +285,75 @@ fn an_unbound_or_dynamically_bound_interface_keeps_every_implementation_certain(
 }
 
 #[test]
+fn the_di_and_providers_views_print_the_abstract_and_the_concrete_of_a_binding() {
+    let project = Project::files(&[
+        (
+            "composer.json",
+            r#"{"require": {"php": "^8.2", "laravel/framework": "^11.0"}}"#,
+        ),
+        (
+            "app/Providers/AppServiceProvider.php",
+            "<?php\nnamespace App\\Providers;\n\nuse App\\Contracts\\PaymentGateway;\nuse App\\Contracts\\Refunder;\nuse App\\Gateways\\StripeGateway;\nuse App\\Gateways\\PaypalGateway;\nuse Illuminate\\Support\\ServiceProvider;\n\nclass AppServiceProvider extends ServiceProvider\n{\n    public function register(): void\n    {\n        $this->app->bind(PaymentGateway::class, StripeGateway::class);\n        $this->app->bind(Refunder::class, static function () {\n            return rand() ? app(StripeGateway::class) : app(PaypalGateway::class);\n        });\n    }\n}\n",
+        ),
+    ]);
+    for view in ["di", "providers"] {
+        let out = project.run(&["show", "app/Providers", "--format", view]);
+        assert!(
+            out.contains("bind PaymentGateway → StripeGateway  @  App\\Providers\\AppServiceProvider::register  L14"),
+            "{view}: {out}"
+        );
+        assert!(
+            out.contains("bind Refunder → closure (PaypalGateway | StripeGateway)"),
+            "{view}: {out}"
+        );
+    }
+}
+
+#[test]
+fn a_runtime_bound_interface_makes_both_implementations_uncertain_even_with_the_same_short_name() {
+    // `Contracts\Cache` és `Cache` rövid neve azonos; a closure `NoCache`-t vagy `Cache`-t ad: mindkét megvalósítás
+    // hívója `?` a bekötés jegyzetével és a jelöltek nevével
+    let project = Project::files(&[
+        (
+            "composer.json",
+            r#"{"require": {"php": "^8.2", "laravel/framework": "^11.0"}}"#,
+        ),
+        (
+            "app/Contracts/Cache.php",
+            "<?php\nnamespace App\\Contracts;\n\ninterface Cache\n{\n    public function remember(string $key): string;\n}\n",
+        ),
+        (
+            "app/Cache.php",
+            "<?php\nnamespace App;\n\nuse App\\Contracts\\Cache as CacheContract;\n\nclass Cache implements CacheContract\n{\n    public function remember(string $key): string\n    {\n        return $key;\n    }\n}\n",
+        ),
+        (
+            "app/NoCache.php",
+            "<?php\nnamespace App;\n\nuse App\\Contracts\\Cache as CacheContract;\n\nclass NoCache implements CacheContract\n{\n    public function remember(string $key): string\n    {\n        return $key;\n    }\n}\n",
+        ),
+        (
+            "app/Providers/CacheProvider.php",
+            "<?php\nnamespace App\\Providers;\n\nuse App\\Cache;\nuse App\\Contracts\\Cache as CacheContract;\nuse App\\NoCache;\nuse Illuminate\\Support\\ServiceProvider;\n\nclass CacheProvider extends ServiceProvider\n{\n    public function register(): void\n    {\n        $this->app->bind(CacheContract::class, static function () {\n            return app()->runningUnitTests() ? app(NoCache::class) : app(Cache::class);\n        });\n    }\n}\n",
+        ),
+        (
+            "app/Service.php",
+            "<?php\nnamespace App;\n\nuse App\\Contracts\\Cache;\n\nclass Service\n{\n    public function __construct(private Cache $cache) {}\n\n    public function go(): string\n    {\n        return $this->cache->remember('a');\n    }\n}\n",
+        ),
+    ]);
+    for file in ["app/Cache.php", "app/NoCache.php"] {
+        let out = project.run(&["callers", &format!("{file}::remember")]);
+        assert!(out.contains("(no certain caller)"), "{file}: {out}");
+        assert!(out.contains("Service::go()"), "{file}: {out}");
+        assert!(
+            out.contains("binding: closure CacheProvider L13 (chosen at runtime: Cache | NoCache)")
+                || out.contains(
+                    "binding: closure CacheProvider L13 (chosen at runtime: NoCache | Cache)"
+                ),
+            "{file}: {out}"
+        );
+    }
+}
+
+#[test]
 fn the_unbound_implementation_is_not_reported_dead_only_because_of_the_binding() {
     let project = gateway_project(&[]);
     // a `PaypalGateway::charge` hívója a controller (`?`-es él): nem halott
@@ -408,4 +477,62 @@ fn a_single_to_target_keeps_the_directed_path_format() {
     );
     assert!(out.contains("\n3. Order::save "), "{out}");
     assert!(!out.contains("connect "), "{out}");
+}
+
+#[test]
+fn an_inherited_typed_property_and_a_container_made_local_are_not_name_only_callers() {
+    // `$this->handler` a szülő promotált konstruktor-property-je (`Handler`), a `$kernel` az `$app->make(Kernel::class)`
+    let project = Project::files(&[
+        (
+            "app/Jobs/Job.php",
+            "<?php\nnamespace App\\Jobs;\n\nclass Job\n{\n    public function handle(): void\n    {\n    }\n}\n",
+        ),
+        (
+            "app/Handlers/Handler.php",
+            "<?php\nnamespace App\\Handlers;\n\nclass Handler\n{\n    public function handle(): void\n    {\n    }\n}\n",
+        ),
+        (
+            "app/Scanners/Scanner.php",
+            "<?php\nnamespace App\\Scanners;\n\nuse App\\Handlers\\Handler;\n\nclass Scanner\n{\n    public function __construct(protected readonly Handler $handler)\n    {\n    }\n}\n",
+        ),
+        (
+            "app/Scanners/WatchScanner.php",
+            "<?php\nnamespace App\\Scanners;\n\nclass WatchScanner extends Scanner\n{\n    public function scan(): void\n    {\n        $this->handler->handle();\n    }\n}\n",
+        ),
+        (
+            "public/index.php",
+            "<?php\nuse Illuminate\\Contracts\\Http\\Kernel;\n\n$app = require __DIR__.'/../bootstrap/app.php';\n\n$kernel = $app->make(Kernel::class);\n$response = $kernel->handle(1);\n",
+        ),
+    ]);
+    let out = project.run(&["callers", "app/Jobs/Job.php::handle"]);
+    assert!(!out.contains("WatchScanner"), "{out}");
+    assert!(!out.contains("index.php"), "{out}");
+}
+
+#[test]
+fn config_and_env_keys_work_without_a_config_file_and_locate_names_the_closest_non_code_file() {
+    let project = Project::files(&[
+        (
+            "app/Boot.php",
+            "<?php\nnamespace App;\n\nclass Boot\n{\n    public function key(): string\n    {\n        return env('APP_KEY');\n    }\n}\n",
+        ),
+        ("phpunit.xml.dist", "<phpunit/>\n"),
+    ]);
+    for key in ["config.app.name", "config:app.name"] {
+        let out = project.run(&["show", ".", "--uses", key]);
+        assert!(
+            out.contains("no hits for config key app.name (searched config('app.name'), Config::get, config()->get)"),
+            "{key}: {out}"
+        );
+    }
+    let out = project.run(&["show", ".", "--uses", "env.APP_KEY"]);
+    assert!(
+        out.contains("app/Boot.php:8 │ return env('APP_KEY');"),
+        "{out}"
+    );
+    let out = project.run(&["locate", "phpunit.xml"]);
+    assert!(
+        out.contains("not indexed (non-code file): ./phpunit.xml.dist (closest name)"),
+        "{out}"
+    );
 }

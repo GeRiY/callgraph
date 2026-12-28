@@ -533,7 +533,19 @@ fn report(root: &Path, target: &Target) -> Option<String> {
             "TS-típus {model} ({gap})"
         ));
     }
-    if !missing.is_empty() {
+    // se oszlop, se fillable-elem, se szabály: a mezőt csak olvassák (`withCount`, `selectRaw`, accessor) — a hiánylista
+    // félrevezető volna
+    if migrations.is_empty()
+        && info.sites.is_empty()
+        && !info.listed
+        && app.rules.is_empty()
+        && !auto
+    {
+        lines.push(crate::tf!(
+            "not a column of {table} (computed / selected attribute?)",
+            "nem oszlopa a(z) {table} táblának (számított / lekérdezett attribútum?)"
+        ));
+    } else if !missing.is_empty() {
         lines.push(crate::tf!(
             "missing: {}",
             "hiányzik: {}",

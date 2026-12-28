@@ -321,6 +321,8 @@ impl Locator {
             }
             if let Some(path) = named_file(&self.root, &lower) {
                 found.push((at, path));
+            } else if let Some(path) = closest_file(&self.root, &lower) {
+                found.push((at, format!("{path} (closest name)")));
             }
         }
         found
@@ -392,9 +394,24 @@ pub(crate) fn usage() -> &'static str {
 /// A `lower` nevű (kis-nagybetűt nem számító) fájl a gyökérben vagy két szinttel lejjebb: `./út` `/` jelekkel.
 /// A `.git`, `vendor` és `node_modules` kimarad.
 fn named_file(root: &Path, lower: &str) -> Option<String> {
+    find_file(root, &|name| name == lower)
+}
+
+/// A legközelebbi azonos törzsű nem kód fájl (`phpunit.xml` → `phpunit.xml.dist`, `.env` → `.env.example`): a keresett
+/// név előtagja vagy utótagja a fájlnévnek; a gyökértől a legkisebb mélységben, azon belül a legrövidebb név.
+fn closest_file(root: &Path, lower: &str) -> Option<String> {
+    let prefix = format!("{lower}.");
+    let suffix = format!(".{lower}");
+    find_file(root, &|name| {
+        name.starts_with(&prefix) || name.ends_with(&suffix)
+    })
+}
+
+fn find_file(root: &Path, wanted: &dyn Fn(&str) -> bool) -> Option<String> {
     let mut level = vec![(root.to_path_buf(), String::from("."))];
     for _ in 0..3 {
         let mut next = Vec::new();
+        let mut best: Option<(usize, String)> = None;
         for (dir, shown) in &level {
             let Ok(entries) = std::fs::read_dir(dir) else {
                 continue;
@@ -406,13 +423,19 @@ fn named_file(root: &Path, lower: &str) -> Option<String> {
                 let Ok(kind) = entry.file_type() else {
                     continue;
                 };
-                if kind.is_file() && name.to_lowercase() == lower {
-                    return Some(format!("{shown}/{name}"));
+                if kind.is_file() && wanted(&name.to_lowercase()) {
+                    let better = best.as_ref().is_none_or(|(len, _)| name.len() < *len);
+                    if better {
+                        best = Some((name.len(), format!("{shown}/{name}")));
+                    }
                 }
                 if kind.is_dir() && !matches!(name.as_str(), ".git" | "vendor" | "node_modules") {
                     next.push((entry.path(), format!("{shown}/{name}")));
                 }
             }
+        }
+        if let Some((_, path)) = best {
+            return Some(path);
         }
         level = next;
     }

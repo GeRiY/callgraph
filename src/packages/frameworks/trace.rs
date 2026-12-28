@@ -348,7 +348,7 @@ fn capped(names: &[String], max: usize) -> String {
 }
 
 /// The names of `candidates` that share the most word-like tokens with the target (at most `MAX_HINTS`).
-fn closest(target: &str, candidates: &[String]) -> Vec<String> {
+pub(super) fn closest(target: &str, candidates: &[String]) -> Vec<String> {
     let bare = target
         .strip_prefix("route::")
         .or_else(|| target.strip_prefix("route:"))

@@ -136,8 +136,9 @@ pub(crate) struct CallerIndex {
     /// az interfészen át illesztett hívó csak a bekötött osztályé biztos.
     narrowed: HashMap<String, (String, String)>,
     /// Normalizált absztrakció-kulcs → a futásidőben választott bekötése: (a megnevezett konkrét osztályok, a lista teljes-e,
-    /// a bekötés helye, closure-e). Az interfészen át illesztett hívó csak találgatás (`?`).
-    runtime: HashMap<String, (BTreeSet<String>, bool, String, bool)>,
+    /// a bekötés helye, closure-e, a jegyzet vége `(chosen at runtime: A | B)`). Az interfészen át illesztett hívó csak
+    /// találgatás (`?`).
+    runtime: HashMap<String, (BTreeSet<String>, bool, String, bool, String)>,
 }
 
 /// PHP: a `$this->prop->m()` hívás fogadójának (a property deklarált típusának) osztálya: az utolsó névszegmens
@@ -145,17 +146,27 @@ pub(crate) struct CallerIndex {
 fn property_receiver_type(
     graph: &crate::model::FileGraph,
     call: &crate::model::Call,
+    inherited: &HashMap<(String, String), String>,
+    hierarchy: &TypeHierarchy,
 ) -> Option<Box<str>> {
     let prop = call.on.as_deref()?.strip_prefix("this->")?;
     if prop.is_empty() || !prop.chars().all(|c| c.is_alphanumeric() || c == '_') {
         return None;
     }
-    let declared = graph
+    let own = graph
         .properties
         .iter()
-        .find(|p| p.container == call.container && p.name.trim_start_matches('$') == prop)?
-        .type_hint
-        .as_deref()?;
+        .find(|p| p.container == call.container && p.name.trim_start_matches('$') == prop)
+        .and_then(|p| p.type_hint.clone());
+    // a szülő-osztályban deklarált (örökölt) property: `Scanner::$fileHandler` a `WatchRecordScanner`-ben
+    let declared = own.or_else(|| {
+        let namespace = graph.namespace.as_deref().unwrap_or("");
+        let class = normalize(&symbol_key(namespace, None, call.container.as_deref()?));
+        hierarchy
+            .ancestors(&class)
+            .into_iter()
+            .find_map(|(parent, _)| inherited.get(&(parent, prop.to_owned())).cloned())
+    })?;
     let ty = declared.trim_start_matches('?').trim_start_matches('\\');
     let last = ty.rsplit('\\').next()?.to_ascii_lowercase();
     let plain = !last.is_empty() && last.chars().all(|c| c.is_alphanumeric() || c == '_');
@@ -179,6 +190,26 @@ fn property_receiver_type(
             | "parent"
     );
     (plain && !builtin && !ty.contains(['|', '&'])).then(|| Box::from(last.as_str()))
+}
+
+/// PHP: (osztály normalizált kulcsa, property neve `$` nélkül) → a deklarált típus, az örökölt property-khez.
+fn php_property_hints(records: &[(&str, &FileGraph)]) -> HashMap<(String, String), String> {
+    let mut out = HashMap::new();
+    for (path, graph) in records {
+        if !path.ends_with(".php") {
+            continue;
+        }
+        let namespace = graph.namespace.as_deref().unwrap_or("");
+        for property in &graph.properties {
+            let (Some(container), Some(hint)) = (&property.container, &property.type_hint) else {
+                continue;
+            };
+            let class = normalize(&symbol_key(namespace, None, container));
+            out.entry((class, property.name.trim_start_matches('$').to_owned()))
+                .or_insert_with(|| hint.clone());
+        }
+    }
+    out
 }
 /// Az él indexe 32 biten (az élek száma a memória miatt messze ez alatt marad).
 fn index_of(at: usize) -> u32 {
@@ -239,6 +270,7 @@ impl CallerIndex {
         let hierarchy = TypeHierarchy::from_graphs(records.iter().map(|(_, graph)| *graph));
         let shapes = DefShapes::from_graphs(records.iter().copied(), None);
         let properties = property_types(&records);
+        let inherited = php_property_hints(&records);
         let rust_traits = rust_trait_methods(&records);
         let kotlin_routes = kotlin_routes(&records);
         // Laravel-drótozás: Eloquent scope-hívás, event → figyelő, observer, job / notification (csak PHP)
@@ -351,7 +383,7 @@ impl CallerIndex {
                         .then(|| call.on.as_deref().map(Box::from))
                         .flatten(),
                     receiver_type: (call.resolved.is_none() && path.ends_with(".php"))
-                        .then(|| property_receiver_type(graph, call))
+                        .then(|| property_receiver_type(graph, call, &inherited, &hierarchy))
                         .flatten(),
                     group: 0,
                 });
@@ -444,11 +476,23 @@ impl CallerIndex {
                 ))
             })
             .collect();
-        let runtime: HashMap<String, (BTreeSet<String>, bool, String, bool)> = wiring
+        let runtime: HashMap<String, (BTreeSet<String>, bool, String, bool, String)> = wiring
             .runtime_keys()
             .filter_map(|key| {
                 let found = wiring.runtime_binding(key)?;
                 let site = &wiring.bindings()[found.at].site;
+                let tail = match if found.complete || found.labels.len() >= 2 {
+                    found.labels.len()
+                } else {
+                    0
+                } {
+                    0 => "(chosen at runtime)".to_owned(),
+                    n => format!(
+                        "(chosen at runtime: {}{})",
+                        found.labels[..n.min(3)].join(" | "),
+                        if n > 3 { " | …" } else { "" }
+                    ),
+                };
                 Some((
                     key.to_owned(),
                     (
@@ -456,6 +500,7 @@ impl CallerIndex {
                         found.complete,
                         super::wiring::provider_label(&site.0, site.1),
                         found.closure,
+                        tail,
                     ),
                 ))
             })
@@ -825,12 +870,24 @@ impl CallerIndex {
     }
 
     /// A cél interfészének futásidőben választott bekötése (lásd `runtime`).
-    fn runtime_of(&self, target: &str) -> Option<&(BTreeSet<String>, bool, String, bool)> {
+    fn runtime_of(&self, target: &str) -> Option<&(BTreeSet<String>, bool, String, bool, String)> {
         if self.runtime.is_empty() {
             return None;
         }
         let (ty, _) = target.rsplit_once("::")?;
         self.runtime.get(&normalize(ty))
+    }
+
+    /// Egy futásidőben választott bekötésű típuson (`ty`) át érkező hívás ítélete a `owner` definíciónál: `None`, ha a
+    /// típus nincs így kötve; `Skip`, ha a teljes lista nem nevezi meg az `owner`-t; különben `Uncertain` (`?`).
+    pub(super) fn runtime_verdict(&self, ty: &str, owner: &str) -> Option<Verdict> {
+        let (names, complete, ..) = self.runtime.get(&normalize(ty))?;
+        let named = names.iter().any(|name| same_type(name, owner));
+        Some(if *complete && !names.is_empty() && !named {
+            Verdict::Skip
+        } else {
+            Verdict::Uncertain
+        })
     }
     /// A minta hívói `depth` szintig, találgatás nélkül.
     pub fn callers(&self, pattern: &str, depth: usize) -> Result<Vec<CallerRow>> {
@@ -925,7 +982,7 @@ impl CallerIndex {
                     None => match self.runtime_of(&edge.row.target) {
                         // futásidőben választott bekötés: az interfész-hívás csak találgatás (`?`); a closure által
                         // megnevezett teljes lista kizárja a többi megvalósítást
-                        Some((names, complete, place, closure)) => {
+                        Some((names, complete, place, closure, tail)) => {
                             let method = edge.row.target.rsplit("::").next().unwrap_or("");
                             let named = names
                                 .iter()
@@ -934,10 +991,7 @@ impl CallerIndex {
                                 return None;
                             }
                             let what = if *closure { "closure " } else { "" };
-                            (
-                                format!("{label} · binding: {what}{place} (chosen at runtime)"),
-                                true,
-                            )
+                            (format!("{label} · binding: {what}{place} {tail}"), true)
                         }
                         None => (label.to_owned(), false),
                     },
@@ -975,6 +1029,15 @@ impl CallerIndex {
                 Verdict::Certain | Verdict::Uncertain => {
                     let mut row = self.row_of(hit, 1);
                     row.guessed = true;
+                    if row.via.is_none()
+                        && let Some((.., place, closure, tail)) =
+                            self.runtime_of(&self.edges[hit.at as usize].row.target)
+                    {
+                        let ty = row.target.rsplit_once("::").map_or("", |(ty, _)| ty);
+                        let ty = ty.rsplit(['\\', '.']).next().unwrap_or(ty);
+                        let what = if *closure { "closure " } else { "" };
+                        row.via = Some(format!("{ty} · binding: {what}{place} {tail}").into());
+                    }
                     demoted.push(row);
                     false
                 }

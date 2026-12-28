@@ -3,6 +3,53 @@
 use super::{at_line, call_site, quoted_line, re, resolved_or_target, site};
 use crate::model::{Call, FileGraph};
 
+/// A bind-hívás célja a bekötés szövegével: `bind A → B` (nincs bekötés-adat: csak a cél).
+fn with_binding(target: &str, text: Option<&String>) -> String {
+    match text {
+        Some(text) if !target.contains("::") => format!("{target} {text}"),
+        _ => target.to_owned(),
+    }
+}
+
+/// A fájl bekötéseinek `absztrakció → konkrét` szövege a bind-hívás sora szerint (a bekötés-adatból, forrás nélkül);
+/// a closure-bekötésnél `absztrakció → closure (A | B)` (legfeljebb 3 név).
+fn bind_texts(g: &FileGraph) -> std::collections::HashMap<u32, String> {
+    let short = |key: &str| {
+        key.rsplit(['\\', '.', ':'])
+            .next()
+            .unwrap_or(key)
+            .to_owned()
+    };
+    if g.framework.as_deref() != Some("laravel") {
+        return std::collections::HashMap::new();
+    }
+    let wiring = crate::index::wiring::PhpWiring::of_bindings(&[(g.file.as_str(), g)], &|_| None);
+    wiring
+        .bindings()
+        .iter()
+        .filter_map(|binding| {
+            let to = match (&binding.concrete_key, binding.closure) {
+                (Some(concrete), _) => short(concrete),
+                (None, true) if binding.names.is_empty() => "closure".to_owned(),
+                (None, true) => {
+                    let names: Vec<String> =
+                        binding.names.iter().take(3).map(|n| short(n)).collect();
+                    let more = if binding.names.len() > 3 {
+                        " | …"
+                    } else {
+                        ""
+                    };
+                    format!("closure ({}{more})", names.join(" | "))
+                }
+                (None, false) => return None,
+            };
+            Some((
+                binding.site.1,
+                format!("{} → {to}", short(&binding.abstract_key)),
+            ))
+        })
+        .collect()
+}
 /// A nézetek hívásai: a hivatkozás (`handler`, `X::class`, függvény értékként) nem hívás — nem dispatch, nem
 /// regisztráció (`belongsTo(Event::class)` ne legyen `dispatch`).
 fn calls(g: &FileGraph) -> impl Iterator<Item = &Call> {
@@ -181,6 +228,7 @@ pub(super) fn jobs(g: &FileGraph, ns: &str, out: &mut Vec<String>) {
 }
 
 pub(super) fn providers(g: &FileGraph, ns: &str, out: &mut Vec<String>) {
+    let binds = bind_texts(g);
     let call = re!(
         r"(?i)(?:^|::|->|\.)(?:singleton|scoped|bind|instance|register|boot|loadMigrationsFrom|loadRoutesFrom|publishes|publish|mergeConfigFrom|loadTranslationsFrom|loadViewsFrom)$"
     );
@@ -204,7 +252,12 @@ pub(super) fn providers(g: &FileGraph, ns: &str, out: &mut Vec<String>) {
             })
     };
     for c in calls(g).filter(|c| call.is_match(&c.target) && in_provider(c)) {
-        out.push(at_line("provider  ", &c.target, ns, c));
+        out.push(at_line(
+            "provider  ",
+            &with_binding(&c.target, binds.get(&c.line)),
+            ns,
+            c,
+        ));
     }
     let class = re!(r"(?i)(?:^|\\)\w*Provider::");
     for c in calls(g).filter(|c| class.is_match(resolved_or_target(c))) {
@@ -230,6 +283,7 @@ pub(super) fn magic(g: &FileGraph, ns: &str, out: &mut Vec<String>) {
 pub(super) fn di(g: &FileGraph, ns: &str, out: &mut Vec<String>) {
     let caller = |c: &crate::model::Call| c.caller.clone().unwrap_or_default();
     let component = re!(r"(?i)components|behaviors|container");
+    let binds = bind_texts(g);
     for c in calls(g).filter(|c| component.is_match(&c.target)) {
         out.push(at_line("di        ", &c.target, ns, c));
     }
@@ -238,7 +292,12 @@ pub(super) fn di(g: &FileGraph, ns: &str, out: &mut Vec<String>) {
         re!(r"(?i)^(?:register|boot)"),
     );
     for c in calls(g).filter(|c| bind.is_match(&c.target) && in_provider.is_match(&caller(c))) {
-        out.push(at_line("di        ", &c.target, ns, c));
+        out.push(at_line(
+            "di        ",
+            &with_binding(&c.target, binds.get(&c.line)),
+            ns,
+            c,
+        ));
     }
     let factory = re!(r"(?i)^(?:register|boot|create|resolve|get)");
     for c in calls(g).filter(|c| c.kind == "new" && factory.is_match(&caller(c))) {

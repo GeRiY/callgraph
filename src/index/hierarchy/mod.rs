@@ -403,6 +403,13 @@ impl ViaMatcher {
             return None;
         }
         let mut matcher = Self::default();
+        // a metódusnevek kisbetűsek (`getone`): a definíció-minta `(?-i)` jelzője nélkül illesztünk, különben az
+        // örökölt metódus (`Repository::getOne`) leszármazottai kimaradnának
+        let relaxed = regex::RegexBuilder::new(&regex.as_str().replace("(?-i)", ""))
+            .case_insensitive(true)
+            .build()
+            .ok();
+        let regex = relaxed.as_ref().unwrap_or(regex);
         for (at, node) in hierarchy.nodes.iter().enumerate() {
             for method in hierarchy.methods_with_inherited(at) {
                 let named = node

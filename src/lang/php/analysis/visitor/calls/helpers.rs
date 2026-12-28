@@ -392,8 +392,10 @@ impl Collector<'_, '_> {
         match strip(e) {
             Expression::Access(Access::Property(p)) => {
                 matches!(strip(p.object), Expression::Variable(Variable::Direct(v)) if v.name == b"$this")
-                    && matches!(&p.property, ClassLikeMemberSelector::Identifier(i) if i.value == b"app")
+                    && matches!(&p.property, ClassLikeMemberSelector::Identifier(i) if matches!(i.value, b"app" | b"container" | b"laravel"))
             }
+            // a hagyományos konténer-változó (`$app = require 'bootstrap/app.php'; $app->make(Kernel::class)`)
+            Expression::Variable(Variable::Direct(v)) => matches!(v.name, b"$app" | b"$container"),
             Expression::Call(AstCall::Function(f)) => {
                 f.argument_list.arguments.is_empty()
                     && matches!(strip(f.function), Expression::Identifier(i) if lossy(i.value()).trim_start_matches('\\').eq_ignore_ascii_case("app"))
