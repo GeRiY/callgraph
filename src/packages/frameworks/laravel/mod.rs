@@ -49,6 +49,8 @@ pub(crate) use models::{Model, ModelData};
 use parts::{FormContracts, ModelCatalog, RouteRefs, RouteTable};
 pub(crate) use routes::{Action, Route, short_class};
 pub(crate) use rule_fields::rule_sources;
+#[cfg(test)]
+pub(crate) use schema::Column;
 pub(crate) use schema::{plural, snake};
 pub(crate) use trace::{AppCalls, WIRE_MARK};
 
