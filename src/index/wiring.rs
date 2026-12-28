@@ -1472,14 +1472,16 @@ fn provider_bindings(
     out: &mut Vec<Binding>,
 ) {
     let namespace = graph.namespace.as_deref().unwrap_or("");
-    let own = |container: Option<&str>| container.filter(|c| containers.iter().any(|x| x == c));
+    fn own<'a>(containers: &[String], container: Option<&'a str>) -> Option<&'a str> {
+        container.filter(|c| containers.iter().any(|x| x == c))
+    }
     for prop in &graph.properties {
         let kind = match prop.name.as_str() {
             "bindings" => BindKind::Bind,
             "singletons" => BindKind::Singleton,
             _ => continue,
         };
-        let Some(container) = own(prop.container.as_deref()) else {
+        let Some(container) = own(containers, prop.container.as_deref()) else {
             continue;
         };
         // a tömb a következő tag soráig tart
@@ -1526,7 +1528,7 @@ fn provider_bindings(
         let Some(kind) = binder_of(call) else {
             continue;
         };
-        let Some(container) = own(call.container.as_deref()) else {
+        let Some(container) = own(containers, call.container.as_deref()) else {
             continue;
         };
         let name = call
