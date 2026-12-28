@@ -383,6 +383,9 @@ impl PhpWiring {
         let mut names = BTreeSet::new();
         let mut labels: Vec<String> = Vec::new();
         let mut complete = true;
+        // egy zárt (teljes) vagy legalább két jelöltet nevező closure hiteles; az egyetlen, nem teljes jelölt (`make(Manager::class)->driver()`)
+        // csak egy gyár: ilyenkor a jelölt-lista nem mond semmit
+        let mut vague = false;
         let short = |name: &str| -> String {
             name.rsplit(['\\', '.', ':'])
                 .next()
@@ -399,10 +402,15 @@ impl PhpWiring {
                     names.extend(binding.names.iter().map(|n| normalize(n)));
                     labels.extend(binding.names.iter().map(|n| short(n)));
                     complete &= binding.names_complete && !binding.names.is_empty();
+                    vague |= !(binding.names_complete && !binding.names.is_empty()
+                        || binding.names.len() >= 2);
                 }
             }
         }
         labels.dedup();
+        if vague {
+            labels.clear();
+        }
         Some(RuntimeBinding {
             at,
             closure: first.closure,

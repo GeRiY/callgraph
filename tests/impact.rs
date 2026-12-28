@@ -183,7 +183,7 @@ fn a_changed_method_lists_its_callers_tests_and_the_other_files() {
         "{out}"
     );
     assert!(
-        out.contains("    tests (1): tests/Feature/OrganizationsTest.php::test_contacts\n"),
+        out.contains("    tests (1): tests/Feature/OrganizationsTest.php: test_contacts\n"),
         "{out}"
     );
     assert!(
@@ -227,7 +227,7 @@ fn the_tests_to_run_come_from_the_call_graph_with_hops_and_a_command() {
     // depth 1: the caller search does not reach `test_index` (3 hops away), the call graph does
     let out = project.impact(&[], &one_line("app/Models/Organization.php", 8));
     assert!(
-        out.contains("    tests (2): tests/Feature/OrganizationsTest.php::test_contacts · tests/Feature/ContactsTest.php::test_index (3 hops)\n"),
+        out.contains("    tests (2): tests/Feature/OrganizationsTest.php: test_contacts | tests/Feature/ContactsTest.php: test_index (3 hops)\n"),
         "{out}"
     );
     assert!(
@@ -391,7 +391,7 @@ fn a_controller_change_shows_route_page_and_validation() {
     // the controller calls it (name-only or typed), and the test does too
     assert!(out.contains("ShelfController::store L32"), "{out}");
     assert!(
-        out.contains("tests/Feature/ShelfTest.php::test_invalidate_clears_the_draft"),
+        out.contains("tests/Feature/ShelfTest.php: test_invalidate_clears_the_draft"),
         "{out}"
     );
     assert!(
@@ -436,7 +436,7 @@ fn http_requests_in_feature_tests_reach_the_controller_action() {
     // `get('/contacts?search=a')` → GET /contacts → index → Contact::listed
     let out = project.impact(&[], &one_line("app/Models/Contact.php", 8));
     assert!(
-        out.contains("tests/Feature/ContactsTest.php::test_index"),
+        out.contains("tests/Feature/ContactsTest.php: test_index"),
         "{out}"
     );
     // `deleteJson(route('contacts.destroy', 5))`: the route name and the verb
@@ -445,7 +445,7 @@ fn http_requests_in_feature_tests_reach_the_controller_action() {
         &one_line("app/Http/Controllers/ContactsController.php", 20),
     );
     assert!(
-        out.contains("tests/Feature/ContactsTest.php::test_destroy"),
+        out.contains("tests/Feature/ContactsTest.php: test_destroy"),
         "{out}"
     );
     // `put('/contacts/'.$id)`: a templated URI is only a guess
@@ -454,7 +454,7 @@ fn http_requests_in_feature_tests_reach_the_controller_action() {
         &one_line("app/Http/Controllers/ContactsController.php", 15),
     );
     assert!(
-        out.contains("tests/Feature/ContactsTest.php::test_update?"),
+        out.contains("tests/Feature/ContactsTest.php: test_update?"),
         "{out}"
     );
     let coverage = project.command(&["show", "app/Models/Contact.php", "--format", "coverage"]);
@@ -501,7 +501,7 @@ fn scopes_on_a_relation_query_are_reached_by_the_feature_test() {
     );
     let out = project.impact(&[], &one_line("app/Models/Contact.php", 9));
     assert!(
-        out.contains("tests/Feature/ContactsTest.php::test_index"),
+        out.contains("tests/Feature/ContactsTest.php: test_index"),
         "{out}"
     );
 }

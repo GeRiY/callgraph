@@ -299,7 +299,7 @@ fn the_di_and_providers_views_print_the_abstract_and_the_concrete_of_a_binding()
     for view in ["di", "providers"] {
         let out = project.run(&["show", "app/Providers", "--format", view]);
         assert!(
-            out.contains("bind PaymentGateway → StripeGateway  @  App\\Providers\\AppServiceProvider::register  L14"),
+            out.contains("bind PaymentGateway → StripeGateway  @  App/Providers/AppServiceProvider::register  L14"),
             "{view}: {out}"
         );
         assert!(

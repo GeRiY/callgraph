@@ -407,9 +407,13 @@ fn analyse(
                 traversal.merge(&walk);
                 merge_tests(&mut tests, found);
             }
-            // a változott tesztfájl saját metódusai nem „tesztjei” (egy tesztosztály nem a saját tesztje)
+            // a változott tesztfájl többi metódusa nem „tesztje” (egy tesztosztály nem a saját tesztje) — de maga a
+            // változott teszt (metódus vagy Pest-closure) igen: azt kell futtatni
             if crate::locate::rank::is_test_path(&file.path) {
-                tests.retain(|test| test.file != file.path);
+                tests.retain(|test| {
+                    test.file != file.path
+                        || (test.name == touched.name && test.container == touched.container)
+                });
             }
             spaces
                 .entry(file.path.clone())

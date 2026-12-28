@@ -117,19 +117,22 @@ fn a_chain_is_one_line_per_node_and_the_depth_limit_decides() {
 
 #[test]
 fn a_hub_is_avoided_when_a_quiet_method_connects_just_as_well() {
-    // A és B egyaránt hívja a `Hub::m`-et (amit még tucatnyian hívnak) és a `Small::m`-et
-    let mut specs: Vec<(String, Vec<&str>)> = vec![
-        ("A".into(), vec!["Hub", "Small"]),
-        ("B".into(), vec!["Hub", "Small"]),
-        ("Hub".into(), vec![]),
-        ("Small".into(), vec![]),
+    // A-t és B-t egyaránt hívja a `Hub` (ami még tucatnyi másikat is) és a `Small` (közös hívó: fel, majd le)
+    let noise: Vec<String> = (0..12).map(|n| format!("N{n}")).collect();
+    let mut hub_calls: Vec<&str> = vec!["A", "B"];
+    hub_calls.extend(noise.iter().map(String::as_str));
+    let mut specs: Vec<(&str, Vec<&str>)> = vec![
+        ("A", vec![]),
+        ("B", vec![]),
+        ("Hub", hub_calls),
+        ("Small", vec!["A", "B"]),
     ];
-    for n in 0..12 {
-        specs.push((format!("N{n}"), vec!["Hub"]));
+    for name in &noise {
+        specs.push((name.as_str(), vec![]));
     }
     let specs: Vec<(&str, &[&str])> = specs
         .iter()
-        .map(|(name, calls)| (name.as_str(), calls.as_slice()))
+        .map(|(name, calls)| (*name, calls.as_slice()))
         .collect();
     let graph = graph(&specs);
     let out = text(&graph, &["A", "B"], 6, &no_links);
