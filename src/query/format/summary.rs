@@ -286,19 +286,38 @@ pub(crate) fn layout(rows: &[QueryResult], lang: Lang, depth: usize, max: usize)
     let cwd = std::env::current_dir()
         .ok()
         .map(|dir| format!("{}/", dir.to_string_lossy().trim_end_matches(['/', '\\'])));
+    let files: Vec<(&str, Vec<&str>)> = rows
+        .iter()
+        .map(|row| {
+            let file = row.graph.file.as_str();
+            let file = cwd
+                .as_deref()
+                .and_then(|prefix| file.strip_prefix(prefix))
+                .unwrap_or(file);
+            let parts: Vec<&str> = dir_of(file)
+                .trim_end_matches(['/', '\\'])
+                .split(['/', '\\'])
+                .filter(|segment| !segment.is_empty())
+                .collect();
+            (file, parts)
+        })
+        .collect();
+    // the shown folder: the folder segments every file shares
+    let base = files.first().map_or(0, |(_, first)| {
+        files.iter().fold(first.len(), |shared, (_, parts)| {
+            first
+                .iter()
+                .zip(parts)
+                .take(shared)
+                .take_while(|(a, b)| a == b)
+                .count()
+        })
+    });
+    let depth = base + depth;
     let mut dirs: Vec<LayoutDir<'_>> = Vec::new();
-    for row in rows {
-        let file = row.graph.file.as_str();
-        let file = cwd
-            .as_deref()
-            .and_then(|prefix| file.strip_prefix(prefix))
-            .unwrap_or(file);
+    for (file, parts) in &files {
+        let file = *file;
         let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
-        let parts: Vec<&str> = dir_of(file)
-            .trim_end_matches(['/', '\\'])
-            .split(['/', '\\'])
-            .filter(|segment| !segment.is_empty())
-            .collect();
         let head = &parts[..parts.len().min(depth)];
         let key = if head.is_empty() {
             "./".to_owned()

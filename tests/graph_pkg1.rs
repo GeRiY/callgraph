@@ -171,7 +171,7 @@ fn the_layout_view_lists_folders_to_a_depth_with_counts() {
         ("docs/sub/deep/c.rs", "pub fn c() {}\n"),
         ("docs/sub/deep/d.rs", "pub fn d() {}\n"),
     ]);
-    let out = project.run(&["show", "docs", "--format", "layout", "--depth", "2"]);
+    let out = project.run(&["show", "docs", "--format", "layout", "--depth", "1"]);
     assert!(out.contains("docs/  1 files — a.rs"), "{out}");
     assert!(
         out.contains("docs/sub/  1 files — b.rs  ▸ 1 sub-folders (2 files): deep/"),
