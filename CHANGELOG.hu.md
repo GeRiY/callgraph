@@ -6,6 +6,41 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+### Új
+
+- **A Laravel container-kötéseket követi:** az interfészen hívott metódus a ServiceProviderben hozzákötött
+  implementációra megy (`bind` / `singleton` / `scoped`, a `$bindings` / `$singletons` tömbök, vagy egyetlen
+  `new B` / `make(B::class)` hívást tartalmazó closure). A `callers` és a `trace` `via binding <Provider> L<n>`
+  jelöléssel mutatja; a `--uses <Interface>` a hozzákötött osztályt írja ki (`⇒ Concrete`). Az interfész többi
+  implementációja bizonytalan (`?`) jelölt marad; a dinamikus vagy egymásnak ellentmondó kötések a régiek szerint
+  viselkednek.
+- **Git co-change az `impact`, a `locate` és a `clusters` parancsban:** az `impact` minden módosított fájlhoz kiírja:
+  `usually changed together: …` (legfeljebb 3, a diffből hiányzó fájl); a JSON-ban `cochange` mező van. A `locate`
+  kis döntetlen-feloldóként használja (`co-change with …`), a `clusters` kis súlyként. Kikapcsolás: `--no-cochange`
+  vagy `CALLGRAPH_NO_COCHANGE=1`; git nélkül néma. Legfeljebb 5000 commitot olvas az utolsó 2 évből, a 30-nál több
+  fájlt érintő commitokat kihagyja, és nem tárol szerzőneveket.
+- **A `trace A --to B --to C` egyetlen összekötő fát ír ki:** több cél esetén a közös szakasz osztott, nem külön
+  trace-ek; az MCP `trace` eszköz a `to` mezőben listát fogad. Egyetlen `--to` a régi módon működik.
+- **`show <dir> --format layout --depth N`:** a megadott mappa alatti, legfeljebb N szint mélyen lévő mappákat listázza
+  a fájlszámukkal (MCP outline: `layout` formátum és `depth`).
+- **A Rust `type X = …;` aliasok név szerint lekérhetők** (`::X --body`).
+
+### Változás
+
+- **A `callers` rövidebben mutatja a bizonytalan részt:** a `?` szakasz legfeljebb 12 sor, `+N more` megjegyzéssel;
+  a `--full` mindet mutatja.
+- **A `--strings` alapból kihagyja a tesztfájlokat:** egy számláló sor mondja meg, hány találat maradt ki; a `--tests`
+  vagy a `--full` visszahozza őket. Ha minden találat tesztben van, azokat mutatja.
+- **A `locate` megmagyarázza a kihagyott fájlokat:** ha egy fájlnév-kifejezés csak `.gitignore`-ban szereplő fájlra
+  illik, rövid megjegyzést ír: „not indexed, ignored by .gitignore".
+- **Érthetőbb üzenetek:** a projektgyökéren kívüli írás hibaüzenete megnevezi a gyökeret és a `--project <dir>`
+  kapcsolót; egy nagy Rust-fájl outline-ja a `--format api`-ra hívja fel a figyelmet.
+
+### Javítás
+
+- **Rust `callers`:** a külső típusokon hívott `Command::new(..).args(..)`-szerű hívások már nem csak névegyezés alapján
+  jelöltek egy projektbeli metódushoz, és a `callers module::fn` a Rust szabad függvényt a modulja alapján választja ki.
+
 ## [1.9.1] — 2026-12-22
 
 ### Javítás

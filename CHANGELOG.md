@@ -5,6 +5,40 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+### Added
+
+- **Laravel container bindings are followed:** a call on an interface goes to the implementation bound in a
+  ServiceProvider (`bind` / `singleton` / `scoped`, the `$bindings` / `$singletons` arrays, or a closure with a single
+  `new B` / `make(B::class)`). `callers` and `trace` show it as `via binding <Provider> L<n>`; `--uses <Interface>`
+  shows the bound class (`⇒ Concrete`). Other implementations of the interface stay as uncertain (`?`) candidates;
+  dynamic or conflicting bindings are left as before.
+- **Git co-change in `impact`, `locate` and `clusters`:** `impact` prints `usually changed together: …` for each
+  changed file (up to 3 files that are missing from the diff); JSON has a `cochange` field. `locate` uses it as a small
+  tiebreak (`co-change with …`) and `clusters` as a small weight. Turn it off with `--no-cochange` or
+  `CALLGRAPH_NO_COCHANGE=1`; without git it is silent. It reads at most 5000 commits from the last 2 years, skips
+  commits that touch more than 30 files and stores no author names.
+- **`trace A --to B --to C` prints one connecting tree:** several targets share the common path instead of separate
+  traces; the MCP `trace` tool takes a list in `to`. A single `--to` works as before.
+- **`show <dir> --format layout --depth N`:** lists the folders up to N levels below the shown folder with their file
+  counts (MCP outline: format `layout` plus `depth`).
+- **Rust `type X = …;` aliases can be fetched by name** (`::X --body`).
+
+### Changed
+
+- **`callers` keeps the uncertain section short:** the `?` section is capped at 12 lines with a `+N more` note;
+  `--full` shows all of them.
+- **`--strings` skips test files by default:** a count line says how many hits were left out; `--tests` or `--full`
+  brings them back. If every hit is in tests, they are shown.
+- **`locate` explains ignored files:** a file-name term that matches only a `.gitignore`d file prints a short
+  "not indexed, ignored by .gitignore" note.
+- **Clearer messages:** writing outside the project root names the root and the `--project <dir>` switch; the outline
+  of a large Rust file hints at `--format api`.
+
+### Fixed
+
+- **Rust `callers`:** calls such as `Command::new(..).args(..)` on external types are no longer name-only candidates
+  for a project method, and `callers module::fn` selects a Rust free function by its module.
+
 ## [1.9.1] — 2026-12-22
 
 ### Fixed

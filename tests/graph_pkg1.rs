@@ -179,11 +179,11 @@ fn the_layout_view_lists_folders_to_a_depth_with_counts() {
     );
     // a mélyebb fájlok nevei nem szerepelnek
     assert!(!out.contains("c.rs"), "{out}");
-    let out = project.run(&["show", "docs", "--format", "layout"]);
-    assert!(
-        out.contains("docs/  1 files — a.rs  ▸ 1 sub-folders (3 files): sub/"),
-        "{out}"
-    );
+    // a mélység alapból 1: a mutatott mappa és egy szint alatta
+    let default = project.run(&["show", "docs", "--format", "layout"]);
+    assert_eq!(default, out);
+    let out = project.run(&["show", "docs", "--format", "layout", "--depth", "2"]);
+    assert!(out.contains("docs/sub/deep/  2 files — "), "{out}");
 }
 
 /// Egy kis Laravel-projekt: interfész, két megvalósítás, a `bind` a szolgáltatóban (12. sor), és a controller, amely az
