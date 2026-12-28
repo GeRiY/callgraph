@@ -105,7 +105,11 @@ impl<'s> Wanted<'s> {
                                 .to_owned()
                         };
                         let wanted = exact(wanted);
-                        wanted == exact(own) || wanted == exact(&full)
+                        // Rustban a szabad függvény konténere a fájl modulja: a `algo::dominators::név` előtagja minősítő
+                        wanted == exact(own)
+                            || wanted == exact(&full)
+                            || (graph.file.ends_with(".rs")
+                                && wanted.ends_with(&format!("::{}", exact(own))))
                     }
                 }
             });

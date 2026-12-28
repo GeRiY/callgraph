@@ -64,7 +64,7 @@ pub(crate) struct OutlineParams {
     pub path: String,
     #[serde(default)]
     pub project: Option<String>,
-    /// api = public surface, flow = branches, arch = layers / cycles, unused = dead methods, layout = folders with file counts (see depth); default outline.
+    /// api = public surface, flow = branches, arch = layers / cycles, unused = dead methods, layout = folders + file counts; default outline.
     #[serde(default)]
     pub format: Option<OutlineFormat>,
     /// Only this method: its classified callees (files only).
@@ -73,10 +73,10 @@ pub(crate) struct OutlineParams {
     /// Only files of this layer (see `project_profile`), e.g. `service`, `controller:js`.
     #[serde(default)]
     pub layer: Option<String>,
-    /// No 400-line cap (can be 10k+ chars).
+    /// No 400-line cap.
     #[serde(default)]
     pub full: bool,
-    /// layout: folder levels to list (default 1).
+    /// layout: folder levels (default 1).
     #[serde(default)]
     pub depth: Option<u8>,
 }
@@ -131,7 +131,7 @@ pub(crate) struct MethodBodyParams {
     /// Exact source (blank lines, docblock kept).
     #[serde(default)]
     pub raw: bool,
-    /// No 400-line cap (can be 10k+ chars).
+    /// No 400-line cap.
     #[serde(default)]
     pub full: bool,
 }
@@ -170,13 +170,13 @@ where
 // `find_callers`: hívók / hatáselemzés.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 pub(crate) struct FindCallersParams {
-    /// Callee: `cancel` (whole name), a regex, `Order::cancel`, `Order.status` (PHP field); JS keys `useForm.js::submit`, `route::orders.show`. Not needed with `method`.
+    /// Callee: `cancel` (whole name), a regex, `Order::cancel`, `Order.status` (PHP field); JS keys `useForm.js::submit`, `route::orders.show`.
     #[serde(default, alias = "query")]
     pub pattern: String,
     /// Scope (file / directory); default: whole root. With `method`: the defining file.
     #[serde(default)]
     pub path: Option<String>,
-    /// Instead of `pattern`: callers of this method (`name`, `Type::method`, `name@L<line>`) defined in `path`; a PHP property: its writers + callers. Only `depth`, `full` apply.
+    /// Instead of `pattern`: callers of this method (`name`, `Type::method`, `name@L<line>`) defined in `path`; PHP property: writers + callers.
     #[serde(default)]
     pub method: Option<String>,
     #[serde(default)]
@@ -196,7 +196,7 @@ pub(crate) struct FindCallersParams {
     /// Names + lines, no call-site code (also at depth 1).
     #[serde(default)]
     pub compact: bool,
-    /// No 400-line cap (can be 10k+ chars).
+    /// No 400-line cap.
     #[serde(default)]
     pub full: bool,
 }
@@ -217,10 +217,10 @@ pub(crate) struct SearchParams {
     /// Only files of this layer.
     #[serde(default)]
     pub layer: Option<String>,
-    /// Everything: no per-kind caps (uses), no match cap and test files included (strings), no 400-line cap (can be 10k+ chars).
+    /// No caps; strings: test files too.
     #[serde(default)]
     pub full: bool,
-    /// strings: max matches per file and in total (default 40 / 120); near-duplicates collapse to `L2-L601 ×600 "x #"`.
+    /// strings: max matches per file / in total (default 40 / 120).
     #[serde(default)]
     pub limit: Option<usize>,
 }
@@ -234,7 +234,7 @@ pub(crate) struct FrameworkViewParams {
     pub path: String,
     #[serde(default)]
     pub project: Option<String>,
-    /// No 400-line cap (can be 10k+ chars).
+    /// No 400-line cap.
     #[serde(default)]
     pub full: bool,
 }

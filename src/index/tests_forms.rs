@@ -216,7 +216,7 @@ fn a_known_external_receiver_is_not_a_name_only_candidate() {
         "use std::process::Command;\n\n\
          pub fn chain() {\n    Command::new(\"x\").arg(\"y\").args([\"z\"]);\n}\n\n\
          pub fn local() {\n    let mut c = Command::new(\"x\");\n    c.args([\"z\"]);\n}\n\n\
-         pub fn unknown(x: &Unknown) {\n    x.args();\n}\n",
+         pub fn unknown() {\n    make().args();\n}\n",
     );
     let index = CallerIndex::build([("/p/src/call.rs", &own), ("/p/src/user.rs", &user)]);
     let method = own.methods.iter().find(|m| m.name == "args").unwrap();

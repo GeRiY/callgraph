@@ -148,7 +148,7 @@ impl Command for ShowCommand {
                 Ok(value) => value,
                 Err(error) => return Self::report(_err, error),
             };
-        if self.depth > 1 && self.grep.is_none() {
+        if self.depth > 1 && self.grep.is_none() && self.format != "layout" {
             return Self::report(
                 _err,
                 crate::error::CallgraphError::Usage(

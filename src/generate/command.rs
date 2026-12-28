@@ -90,12 +90,6 @@ impl EditCommand for WriteNew {
                 ))
             }
         })?;
-        // a létrehozás naplója: az `undo` (fájl nélkül és `undo <fájl>`) ebből törli az új fájlt; ha a napló nem
-        // írható, a létrehozás attól még sikeres
-        let _ = Backups::new(env).write_journal(&[JournalEntry {
-            rel: self.rel.clone(),
-            backup: None,
-        }]);
         let lines = self.text.lines().count();
         Ok(crate::tf!(
             "wrote {} ({} lines) · {}",
@@ -343,42 +337,6 @@ fn undo_group(env: Env<'_>, backups: &Backups<'_>, journal: &Journal) -> GenResu
     backups.clear_journal();
     Ok(lines.join("\n"))
 }
-/// Egy újonnan létrehozott fájl visszavonása: a fájl törlése, és kikerül a napló sorai közül (a többi sor marad).
-fn undo_created(
-    env: Env<'_>,
-    backups: &Backups<'_>,
-    journal: &Journal,
-    rel: &str,
-) -> GenResult<String> {
-    let path = env.root.join(rel);
-    if env.fs.is_protected(&path) {
-        return Err(protected(rel));
-    }
-    env.fs.remove(&path).map_err(|e| {
-        GenError::new(crate::tf!(
-            "cannot remove {}: {}",
-            "nem törölhető: {}: {}",
-            rel,
-            e
-        ))
-    })?;
-    let rest: Vec<JournalEntry> = journal
-        .entries
-        .iter()
-        .filter(|e| e.rel != rel)
-        .cloned()
-        .collect();
-    if rest.is_empty() {
-        backups.clear_journal();
-    } else {
-        backups.write_journal(&rest)?;
-    }
-    Ok(crate::tf!(
-        "removed {} (created by the last generate)",
-        "törölve: {} (az utolsó generálás hozta létre)",
-        rel
-    ))
-}
 
 /// A fájl legutóbbi mentésének visszaállítása és elfogyasztása (fájl nélkül: a legutóbb mentetté; ha az utolsó művelet egy preset
 /// volt, annak összes fájlja egy lépésben).
@@ -393,17 +351,6 @@ impl EditCommand for Undo {
             && let Some(journal) = backups.current_journal()
         {
             return undo_group(env, &backups, &journal);
-        }
-        // egy ÉPPEN létrehozott fájl (nincs mentése, de az utolsó írás naplója szerint új): az `undo <fájl>` törli
-        if let Some(rel) = &self.rel
-            && backups.newest(rel).is_none()
-            && let Some(journal) = backups.current_journal()
-            && journal
-                .entries
-                .iter()
-                .any(|e| e.rel == *rel && e.backup.is_none())
-        {
-            return undo_created(env, &backups, &journal, rel);
         }
         let found = match &self.rel {
             Some(rel) => backups.newest(rel).map(|path| (rel.clone(), path)),
