@@ -660,6 +660,7 @@ fn strings_en(rows: &[QueryResult], filter: &str, limit: Option<usize>) -> Strin
     super::strings::Strings {
         filter: filter.into(),
         limit,
+        skip_tests: false,
     }
     .format(rows, Lang::En)
 }

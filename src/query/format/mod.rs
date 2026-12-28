@@ -149,6 +149,7 @@ impl FormatterRegistry {
             "strings" => Box::new(strings::Strings {
                 filter: filter.unwrap_or_default().to_owned(),
                 limit: None,
+                skip_tests: false,
             }),
             "const" => Box::new(constants::Constants {
                 filter: filter.unwrap_or_default().to_owned(),

@@ -299,7 +299,6 @@ impl Collector<'_, '_> {
                 })?;
                 type_path(&found.field.ty, &HashSet::new())
             }
-            _ => None,
             // `Command::new("x")`: a konstruktor-hívás eredménye az `Típus` (a láncok gyökere)
             Expr::Call(call) => {
                 let Expr::Path(p) = &*call.func else {
@@ -323,6 +322,7 @@ impl Collector<'_, '_> {
                 let ty = self.receiver_type(location, &m.receiver)?;
                 self.local_type(location, &ty).is_none().then_some(ty)
             }
+            _ => None,
         }
     }
 

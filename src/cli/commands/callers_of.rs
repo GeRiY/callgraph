@@ -748,6 +748,7 @@ impl CallersOfCommand {
                 shorten: &shorten,
                 source: &source,
                 lang,
+                full: self.full,
             },
             &writers,
             &orphans,
