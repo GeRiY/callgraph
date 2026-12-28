@@ -328,16 +328,28 @@ fn a_dynamic_binding_does_not_narrow() {
 fn a_closure_naming_its_classes_keeps_only_those_as_guesses() {
     let (path, mut file) = provider(APP_PROVIDER, "AppServiceProvider", "", 7, true);
     file.calls.retain(|c| c.target != "driver");
-    let mut call = class_ref("App\\Stripe", "AppServiceProvider", 7);
-    call.caller = Some("register.{closure@7}".to_owned());
-    file.calls.push(call);
-    let graph = project(vec![(path, file)]);
-    assert_eq!(
-        certainty(&graph, PAY, "App\\Stripe::charge"),
-        Some(Certainty::Guess)
+    // két megnevezett osztály: egyetlen megnevezettnél a closure konkrét kötés lenne (`Via`), ezért kell a második
+    for fqn in ["App\\Stripe", "App\\Square"] {
+        let mut call = class_ref(fqn, "AppServiceProvider", 7);
+        call.caller = Some("register.{closure@7}".to_owned());
+        file.calls.push(call);
+    }
+    let square = class_file(
+        "app/Square.php",
+        "class",
+        "Square",
+        (&[], &["Gateway"]),
+        &[("charge", false)],
     );
-    // a teljes lista: a meg nem nevezett megvalósítás kiesik
-    assert_eq!(certainty(&graph, PAY, "App\\Paypal::charge"), None);
+    let graph = project(vec![(path, file), square]);
+    for (class, expected) in [
+        ("App\\Stripe::charge", Some(Certainty::Guess)),
+        ("App\\Square::charge", Some(Certainty::Guess)),
+        // a teljes lista: a meg nem nevezett megvalósítás kiesik
+        ("App\\Paypal::charge", None),
+    ] {
+        assert_eq!(certainty(&graph, PAY, class), expected, "{class}");
+    }
 }
 
 #[test]

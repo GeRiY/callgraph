@@ -924,14 +924,22 @@ impl PhpWiring {
         let subjects: Vec<String> = match call.kind.as_str() {
             "static_call" if is_dispatch(&lower) => match static_parts_in(graph, call) {
                 // `Event::dispatch(new E)` / `Bus::dispatch(new J)` / egy `Dispatcher` homlokzat: az átadott objektum az alany
-                Some((class, _))
-                    if ["\\Event", "\\Bus", "\\Dispatcher", "\\Queue"]
+                Some((class, _)) => {
+                    let named = ["Event", "Bus", "Dispatcher", "Queue"]
                         .iter()
-                        .any(|suffix| class.ends_with(suffix)) =>
-                {
-                    created(graph, call)
+                        .any(|last| class.rsplit('\\').next() == Some(*last));
+                    // a projektben nem definiált osztály (homlokzat) hívásánál is a hívás sorában létrehozott objektum az alany
+                    let made = if named || !classes.contains_key(&class) {
+                        created(graph, call)
+                    } else {
+                        Vec::new()
+                    };
+                    if named || !made.is_empty() {
+                        made
+                    } else {
+                        vec![class]
+                    }
                 }
-                Some((class, _)) => vec![class],
                 None => Vec::new(),
             },
             "func_call"
@@ -1305,9 +1313,12 @@ fn created(graph: &FileGraph, call: &Call) -> Vec<String> {
                 && c.caller == call.caller
         })
         .map(|c| {
-            c.resolved
-                .clone()
-                .unwrap_or_else(|| resolve(graph, &c.target))
+            // a feloldatlan (osztály nélküli) `resolved` puszta név is lehet: azt a `use` / névtér oldja fel
+            match c.resolved.as_deref() {
+                Some(full) if full.contains('\\') => full.trim_start_matches('\\').to_owned(),
+                Some(short) => resolve(graph, short),
+                None => resolve(graph, &c.target),
+            }
         })
         .collect()
 }

@@ -267,7 +267,8 @@ fn an_unbound_or_dynamically_bound_interface_keeps_every_implementation_certain(
         "{out}"
     );
     assert!(!out.contains("binding"), "{out}");
-    // a closure-es (`->driver()`) bekötés dinamikus: ugyanígy nincs szűkítés
+    // a closure-es (`->driver()`) bekötés dinamikus: nincs szűkítés (a hívó megmarad), de futásidejű választás, ezért
+    // `?` és a bekötés helye (a teszt-javítókör 2. pontja)
     let project = gateway_project(&[(
         "app/Providers/DriverServiceProvider.php",
         "<?php\nnamespace App\\Providers;\n\nuse App\\Contracts\\PaymentGateway;\nuse App\\Gateways\\PaymentManager;\nuse Illuminate\\Support\\ServiceProvider;\n\nclass DriverServiceProvider extends ServiceProvider\n{\n    public function register(): void\n    {\n        $this->app->bind(PaymentGateway::class, fn ($app) => $app->make(PaymentManager::class)->driver('card'));\n    }\n}\n",
@@ -277,7 +278,10 @@ fn an_unbound_or_dynamically_bound_interface_keeps_every_implementation_certain(
         out.contains("PayController::pay()") && out.contains("L12 "),
         "{out}"
     );
-    assert!(!out.contains("binding"), "{out}");
+    assert!(
+        out.contains("binding: closure DriverServiceProvider L12 (chosen at runtime)"),
+        "{out}"
+    );
 }
 
 #[test]
