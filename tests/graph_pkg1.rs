@@ -289,3 +289,118 @@ fn the_unbound_implementation_is_not_reported_dead_only_because_of_the_binding()
         "{out}"
     );
 }
+
+/// Egy kis Laravel-projekt: controller → szolgáltatás → modell-mentés + esemény, az esemény figyelője az `app/Listeners`-ben.
+fn order_project() -> Project {
+    Project::files(&[
+        (
+            "composer.json",
+            r#"{"require": {"php": "^8.2", "laravel/framework": "^11.0"}}"#,
+        ),
+        (
+            "app/Http/Controllers/OrderController.php",
+            r#"<?php
+namespace App\Http\Controllers;
+
+use App\Models\Order;
+use App\Services\OrderService;
+
+class OrderController
+{
+    public function __construct(private OrderService $orders) {}
+
+    public function store(Order $order): void
+    {
+        $this->orders->place($order);
+    }
+}
+"#,
+        ),
+        (
+            "app/Services/OrderService.php",
+            r#"<?php
+namespace App\Services;
+
+use App\Events\OrderPlaced;
+use App\Models\Order;
+
+class OrderService
+{
+    public function place(Order $order): void
+    {
+        $order->save();
+        event(new OrderPlaced($order));
+    }
+}
+"#,
+        ),
+        (
+            "app/Models/Order.php",
+            "<?php\nnamespace App\\Models;\n\nclass Order\n{\n    public function save(): bool\n    {\n        return true;\n    }\n}\n",
+        ),
+        (
+            "app/Events/OrderPlaced.php",
+            "<?php\nnamespace App\\Events;\n\nuse App\\Models\\Order;\n\nclass OrderPlaced\n{\n    public function __construct(public Order $order) {}\n}\n",
+        ),
+        (
+            "app/Listeners/SendMail.php",
+            "<?php\nnamespace App\\Listeners;\n\nuse App\\Events\\OrderPlaced;\n\nclass SendMail\n{\n    public function handle(OrderPlaced $event): void\n    {\n        $event->order;\n    }\n}\n",
+        ),
+    ])
+}
+
+#[test]
+fn several_to_targets_give_one_tree_through_the_service_and_the_event() {
+    let project = order_project();
+    let out = project.run(&[
+        "trace",
+        "OrderController::store",
+        "--to",
+        "Order::save",
+        "--to",
+        "SendMail::handle",
+    ]);
+    assert!(out.starts_with("connect 3 symbols · "), "{out}");
+    assert_eq!(out.matches("connect ").count(), 1, "{out}");
+    for needle in [
+        "OrderController::store",
+        "OrderService::place",
+        "Order::save",
+        "SendMail::handle",
+        "event OrderPlaced →",
+    ] {
+        assert!(out.contains(needle), "{needle}\n{out}");
+    }
+    assert!(!out.contains("missing"), "{out}");
+    // a kért szimbólumok `*`-gal jelöltek, a köztes `OrderService::place` nem
+    let marked: Vec<&str> = out.lines().filter(|l| l.ends_with(" *")).collect();
+    assert_eq!(marked.len(), 3, "{out}");
+    // az ismeretlen cél egy sor, a többi összekötve marad
+    let out = project.run(&[
+        "trace",
+        "OrderController::store",
+        "--to",
+        "Order::save",
+        "--to",
+        "Nope::nothing",
+    ]);
+    assert!(out.starts_with("connect 2 symbols · "), "{out}");
+    assert!(
+        out.contains("? unknown target 'Nope::nothing' (skipped)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_single_to_target_keeps_the_directed_path_format() {
+    let project = order_project();
+    let out = project.run(&["trace", "OrderController::store", "--to", "Order::save"]);
+    assert!(
+        out.starts_with(
+            "path OrderController::store → Order::save  (2 hops)\n1. OrderController::store"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("\n3. Order::save "), "{out}");
+    assert!(!out.contains("connect "), "{out}");
+}

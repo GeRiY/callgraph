@@ -253,9 +253,9 @@ pub(crate) struct TraceParams {
     #[serde(default)]
     #[schemars(range(min = 1, max = 8))]
     pub depth: Option<u8>,
-    /// Call path to this target (same forms) or effect kind (`http`, `mail`, `db write`).
+    /// Call path to this target (or effect kind: `http`, `mail`, `db write`); a list = one tree connecting all.
     #[serde(default)]
-    pub to: Option<String>,
+    pub to: Option<OneOrMany>,
     /// Tokens of context to change the target (body, callers, callees, tests).
     #[serde(default)]
     pub budget: Option<u32>,

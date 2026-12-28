@@ -5,7 +5,7 @@
 use super::guard::ProjectRoot;
 use super::params::{
     FieldParams, FindCallersParams, FrameworkViewParams, ImpactParams, LocateParams,
-    MethodBodyParams, NotesParams, OutlineParams, SearchKind, SearchParams, TraceParams,
+    MethodBodyParams, NotesParams, OneOrMany, OutlineParams, SearchKind, SearchParams, TraceParams,
 };
 
 /// Sorsávnak látszik-e egy metódusnév helyére írt érték (`120-140`, `L120-L140`, `120`).
@@ -292,10 +292,20 @@ impl ShowQuery {
         let mut query = Self::new(p.project, String::new(), false);
         query.command = Subcommand::Trace;
         query.flags.push(target);
-        let to = p.to.as_deref().map(str::trim).filter(|to| !to.is_empty());
-        if let Some(to) = to {
+        let to: Vec<String> =
+            p.to.map(OneOrMany::into_vec)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|to| to.trim().to_owned())
+                .filter(|to| !to.is_empty())
+                .collect();
+        for to in &to {
             query.flags.push("--to".into());
-            query.flags.push(to.to_owned());
+            query.flags.push(to.clone());
+        }
+        // több cél: az összekötő fa, a `--full` itt is érvényes
+        if to.len() > 1 && p.full {
+            query.flags.push("--full".into());
         }
         if p.effects == Some(true) {
             query.flags.push("--effects".into());
@@ -307,7 +317,7 @@ impl ShowQuery {
             query.flags.push("--budget".into());
             query.flags.push(budget.to_string());
         }
-        if (p.effects == Some(true) || to.is_some())
+        if (p.effects == Some(true) || !to.is_empty())
             && let Some(depth) = p.depth
         {
             query.flags.push("--depth".into());

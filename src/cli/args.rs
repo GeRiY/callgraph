@@ -353,6 +353,8 @@ pub enum CliArgs {
         project: Option<String>,
         effects: Option<usize>,
         to: Option<(String, usize)>,
+        /// `--to <C>` másodszor, harmadszor…: a további végpontok (két vagy több `--to`: az összekötő fa, `crate::algo::connect`).
+        extra_to: Vec<String>,
         budget: Option<usize>,
         /// `--effects --full`: minden hívási hely (alapból célonként legfeljebb 4).
         full: bool,

@@ -27,7 +27,7 @@ Question → call (each after `bash $CG`; `<dir>` may be `.`):
 - cycles, layers: `<dir> --format arch`; central / hot code: `<dir> --format hotspots`; dead code: `<dir> --format unused` (check one verdict: `callers <file>::<method>`); feature slices: `<dir> --format clusters`
 - events → listeners: `<dir> --format events` (also `routes`, `validation`, `jobs`)
 - a route / action / page end to end: `trace route::events.show`
-- side effects: `trace <file>::<method> --effects`; call path: `trace A --to B`; what to read to change X: `trace X --budget`
+- side effects: `trace <file>::<method> --effects`; call path: `trace A --to B` (several `--to`: one tree connecting all); what to read to change X: `trace X --budget`
 - a known line range: `<file> --lines 40-80`; procedural top-level code: `<file>::__top__ --body`
 - unfamiliar project: `profile`; after editing: `impact` (changed symbols, callers, tests)
 - change lines without old/new text: `modify <file> '@@ 42 = new line' '@@ charge{} < $this->guard();'` (line numbers as read, indentation added, one `undo`; `ref/modify.md`)

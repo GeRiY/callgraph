@@ -15,6 +15,8 @@ pub struct TraceCommand {
     effects: Option<usize>,
     /// `--to <B> [--depth N]`: a másik végpont és a hívásmélység (hívás-út a cél és a B között).
     to: Option<(String, usize)>,
+    /// A további `--to` végpontok (`trace A --to B --to C`: az összekötő fa).
+    extra_to: Vec<String>,
     /// `--budget [N]`: a token-keret (a cél módosításához kellő kontextus).
     budget: Option<usize>,
     /// `--effects --full`: minden hívási hely.
@@ -28,6 +30,7 @@ impl TraceCommand {
         project: Option<String>,
         effects: Option<usize>,
         to: Option<(String, usize)>,
+        extra_to: Vec<String>,
         budget: Option<usize>,
         full: bool,
         home: SkillHome,
@@ -37,6 +40,7 @@ impl TraceCommand {
             project,
             effects,
             to,
+            extra_to,
             budget,
             full,
             home,
@@ -55,6 +59,13 @@ impl Command for TraceCommand {
                 self.budget.unwrap_or(crate::algo::context::DEFAULT_BUDGET),
                 lang,
             ),
+            (Some((to, depth)), _) if !self.extra_to.is_empty() => {
+                let mut all = vec![self.target.clone(), to.clone()];
+                all.extend(self.extra_to.iter().cloned());
+                crate::packages::frameworks::trace_connect::run(
+                    &root, &all, *depth, self.full, lang,
+                )
+            }
             (Some((to, depth)), _) => {
                 crate::packages::frameworks::trace_path::run(&root, &self.target, to, *depth, lang)
             }

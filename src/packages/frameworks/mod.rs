@@ -15,6 +15,7 @@ pub(crate) mod laravel;
 mod targeted;
 mod text;
 pub(crate) mod trace;
+pub(crate) mod trace_connect;
 pub(crate) mod trace_context;
 pub(crate) mod trace_effects;
 mod trace_function;

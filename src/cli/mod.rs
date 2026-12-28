@@ -155,6 +155,7 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             project,
             effects,
             to,
+            extra_to,
             budget,
             full,
         } => Ok(Box::new(commands::TraceCommand::new(
@@ -162,6 +163,7 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             project,
             effects,
             to,
+            extra_to,
             budget,
             full,
             crate::skill::SkillHome::from_env(),

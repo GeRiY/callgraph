@@ -8,8 +8,8 @@ use super::CliArgs;
 /// The command usage (shared by the CLI and the error message).
 pub(crate) fn trace_usage() -> &'static str {
     crate::t!(
-        "callgraph trace <target> [--effects [--full] | --to <B> | --budget [N]] [--depth N] [--project <alias|dir>]  (one compact chain, at most 30 lines: route -> middleware -> controller action -> FormRequest rules -> models -> Inertia page and its props -> child components; target: route::name, route:GET:/uri, a URI, Controller::method, file::method, Pages/X.vue, livewire:counter or filament:posts; --effects: the side effects the target can cause (db, event, queue, mail, http, cache, files, log) with file:line, depth 5 by default, at most 8; --to <B>: the call path from the target to B with file:line per step, B's own effects, alternatives and the nearest reached methods if none, depth 6 by default, at most 8; B may be an effect kind (http, mail, \"db write\"): the path to each such call site; --budget [N]: what to read to change the target within ~N tokens, 600 by default: its body, callers with call sites, callee signatures, event/job wiring, tests)",
-        "callgraph trace <cél> [--effects [--full] | --to <B> | --budget [N]] [--depth N] [--project <alias|mappa>]  (egy tömör lánc, legfeljebb 30 sor: route -> middleware -> controller-akció -> FormRequest-szabályok -> modellek -> Inertia-oldal és props-ai -> gyerek-komponensek; cél: route::név, route:GET:/uri, egy URI, Controller::metódus, fájl::metódus, Pages/X.vue, livewire:counter vagy filament:posts; --effects: a cél mellékhatásai (db, event, queue, mail, http, cache, files, log) fájl:sorral, alapból 5 mély, legfeljebb 8; --to <B>: a hívás-út a céltól B-ig lépésenként fájl:sorral, a B saját hatásaival, alternatívákkal, út híján a legközelebb elért metódusokkal, alapból 6 mély, legfeljebb 8; a B hatás-fajta is lehet (http, mail, \"db write\"): út minden ilyen hívási helyig; --budget [N]: mit olvass a cél módosításához kb. N tokenben, alapból 600: a törzse, a hívók hívási helyekkel, a hívottak aláírása, event/job bekötés, tesztek)"
+        "callgraph trace <target> [--effects [--full] | --to <B> | --budget [N]] [--depth N] [--project <alias|dir>]  (one compact chain, at most 30 lines: route -> middleware -> controller action -> FormRequest rules -> models -> Inertia page and its props -> child components; target: route::name, route:GET:/uri, a URI, Controller::method, file::method, Pages/X.vue, livewire:counter or filament:posts; --effects: the side effects the target can cause (db, event, queue, mail, http, cache, files, log) with file:line, depth 5 by default, at most 8; --to <B>: the call path (repeat --to: one tree connecting all targets, --full lifts its 25 lines) from the target to B with file:line per step, B's own effects, alternatives and the nearest reached methods if none, depth 6 by default, at most 8; B may be an effect kind (http, mail, \"db write\"): the path to each such call site; --budget [N]: what to read to change the target within ~N tokens, 600 by default: its body, callers with call sites, callee signatures, event/job wiring, tests)",
+        "callgraph trace <cél> [--effects [--full] | --to <B> | --budget [N]] [--depth N] [--project <alias|mappa>]  (egy tömör lánc, legfeljebb 30 sor: route -> middleware -> controller-akció -> FormRequest-szabályok -> modellek -> Inertia-oldal és props-ai -> gyerek-komponensek; cél: route::név, route:GET:/uri, egy URI, Controller::metódus, fájl::metódus, Pages/X.vue, livewire:counter vagy filament:posts; --effects: a cél mellékhatásai (db, event, queue, mail, http, cache, files, log) fájl:sorral, alapból 5 mély, legfeljebb 8; --to <B>: a hívás-út (több --to: egy fa, amely mindet összeköti, a --full feloldja a 25 sort) a céltól B-ig lépésenként fájl:sorral, a B saját hatásaival, alternatívákkal, út híján a legközelebb elért metódusokkal, alapból 6 mély, legfeljebb 8; a B hatás-fajta is lehet (http, mail, \"db write\"): út minden ilyen hívási helyig; --budget [N]: mit olvass a cél módosításához kb. N tokenben, alapból 600: a törzse, a hívók hívási helyekkel, a hívottak aláírása, event/job bekötés, tesztek)"
     )
 }
 
@@ -24,6 +24,7 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
     let mut project = None;
     let mut effects = false;
     let mut to: Option<String> = None;
+    let mut extra_to: Vec<String> = Vec::new();
     let mut depth: Option<usize> = None;
     let mut budget: Option<usize> = None;
     let mut full = false;
@@ -43,6 +44,17 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
             }
             x if x.starts_with("--to=") && to.is_none() => {
                 to = Some(x["--to=".len()..].trim().to_owned());
+            }
+            // a második, harmadik `--to`: az összekötő fa további végpontjai
+            "--to" if i + 1 < args.len() && to.is_some() && !args[i + 1].trim().is_empty() => {
+                extra_to.push(args[i + 1].trim().to_owned());
+                i += 1;
+            }
+            x if x.starts_with("--to=")
+                && to.is_some()
+                && !x["--to=".len()..].trim().is_empty() =>
+            {
+                extra_to.push(x["--to=".len()..].trim().to_owned());
             }
             // a szám elhagyható: `--budget` önmagában az alapérték
             "--budget" => {
@@ -103,7 +115,7 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
             "--depth N needs --effects or --to <B>",
             "a --depth N mellé --effects vagy --to <B> kell"
         ))
-    } else if full && !effects {
+    } else if full && !effects && extra_to.is_empty() {
         Some(crate::t!(
             "--full needs --effects; try: callgraph trace <target> --effects --full",
             "a --full mellé --effects kell; így: callgraph trace <cél> --effects --full"
@@ -131,6 +143,7 @@ pub(crate) fn parse_trace(args: &[String]) -> Result<CliArgs> {
         project,
         effects,
         to,
+        extra_to,
         budget,
         full,
     })
@@ -153,6 +166,7 @@ mod tests {
                 project: None,
                 effects: None,
                 to: None,
+                extra_to: vec![],
                 budget: None,
                 full: false
             }
@@ -163,6 +177,7 @@ mod tests {
                 target: "EventController::show".into(),
                 project: Some("/x".into()),
                 effects: None,
+                extra_to: vec![],
                 to: None,
                 budget: None,
                 full: false
@@ -235,5 +250,41 @@ mod tests {
         assert_eq!(budget(&["--budget=900", "X::y"]), Some(900));
         assert_eq!(budget(&["--budget", "X::y"]), Some(600));
         assert_eq!(budget(&["X::y", "--budget", "999999"]), Some(4000));
+    }
+
+    #[test]
+    fn a_repeated_to_collects_the_extra_targets_and_allows_full() {
+        let parsed = parse_trace(&s(&[
+            "A::x",
+            "--to",
+            "B::y",
+            "--to=C::z",
+            "--to",
+            "D::w",
+            "--full",
+        ]))
+        .unwrap();
+        match parsed {
+            CliArgs::Trace {
+                to,
+                extra_to,
+                full,
+                effects,
+                ..
+            } => {
+                assert_eq!(to, Some(("B::y".into(), 6)));
+                assert_eq!(extra_to, vec!["C::z".to_owned(), "D::w".to_owned()]);
+                assert!(full && effects.is_none());
+            }
+            other => panic!("{other:?}"),
+        }
+        // egy cél mellett a `--full` továbbra is hiba; üres második cél, `--effects` mellett több cél is
+        for bad in [
+            &["A::x", "--to", "B::y", "--full"][..],
+            &["A::x", "--to", "B::y", "--to", ""],
+            &["A::x", "--to", "B::y", "--to", "C::z", "--effects"],
+        ] {
+            assert!(parse_trace(&s(bad)).is_err(), "{bad:?}");
+        }
     }
 }

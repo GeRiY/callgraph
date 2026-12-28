@@ -317,7 +317,7 @@ fn closeness(a: &str, b: &str) -> usize {
 
 /// A határ: az előre-bejárás (találgatással együtt) legmélyebb csomópontjai közül a célhoz fájl-úton legközelebbi
 /// legfeljebb `MAX_FRONTIER`; kevés legmélyebb esetén a feljebbi rétegekből egészül ki.
-fn frontier(
+pub(super) fn frontier(
     graph: &CallGraph,
     starts: &[NodeId],
     targets: &[NodeId],
@@ -364,12 +364,12 @@ fn frontier(
 }
 
 /// A hívási hely kiírása: `út:sor`.
-fn place(graph: &CallGraph, rel: &dyn Fn(&str) -> String, site: (u32, u32)) -> String {
+pub(super) fn place(graph: &CallGraph, rel: &dyn Fn(&str) -> String, site: (u32, u32)) -> String {
     format!("{}:{}", rel(graph.file(site.0)), site.1)
 }
 
 /// A keretrendszer-bekötés ugrásának felirata (`event OrderPlaced →`), ha az él ilyen.
-fn wire_text(
+pub(super) fn wire_text(
     graph: &CallGraph,
     rel: &dyn Fn(&str) -> String,
     from: NodeId,

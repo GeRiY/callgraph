@@ -376,6 +376,42 @@ fn the_mcp_trace_tool_has_effects_and_depth_and_returns_the_cli_text() {
     assert!(!slice.starts_with("effects of"), "{slice}");
 }
 
+#[test]
+fn the_mcp_trace_tool_takes_one_or_several_to_targets() {
+    let project = orders();
+    let mut session = Session::start(&project.0);
+    let call = |session: &mut Session, id: u64, to: Value| {
+        let result = session.request(
+            id,
+            "tools/call",
+            json!({"name": "trace", "arguments": {"target": "OrderController::store", "to": to}}),
+        );
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    // egy cél (string): a szokásos irányított út; a lista: az összekötő fa mindhárom szimbólummal
+    let single = call(&mut session, 2, json!("Gateway::charge"));
+    assert!(
+        single.starts_with("path OrderController::store → Gateway::charge  (1 hop)"),
+        "{single}"
+    );
+    let tree = call(
+        &mut session,
+        3,
+        json!(["Gateway::charge", "LoanDesk::checkout"]),
+    );
+    assert!(
+        tree.starts_with("connect 3 symbols · 3 nodes · 2 hops"),
+        "{tree}"
+    );
+    assert!(
+        tree.contains("Gateway::charge") && tree.contains("LoanDesk::checkout"),
+        "{tree}"
+    );
+}
+
 const REFUND_ROUTES: &str = "<?php\n\nuse App\\Http\\Controllers\\RefundController;\nuse Illuminate\\Support\\Facades\\Route;\n\nRoute::post('/refunds', [RefundController::class, 'store'])->name('refunds.store');\n";
 
 const REFUND_CONTROLLER: &str = "<?php
