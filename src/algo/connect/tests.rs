@@ -160,15 +160,15 @@ fn an_unreachable_symbol_is_reported_with_the_nearest_node_or_a_file_link() {
 
 #[test]
 fn the_result_is_deterministic_and_the_tree_is_capped_without_full() {
-    let graph = graph(&[
+    let star = graph(&[
         ("A", &[]),
         ("B", &[]),
         ("C", &[]),
         ("Center", &["A", "B", "C"]),
     ]);
     assert_eq!(
-        text(&graph, &["B", "C", "A"], 6, &no_links),
-        text(&graph, &["B", "C", "A"], 6, &no_links)
+        text(&star, &["B", "C", "A"], 6, &no_links),
+        text(&star, &["B", "C", "A"], 6, &no_links)
     );
     // sok szimbólum: 25 sor `--full` nélkül, a végén a „+N” sor; `--full`-lal mind
     let names: Vec<String> = (0..30).map(|n| format!("Q{n}")).collect();

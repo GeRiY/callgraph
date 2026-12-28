@@ -25,6 +25,7 @@ pub struct TraceCommand {
 }
 
 impl TraceCommand {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         target: String,
         project: Option<String>,
