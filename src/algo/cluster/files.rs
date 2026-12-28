@@ -9,6 +9,7 @@
 //! segédfüggvény-fájl) élei a fokszám logaritmusával osztódnak (`adjacency`).
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 use super::super::graph::{Certainty, FLAG_SYNTHETIC, FLAG_TEST, Node, category_name};
 use super::super::project::{Project, Scope};
@@ -138,6 +139,7 @@ impl FileNet {
             }
         }
         net.add_inertia(project, &local);
+        net.add_cochange(project.root());
         net
     }
 
@@ -179,6 +181,32 @@ impl FileNet {
         }
     }
 
+    /// A git-története szerint együtt változó fájlok (`cochange`; `CALLGRAPH_NO_COCHANGE=1` kikapcsolja): az `UNIT`
+    /// felének és a bizalomnak a szorzata, hogy a mindig együtt módosuló fájlok egy csoportba kerüljenek. Csak a
+    /// hatókör fájljai között; hívásként nem számít.
+    fn add_cochange(&mut self, root: &Path) {
+        let Some(table) = crate::cochange::CoChange::load(root) else {
+            return;
+        };
+        let index: HashMap<&str, usize> = self
+            .paths
+            .iter()
+            .enumerate()
+            .map(|(at, path)| (path.as_str(), at))
+            .collect();
+        let found: Vec<(usize, usize, u64)> = table
+            .links()
+            .into_iter()
+            .filter_map(|(a, b, conf)| {
+                let (a, b) = (*index.get(a)?, *index.get(b)?);
+                let weight = (f64::from(conf) * (UNIT / 2) as f64).round() as u64;
+                (a != b && weight > 0).then_some((a.min(b), a.max(b), weight))
+            })
+            .collect();
+        for (a, b, weight) in found {
+            self.links.entry((a, b)).or_default().weight += weight;
+        }
+    }
     fn add(&mut self, a: usize, b: usize, weight: u64) {
         if a == b {
             return;

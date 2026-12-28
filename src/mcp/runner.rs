@@ -320,6 +320,7 @@ impl ShowRunner {
                 compact,
                 json,
                 full,
+                cochange,
             } => {
                 let request = crate::impact::Request {
                     source,
@@ -327,6 +328,7 @@ impl ShowRunner {
                     compact,
                     json,
                     full,
+                    cochange,
                 };
                 return Self::impact(project, &request);
             }

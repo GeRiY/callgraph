@@ -2309,6 +2309,102 @@ fn a_file_graph_close_to_another_term_is_lifted_with_a_reason() {
     // a csak magában álló (gráf-kapcsolat nélküli) fájl nem kap pontot
     assert_eq!(lifted[2].score, 2500);
 }
+/// A git-történet (`cochange`) szerint a legjobb fájllal együtt változó fájl azonos szöveges pontszámnál előbbre kerül
+/// (holtverseny), indoklás-sorral; a kikapcsolt (nincs tábla) rangsor változatlan.
+#[test]
+fn a_co_change_partner_of_the_top_file_wins_a_tie_with_a_reason() {
+    use crate::cochange::{CoChange, Partner};
+    let files = [
+        service("app/OrderService.php", "OrderService", "cancel", &[]),
+        service("app/AlphaService.php", "AlphaService", "alpha", &[]),
+        service("app/BetaService.php", "BetaService", "beta", &[]),
+        service("app/GammaService.php", "GammaService", "gamma", &[]),
+    ];
+    let graph =
+        crate::algo::CallGraph::build(files.iter().map(|(path, graph)| (path.as_str(), graph)));
+    let cancel = Hit {
+        term: 0,
+        kind: Kind::Definition,
+        symbol: Symbol::Method {
+            container: Some("OrderService".into()),
+            name: "cancel".into(),
+            line: 5,
+            end: 8,
+            callable: true,
+            callers: Callers::default(),
+            sep: "::",
+        },
+    };
+    let role = Hit {
+        term: 1,
+        kind: Kind::RoleName,
+        symbol: Symbol::File,
+    };
+    let ranked = || {
+        vec![
+            ranked_file("app/OrderService.php", vec![cancel.clone()], 5000),
+            ranked_file("app/AlphaService.php", vec![role.clone()], 2000),
+            ranked_file("app/BetaService.php", vec![role.clone()], 2000),
+            ranked_file("app/GammaService.php", vec![role.clone()], 2000),
+        ]
+    };
+    let rel = |path: &str| path.to_owned();
+    let paths = |ranked: &[FileMatch]| -> Vec<String> {
+        ranked.iter().map(|file| file.path.clone()).collect()
+    };
+    // együtt-változás nélkül a holtverseny az út szerint dől el
+    let plain_order = paths(&super::near::lift_with(ranked(), &graph, &rel, 2, None));
+    assert_eq!(
+        plain_order,
+        [
+            "app/OrderService.php",
+            "app/AlphaService.php",
+            "app/BetaService.php",
+            "app/GammaService.php"
+        ]
+    );
+    let table = CoChange::from_pairs(&[(
+        "app/OrderService.php".to_owned(),
+        vec![Partner {
+            path: "app/GammaService.php".to_owned(),
+            together: 7,
+            of: 8,
+            conf: 0.9,
+        }],
+    )]);
+    let lifted = super::near::lift_with(ranked(), &graph, &rel, 2, Some(&table));
+    assert_eq!(
+        paths(&lifted)[..2],
+        ["app/OrderService.php", "app/GammaService.php"]
+    );
+    // a pontszám érintetlen, az indoklás a gráf-fajtájú sor
+    let gamma = &lifted[1];
+    assert_eq!(gamma.score, 2000);
+    let hit = gamma
+        .hits
+        .iter()
+        .find(|hit| hit.kind == Kind::Graph)
+        .expect("co-change reason");
+    assert_eq!(gamma.terms(), [1]);
+    let terms = Term::parse_all(&["cancel", "stock"]);
+    let text = super::reasons::describe(&group(std::slice::from_ref(hit))[0], &terms, 2);
+    assert!(
+        text.starts_with("co-change with app/OrderService.php  ~ \"cancel\" ("),
+        "{text}"
+    );
+    // egy gyenge társ (a NEAR_MIN alatt) nem számít
+    let weak = CoChange::from_pairs(&[(
+        "app/OrderService.php".to_owned(),
+        vec![Partner {
+            path: "app/GammaService.php".to_owned(),
+            together: 3,
+            of: 20,
+            conf: 0.1,
+        }],
+    )]);
+    let kept = super::near::lift_with(ranked(), &graph, &rel, 2, Some(&weak));
+    assert_eq!(paths(&kept), plain_order);
+}
 
 #[test]
 fn a_glob_or_a_name_with_an_extension_matches_file_names() {

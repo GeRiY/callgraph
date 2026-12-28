@@ -16,6 +16,7 @@
 //! A széles körben illő kifejezés (`rank::wide`) se magot nem ad, se pontot nem hoz. Hívásgráf nélkül (tároló
 //! nélküli projekt) a rangsor változatlan.
 
+use crate::cochange::CoChange;
 use std::collections::{HashMap, HashSet};
 
 use crate::algo::centrality::personalized;
@@ -35,6 +36,11 @@ const MAX_SEEDS: usize = 40;
 const NEAR_MIN: f64 = 0.25;
 /// Egy fájl legfeljebb ennyi kifejezésre kap gráf-közelségi pontot.
 const MAX_NEAR_TERMS: usize = 2;
+/// A közös-változás (co-change) társ ennyiszer a bizalmát adja a gráf-közelséghez (a holtversenyben); kicsi, hogy
+/// a szöveges rangsort ne írja felül.
+const TOGETHER_SHARE: f64 = 0.5;
+/// A rangsor első ennyi (nem kizárt, szűk kifejezésre erősen illő) fájljának társai számítanak.
+const TOGETHER_ANCHORS: usize = 3;
 
 /// Egy fájl gráf-közelségi pontja egy kifejezésre.
 struct Near {
@@ -103,11 +109,24 @@ fn near_symbol(graph: &CallGraph, node: NodeId, seeds: &[NodeId]) -> Symbol {
 /// Ennyi elöl álló fájl nem kap gráf-pontot (már látszik).
 const LIFT_FROM: usize = 2;
 
+/// A `lift` a git-történet (`cochange`) nélkül.
+#[cfg(test)]
 pub(crate) fn lift(
+    files: Vec<FileMatch>,
+    graph: &CallGraph,
+    rel: &dyn Fn(&str) -> String,
+    terms: usize,
+) -> Vec<FileMatch> {
+    lift_with(files, graph, rel, terms, None)
+}
+
+/// A rangsor a gráf-közelséggel és (ha van) a git-története szerint együtt változó társakkal.
+pub(crate) fn lift_with(
     mut files: Vec<FileMatch>,
     graph: &CallGraph,
     rel: &dyn Fn(&str) -> String,
     terms: usize,
+    together: Option<&CoChange>,
 ) -> Vec<FileMatch> {
     if terms < 2 || files.len() < 2 || graph.is_empty() {
         return files;
@@ -223,6 +242,63 @@ pub(crate) fn lift(
             }
         }
     }
+    // a git-történet szerint együtt változó társak: a legjobb fájlok társai a bizalmukkal (kis súllyal) a
+    // holtversenyben, az elöl nem álló fájlnál indoklás-sorral; a szöveges pontszámot nem érintik
+    let mut together_hits: Vec<(usize, Hit)> = Vec::new();
+    if let Some(table) = together {
+        let slots: HashMap<&str, usize> = files
+            .iter()
+            .enumerate()
+            .map(|(at, file)| (file.path.as_str(), at))
+            .collect();
+        let anchors: Vec<(usize, usize)> = files
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| plain(file))
+            .take(TOGETHER_ANCHORS)
+            .filter_map(|(at, file)| {
+                file.hits
+                    .iter()
+                    .find(|hit| hit.kind <= Kind::RoleName && narrow(hit.term))
+                    .map(|hit| (at, hit.term))
+            })
+            .collect();
+        let mut best: Vec<Option<(f64, usize, usize)>> = vec![None; files.len()];
+        for (anchor, term) in anchors {
+            for partner in table.partners(&files[anchor].path) {
+                let conf = f64::from(partner.conf);
+                if conf < NEAR_MIN {
+                    continue;
+                }
+                let Some(&at) = slots.get(partner.path.as_str()) else {
+                    continue;
+                };
+                if at == anchor || !plain(&files[at]) {
+                    continue;
+                }
+                closeness[at] += conf * TOGETHER_SHARE;
+                if best[at].is_none_or(|(old, ..)| conf > old) {
+                    best[at] = Some((conf, anchor, term));
+                }
+            }
+        }
+        for (at, found) in best.iter().enumerate() {
+            if let Some((_, anchor, term)) = found
+                && at >= LIFT_FROM
+            {
+                together_hits.push((
+                    at,
+                    Hit {
+                        term: *term,
+                        kind: Kind::Graph,
+                        symbol: Symbol::Together {
+                            seed: files[*anchor].path.clone(),
+                        },
+                    },
+                ));
+            }
+        }
+    }
     for (at, file) in files.iter_mut().enumerate() {
         let mut near = std::mem::take(&mut found[at]);
         // a fájl egy MÁSIK (pontos) kifejezésre szövegesen is illik: azonosítóként vagy útként
@@ -242,6 +318,9 @@ pub(crate) fn lift(
                 symbol: near_symbol(graph, candidate.node, origin),
             });
         }
+    }
+    for (at, hit) in together_hits {
+        files[at].hits.push(hit);
     }
     let mut order: Vec<usize> = (0..files.len()).collect();
     order.sort_by(|&a, &b| {

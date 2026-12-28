@@ -198,7 +198,11 @@ impl Locator {
                 }
                 if let Some(graph) = call_graph {
                     let rel = |path: &str| self.relative(Path::new(path));
-                    ranked = near::lift(ranked, graph, &rel, terms.len());
+                    // a git-története szerint együtt változó fájlok (holtverseny + indoklás); git nélkül / kikapcsolva nincs
+                    let together = (terms.len() >= 2)
+                        .then(|| crate::cochange::CoChange::load(&self.root))
+                        .flatten();
+                    ranked = near::lift_with(ranked, graph, &rel, terms.len(), together.as_ref());
                 }
                 (terms, ranked, issues)
             })?;

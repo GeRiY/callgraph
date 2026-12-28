@@ -379,6 +379,7 @@ pub enum CliArgs {
         compact: bool,
         json: bool,
         full: bool,
+        cochange: bool,
     },
     /// `deps`: fölösleges, hiányzó és csak dev függőségek; `project`: alias vagy gyökér-út.
     Deps { project: Option<String> },

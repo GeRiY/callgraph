@@ -124,12 +124,13 @@ fn key(symbol: &Symbol) -> String {
         Symbol::Package { name, .. } => format!("g\0{name}"),
         Symbol::Page { page, site, .. } => format!("i\0{page}\0{site}"),
         Symbol::Near { name, line, .. } => format!("n\0{name}\0{line}"),
+        Symbol::Together { seed } => format!("t\0{seed}"),
     }
 }
 
 fn line_of(symbol: &Symbol) -> u32 {
     match symbol {
-        Symbol::File | Symbol::Dir { .. } => 0,
+        Symbol::File | Symbol::Dir { .. } | Symbol::Together { .. } => 0,
         Symbol::Container { line, .. }
         | Symbol::Method { line, .. }
         | Symbol::Constant { line, .. }
@@ -458,6 +459,9 @@ pub(crate) fn describe(reason: &Reason, terms: &[Term], names: usize) -> String 
         Symbol::Near {
             name, line, end, ..
         } => format!("{name}()  L{line}-{end}"),
+        Symbol::Together { seed } => {
+            crate::tf!("co-change with {seed}", "együtt változik: {seed}")
+        }
         Symbol::Call { caller, target, .. } => {
             let at = lines(&reason.lines);
             let mut text = match caller {
@@ -553,6 +557,7 @@ fn label(reason: &Reason) -> String {
             Symbol::Near { via: Some(via), .. } => {
                 crate::tf!("called by {via}", "hívója: {via}")
             }
+            Symbol::Together { .. } => crate::t!("git history", "git-történet").to_owned(),
             _ => crate::t!("graph-near", "gráf-közeli").to_owned(),
         },
     }

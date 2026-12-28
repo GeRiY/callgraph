@@ -4,6 +4,7 @@
 pub mod algo;
 pub mod analysis;
 pub mod cli;
+pub mod cochange;
 pub mod core;
 pub mod error;
 pub mod field;

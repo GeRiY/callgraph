@@ -186,6 +186,7 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             compact,
             json,
             full,
+            cochange,
         } => Ok(Box::new(commands::ImpactCommand::new(
             crate::impact::Request {
                 source,
@@ -193,6 +194,7 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
                 compact,
                 json,
                 full,
+                cochange,
             },
             project,
             crate::skill::SkillHome::from_env(),

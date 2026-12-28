@@ -3,7 +3,6 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::process::Command;
 
 use crate::error::{CallgraphError, Result};
 
@@ -280,40 +279,27 @@ pub(crate) struct Loaded {
 
 /// Runs `git` in `root`; a missing git or a failed run is a one-line usage error (exit code 2).
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(root)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .output()
-        .map_err(|error| {
-            CallgraphError::Usage(if error.kind() == std::io::ErrorKind::NotFound {
-                crate::t!(
-                    "impact: git was not found (install it, or pipe a unified diff: --diff -)",
-                    "impact: a git nem található (telepítsd, vagy add át a diffet: --diff -)"
-                )
-                .to_owned()
-            } else {
+    use crate::io::git::GitError;
+    crate::io::git::output(root, args).map_err(|error| {
+        CallgraphError::Usage(match error {
+            GitError::NotFound => crate::t!(
+                "impact: git was not found (install it, or pipe a unified diff: --diff -)",
+                "impact: a git nem található (telepítsd, vagy add át a diffet: --diff -)"
+            )
+            .to_owned(),
+            GitError::Spawn(error) => crate::tf!(
+                "impact: cannot run git: {error}",
+                "impact: a git nem futtatható: {error}"
+            ),
+            GitError::Failed(first) => {
+                let shown = root.display();
                 crate::tf!(
-                    "impact: cannot run git: {error}",
-                    "impact: a git nem futtatható: {error}"
+                    "impact: git diff failed in {shown}: {first}",
+                    "impact: a git diff nem sikerült itt: {shown}: {first}"
                 )
-            })
-        })?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let first = stderr
-            .lines()
-            .find(|line| !line.trim().is_empty())
-            .unwrap_or("")
-            .trim();
-        let first = first.strip_prefix("fatal: ").unwrap_or(first);
-        let shown = root.display();
-        return Err(CallgraphError::Usage(crate::tf!(
-            "impact: git diff failed in {shown}: {first}",
-            "impact: a git diff nem sikerült itt: {shown}: {first}"
-        )));
-    }
-    Ok(output.stdout)
+            }
+        })
+    })
 }
 
 /// Loads the diff of `source`; `stdin` is read only for `DiffSource::Stdin`.

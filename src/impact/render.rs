@@ -254,6 +254,21 @@ fn symbol_text(symbol: &SymbolReport, out: &mut String) {
     }
 }
 
+/// The `usually changed together:` line of a file (empty when there are no partners).
+fn together_text(file: &FileReport) -> Option<String> {
+    (!file.together.is_empty()).then(|| {
+        let list: Vec<String> = file
+            .together
+            .iter()
+            .map(|t| format!("{} ({}/{})", t.file, t.together, t.of))
+            .collect();
+        crate::tf!(
+            "usually changed together: {}",
+            "általában együtt változik: {}",
+            list.join(" · ")
+        )
+    })
+}
 fn file_page_text(file: &FileReport, out: &mut String) {
     let Some(page) = &file.page else { return };
     let mut line = format!("  page {}", page.name);
@@ -326,6 +341,9 @@ fn text(report: &Report) -> String {
         out.push_str(&file_head(file));
         out.push('\n');
         file_page_text(file, &mut out);
+        if let Some(line) = together_text(file) {
+            let _ = writeln!(out, "  {line}");
+        }
         for symbol in &file.symbols {
             symbol_text(symbol, &mut out);
         }
@@ -349,6 +367,9 @@ fn compact(report: &Report) -> String {
                 crate::t!("routes", "route"),
                 page.routes.len()
             );
+        }
+        if let Some(line) = together_text(file) {
+            let _ = writeln!(out, "{}  {line}", file.path);
         }
         for symbol in &file.symbols {
             let touched = &symbol.touched;
@@ -538,7 +559,7 @@ fn to_json(report: &Report) -> String {
         .files
         .iter()
         .map(|file| {
-            json!({
+            let mut entry = json!({
                 "file": file.path,
                 "oldPath": file.old_path,
                 "status": match file.status {
@@ -554,7 +575,17 @@ fn to_json(report: &Report) -> String {
                     "routes": page.routes.iter().map(route_json).collect::<Vec<_>>(),
                 })),
                 "symbols": file.symbols.iter().map(|symbol| symbol_json(&file.path, symbol)).collect::<Vec<_>>(),
-            })
+            });
+            // only when the history names a missing partner (an absent key = none; existing consumers see no change)
+            if !file.together.is_empty() {
+                entry["cochange"] = json!(
+                    file.together
+                        .iter()
+                        .map(|t| json!({"file": t.file, "together": t.together, "of": t.of}))
+                        .collect::<Vec<_>>()
+                );
+            }
+            entry
         })
         .collect();
     let value = json!({
@@ -699,6 +730,7 @@ mod tests {
                 syntax_error: None,
                 symbols: vec![symbol],
                 page: None,
+                together: Vec::new(),
             }],
             other: vec!["README.md".into(), "composer.json".into()],
             deleted: Vec::new(),
@@ -765,6 +797,39 @@ mod tests {
         assert!(!text(&sample()).contains("note: test search"));
     }
 
+    #[test]
+    fn cochange_partners_are_one_line_per_file_and_a_json_key_only_when_present() {
+        let mut report = sample();
+        assert!(!text(&report).contains("together"));
+        assert!(!compact(&report).contains("together"));
+        let none: Value = serde_json::from_str(&to_json(&report)).unwrap();
+        assert!(none["files"][0].get("cochange").is_none());
+        report.files[0].together = vec![
+            crate::impact::Together {
+                file: "app/Http/Requests/StoreX.php".into(),
+                together: 7,
+                of: 9,
+            },
+            crate::impact::Together {
+                file: "resources/js/Pages/X.vue".into(),
+                together: 5,
+                of: 9,
+            },
+        ];
+        let line = "usually changed together: app/Http/Requests/StoreX.php (7/9) · resources/js/Pages/X.vue (5/9)";
+        assert_eq!(text(&report).matches(line).count(), 1);
+        assert!(text(&report).contains(&format!("\n  {line}\n")));
+        assert_eq!(compact(&report).matches(line).count(), 1);
+        let value: Value = serde_json::from_str(&to_json(&report)).unwrap();
+        assert_eq!(
+            value["files"][0]["cochange"][0]["file"],
+            "app/Http/Requests/StoreX.php"
+        );
+        assert_eq!(value["files"][0]["cochange"][0]["together"], 7);
+        assert_eq!(value["files"][0]["cochange"][1]["of"], 9);
+        // the existing keys keep their place
+        assert_eq!(value["files"][0]["status"], "modified");
+    }
     #[test]
     fn text_lists_route_rules_callers_by_level_and_tests() {
         let out = text(&sample());

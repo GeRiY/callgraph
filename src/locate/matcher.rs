@@ -118,6 +118,10 @@ pub(crate) enum Symbol {
         via: Option<String>,
         calls: bool,
     },
+    /// Közös-változás társ (`Kind::Graph`): a git-története szerint a `seed` magfájllal együtt módosul (`cochange`).
+    Together {
+        seed: String,
+    },
 }
 
 /// Egy egyezés: melyik kifejezés (index a kifejezés-listában), milyen fajta, mire.
@@ -926,7 +930,8 @@ fn identifier_hit(hit: &Hit) -> bool {
         | Symbol::Call { .. }
         | Symbol::Package { .. }
         | Symbol::Page { .. }
-        | Symbol::Near { .. } => false,
+        | Symbol::Near { .. }
+        | Symbol::Together { .. } => false,
     };
     kind && symbol
 }

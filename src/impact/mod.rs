@@ -54,6 +54,8 @@ pub struct Request {
     pub json: bool,
     /// Lifts the 400-line cap.
     pub full: bool,
+    /// Names the files that usually change together with a changed file (`--no-cochange` turns it off).
+    pub cochange: bool,
 }
 
 impl Default for Request {
@@ -63,6 +65,7 @@ impl Default for Request {
             depth: 1,
             compact: false,
             json: false,
+            cochange: true,
             full: false,
         }
     }
@@ -146,6 +149,15 @@ pub(crate) struct FileReport {
     pub syntax_error: Option<u32>,
     pub symbols: Vec<SymbolReport>,
     pub page: Option<links::PageFact>,
+    /// Files that usually change together with this one but are not in the diff (`cochange`), at most `MAX_TOGETHER`.
+    pub together: Vec<Together>,
+}
+/// A file the history says usually changes together with a changed one: `together` of its `of` commits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Together {
+    pub file: String,
+    pub together: u32,
+    pub of: u32,
 }
 
 /// A changed file the report could not analyze (`unsupported`, `unmapped`; a syntax error is on the `FileReport`).
@@ -464,6 +476,7 @@ fn analyse(
             syntax_error: file_graph.parse_errors.first().map(|error| error.line),
             symbols,
             page: None,
+            together: Vec::new(),
         });
     }
     Ok((reports, unmapped))
@@ -586,6 +599,28 @@ fn merge_tests(tests: &mut Vec<Caller>, found: Vec<Caller>) {
     tests.retain(|test| seen.insert((test.file.clone(), test.name.clone())));
 }
 
+/// At most this many co-change partners are named per changed file.
+const MAX_TOGETHER: usize = 3;
+
+/// The partners of `path` that are not in the diff and still exist (strongest first, at most `MAX_TOGETHER`).
+fn together_of(
+    table: &crate::cochange::CoChange,
+    root: &Path,
+    path: &str,
+    changed: &HashSet<String>,
+) -> Vec<Together> {
+    table
+        .partners(path)
+        .iter()
+        .filter(|partner| !changed.contains(&partner.path) && root.join(&partner.path).is_file())
+        .take(MAX_TOGETHER)
+        .map(|partner| Together {
+            file: partner.path.clone(),
+            together: partner.together,
+            of: partner.of,
+        })
+        .collect()
+}
 /// Number of lines of an untracked file; `None` for a binary file.
 fn count_lines(bytes: &[u8]) -> Option<u32> {
     if bytes.contains(&0) {
@@ -612,6 +647,12 @@ pub fn run(root: &Path, request: &Request, stdin: &mut dyn Read) -> Result<Strin
             _ => files.push(FileDiff::whole_file(path.clone(), 0)),
         }
     }
+    // every path of the diff (a partner already in it is not "missing")
+    let changed: HashSet<String> = files
+        .iter()
+        .flat_map(|file| std::iter::once(&file.path).chain(file.old_path.as_ref()))
+        .cloned()
+        .collect();
     let analyzer = Analyzer::shared();
     let mut code: Vec<FileDiff> = Vec::new();
     let mut other: Vec<String> = Vec::new();
@@ -658,6 +699,15 @@ pub fn run(root: &Path, request: &Request, stdin: &mut dyn Read) -> Result<Strin
         });
     }
     other.extend(unmapped);
+    // what the history says usually changes together with a changed file and is missing from the diff
+    if request.cochange
+        && !reports.is_empty()
+        && let Some(table) = crate::cochange::CoChange::load(root)
+    {
+        for file in &mut reports {
+            file.together = together_of(&table, root, &file.path, &changed);
+        }
+    }
     // the framework tables (routes, pages, validation) once, after the graph lock is gone
     if reports.iter().any(|file| !file.symbols.is_empty()) {
         let links = links::Links::load(root);

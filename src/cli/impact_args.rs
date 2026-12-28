@@ -31,6 +31,7 @@ pub(crate) fn parse_impact(args: &[String]) -> Result<CliArgs> {
     let usage = || CallgraphError::Usage(impact_usage().into());
     let mut diff: Option<DiffSource> = None;
     let (mut staged, mut compact, mut json, mut full) = (false, false, false, false);
+    let mut cochange = true;
     let mut depth = 1usize;
     let mut project: Option<String> = None;
     let mut i = 0;
@@ -61,6 +62,7 @@ pub(crate) fn parse_impact(args: &[String]) -> Result<CliArgs> {
             "--staged" | "--cached" if inline.is_none() => staged = true,
             "--compact" if inline.is_none() => compact = true,
             "--full" if inline.is_none() => full = true,
+            "--no-cochange" if inline.is_none() => cochange = false,
             "--depth" => {
                 let n: usize = value_of(&inline, args, &mut i)
                     .and_then(|v| v.parse().ok())
@@ -99,6 +101,7 @@ pub(crate) fn parse_impact(args: &[String]) -> Result<CliArgs> {
         compact,
         json,
         full,
+        cochange,
     })
 }
 
@@ -156,6 +159,7 @@ mod tests {
                 compact: true,
                 json: true,
                 full: true,
+                cochange: true,
             }
         );
     }
