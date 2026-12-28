@@ -221,11 +221,17 @@ fn a_container_binding_narrows_the_interface_call_to_the_bound_implementation() 
     let project = gateway_project(&[]);
     // a bekötött megvalósítás hívója biztos, a bekötés helyével
     let out = project.run(&["callers", "app/Gateways/StripeGateway.php::charge"]);
-    assert!(out.contains("PayController.php:12"), "{out}");
+    assert!(
+        out.contains("PayController::pay()") && out.contains("L12 "),
+        "{out}"
+    );
     assert!(out.contains("binding AppServiceProvider L12"), "{out}");
     // a másik megvalósításnál a hívó csak találgatás: nincs bekötés-jelölés
     let out = project.run(&["callers", "app/Gateways/PaypalGateway.php::charge"]);
-    assert!(out.contains("PayController.php:12"), "{out}");
+    assert!(
+        out.contains("PayController::pay()") && out.contains("L12 "),
+        "{out}"
+    );
     assert!(!out.contains("binding"), "{out}");
     // az út a controllertől a bekötött megvalósításig: a szűkített ugrás jelölve
     let out = project.run(&[
@@ -255,7 +261,10 @@ fn an_unbound_or_dynamically_bound_interface_keeps_every_implementation_certain(
         ),
     ]);
     let out = project.run(&["callers", "app/Gateways/StripeGateway.php::charge"]);
-    assert!(out.contains("PayController.php:12"), "{out}");
+    assert!(
+        out.contains("PayController::pay()") && out.contains("L12 "),
+        "{out}"
+    );
     assert!(!out.contains("binding"), "{out}");
     // a closure-es (`->driver()`) bekötés dinamikus: ugyanígy nincs szűkítés
     let project = gateway_project(&[(
@@ -263,7 +272,10 @@ fn an_unbound_or_dynamically_bound_interface_keeps_every_implementation_certain(
         "<?php\nnamespace App\\Providers;\n\nuse App\\Contracts\\PaymentGateway;\nuse App\\Gateways\\PaymentManager;\nuse Illuminate\\Support\\ServiceProvider;\n\nclass DriverServiceProvider extends ServiceProvider\n{\n    public function register(): void\n    {\n        $this->app->bind(PaymentGateway::class, fn ($app) => $app->make(PaymentManager::class)->driver('card'));\n    }\n}\n",
     )]);
     let out = project.run(&["callers", "app/Gateways/PaypalGateway.php::charge"]);
-    assert!(out.contains("PayController.php:12"), "{out}");
+    assert!(
+        out.contains("PayController::pay()") && out.contains("L12 "),
+        "{out}"
+    );
     assert!(!out.contains("binding"), "{out}");
 }
 
