@@ -271,6 +271,24 @@ impl super::Formatter for Layout {
 /// A `layout` nézet sorainak felső korlátja.
 pub(crate) const LAYOUT_MAX: usize = 60;
 
+/// Mint a `layout`, de a `root` (projekt-gyökér) alatti utak ahhoz viszonyítottak (mint a munkamappánál).
+pub(crate) fn layout_rooted(
+    rows: &[QueryResult],
+    lang: Lang,
+    depth: usize,
+    max: usize,
+    root: Option<&std::path::Path>,
+) -> String {
+    let prefix =
+        |dir: &std::path::Path| format!("{}/", dir.to_string_lossy().trim_end_matches(['/', '\\']));
+    let prefixes: Vec<String> = root
+        .map(prefix)
+        .into_iter()
+        .chain(std::env::current_dir().ok().map(|dir| prefix(&dir)))
+        .collect();
+    layout_of(rows, lang, depth, max, &prefixes)
+}
+
 /// Egy mappa a `layout` nézetben: a benne közvetlenül álló fájlok (a mélyebb fájlokat a `layout` számolja).
 struct LayoutDir<'a> {
     key: String,
@@ -280,17 +298,24 @@ struct LayoutDir<'a> {
 /// Mappa-elrendezés: a mappák az első `depth` szintig, mappánként a közvetlen fájlok nevei, a mélyebb részből csak az
 /// almappák és a bennük lévő fájlok száma (a tartalmuk nélkül). Legfeljebb `max` sor, a maradék `+N` jelzéssel.
 pub(crate) fn layout(rows: &[QueryResult], lang: Lang, depth: usize, max: usize) -> String {
+    layout_rooted(rows, lang, depth, max, None)
+}
+
+fn layout_of(
+    rows: &[QueryResult],
+    lang: Lang,
+    depth: usize,
+    max: usize,
+    prefixes: &[String],
+) -> String {
     let depth = depth.max(1);
-    let cwd = std::env::current_dir()
-        .ok()
-        .map(|dir| format!("{}/", dir.to_string_lossy().trim_end_matches(['/', '\\'])));
     let files: Vec<(&str, Vec<&str>)> = rows
         .iter()
         .map(|row| {
             let file = row.graph.file.as_str();
-            let file = cwd
-                .as_deref()
-                .and_then(|prefix| file.strip_prefix(prefix))
+            let file = prefixes
+                .iter()
+                .find_map(|prefix| file.strip_prefix(prefix.as_str()))
                 .unwrap_or(file);
             let parts: Vec<&str> = dir_of(file)
                 .trim_end_matches(['/', '\\'])
@@ -300,6 +325,12 @@ pub(crate) fn layout(rows: &[QueryResult], lang: Lang, depth: usize, max: usize)
             (file, parts)
         })
         .collect();
+    // abszolút (a gyökéren kívüli) utaknál a vezető `/` a kiírt mappákon marad
+    let lead = if files.first().is_some_and(|(file, _)| file.starts_with('/')) {
+        "/"
+    } else {
+        ""
+    };
     // the shown folder: the folder segments every file shares
     let base = files.first().map_or(0, |(_, first)| {
         files.iter().fold(first.len(), |shared, (_, parts)| {
@@ -357,6 +388,9 @@ pub(crate) fn layout(rows: &[QueryResult], lang: Lang, depth: usize, max: usize)
     };
     let mut out = String::new();
     for dir in dirs.iter().take(max) {
+        if dir.key != "./" {
+            out.push_str(lead);
+        }
         write!(out, "{}", dir.key).unwrap();
         let head: Vec<&str> = if dir.key == "./" {
             Vec::new()

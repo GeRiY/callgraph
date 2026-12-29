@@ -92,6 +92,7 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             layers,
             compact,
             tests,
+            budget,
         } => Ok(Box::new(
             commands::ShowCommand::new(
                 paths,
@@ -113,6 +114,7 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
                 layers,
             )
             .compact(compact)
+            .budget(budget)
             .tests(tests),
         )),
         CliArgs::Note { action, project } => Ok(Box::new(commands::NoteCommand::new(

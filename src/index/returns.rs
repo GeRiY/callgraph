@@ -9,6 +9,9 @@
 //! célmodell a modell `orm_relation` hívásából (`hasMany(OrderItem::class)`) jön.
 
 use std::collections::{HashMap, HashSet};
+mod eloquent;
+
+use eloquent::At;
 
 use crate::model::{AUTH_USER_ROOT, Call, FileGraph, Method};
 
@@ -17,7 +20,7 @@ use super::hierarchy::{TypeHierarchy, normalize};
 use super::wiring::{qualify, resolve};
 
 /// Legfeljebb ennyi láncszemet követünk (a kezdettel együtt).
-const MAX_LINKS: usize = 6;
+const MAX_LINKS: usize = 10;
 
 /// Egy metódus visszatérése.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +49,11 @@ pub(crate) struct ReturnTable {
     /// A szabad függvények deklarált osztály-visszatérése: kisbetűs teljes név → osztály (`None`: nincs, vagy a név
     /// több deklarációja eltér).
     functions: HashMap<String, Option<String>>,
+    /// A projekt deklarált metódusai: (normalizált típus, kisbetűs név) → eredeti név. A beépített tábla előtt ezek
+    /// döntenek.
+    declared: HashMap<(String, String), String>,
+    /// A modellek építő-jelöltjei: normalizált modell → (teljes modellnév, építő-osztályok).
+    builders: HashMap<String, (String, Vec<String>)>,
 }
 
 /// A többes relációk (`hasMany` …): a property egy kollekció, az eleme a célmodell. A többi ismert fajta egy modellt
@@ -94,6 +102,8 @@ impl ReturnTable {
         let mut properties = HashMap::new();
         let mut functions: HashMap<String, Option<String>> = HashMap::new();
         let mut users: Vec<&str> = Vec::new();
+        let mut declared = HashMap::new();
+        let mut builders: HashMap<String, (String, Vec<String>)> = HashMap::new();
         for (path, graph) in records {
             if !path.ends_with(".php") {
                 continue;
@@ -105,6 +115,17 @@ impl ReturnTable {
                     && !users.contains(known)
                 {
                     users.push(*known);
+                }
+                // `#[UseEloquentBuilder(SongBuilder::class)]`: az osztály sorában álló hivatkozás
+                for call in graph.calls.iter().filter(|c| {
+                    c.kind == "class_ref"
+                        && c.caller.as_deref() == Some("__top__")
+                        && c.container.as_deref() == Some(container.name.as_str())
+                        && c.line == container.line
+                }) {
+                    if let Some(builder) = &call.resolved {
+                        add_builder(&mut builders, &full, builder);
+                    }
                 }
             }
             // a reláció-metódus (`return $this->hasMany(OrderItem::class)`): az `orm_relation` hívás és a vele
@@ -173,12 +194,21 @@ impl ReturnTable {
                     .iter()
                     .any(|c| c.name == container && c.kind == "trait");
                 let owner = qualify(namespace, container);
+                let name = plain_name(&method.name);
+                declared.insert(
+                    (normalize(&owner), name.to_ascii_lowercase()),
+                    name.to_owned(),
+                );
                 if let Some(ret) = method_return(graph, &owner, in_trait, method) {
+                    if let Ret::Class(class) = &ret
+                        && ["query", "newEloquentBuilder"]
+                            .iter()
+                            .any(|known| name.eq_ignore_ascii_case(known))
+                    {
+                        add_builder(&mut builders, &owner, class);
+                    }
                     returns
-                        .entry((
-                            normalize(&owner),
-                            plain_name(&method.name).to_ascii_lowercase(),
-                        ))
+                        .entry((normalize(&owner), name.to_ascii_lowercase()))
                         .or_insert(ret);
                 }
             }
@@ -219,6 +249,8 @@ impl ReturnTable {
             user_model,
             properties,
             functions,
+            declared,
+            builders,
         }
     }
 
@@ -228,6 +260,7 @@ impl ReturnTable {
             && self.user_model.is_none()
             && self.properties.is_empty()
             && self.functions.is_empty()
+            && self.declared.is_empty()
     }
 
     /// A `class` osztály `name` property-jének deklarált osztály-típusa (örökölt property-é is).
@@ -410,14 +443,30 @@ impl ReturnTable {
         let chain = call.deferred_chain()?;
         let mut links = chain.split('>');
         let (class, method) = links.next()?.rsplit_once("::")?;
-        let mut class = self.step(hierarchy, class, method)?;
-        for (at, name) in links.enumerate() {
-            if at + 2 > MAX_LINKS {
+        // a felhasználó-modell és a függvény-gyökér saját feloldása; a többi gyökér a statikus hívás osztálya
+        let mut at = if class == auth_user_class() || class == FUNCTION_ROOT {
+            At::Class(self.step(hierarchy, class, method)?)
+        } else {
+            self.advance(hierarchy, At::Class(class.to_owned()), method)?
+        };
+        for (n, name) in links.enumerate() {
+            if n + 2 > MAX_LINKS {
                 return None;
             }
-            class = self.step(hierarchy, &class, name)?;
+            at = self.advance(hierarchy, at, name)?;
         }
-        Some(format!("{class}::{}", call.target))
+        self.target(hierarchy, at, &call.target)
+    }
+}
+
+/// Egy építő-jelölt felvétele a modellhez.
+fn add_builder(builders: &mut HashMap<String, (String, Vec<String>)>, model: &str, builder: &str) {
+    let entry = builders
+        .entry(normalize(model))
+        .or_insert_with(|| (model.trim_start_matches('\\').to_owned(), Vec::new()));
+    let builder = builder.trim_start_matches('\\').to_owned();
+    if !entry.1.contains(&builder) {
+        entry.1.push(builder);
     }
 }
 

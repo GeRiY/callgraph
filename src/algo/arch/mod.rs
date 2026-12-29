@@ -10,6 +10,7 @@
 //!
 //! A hatókör (a lekérdezett mappa) a hívót szűri; a gráf az egész projektre épül.
 
+mod coupling;
 mod ctor;
 mod cycles;
 mod depth;
@@ -138,6 +139,7 @@ pub(crate) fn report(
             full,
         };
         let mut lines = layers_section(&ctx);
+        lines.extend(coupling::section(&ctx));
         lines.extend(violations::section(&ctx));
         lines.extend(cycles::section(&ctx));
         let mut text = lines.join("\n");

@@ -28,6 +28,7 @@ pub(super) struct ScopeSave {
     return_vars: HashMap<String, String>,
     relation_vars: HashMap<String, String>,
     assigned: HashSet<String>,
+    scalars: HashSet<String>,
     branches: Vec<BranchFrame>,
 }
 
@@ -90,6 +91,7 @@ impl Collector<'_, '_> {
                 .push(next.clone());
         }
         s.set_var(&name, next);
+        s.scalars.remove(&name);
         s.assigned.insert(name);
     }
 
@@ -163,6 +165,7 @@ impl Collector<'_, '_> {
             return_vars: s.return_vars.clone(),
             relation_vars: s.relation_vars.clone(),
             assigned: s.assigned.clone(),
+            scalars: s.scalars.clone(),
             branches: std::mem::take(&mut s.branches),
         });
         let Some(keep) = keep else {
@@ -181,6 +184,7 @@ impl Collector<'_, '_> {
             s.return_vars = save.return_vars;
             s.relation_vars = save.relation_vars;
             s.assigned = save.assigned;
+            s.scalars = save.scalars;
             s.branches = save.branches;
         }
     }
@@ -188,6 +192,7 @@ impl Collector<'_, '_> {
     /// Metódus / függvény belépése: üres változó-állapot, a paramétereknek van értékük.
     pub(super) fn reset_vars(&self, s: &mut State, params: &FunctionLikeParameterList<'_>) {
         s.return_vars.clear();
+        s.scalars.clear();
         s.branches.clear();
         s.assigned.clear();
         s.assigned

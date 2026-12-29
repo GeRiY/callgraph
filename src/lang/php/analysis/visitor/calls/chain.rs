@@ -3,6 +3,9 @@
 //! láncszem után nincs típus (a téves biztos él rosszabb, mint a `?`).
 
 use super::{helpers::Collector, state::State};
+use crate::lang::php::eloquent::{
+    FETCHERS, FactoryLink, SELF_ON_MODEL, TYPE_CHANGING, builder_link, factory_link,
+};
 use crate::lang::php::printer::{lossy, strip_expr as strip};
 use mago_syntax::cst::Call as AstCall;
 use mago_syntax::cst::*;
@@ -24,154 +27,6 @@ enum Kind {
     /// Factory több példányra (`factory(3)`, `->count(3)`): a `create` kollekciót ad.
     Factories,
 }
-
-/// Kollekciót, számot, tömböt, logikai értéket vagy lapozót adó láncszemek: utánuk nincs típus.
-const TYPE_CHANGING: &[&str] = &[
-    "all",
-    "avg",
-    "average",
-    "chunk",
-    "chunkbyid",
-    "collect",
-    "count",
-    "createmany",
-    "cursor",
-    "cursorpaginate",
-    "decrement",
-    "delete",
-    "doesntexist",
-    "each",
-    "eachbyid",
-    "exists",
-    "findmany",
-    "forcedelete",
-    "get",
-    "getquery",
-    "implode",
-    "increment",
-    "insert",
-    "insertgetid",
-    "keyby",
-    "lazy",
-    "lazybyid",
-    "makemany",
-    "map",
-    "max",
-    "min",
-    "paginate",
-    "pluck",
-    "raw",
-    "save",
-    "simplepaginate",
-    "sum",
-    "toarray",
-    "tobase",
-    "tojson",
-    "torawsql",
-    "tosql",
-    "update",
-    "upsert",
-    "value",
-];
-
-/// Az építőt folytató láncszemek (a `where…`, `orWhere…`, `orderBy…` kezdetűek is azok).
-const BUILDER_LINKS: &[&str] = &[
-    "addselect",
-    "crossjoin",
-    "distinct",
-    "doesnthave",
-    "forpage",
-    "has",
-    "having",
-    "havingraw",
-    "inrandomorder",
-    "join",
-    "joinsub",
-    "latest",
-    "leftjoin",
-    "leftjoinsub",
-    "limit",
-    "lock",
-    "lockforupdate",
-    "newmodelquery",
-    "newquery",
-    "offset",
-    "oldest",
-    "on",
-    "onlytrashed",
-    "ordoesnthave",
-    "orhas",
-    "orhaving",
-    "query",
-    "reorder",
-    "rightjoin",
-    "scopes",
-    "select",
-    "selectraw",
-    "sharedlock",
-    "skip",
-    "take",
-    "tap",
-    "union",
-    "unionall",
-    "unless",
-    "when",
-    "with",
-    "withavg",
-    "withcasts",
-    "withcount",
-    "withexists",
-    "withmax",
-    "withmin",
-    "without",
-    "withoutglobalscope",
-    "withoutglobalscopes",
-    "withouttrashed",
-    "withsum",
-    "withtrashed",
-    "withwherehas",
-];
-
-/// Egyetlen modellt adó metódusok.
-const FETCHERS: &[&str] = &[
-    "create",
-    "createorfirst",
-    "createquietly",
-    "find",
-    "findor",
-    "findorfail",
-    "findornew",
-    "first",
-    "firstor",
-    "firstorcreate",
-    "firstorfail",
-    "firstornew",
-    "firstwhere",
-    "forcecreate",
-    "forcecreatequietly",
-    "make",
-    "sole",
-    "updateorcreate",
-];
-
-/// A modell-példányon önmagát (vagy azonos osztályú példányt) adó metódusok.
-const SELF_ON_MODEL: &[&str] = &[
-    "append",
-    "fill",
-    "forcefill",
-    "fresh",
-    "load",
-    "loadcount",
-    "loadmissing",
-    "loadmorph",
-    "loadsum",
-    "makehidden",
-    "makevisible",
-    "refresh",
-    "replicate",
-    "setattribute",
-    "setrelation",
-];
 
 /// A Laravel globális homlokzat-aliasai (import nélkül: `DB::table(..)`, `\Cache::get(..)`).
 const FACADES: &[&str] = &[
@@ -211,31 +66,31 @@ const FACADES: &[&str] = &[
     "View",
 ];
 
-fn builder_link(name: &str) -> bool {
-    BUILDER_LINKS.contains(&name)
-        || ["where", "orwhere", "orderby"]
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
-}
-
 fn is_model(class: &str) -> bool {
     class.split('\\').any(|segment| segment == "Models")
 }
 
-/// `find([1, 2])`: tömbbel kollekciót ad.
-fn finds_many(name: &str, args: &ArgumentList<'_>) -> bool {
+/// `find([1, 2])`, `find($ids)`: tömbbel kollekciót ad. A változó akkor gyanús tömbnek, ha a neve többes (`$ids`) és
+/// nem `int` / `string` típusú, vagy szétterítés (`find(...$x)`).
+fn finds_many(s: &State, name: &str, args: &ArgumentList<'_>) -> bool {
     if !name.starts_with("find") {
         return false;
     }
     args.arguments.iter().next().is_some_and(|arg| {
         let value = match arg {
+            Argument::Positional(x) if x.ellipsis.is_some() => return true,
             Argument::Positional(x) => x.value,
             Argument::Named(x) => x.value,
         };
-        matches!(
-            strip(value),
-            Expression::Array(_) | Expression::LegacyArray(_)
-        )
+        match strip(value) {
+            Expression::Array(_) | Expression::LegacyArray(_) => true,
+            Expression::Variable(Variable::Direct(v)) => {
+                let var = lossy(v.name);
+                (var.eq_ignore_ascii_case("$ids") || var.ends_with("Ids") || var.ends_with("_ids"))
+                    && !s.scalars.contains(&var)
+            }
+            _ => false,
+        }
     })
 }
 
@@ -249,23 +104,26 @@ fn is_facade_name(s: &State, raw: &str, class: &str) -> bool {
 }
 
 /// A következő láncszem eredménye; `None`: innen nincs típus.
-fn next_kind(kind: Kind, class: &str, name: &str, args: &ArgumentList<'_>) -> Option<Kind> {
+fn next_kind(
+    s: &State,
+    kind: Kind,
+    class: &str,
+    name: &str,
+    args: &ArgumentList<'_>,
+) -> Option<Kind> {
     match kind {
         Kind::Facade => Some(Kind::Facade),
-        Kind::Factory | Kind::Factories => match name {
-            "count" | "times" => Some(Kind::Factories),
-            "create" | "make" | "createquietly" | "makequietly" => {
-                (kind == Kind::Factory).then_some(Kind::Model)
-            }
-            "createone" | "makeone" | "createonequietly" => Some(Kind::Model),
-            "createmany" | "createmanyquietly" | "makemany" | "raw" | "lazy" => None,
-            // állapot (`state`, `for`, `has`, saját `admin()`): a factory folytatódik
-            _ => Some(kind),
+        Kind::Factory | Kind::Factories => match factory_link(name) {
+            FactoryLink::Count => Some(Kind::Factories),
+            FactoryLink::Create => (kind == Kind::Factory).then_some(Kind::Model),
+            FactoryLink::CreateOne => Some(Kind::Model),
+            FactoryLink::Many => None,
+            FactoryLink::State => Some(kind),
         },
         _ if TYPE_CHANGING.contains(&name) => None,
         _ if builder_link(name) => Some(Kind::Builder),
         Kind::Model if SELF_ON_MODEL.contains(&name) => Some(Kind::Model),
-        _ if FETCHERS.contains(&name) => (!finds_many(name, args)
+        _ if FETCHERS.contains(&name) => (!finds_many(s, name, args)
             && (kind != Kind::Model || is_model(class)))
         .then_some(Kind::Model),
         Kind::Model => None,
@@ -305,7 +163,7 @@ impl Collector<'_, '_> {
                     name if TYPE_CHANGING.contains(&name) => return None,
                     name if builder_link(name) => Kind::Builder,
                     name if FETCHERS.contains(&name) => {
-                        if finds_many(name, &c.argument_list) {
+                        if finds_many(s, name, &c.argument_list) {
                             return None;
                         }
                         Kind::Model
@@ -330,7 +188,7 @@ impl Collector<'_, '_> {
                     .map(|class| (class, Kind::Model))
                     .or_else(|| self.chain_state(s, c.object))?;
                 let name = lossy(m.value).to_ascii_lowercase();
-                let kind = next_kind(kind, &class, &name, &c.argument_list)?;
+                let kind = next_kind(s, kind, &class, &name, &c.argument_list)?;
                 Some((class, kind))
             }
             _ => None,

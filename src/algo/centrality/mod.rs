@@ -253,25 +253,52 @@ pub(crate) fn report(
     if shown.is_empty() {
         return None;
     }
+    let mut sources: std::collections::HashMap<u32, Option<String>> = Default::default();
+    let lines: Vec<(String, Option<usize>)> = shown
+        .iter()
+        .take(TOP)
+        .map(|ranked| {
+            let info = graph.node(ranked.node);
+            let file = graph.file(info.file);
+            let cog = sources
+                .entry(info.file)
+                .or_insert_with(|| std::fs::read_to_string(file).ok())
+                .as_deref()
+                .and_then(|source| {
+                    let name = info.name.rsplit("::").next().unwrap_or(&info.name);
+                    crate::core::cognitive::cognitive(file, source, info.line, info.end_line, name)
+                });
+            let line = format!(
+                "{}  {}:{}-{}  pr:{} in:{} out:{}",
+                def_label(graph, ranked.node),
+                project.file_rel(info.file),
+                info.line,
+                info.end_line,
+                ranked.score,
+                ranked.incoming,
+                ranked.outgoing
+            );
+            (line, cog)
+        })
+        .collect();
+    let legend = if lines.iter().any(|(_, cog)| cog.is_some()) {
+        lang.pick("; cog = cognitive", "; cog = kognitív")
+    } else {
+        ""
+    };
     let mut text = crate::tfl!(
         lang,
-        "hotspots by PageRank, top {} of {} (pr 0-1000; in/out = callers/callees, certain + via)\n",
-        "hotspotok PageRank szerint, a {} legfontosabb a {}-ból (pr 0-1000; in/out = hívók/hívottak, biztos + via)\n",
+        "hotspots by PageRank, top {} of {} (pr 0-1000; in/out = callers/callees, certain + via{legend})\n",
+        "hotspotok PageRank szerint, a {} legfontosabb a {}-ból (pr 0-1000; in/out = hívók/hívottak, biztos + via{legend})\n",
         shown.len().min(TOP),
         shown.len()
     );
-    for ranked in shown.iter().take(TOP) {
-        let info = graph.node(ranked.node);
-        text.push_str(&format!(
-            "{}  {}:{}-{}  pr:{} in:{} out:{}\n",
-            def_label(graph, ranked.node),
-            project.file_rel(info.file),
-            info.line,
-            info.end_line,
-            ranked.score,
-            ranked.incoming,
-            ranked.outgoing
-        ));
+    for (line, cog) in lines {
+        text.push_str(&line);
+        if let Some(cog) = cog {
+            text.push_str(&format!(" cog:{cog}"));
+        }
+        text.push('\n');
     }
     if let Some(limit) = longest {
         text.push_str(&size::section(project, scope, lang, limit));

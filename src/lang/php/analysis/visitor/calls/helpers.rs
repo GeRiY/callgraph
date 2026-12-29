@@ -5,6 +5,7 @@ use crate::lang::php::{
         docblock::{class_type, doc_comment_before, element_class, var_tags},
         type_tracker::TypeTracker,
     },
+    eloquent::MANY_MARK,
     parser::ParsedFile,
     printer::{Printer, lossy, strip_expr as strip},
 };
@@ -222,26 +223,24 @@ impl Collector<'_, '_> {
                     return None;
                 };
                 let class = self.class(c.class)?;
-                Some(format!(
-                    "{}::{}",
-                    s.resolver.resolve_class(&class),
-                    lossy(m.value)
-                ))
+                let link = self.chain_link(s, lossy(m.value), &c.argument_list);
+                Some(format!("{}::{link}", s.resolver.resolve_class(&class)))
             }
             Expression::Call(AstCall::Method(c)) => {
                 let ClassLikeMemberSelector::Identifier(m) = &c.method else {
                     return None;
                 };
                 let name = lossy(m.value);
+                let link = self.chain_link(s, name, &c.argument_list);
                 if let Some(ty) = self.receiver_type(s, c.object) {
-                    return Some(format!("{ty}::{name}"));
+                    return Some(format!("{ty}::{link}"));
                 }
                 if matches!(strip(c.object), Expression::Variable(Variable::Direct(v)) if v.name == b"$this")
                 {
-                    return Some(format!("{}::{name}", s.resolver.resolve_class("self")));
+                    return Some(format!("{}::{link}", s.resolver.resolve_class("self")));
                 }
                 let base = self.chain_ref(s, c.object)?;
-                Some(format!("{base}>{name}"))
+                Some(format!("{base}>{link}"))
             }
             // `$item->product->isInStock()`: a fogadó egy típusos modell reláció-property-je
             Expression::Access(Access::Property(_)) => self.relation_chain(s, e, '.'),
@@ -264,6 +263,37 @@ impl Collector<'_, '_> {
                 ))
             }
             _ => None,
+        }
+    }
+
+    /// A lánc egy szeme: a metódusnév, `~`-gel, ha az argumentumai miatt nem egy modellt ad: `find` tömbbel vagy
+    /// nem bizonyítottan skalár értékkel (`find($ids)`), illetve `factory(3)`.
+    fn chain_link(&self, s: &State, name: String, args: &ArgumentList<'_>) -> String {
+        let lower = name.to_ascii_lowercase();
+        let many = match lower.as_str() {
+            "factory" => !args.arguments.is_empty(),
+            _ if lower.starts_with("find") => !args.arguments.iter().next().is_some_and(|arg| {
+                let value = match arg {
+                    Argument::Positional(x) if x.ellipsis.is_none() => x.value,
+                    Argument::Named(x) => x.value,
+                    Argument::Positional(_) => return false,
+                };
+                match strip(value) {
+                    Expression::Literal(Literal::Integer(_) | Literal::String(_)) => true,
+                    Expression::UnaryPrefix(u) => {
+                        let cast = self.parsed.text(u.operator.span()).to_ascii_lowercase();
+                        cast.starts_with("(int") || cast.starts_with("(string")
+                    }
+                    Expression::Variable(Variable::Direct(v)) => s.scalars.contains(&lossy(v.name)),
+                    _ => false,
+                }
+            }),
+            _ => false,
+        };
+        if many {
+            format!("{name}{MANY_MARK}")
+        } else {
+            name
         }
     }
 
@@ -534,6 +564,11 @@ impl Collector<'_, '_> {
             if let Some(h) = &p.hint {
                 let raw_text = self.parsed.text(h.span());
                 let raw = raw_text.trim().trim_start_matches('?');
+                if raw.eq_ignore_ascii_case("int") || raw.eq_ignore_ascii_case("string") {
+                    s.scalars.insert(lossy(p.variable.name));
+                } else {
+                    s.scalars.remove(&lossy(p.variable.name));
+                }
                 if !raw.contains(['|', '&']) && !is_builtin(raw) {
                     let ty = s.resolver.resolve_class(raw);
                     let name = lossy(p.variable.name);

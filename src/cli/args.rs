@@ -129,8 +129,8 @@ pub(crate) fn field_target(pattern: &str) -> bool {
 
 pub(super) fn show_usage() -> &'static str {
     crate::t!(
-        "callgraph show [--project <root>] [--label <name>] [--format <f>] [--body [--doc|--raw]|--lines <n>-<m>|--strings <pattern>|--const <pattern>|--uses <X>] [--grep <pattern>] [--category <cat,...>] [--depth N] [--guess] [--compact] [--notes <pattern>] [--layer <name,...>] [--layers] [--by-layer] [--full] <path[::m]>...",
-        "callgraph show [--project <gyökér>] [--label <név>] [--format <f>] [--body [--doc|--raw]|--lines <n>-<m>|--strings <minta>|--const <minta>|--uses <X>] [--grep <minta>] [--category <kat,...>] [--depth N] [--guess] [--compact] [--notes <minta>] [--layer <név,...>] [--layers] [--by-layer] [--full] <út[::m]>..."
+        "callgraph show [--project <root>] [--label <name>] [--format <f>] [--body [--doc|--raw]|--lines <n>-<m>|--strings <pattern>|--const <pattern>|--uses <X>] [--grep <pattern>] [--category <cat,...>] [--depth N] [--budget [N]] [--guess] [--compact] [--notes <pattern>] [--layer <name,...>] [--layers] [--by-layer] [--full] <path[::m]>...",
+        "callgraph show [--project <gyökér>] [--label <név>] [--format <f>] [--body [--doc|--raw]|--lines <n>-<m>|--strings <minta>|--const <minta>|--uses <X>] [--grep <minta>] [--category <kat,...>] [--depth N] [--budget [N]] [--guess] [--compact] [--notes <minta>] [--layer <név,...>] [--layers] [--by-layer] [--full] <út[::m]>..."
     )
 }
 
@@ -309,6 +309,8 @@ pub enum CliArgs {
         compact: bool,
         /// `--tests`: a `--strings` a tesztfájlok találatait is kiírja.
         tests: bool,
+        /// `--budget [N]`: a `--format layout` bájt-keretes, fájlnév nélküli mappa-indexe.
+        budget: Option<usize>,
     },
     /// `profile [--project <alias|mappa>] [--full] [--with-vendor] [--packages]`: a projekt-profil (architektúra,
     /// rétegek, minták); `with_vendor`: a beágyazott külső kód is számít; `packages`: a közvetlen függőségek listája.
@@ -638,6 +640,15 @@ impl CliArgs {
         if let Some(message) = unknown_format(&opts.format, crate::i18n::lang()) {
             return Err(CallgraphError::Usage(message));
         }
+        if opts.budget.is_some() && opts.format != "layout" {
+            return Err(CallgraphError::Usage(
+                crate::t!(
+                    "--budget [N] needs --format layout",
+                    "a --budget [N] mellé --format layout kell"
+                )
+                .into(),
+            ));
+        }
         if let Some(target) = opts.touches {
             return Ok(Self::Touches {
                 target,
@@ -690,6 +701,7 @@ impl CliArgs {
             layers: opts.layers,
             compact: opts.compact,
             tests: opts.tests,
+            budget: opts.budget,
         })
     }
 
@@ -1098,6 +1110,7 @@ struct ShowOpts {
     layers: LayerArgs,
     compact: bool,
     tests: bool,
+    budget: Option<usize>,
 }
 
 impl ShowOpts {
@@ -1124,6 +1137,7 @@ impl ShowOpts {
             layers: LayerArgs::default(),
             compact: false,
             tests: false,
+            budget: None,
         };
         let mut i = 0;
         while i < args.len() {
@@ -1139,6 +1153,22 @@ impl ShowOpts {
     /// Az `i`. argumentum feldolgozása; a felhasznált argumentumok számát adja.
     fn take(&mut self, args: &[String], i: usize) -> Result<usize> {
         match args[i].as_str() {
+            "--budget" => {
+                let next = args
+                    .get(i + 1)
+                    .and_then(|value| value.parse::<usize>().ok());
+                self.budget =
+                    Some(next.unwrap_or(crate::query::format::budget_layout::BUDGET_DEFAULT));
+                Ok(1 + usize::from(next.is_some()))
+            }
+            x if x.starts_with("--budget=") => {
+                self.budget = Some(
+                    x[9..]
+                        .parse()
+                        .map_err(|_| CallgraphError::Usage(show_usage().into()))?,
+                );
+                Ok(1)
+            }
             "--tests" => {
                 self.tests = true;
                 Ok(1)

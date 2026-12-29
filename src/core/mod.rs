@@ -1,6 +1,7 @@
 //! Nyelvfüggetlen építőkövek: a generikus lánc, a forrásfájl, a sorindex és a részleges elemzés vágási pontjai.
 
 mod chain;
+pub(crate) mod cognitive;
 pub mod diag;
 mod lines;
 pub mod markup;

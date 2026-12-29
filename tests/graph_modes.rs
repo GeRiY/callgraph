@@ -1116,6 +1116,45 @@ fn a_violation_through_a_global_helper_function_is_found() {
     );
 }
 
+#[test]
+fn an_absolute_project_path_answers_like_the_project_switch() {
+    let project = layered_project();
+    let elsewhere = Project::plain(&[("note.txt", "x")]);
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_callgraph"))
+            .args(args)
+            .current_dir(&elsewhere.0)
+            .env("CALLGRAPH_LANG", "en")
+            .env("CALLGRAPH_UPDATE_CHECK", "0")
+            .env("CALLGRAPH_REGISTRY", "/nonexistent/projects.json")
+            .env_remove("CALLGRAPH_NO_GRAPH")
+            .env_remove("CALLGRAPH_OUT_LIMIT")
+            .output()
+            .expect("callgraph runs");
+        String::from_utf8(out.stdout).unwrap().replace('\\', "/")
+    };
+    let root = project.0.to_string_lossy().into_owned();
+    let arch = run(&[root.as_str(), "--format", "arch"]);
+    assert_eq!(arch, project.show(&[".", "--format", "arch"]));
+    assert!(arch.starts_with("layers ("), "{arch}");
+    // a gyökéren kívüli mappa elrendezése abszolút marad (a vezető `/` megvan)
+    let layout = run(&[root.as_str(), "--format", "layout"]);
+    assert!(layout.starts_with(&root.replace('\\', "/")), "{layout}");
+}
+
+#[test]
+fn the_budget_layout_is_small_and_lists_folders_only() {
+    let out = layered_project().show(&[".", "--format", "layout", "--budget", "300"]);
+    assert!(out.len() <= 300, "{out}");
+    assert!(out.starts_with("./  6 files\n"), "{out}");
+    assert!(out.contains("app/  6\n"), "{out}");
+    assert!(!out.contains(".php"), "{out}");
+    assert!(
+        out.ends_with("open one: callgraph <folder> --format layout\n"),
+        "{out}"
+    );
+}
+
 const ORDER_PLACED: &str = "<?php
 
 namespace App\\Events;

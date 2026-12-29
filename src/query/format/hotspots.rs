@@ -142,9 +142,9 @@ impl Formatter for Hotspots {
             let n = rows.len();
             crate::tfl!(lang, "{n} files", "{n} fájl")
         };
-        // a kiírt metódusok mélysége a fájlok forrásából (fájlonként egyszer olvasva)
+        // a kiírt metódusok mélysége és kognitív bonyolultsága a fájlok forrásából (fájlonként egyszer olvasva)
         let mut sources: BTreeMap<usize, Option<String>> = BTreeMap::new();
-        let depths: Vec<Option<usize>> = ranked
+        let measured: Vec<(Option<usize>, Option<usize>)> = ranked
             .iter()
             .take(TOP)
             .map(|degree| {
@@ -152,24 +152,38 @@ impl Formatter for Hotspots {
                 let source = sources
                     .entry(degree.row)
                     .or_insert_with(|| super::summary_metrics::read_source(&graph.file));
-                let m = graph.methods.get(degree.method)?;
-                super::summary_metrics::method_depth(&graph.file, source.as_deref()?, m)
+                let (Some(m), Some(source)) = (graph.methods.get(degree.method), source.as_deref())
+                else {
+                    return (None, None);
+                };
+                (
+                    super::summary_metrics::method_depth(&graph.file, source, m),
+                    crate::core::cognitive::cognitive(
+                        &graph.file,
+                        source,
+                        degree.range.0,
+                        degree.range.1,
+                        &m.name,
+                    ),
+                )
             })
             .collect();
-        let legend = if depths.iter().any(Option::is_some) {
-            lang.pick(
+        let mut legend = String::new();
+        if measured.iter().any(|(depth, _)| depth.is_some()) {
+            legend.push_str(lang.pick(
                 ", depth = deepest nesting",
                 ", depth = legmélyebb beágyazás",
-            )
-        } else {
-            ""
-        };
+            ));
+        }
+        if measured.iter().any(|(_, cog)| cog.is_some()) {
+            legend.push_str(lang.pick(", cog = cognitive", ", cog = kognitív"));
+        }
         let mut out = crate::tfl!(
             lang,
             "hotspots in {scope}, top {shown} of {total} (in = callers in the listed files only, out = distinct call targets, cc = branches{legend})\n",
             "hotspotok itt: {scope}, a {shown} legnagyobb a {total}-ból (in = csak a megadott fájlok hívói, out = különböző hívás-célok, cc = ágak{legend})\n"
         );
-        for (degree, depth) in ranked.into_iter().take(TOP).zip(depths) {
+        for (degree, (depth, cog)) in ranked.into_iter().take(TOP).zip(measured) {
             let (start, end) = degree.range;
             let place = if single {
                 format!("L{start}-{end}")
@@ -177,8 +191,9 @@ impl Formatter for Hotspots {
                 format!("{}:{start}-{end}", rows[degree.row].graph.file)
             };
             let depth = depth.map(|d| format!(" depth:{d}")).unwrap_or_default();
+            let cog = cog.map(|c| format!(" cog:{c}")).unwrap_or_default();
             out.push_str(&format!(
-                "{}  {place}  in:{} out:{} cc:{}{depth}\n",
+                "{}  {place}  in:{} out:{} cc:{}{depth}{cog}\n",
                 degree.label,
                 degree.callers.len(),
                 degree.targets.len(),

@@ -55,6 +55,8 @@ pub(super) struct State {
     pub(super) fn_imports: HashMap<String, String>,
     /// Az értéket kapott változók (paraméter, értékadás) — az elágazás utáni egyeztetéshez.
     pub(super) assigned: HashSet<String>,
+    /// Az `int` / `string` típusú paraméterek (a `find($id)` egy modellt ad, a `find($ids)` nem biztos).
+    pub(super) scalars: HashSet<String>,
     /// A nyitott elágazások / ciklusok (a legbelső a végén).
     pub(super) branches: Vec<BranchFrame>,
     /// A closure-ök belépése előtti változó-állapot.
@@ -141,6 +143,7 @@ impl Default for State {
             return_vars: HashMap::new(),
             fn_imports: HashMap::new(),
             assigned: HashSet::new(),
+            scalars: HashSet::new(),
             branches: Vec::new(),
             scopes: Vec::new(),
             closure_frames: Vec::new(),

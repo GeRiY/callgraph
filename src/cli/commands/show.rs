@@ -31,12 +31,75 @@ pub struct ShowCommand {
     compact: bool,
     /// `--tests`: a `--strings` a tesztfájlok találatait is kiírja (alapból számláló sorra rövidülnek).
     tests: bool,
+    /// `--budget [N]`: a `--format layout` bájt-keretes mappa-indexe.
+    budget: Option<usize>,
 }
 impl ShowCommand {
     /// The `--compact` switch (default off: the output is unchanged).
     pub fn compact(mut self, on: bool) -> Self {
         self.compact = on;
         self
+    }
+    /// A `--budget [N]` kapcsoló (alapból nincs).
+    pub fn budget(mut self, bytes: Option<usize>) -> Self {
+        self.budget = bytes;
+        self
+    }
+    /// Projekt-szintű nézetnél `--project` nélkül egy, a munkamappán kívüli abszolút mappa a saját projektje (a
+    /// jelölő-fájlos gyökér) — ugyanaz az eredmény, mint `--project`-tel.
+    fn outside_root(&self) -> Option<PathBuf> {
+        if self.project.is_some()
+            || !matches!(
+                self.format.as_str(),
+                "arch" | "unused" | "clusters" | "risks" | "hotspots"
+            )
+        {
+            return None;
+        }
+        let [one] = self.paths.as_slice() else {
+            return None;
+        };
+        if !one.is_absolute() || !one.is_dir() {
+            return None;
+        }
+        let path = one.canonicalize().ok()?;
+        let cwd = std::env::current_dir().ok()?.canonicalize().ok()?;
+        if path.starts_with(&cwd) {
+            return None;
+        }
+        Some(
+            crate::project::ProjectLocator::default()
+                .locate(&path)
+                .root()
+                .to_path_buf(),
+        )
+    }
+    /// A `--budget` mappa-index (csak fájlbejárás, nincs elemzés); `None`, ha valamelyik cél nem mappa.
+    fn budget_view(&self, selectors: &SelectorSet, budget: usize) -> Option<String> {
+        let engine = QueryEngine::new(self.project.as_deref(), None);
+        let dirs: Vec<(PathBuf, &PathBuf)> = selectors
+            .items
+            .iter()
+            .filter(|s| s.method.is_none())
+            .map(|s| (engine.root().join(&s.file), &s.file))
+            .filter(|(dir, _)| dir.is_dir())
+            .collect();
+        if dirs.len() != selectors.items.len() {
+            return None;
+        }
+        let each = budget / dirs.len().max(1);
+        Some(
+            dirs.iter()
+                .map(|(dir, name)| {
+                    crate::query::format::budget_layout::budget_layout(
+                        dir,
+                        name,
+                        each,
+                        crate::i18n::lang(),
+                    )
+                })
+                .collect(),
+        )
     }
     /// A `--tests` kapcsoló (alapból ki: a tesztfájlok `--strings` találatai kimaradnak).
     pub fn tests(mut self, on: bool) -> Self {
@@ -83,6 +146,7 @@ impl ShowCommand {
             layers,
             compact: false,
             tests: false,
+            budget: None,
         }
     }
 }
@@ -98,6 +162,11 @@ impl Command for ShowCommand {
             plain.body = false;
             return plain.run(out, _err);
         }
+        if let Some(root) = self.outside_root() {
+            let mut rooted = self.clone();
+            rooted.project = Some(root);
+            return rooted.run(out, _err);
+        }
         // regisztrált nyelv nélküli szövegfájl (TOML, YAML, .env, Dockerfile, …): `--lines`, `--strings` / `--grep`, fejléc
         if let Some(code) = self.plain_text(out, _err)? {
             return Ok(code);
@@ -109,6 +178,13 @@ impl Command for ShowCommand {
         // ismeretlen `--category`: hiba az ismert nevekkel (nem csendes üres kimenet)
         if let Some(error) = self.unknown_category() {
             return Self::report(_err, error);
+        }
+        if self.format == "layout"
+            && let Some(budget) = self.budget
+            && let Some(text) = self.budget_view(&selectors, budget)
+        {
+            write!(out, "{text}")?;
+            return Ok(0);
         }
         // a projekt-szintű gráf-nézetek nem a sorokból készülnek: a hatókör csak ellenőrzött, nem másolt
         if let Some(code) = self.plain_graph_view(&selectors, out, _err)? {
@@ -606,7 +682,13 @@ impl ShowCommand {
         }
         if self.format == "layout" {
             return Ok(FormatterRegistry::format_layout(
-                rows, self.depth, self.full,
+                rows,
+                self.depth,
+                self.full,
+                self.project
+                    .as_ref()
+                    .and_then(|p| p.canonicalize().ok())
+                    .as_deref(),
             ));
         }
         FormatterRegistry::format(&self.format, rows)

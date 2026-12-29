@@ -4,6 +4,7 @@
 mod api;
 mod body;
 mod body_filter;
+pub(crate) mod budget_layout;
 mod constants;
 mod coverage;
 mod flow;
@@ -202,13 +203,18 @@ impl FormatterRegistry {
     }
 
     /// A `layout` nézet (`--format layout --depth N`): a mappák az első `depth` szintig; `full`: sor-korlát nélkül.
-    pub fn format_layout(rows: &[QueryResult], depth: usize, full: bool) -> String {
+    pub fn format_layout(
+        rows: &[QueryResult],
+        depth: usize,
+        full: bool,
+        root: Option<&std::path::Path>,
+    ) -> String {
         let registry = Self::with_defaults();
         let max = if full {
             usize::MAX
         } else {
             summary::LAYOUT_MAX
         };
-        summary::layout(rows, registry.lang, depth, max)
+        summary::layout_rooted(rows, registry.lang, depth, max, root)
     }
 }

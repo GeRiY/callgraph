@@ -47,6 +47,7 @@ pub(super) struct NameOnly {
 fn chain_root(chain: &str) -> Option<(String, String)> {
     let root = chain.split('>').next()?;
     let (class, method) = root.rsplit_once("::")?;
+    let method = method.trim_end_matches(crate::lang::php::eloquent::MANY_MARK);
     let short = class.rsplit('\\').next()?;
     (identifier_like(short) && identifier_like(method))
         .then(|| (short.to_ascii_lowercase(), method.to_ascii_lowercase()))
