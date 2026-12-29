@@ -81,6 +81,16 @@ pub fn doc_returns_self(parsed: &ParsedFile<'_>, span: Span) -> bool {
     })
 }
 
+/// A natív típus nélküli metódus egyszerű osztályos `@return`-je (`@return Book`, `Book|null`): a visszatérési
+/// típusok feloldója a `doc_types`-ból olvassa. A generikus helyőrző (`T`, `TModel`) nem osztály.
+pub fn doc_return_class(parsed: &ParsedFile<'_>, span: Span) -> Option<String> {
+    let raw = doc_comment_before(parsed, span.start.offset)?;
+    let class = class_type(&return_tag(&raw)?)?;
+    let mut chars = class.chars();
+    let placeholder = chars.next() == Some('T') && chars.next().is_none_or(char::is_uppercase);
+    (!placeholder && class.len() > 1).then_some(class)
+}
+
 /// A docblock logikus tagjai: a `@`-sorral kezdődnek, a folytatósorok (többsoros shape) hozzáfűződnek.
 pub fn logical_tags(raw: &str) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();

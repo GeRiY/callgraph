@@ -815,9 +815,6 @@ impl Collector<'_, '_> {
         let Some(shape @ (Shape::Collection | Shape::Plain)) = self.shape_of(s, n.object) else {
             return;
         };
-        if COLLECTION_QUERIES.contains(&lower) {
-            return;
-        }
         let line = self.parsed.lines_of(&n.method).0;
         // a hívás az utolsók egyike (mögé legfeljebb a dinamikus jelölés került)
         let Some(call) =
@@ -827,6 +824,20 @@ impl Collector<'_, '_> {
         else {
             return;
         };
+        if COLLECTION_QUERIES.contains(&lower) {
+            // `$found = Order::latest()->get(); $found->load(..)`: a lekérdező metódus a modellé marad
+            if shape == Shape::Collection
+                && call.resolved.is_none()
+                && let Expression::Variable(Variable::Direct(v)) = strip(n.object)
+                && let Some(class) = s
+                    .query_vars
+                    .get(&lossy(v.name))
+                    .and_then(|query| query.class.as_ref())
+            {
+                call.resolved = Some(format!("{class}::{name}"));
+            }
+            return;
+        }
         // a típus nélkül maradt kollekció-változón (`$ids = X::query()->pluck('id')`) a kollekció-metódus is a kollekcióé
         let collection_var = shape == Shape::Collection
             && call.on.as_deref().is_some_and(|on| on.starts_with('$'))

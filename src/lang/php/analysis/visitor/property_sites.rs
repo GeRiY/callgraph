@@ -601,6 +601,24 @@ function helper($o) { return $o->status; }
     }
 
     #[test]
+    fn a_declared_type_survives_an_unrelated_assignment_in_the_method() {
+        let src = "<?php\nnamespace App;\nclass Report\n{\n    private Order $current;\n    public function run(Ticket $ticket)\n    {\n        $made = new Invoice();\n        $other = $this->load();\n        return [$ticket->status, $this->current->status, $made->status];\n    }\n}\n";
+        let found = property_sites("r.php", src.as_bytes(), "status");
+        let types: Vec<Option<&str>> = found
+            .sites
+            .iter()
+            .map(|s| s.receiver_type.as_deref())
+            .collect();
+        assert_eq!(
+            types,
+            vec![
+                Some("App\\Ticket"),
+                Some("App\\Order"),
+                Some("App\\Invoice")
+            ]
+        );
+    }
+    #[test]
     fn array_element_writes_and_increments_count_as_writes() {
         let found = property_sites(
             "b.php",

@@ -88,6 +88,8 @@ pub(crate) fn receiver_types(p: &ParsedFile<'_>) -> std::collections::HashMap<u3
         resolver,
         imports,
         fn_imports,
+        // enélkül a `note_property_receiver` semmit sem gyűjt
+        property_receivers: Some(Default::default()),
         ..State::default()
     };
     ast_walker::walk_program(&collector, p.program, &mut state);

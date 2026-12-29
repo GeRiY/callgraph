@@ -9,7 +9,9 @@ use mago_syntax::cst::{Block, Identifier, IfBody, Statement, TriviaKind};
 use mago_syntax::{cst, walker};
 
 use super::FileVisitor;
-use crate::lang::php::analysis::docblock::{doc_for, doc_returns_self, doc_types_for};
+use crate::lang::php::analysis::docblock::{
+    doc_for, doc_return_class, doc_returns_self, doc_types_for,
+};
 use crate::lang::php::analysis::{AnalysisContext, NameResolver};
 use crate::lang::php::parser::ParsedFile;
 use crate::model::{Container, FileGraphBuilder, Method};
@@ -496,7 +498,7 @@ fn function(parsed: &ParsedFile<'_>, f: &mago_syntax::cst::Function<'_>) -> Meth
             .return_type_hint
             .as_ref()
             .map(|r| hint_text(parsed, &r.hint)),
-        doc_types: doc_types_for(parsed, f.span()),
+        doc_types: method_doc_types(parsed, f.return_type_hint.is_some(), f.span()),
         doc: doc_for(parsed, f.span()),
         body: block_body(parsed, &f.body),
         kind: Some("function".to_string()),
@@ -542,16 +544,21 @@ fn block_body(parsed: &ParsedFile<'_>, block: &Block<'_>) -> Option<String> {
         .map(|t| parsed.full_lines(t.span.start.offset, t.span.end.offset))
 }
 
-/// A metódus `doc_types`-a; natív visszatérési típus nélkül a `@return $this` / `static` / `self` is bekerül
-/// (`@return $this`), hogy a fájlok közti lánc-feloldás (`X::make()->a()->b()`) a fluent metóduson át is menjen.
+/// A metódus / függvény `doc_types`-a; natív visszatérési típus nélkül az egyszerű osztályos `@return` (`@return Book`)
+/// és a `@return $this` / `static` / `self` (`@return $this`) is bekerül, hogy a fájlok közti lánc-feloldás átmenjen.
 fn method_doc_types(parsed: &ParsedFile<'_>, native: bool, span: Span) -> Option<String> {
     let types = doc_types_for(parsed, span);
-    if native || !doc_returns_self(parsed, span) {
+    if native || types.as_deref().is_some_and(|t| t.starts_with("@return ")) {
         return types;
     }
-    Some(match types {
-        Some(rest) if !rest.starts_with("@return ") => format!("@return $this; {rest}"),
-        Some(rest) => rest,
-        None => "@return $this".to_owned(),
-    })
+    let ret = if doc_returns_self(parsed, span) {
+        Some("$this".to_owned())
+    } else {
+        doc_return_class(parsed, span)
+    };
+    match (ret, types) {
+        (Some(ret), Some(rest)) => Some(format!("@return {ret}; {rest}")),
+        (Some(ret), None) => Some(format!("@return {ret}")),
+        (None, types) => types,
+    }
 }
