@@ -345,7 +345,9 @@ impl<'a> Analyzer<'a> {
         }
         let mut aliases = HashMap::new();
         for (path, file) in &by_path {
-            if (path.ends_with("bootstrap/app.php") || path.ends_with("Http/Kernel.php"))
+            // Windowson a gyűjtött út `\`-es: az összevetés `/`-re hozva történik
+            let unix = path.replace('\\', "/");
+            if (unix.ends_with("bootstrap/app.php") || unix.ends_with("Http/Kernel.php"))
                 && let Some(text) = read(path)
             {
                 aliases.extend(
