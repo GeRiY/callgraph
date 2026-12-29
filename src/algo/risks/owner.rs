@@ -15,10 +15,34 @@ use regex::Regex;
 use super::authz::ClassRef;
 use crate::algo::effects::{DEFAULT_DEPTH, Entry};
 use crate::algo::{CallGraph, Certainty, NodeId};
-use crate::model::{Call, FileGraph, Method};
+use crate::model::{Call, FileGraph, Method, within_caller};
 
 /// Ennyi hívón át követjük a paramétert / változót.
-const MAX_HOPS: usize = 3;
+const MAX_HOPS: usize = 5;
+
+/// A bejelentkezett felhasználó (vagy az azonosítója) bárhol egy feltételben.
+static USER_EXPR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\\?(?:\bAuth::(?:guard\([^()]*\)->)?(?:id|user)\(\)|\bauth\([^()]*\)->(?:guard\([^()]*\)->)?(?:id|user)\(\)|(?:\$request|\brequest\(\))->user\([^()]*\))")
+        .expect("valid regex")
+});
+
+/// `$valtozo` vagy `$valtozo->tag`.
+static VARIABLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\$(\w+)(?:->(\w+))?").expect("valid regex"));
+
+/// Friss rekordot adó jobb oldal: `Model::create(..)`, `Model::query()->create(..)`, `new Model`.
+static CREATES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:\\?[\w\\]+::(?:query\(\)->)?(?:create|forceCreate|createQuietly)\(|new [A-Z\\])",
+    )
+    .expect("valid regex")
+});
+
+/// Rekordot lekérő metódusnevek: a felhasználót paraméterül kapva az eredmény az ő hatóköre.
+static RETRIEVES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:get|find|where|fetch|load|search|list|query|paginate|accessible|owned)|For|By|Accessible|Owned|User")
+        .expect("valid regex")
+});
 
 /// A felhasználó-kifejezések eleje.
 static AUTH: LazyLock<Regex> = LazyLock::new(|| {
@@ -168,7 +192,7 @@ impl<'a, 'g> Owner<'a, 'g> {
         }
         let text = text.trim().trim_start_matches('&');
         if let Some(auth) = AUTH.find(text) {
-            return own_through(&split_chain(&text[auth.end()..]));
+            return scoped(&split_chain(&text[auth.end()..]));
         }
         if text.starts_with("new ") || text.starts_with("(new ") {
             return Subject::Other;
@@ -177,6 +201,10 @@ impl<'a, 'g> Owner<'a, 'g> {
         let Some((&root, rest)) = parts.split_first() else {
             return Subject::Unknown;
         };
+        // `$repo->getAllForUser($user)`, `Model::query()->whereBelongsTo($user)`: a felhasználóra szűkített eredmény
+        if parts.iter().any(|part| self.takes_user(node, part, depth)) {
+            return Subject::Own;
+        }
         if root.contains("::") {
             return Subject::Other;
         }
@@ -186,7 +214,7 @@ impl<'a, 'g> Owner<'a, 'g> {
         if var == "this" {
             return match rest.split_first() {
                 None => self.receiver(node, depth),
-                Some((&prop, after)) if self.current_property(node, prop) => own_through(after),
+                Some((&prop, after)) if self.current_property(node, prop) => scoped(after),
                 Some(_) => Subject::Unknown,
             };
         }
@@ -194,16 +222,137 @@ impl<'a, 'g> Owner<'a, 'g> {
             && first.starts_with("user(")
             && (var == "request" || self.param_type(node, var).ends_with("Request"))
         {
-            return own_through(after);
+            return scoped(after);
         }
         match self.variable(node, var, depth) {
-            Subject::Own => own_through(rest),
+            Subject::Own => scoped(rest),
             // `$repo->find($id)` eredménye nem maga a `$repo`: a „más példány” csak relációkon át öröklődik
             Subject::Other if own_through(rest) != Subject::Own || self.is_helper(node, var) => {
                 Subject::Unknown
             }
             other => other,
         }
+    }
+
+    /// Lekérő hívás-e a lánc-tag, amelyik a bejelentkezett felhasználót (vagy az azonosítóját) kapja.
+    fn takes_user(&self, node: NodeId, part: &str, depth: usize) -> bool {
+        let Some((head, _)) = part.split_once('(') else {
+            return false;
+        };
+        let name = head.rsplit("::").next().unwrap_or(head);
+        if !is_word(name)
+            || !RETRIEVES.is_match(name)
+            || ["Not", "except", "Except", "without", "Without", "Exclud"]
+                .iter()
+                .any(|mark| name.contains(mark))
+        {
+            return false;
+        }
+        call_arguments(part, name).iter().any(|args| {
+            // `where('id', '!=', $user->id)`: az operátoros alak kizárhat is
+            if name.to_ascii_lowercase().starts_with("where") && args.len() > 2 {
+                return false;
+            }
+            args.iter().any(|arg| {
+                let value = named(arg).map_or(arg.as_str(), |(_, value)| value);
+                SELF_ID.find(value).is_some_and(|m| m.start() == 0)
+                    || (value.starts_with(['$', 'a', 'A', 'r'])
+                        && self.expr(node, value, depth + 1) == Subject::Own)
+            })
+        })
+    }
+
+    /// Egy vizsgálat (`abort_unless`, `abort_if`, `throw_unless`, `throw_if`, `Assert::..`), amelynek a feltételében
+    /// a bejelentkezett felhasználó és egy rekord is szerepel: tulajdonos-ellenőrzés. `Some(true)`: feltétel nélkül áll.
+    pub(super) fn guard(&self, node: NodeId) -> Option<bool> {
+        let (file, _, _) = self.method(node)?;
+        let def = self.graph.node(node);
+        let mut found: Option<bool> = None;
+        let mut statements: Option<Vec<Statement>> = None;
+        for call in &file.calls {
+            let name = last_name(&call.target);
+            let assert = call.kind == "static_call"
+                && call
+                    .target
+                    .rsplit_once("::")
+                    .is_some_and(|(class, _)| short(class) == "Assert");
+            let helper = call.kind == "func_call"
+                && matches!(
+                    name,
+                    "abort_unless" | "abort_if" | "throw_unless" | "throw_if"
+                );
+            if !(assert || helper)
+                || call.container.as_deref() != def.container.as_deref()
+                || !(call.caller.as_deref() == Some(&*def.name)
+                    || within_caller(call.caller.as_deref(), Some(&*def.name)))
+            {
+                continue;
+            }
+            let involved = statements
+                .get_or_insert_with(|| self.statements(node))
+                .iter()
+                .filter(|(from, to, _)| *from <= call.line && call.line <= *to)
+                .flat_map(|(_, _, text)| call_arguments(text, name))
+                .any(|args| {
+                    let condition = if assert {
+                        args.join(", ")
+                    } else {
+                        args.first().cloned().unwrap_or_default()
+                    };
+                    self.involves(node, &condition)
+                });
+            if !involved {
+                continue;
+            }
+            let conditional = file.control_flow.iter().any(|flow| {
+                flow.container == call.container
+                    && flow.caller == call.caller
+                    && flow
+                        .branches
+                        .iter()
+                        .any(|b| b.start_line <= call.line && call.line <= b.end_line)
+            });
+            found = Some(found.unwrap_or(false) || !conditional);
+        }
+        found
+    }
+
+    /// Szerepel-e a feltételben a bejelentkezett felhasználó is és egy másik rekord (vagy kulcs) is.
+    fn involves(&self, node: NodeId, condition: &str) -> bool {
+        let auth = USER_EXPR.is_match(condition);
+        let rest = USER_EXPR.replace_all(condition, " ");
+        let mut record = rest.contains("$request->route(");
+        // a saját hatókörű változók: a felhasználó maga, és az ő hatókörében lekért rekord is ilyen
+        let mut own: HashSet<&str> = HashSet::new();
+        let mut property = false;
+        for found in VARIABLE.captures_iter(&rest) {
+            let Some(var) = found.get(1).map(|m| m.as_str()) else {
+                continue;
+            };
+            if var == "request" {
+                continue;
+            }
+            if var == "this" {
+                let Some(prop) = found.get(2) else { continue };
+                if self.current_property(node, prop.as_str()) {
+                    property = true;
+                } else {
+                    // `$this->service->..` / `$this->m()` nem rekord
+                    let after = &rest[prop.end()..];
+                    record |= !after.starts_with("->") && !after.starts_with('(');
+                }
+                continue;
+            }
+            if self.expr(node, &format!("${var}"), 0) == Subject::Own {
+                own.insert(var);
+            } else {
+                record = true;
+            }
+        }
+        let user = auth || property || !own.is_empty();
+        // két saját változó (felhasználó + a hatókörében lekért rekord) is pár
+        let pair = own.len() + usize::from(auth) + usize::from(property) >= 2;
+        user && (record || pair)
     }
 
     /// Injektált segédosztály (repository / service), nem adat-példány.
@@ -215,31 +364,42 @@ impl<'a, 'g> Owner<'a, 'g> {
     /// Egy helyi változó / paraméter gazdája.
     fn variable(&self, node: NodeId, var: &str, depth: usize) -> Subject {
         let home = self.enclosing(node);
-        // a closure saját paramétere egy gyűjtemény eleme lehet
+        // a closure saját paramétere egy gyűjtemény eleme: a saját gyűjteményé a felhasználóé
         if home != node && self.param_index(node, var).is_some() {
-            return Subject::Unknown;
+            return self.element(node, home, depth);
         }
         let statements = self.statements(home);
         let name = regex::escape(var);
         let (Ok(each), Ok(assign)) = (
-            Regex::new(&format!(r"\bas (?:\$\w+ ?=> ?)?&?\${name}\b")),
+            Regex::new(&format!(
+                r"(?:foreach ?\( ?(.+?) )?\bas (?:\$\w+ ?=> ?)?&?\${name}\b"
+            )),
             Regex::new(&format!(r"(?:^|[\s(])\${name} ?= ?([^=>\s].*)$")),
         ) else {
             return Subject::Unknown;
         };
-        if statements.iter().any(|(_, _, t)| each.is_match(t)) {
-            return Subject::Unknown;
+        // `foreach ($sajatak as $x)`: a saját gyűjtemény eleme
+        if let Some(found) = statements.iter().find_map(|(_, _, t)| each.captures(t)) {
+            let own = found
+                .get(1)
+                .is_some_and(|m| self.expr(home, m.as_str(), depth + 1) == Subject::Own);
+            return if own { Subject::Own } else { Subject::Unknown };
         }
-        let assigned = statements
+        let values: Vec<(&str, &str)> = statements
             .iter()
-            .filter_map(|(_, _, t)| assign.captures(t))
-            .filter_map(|c| c.get(1))
-            .map(|m| m.as_str())
-            .filter(|rhs| !rhs.starts_with("null"))
-            .map(|rhs| self.expr(home, rhs, depth + 1))
+            .filter_map(|(_, _, t)| Some((t.as_str(), assign.captures(t)?.get(1)?.as_str())))
+            .filter(|(_, rhs)| !rhs.starts_with("null"))
+            .collect();
+        let assigned = values
+            .iter()
+            .map(|(_, rhs)| self.expr(home, rhs, depth + 1))
             .max();
         if let Some(subject) = assigned {
-            return subject;
+            return if subject != Subject::Own && self.fresh_owned(home, var, &values, depth) {
+                Subject::Own
+            } else {
+                subject
+            };
         }
         let Some(index) = self.param_index(home, var) else {
             return Subject::Unknown;
@@ -279,6 +439,47 @@ impl<'a, 'g> Owner<'a, 'g> {
             })
             .max()
             .unwrap_or(Subject::Unknown)
+    }
+
+    /// `$sajatak->each(fn ($x) => ..)`: a closure paramétere a bejárt gyűjtemény gazdájáé (ha az a felhasználóé).
+    fn element(&self, closure: NodeId, home: NodeId, depth: usize) -> Subject {
+        let Some((_, _, method)) = self.method(closure) else {
+            return Subject::Unknown;
+        };
+        let line = method.line;
+        let own = self
+            .statements(home)
+            .iter()
+            .filter(|(from, to, _)| *from <= line && line <= *to)
+            .any(|(_, _, text)| {
+                ["each", "map", "transform", "filter"].iter().any(|verb| {
+                    receivers(text, verb)
+                        .iter()
+                        .any(|r| self.expr(home, r, depth + 1) == Subject::Own)
+                })
+            });
+        if own { Subject::Own } else { Subject::Unknown }
+    }
+
+    /// Itt létrehozott, a felhasználóhoz kötött rekord (`$p = X::create(..); $user->x()->attach($p)`).
+    fn fresh_owned(&self, node: NodeId, var: &str, values: &[(&str, &str)], depth: usize) -> bool {
+        if !values.iter().all(|(_, rhs)| CREATES.is_match(rhs)) {
+            return false;
+        }
+        if values.iter().any(|(text, _)| SELF_ID.is_match(text)) {
+            return true;
+        }
+        let wanted = format!("${var}");
+        self.statements(node).iter().any(|(_, _, text)| {
+            ["attach", "save", "associate"].iter().any(|verb| {
+                call_arguments(text, verb)
+                    .iter()
+                    .any(|args| args.first().is_some_and(|a| *a == wanted))
+                    && receivers(text, verb)
+                        .iter()
+                        .any(|r| self.expr(node, r, depth + 1) == Subject::Own)
+            })
+        })
     }
 
     /// `$this->save()` egy modell-metódusban: a hívó fogadója.
@@ -463,6 +664,23 @@ fn own_through(segments: &[&str]) -> Subject {
         Subject::Own
     } else {
         Subject::Unknown
+    }
+}
+
+/// A felhasználótól induló lánc: relációk, vagy egy reláció (`themes()`) utáni bármilyen szűkítés (`->findOrFail($id)`).
+fn scoped(segments: &[&str]) -> Subject {
+    let relation = segments.iter().position(|s| {
+        s.strip_suffix("()").is_some_and(|name| {
+            is_word(name)
+                && !matches!(
+                    name,
+                    "query" | "newQuery" | "newModelQuery" | "newInstance" | "getConnection"
+                )
+        })
+    });
+    match relation {
+        Some(at) if at + 1 < segments.len() => Subject::Own,
+        _ => own_through(segments),
     }
 }
 

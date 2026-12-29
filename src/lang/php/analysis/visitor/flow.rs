@@ -440,11 +440,16 @@ impl State<'_, '_> {
             "safe" => Some(Val::Arr(self.whole(form, true, at))),
             "only" => {
                 let keys = keys_of(args)?;
+                // kulcsonkénti szöveg, mint a validált adatnál (`Request::only()['owner']`)
+                let call = self.text(at);
+                let head = call
+                    .find("only(")
+                    .map_or(call.as_str(), |i| &call[..i + "only".len()]);
                 let mut arr = Arr::default();
                 for key in keys {
                     let src = Src {
                         key: key.clone(),
-                        text: self.text(at),
+                        text: format!("{head}()['{key}']"),
                         line: self.line(at),
                         maybe: false,
                     };

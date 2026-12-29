@@ -308,3 +308,268 @@ class UserService
     );
     assert!(out.contains("authz  PUT /api/users/{user}"), "{out}");
 }
+
+/// Őr-szabályok: minden szabályhoz egy elismert eset és egy ellenpélda, saját route-on.
+fn guarded() -> Project {
+    let routes = "<?php
+
+use App\\Http\\Controllers\\GuardController;
+use Illuminate\\Support\\Facades\\Route;
+
+Route::middleware('auth')->group(function () {
+    Route::delete('abort-own/{invoice}', [GuardController::class, 'own']);
+    Route::delete('abort-compare/{invoice}', [GuardController::class, 'compare']);
+    Route::delete('abort-other/{invoice}', [GuardController::class, 'unrelated']);
+    Route::delete('assert-service/{invoice}', [GuardController::class, 'service']);
+    Route::delete('repo-scoped', [GuardController::class, 'scoped']);
+    Route::delete('repo-all', [GuardController::class, 'everything']);
+    Route::delete('relation-each', [GuardController::class, 'each']);
+    Route::delete('relation-find/{id}', [GuardController::class, 'find']);
+    Route::post('fresh', [GuardController::class, 'fresh']);
+});
+Route::delete('key/{invoice}', [GuardController::class, 'unrelated'])->middleware(['auth', 'os.auth']);
+Route::delete('logged/{invoice}', [GuardController::class, 'unrelated'])->middleware(['auth', 'log.requests']);
+Route::delete('unknown/{invoice}', [GuardController::class, 'unrelated'])->middleware(['auth', 'nope']);
+";
+    let controller = "<?php
+
+namespace App\\Http\\Controllers;
+
+use App\\Models\\Invoice;
+use App\\Repositories\\InvoiceRepository;
+use App\\Services\\InvoiceService;
+use Illuminate\\Contracts\\Auth\\Authenticatable;
+use Illuminate\\Http\\Request;
+
+class GuardController
+{
+    public function own(Invoice $invoice, Authenticatable $user)
+    {
+        abort_unless($user->owns($invoice), 403);
+        $invoice->delete();
+    }
+
+    public function compare(Invoice $invoice)
+    {
+        abort_if($invoice->user_id !== auth()->id(), 403);
+        $invoice->delete();
+    }
+
+    public function unrelated(Invoice $invoice, Request $request)
+    {
+        abort_unless($request->has('confirm'), 400);
+        $invoice->delete();
+    }
+
+    public function service(Invoice $invoice, InvoiceService $service, Authenticatable $user)
+    {
+        $service->remove($user, $invoice);
+    }
+
+    public function scoped(InvoiceRepository $repo, InvoiceService $service, Authenticatable $user)
+    {
+        $service->purge($repo->getAllForUser($user));
+    }
+
+    public function everything(InvoiceRepository $repo, InvoiceService $service)
+    {
+        $service->purge($repo->getAll());
+    }
+
+    public function each(Authenticatable $user)
+    {
+        $user->invoices()->get()->each(fn (Invoice $invoice) => $invoice->delete());
+    }
+
+    public function find(Authenticatable $user, string $id)
+    {
+        /** @var Invoice $invoice */
+        $invoice = $user->invoices()->findOrFail($id);
+        $invoice->delete();
+    }
+
+    public function fresh(Request $request, Authenticatable $user)
+    {
+        if ($request->folder) {
+            $this->authorize('own', $request->folder);
+        }
+
+        $invoice = new Invoice;
+        $invoice->title = 'x';
+        $user->invoices()->save($invoice);
+        $invoice->save();
+    }
+}
+";
+    let service = "<?php
+
+namespace App\\Services;
+
+use App\\Models\\Invoice;
+use App\\Models\\User;
+use Webmozart\\Assert\\Assert;
+
+class InvoiceService
+{
+    public function remove(User $user, Invoice $invoice): void
+    {
+        Assert::true($user->owns($invoice));
+        $invoice->delete();
+    }
+
+    public function purge(object $invoices): void
+    {
+        foreach ($invoices as $invoice) {
+            $this->one($invoice);
+        }
+    }
+
+    private function one(Invoice $invoice): void
+    {
+        $invoice->delete();
+    }
+}
+";
+    let kernel = "<?php
+
+namespace App\\Http;
+
+use App\\Http\\Middleware\\KeyAuth;
+use App\\Http\\Middleware\\LogRequests;
+
+class Kernel
+{
+    protected $middlewareAliases = [
+        'os.auth' => KeyAuth::class,
+        'log.requests' => LogRequests::class,
+    ];
+}
+";
+    let key = "<?php
+
+namespace App\\Http\\Middleware;
+
+use Closure;
+
+class KeyAuth
+{
+    public function handle($request, Closure $next)
+    {
+        abort_unless($request->get('appKey') === config('app.key'), 401);
+
+        return $next($request);
+    }
+}
+";
+    let log = "<?php
+
+namespace App\\Http\\Middleware;
+
+use Closure;
+use Illuminate\\Support\\Facades\\Log;
+
+class LogRequests
+{
+    public function handle($request, Closure $next)
+    {
+        Log::info($request->path());
+
+        return $next($request);
+    }
+}
+";
+    Project::laravel(&[
+        ("routes/api.php", routes),
+        ("app/Http/Controllers/GuardController.php", controller),
+        ("app/Services/InvoiceService.php", service),
+        ("app/Http/Kernel.php", kernel),
+        ("app/Http/Middleware/KeyAuth.php", key),
+        ("app/Http/Middleware/LogRequests.php", log),
+        ("app/Models/Invoice.php", MODEL),
+    ])
+}
+
+#[test]
+fn recognised_guards_give_no_line_and_their_counter_cases_still_do() {
+    let out = guarded().run(&["show", ".", "--format", "risks", "--full"]);
+    let line = |uri: &str| {
+        out.lines()
+            .find(|l| l.contains("authz  ") && l.contains(&format!("/api/{uri} ")))
+    };
+    for silent in [
+        "abort-own/{invoice}",
+        "abort-compare/{invoice}",
+        "assert-service/{invoice}",
+        "repo-scoped",
+        "relation-each",
+        "relation-find/{id}",
+        "fresh",
+        "key/{invoice}",
+    ] {
+        assert!(line(silent).is_none(), "{silent}: {out}");
+    }
+    let unrelated = line("abort-other/{invoice}").expect(&out);
+    assert!(
+        unrelated.starts_with('⚠') && unrelated.contains("no authorization on any path"),
+        "{out}"
+    );
+    let all = line("repo-all").expect(&out);
+    assert!(
+        all.starts_with('?') && all.contains("(owner of the written record unknown)"),
+        "{out}"
+    );
+    let logged = line("logged/{invoice}").expect(&out);
+    assert!(
+        logged.starts_with('?')
+            && logged.contains("custom middleware log.requests: no abort found"),
+        "{out}"
+    );
+    let unknown = line("unknown/{invoice}").expect(&out);
+    assert!(
+        unknown.contains("(custom middleware nope not resolved)"),
+        "{out}"
+    );
+    assert!(out.contains("guarded by custom middleware: 1"), "{out}");
+}
+
+#[test]
+fn a_request_row_names_its_route_and_the_key_of_only() {
+    let routes = "<?php
+
+use App\\Http\\Controllers\\FlowController;
+use Illuminate\\Support\\Facades\\Route;
+
+Route::put('flow/{invoice}', [FlowController::class, 'save']);
+";
+    let controller = "<?php
+
+namespace App\\Http\\Controllers;
+
+use App\\Models\\Invoice;
+use Illuminate\\Support\\Facades\\Request;
+
+class FlowController
+{
+    public function save(Invoice $invoice)
+    {
+        $invoice->update(Request::only('title', 'role', 'is_admin', 'a_rather_long_column_name'));
+    }
+}
+";
+    let project = Project::laravel(&[
+        ("routes/api.php", routes),
+        ("app/Http/Controllers/FlowController.php", controller),
+        ("app/Models/Invoice.php", MODEL),
+        (
+            "database/migrations/2024_01_01_000000_create_invoices_table.php",
+            MIGRATION,
+        ),
+    ]);
+    let out = project.run(&["field", "Invoice.role"]);
+    assert!(
+        out.contains(
+            "PUT /api/flow/{invoice} · FlowController::save L12 Request::only()['role'] → $invoice->update[role] (L12)"
+        ),
+        "{out}"
+    );
+}

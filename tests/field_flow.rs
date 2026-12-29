@@ -194,9 +194,9 @@ fn request_keys_reach_model_columns_with_their_lines() {
         requests(&out),
         [
             "request   OrderController::update L12 $request->validated('status') → $order->status (L13)",
-            "request   OrderController::store L19 $request->only(['title', 'status']) → Order::create[status]",
-            "request   OrderController::bulk L31 $request->validated() → $order->update[status]",
-            "request   OrderController::close L25 $request->input('state') → $order->status?",
+            "request   OrderController::store L19 $request->only()['status'] → Order::create[status] (L19)",
+            "request   OrderController::bulk L31 $request->validated() → $order->update[status] (L31)",
+            "request   OrderController::close L25 $request->input('state') → $order->status (L25)?",
         ],
         "{out}"
     );
@@ -215,7 +215,7 @@ fn a_validated_bulk_write_only_reaches_listed_keys() {
     assert_eq!(
         requests(&out),
         [
-            "request   OrderController::store L19 $request->only(['title', 'status']) → Order::create[title]"
+            "request   OrderController::store L19 $request->only()['title'] → Order::create[title] (L19)"
         ],
         "{out}"
     );

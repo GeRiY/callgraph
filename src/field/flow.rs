@@ -1,6 +1,8 @@
 //! `field` folyam-sorai a tárolt adatfolyam-tényekből (`FileGraph::flows`):
 //! `request   OrderController::update L44 $request->validated('status') → $order->status (L47)`.
-//! `?`: ismeretlen / csak a családbeli fogadó-típus, feltételes él, vagy nem biztosan validált kulcs.
+//! `request   PUT /orders/{order} · OrderController::update L44 $request->validated('status') → $order->status (L47)`.
+//! Az útvonal csak akkor áll ott, ha a metódusnak pontosan egy route-ja van. `?`: ismeretlen / csak a családbeli
+//! fogadó-típus, feltételes él, vagy nem biztosan validált kulcs.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -10,7 +12,8 @@ use crate::analysis::Analyzer;
 use crate::index::ReturnTable;
 use crate::locate::ProjectSource;
 use crate::model::{FileGraph, FlowFact, FlowSource};
-use crate::packages::frameworks::laravel::{rule_sources, short_class};
+use crate::packages::frameworks::laravel::{Action, Route, rule_sources, short_class};
+use crate::packages::frameworks::{DiskProjectFiles, Laravel};
 
 /// Ennyi sor íródik ki (a többi `+N more`).
 const MAX_ROWS: usize = 6;
@@ -129,9 +132,25 @@ fn through_bulk(
     }
 }
 
-fn row(fact: &FlowFact, file: &str, field: &str, unsure: bool) -> String {
+/// A metódus route-ja (`PUT /contacts/{contact}`), ha pontosan egy van.
+fn route_of(routes: &[Route], class: &str, method: &str) -> Option<String> {
+    let mut found = routes.iter().filter(|route| {
+        matches!(&route.action, Action::Controller { class: c, method: m }
+            if short_class(c) == class && m == method)
+    });
+    let route = found.next()?;
+    found
+        .next()
+        .is_none()
+        .then(|| format!("{} {}", route.verb, route.uri))
+}
+
+fn row(fact: &FlowFact, file: &str, field: &str, unsure: bool, routes: &[Route]) -> String {
     let place = match &fact.container {
-        Some(class) => format!("{class}::{}", fact.caller),
+        Some(class) => match route_of(routes, class, &fact.caller) {
+            Some(route) => format!("{route} · {class}::{}", fact.caller),
+            None => format!("{class}::{}", fact.caller),
+        },
         None => file.to_owned(),
     };
     let sink = if fact.via.is_empty() {
@@ -145,12 +164,9 @@ fn row(fact: &FlowFact, file: &str, field: &str, unsure: bool) -> String {
         format!("{}{arrow}{}[{field}]", fact.on, fact.via)
     };
     let mut out = format!(
-        "{:<10}{place} L{} {} → {sink}",
-        "request", fact.line, fact.text
+        "{:<10}{place} L{} {} → {sink} (L{})",
+        "request", fact.line, fact.text, fact.to
     );
-    if fact.to != fact.line {
-        out.push_str(&format!(" (L{})", fact.to));
-    }
     if unsure {
         out.push('?');
     }
@@ -190,6 +206,13 @@ pub(super) fn rows(
         .unwrap_or_default()
 }
 
+/// A route-tábla a PHP-fájlokból (ugyanaz a tény-forrás, mint a `trace`-é).
+fn route_scan(root: &Path, php: &[(&Path, &FileGraph)]) -> Laravel {
+    let mut laravel = Laravel::new(root);
+    laravel.scan(php.iter().copied(), &DiskProjectFiles, false);
+    laravel.load_psr4(&DiskProjectFiles);
+    laravel
+}
 fn collect(root: &Path, wanted: &Wanted<'_>, php: &[(&Path, &FileGraph)]) -> Flows {
     // (bizonytalan, fájl, sor, szöveg)
     let mut found: Vec<(bool, String, u32, String)> = Vec::new();
@@ -211,6 +234,8 @@ fn collect(root: &Path, wanted: &Wanted<'_>, php: &[(&Path, &FileGraph)]) -> Flo
             .collect();
         ReturnTable::build(&records)
     });
+    // a route-tábla csak akkor épül, ha van mit kiírni (egyszer)
+    let mut laravel: Option<Laravel> = None;
     for &(path, graph) in php {
         for fact in &graph.flows {
             let Some(mut unsure) = wanted.receiver(fact, returns.as_ref()) else {
@@ -225,8 +250,12 @@ fn collect(root: &Path, wanted: &Wanted<'_>, php: &[(&Path, &FileGraph)]) -> Flo
                 continue;
             }
             unsure |= fact.maybe;
+            unsure |= fact.maybe;
             let file = rel_path(root, path);
-            let line = row(fact, &file, wanted.field, unsure);
+            let routes = laravel
+                .get_or_insert_with(|| route_scan(root, php))
+                .route_table();
+            let line = row(fact, &file, wanted.field, unsure, routes);
             found.push((unsure, file, fact.line, line));
         }
     }

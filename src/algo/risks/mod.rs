@@ -10,10 +10,13 @@
 //!   (`mass_assign.rs`).
 //!
 //! Hamis riasztás helyett `?` / `partial`: az egyedi middleware, a több kezdő metódus és a modell-védelem bizonytalansága
-//! `?`-et ad. A teszt-, factory-, seeder- és migrációs fájlok kimaradnak.
+//! `?`-et ad (a sor megmondja az okot). Nem találat: a felhasználót és a rekordot együtt vizsgáló `abort_unless` /
+//! `throw_if` / `Assert::..`, a felhasználóra szűkített lekérés (`owner.rs`) és a kérés alapján visszautasító egyedi
+//! middleware (`middleware.rs`). A teszt-, factory-, seeder- és migrációs fájlok kimaradnak.
 
 mod authz;
 mod mass_assign;
+mod middleware;
 mod owner;
 #[cfg(test)]
 mod tests;
@@ -28,7 +31,7 @@ use crate::locate::ProjectSource;
 use crate::model::FileGraph;
 use crate::packages::frameworks::laravel::short_class;
 use crate::packages::frameworks::{DiskProjectFiles, Laravel};
-use authz::{AuthzFinding, AuthzReport};
+use authz::{AuthzFinding, AuthzReport, Doubt};
 use mass_assign::{MassFinding, Why};
 
 /// A kimenet sorainak felső határa (a fejléccel és a `+N` sorral együtt); `--full`: mind.
@@ -143,6 +146,32 @@ pub(crate) fn mass_assignable(root: &Path, model: &str) -> Option<String> {
     Some(line)
 }
 
+/// Miért bizonytalan a találat (röviden).
+fn doubt_text(lang: Lang, doubt: &Doubt) -> String {
+    match doubt {
+        Doubt::Unresolved(name) => crate::tfl!(
+            lang,
+            "custom middleware {name} not resolved",
+            "a(z) {name} egyedi middleware nem oldható fel"
+        ),
+        Doubt::NoAbort(name) => crate::tfl!(
+            lang,
+            "custom middleware {name}: no abort found",
+            "a(z) {name} egyedi middleware-ben nincs abort"
+        ),
+        Doubt::Ambiguous(count) => crate::tfl!(
+            lang,
+            "action resolves to {count} methods",
+            "az akció {count} metódusra oldódik"
+        ),
+        Doubt::Owner => crate::tfl!(
+            lang,
+            "owner of the written record unknown",
+            "az írt rekord gazdája ismeretlen"
+        ),
+    }
+}
+
 /// Az `authz` sor.
 fn authz_line(lang: Lang, f: &AuthzFinding) -> String {
     let mark = if f.guess { "?" } else { "⚠" };
@@ -150,18 +179,25 @@ fn authz_line(lang: Lang, f: &AuthzFinding) -> String {
         .name
         .as_ref()
         .map_or_else(String::new, |name| format!(" ({name})"));
-    let tail = if f.partial {
-        crate::tfl!(
+    let why = f
+        .doubts
+        .iter()
+        .map(|d| doubt_text(lang, d))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let tail = match (f.partial, f.guess) {
+        (true, false) => crate::tfl!(
             lang,
             "partial: authorization on some paths only",
             "részleges: csak egyes útvonalakon van ellenőrzés"
-        )
-    } else {
-        crate::tfl!(
+        ),
+        (true, true) => crate::tfl!(lang, "partial; {why}", "részleges; {why}"),
+        (false, false) => crate::tfl!(
             lang,
             "no authorization on any path",
             "egyetlen útvonalon sincs jogosultság-ellenőrzés"
-        )
+        ),
+        (false, true) => why,
     };
     format!(
         "{mark} authz  {} {}{name} {} → db write {}  ({tail})",
@@ -208,8 +244,17 @@ fn skipped_lines(found: &Findings, lang: Lang, full: bool) -> Vec<String> {
             "{public} nyilvános route (auth nélkül)"
         ));
     }
+    let guarded = found.authz.guarded;
+    let mut extra = Vec::new();
+    if full && guarded > 0 {
+        extra.push(crate::tfl!(
+            lang,
+            "guarded by custom middleware: {guarded}",
+            "egyedi middleware védi: {guarded}"
+        ));
+    }
     if parts.is_empty() {
-        return Vec::new();
+        return extra;
     }
     let parts = parts.join(" · ");
     let hint = if full { "" } else { " — --full" };
@@ -224,6 +269,7 @@ fn skipped_lines(found: &Findings, lang: Lang, full: bool) -> Vec<String> {
             format!("  {why}  {}", s.route)
         }));
     }
+    lines.extend(extra);
     lines
 }
 
