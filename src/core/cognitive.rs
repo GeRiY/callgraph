@@ -179,7 +179,7 @@ fn score(tokens: &[Token], rules: Rules, name: &str) -> usize {
     let text = |at: usize| tokens.get(at).map_or("", |t| t.text.as_str());
     for (at, token) in tokens.iter().enumerate() {
         let word = token.text.as_str();
-        let prev = at.checked_sub(1).map_or("", &text);
+        let prev = at.checked_sub(1).map_or("", text);
         let member = matches!(
             prev,
             "->" | "?->" | "::" | "." | "?." | "function" | "fn" | "func"
@@ -249,7 +249,7 @@ fn score(tokens: &[Token], rules: Rules, name: &str) -> usize {
             _ if word == name && text(at + 1) == "(" => {
                 let own = matches!(prev, "->" | "?->" | "::" | ".")
                     && matches!(
-                        at.checked_sub(2).map_or("", &text),
+                        at.checked_sub(2).map_or("", text),
                         "$this" | "this" | "self" | "static" | "Self"
                     );
                 recursive |= !stack.is_empty() && (own || !member);

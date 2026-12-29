@@ -106,11 +106,14 @@ mod tests {
     use crate::i18n::Lang;
     use crate::profile::Classifier;
 
+    /// Egy metódus: a neve, a sora és a hívásai (cél, sor).
+    type Def<'a> = (&'a str, u32, &'a [(&'a str, u32)]);
+
     /// Az `App\Services\A` `calls` darab metódusa hívja az `App\Models\B::y`-t.
     fn files(calls: usize) -> Vec<(String, FileGraph)> {
         let names: Vec<String> = (0..calls).map(|at| format!("m{at}")).collect();
         let target: &[(&str, u32)] = &[("App\\Models\\B::y", 4)];
-        let defs: Vec<(&str, u32, &[(&str, u32)])> = names
+        let defs: Vec<Def<'_>> = names
             .iter()
             .enumerate()
             .map(|(at, name)| (name.as_str(), 3 + 4 * at as u32, target))
