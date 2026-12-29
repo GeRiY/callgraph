@@ -1139,7 +1139,9 @@ fn an_absolute_project_path_answers_like_the_project_switch() {
     assert!(arch.starts_with("layers ("), "{arch}");
     // a gyökéren kívüli mappa elrendezése abszolút marad (a vezető `/` megvan)
     let layout = run(&[root.as_str(), "--format", "layout"]);
-    assert!(layout.starts_with(&root.replace('\\', "/")), "{layout}");
+    let shown = root.replace('\\', "/");
+    let shown = shown.strip_prefix("//?/").unwrap_or(&shown);
+    assert!(layout.starts_with(shown), "{layout}");
 }
 
 #[test]

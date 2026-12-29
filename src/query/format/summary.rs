@@ -312,11 +312,16 @@ fn layout_of(
     let files: Vec<(&str, Vec<&str>)> = rows
         .iter()
         .map(|row| {
+            // Windows: a kanonikus út `\\?\` előtagja nem mappa, ne kerüljön a kiírásba
             let file = row.graph.file.as_str();
+            let plain = file.strip_prefix(r"\\?\").unwrap_or(file);
             let file = prefixes
                 .iter()
-                .find_map(|prefix| file.strip_prefix(prefix.as_str()))
-                .unwrap_or(file);
+                .find_map(|prefix| {
+                    file.strip_prefix(prefix.as_str())
+                        .or_else(|| plain.strip_prefix(prefix.as_str()))
+                })
+                .unwrap_or(plain);
             let parts: Vec<&str> = dir_of(file)
                 .trim_end_matches(['/', '\\'])
                 .split(['/', '\\'])
