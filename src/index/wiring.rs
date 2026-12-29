@@ -241,6 +241,7 @@ pub(crate) struct PhpWiring {
 }
 
 /// Egy projekt-homlokzat célja: az akcesszor osztálya, biztos-e (osztály-konstans akcesszor), a homlokzat saját metódusai.
+#[derive(Debug)]
 struct FacadeTarget {
     concrete: String,
     certain: bool,
