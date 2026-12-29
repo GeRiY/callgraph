@@ -1672,9 +1672,10 @@ fn binder_of(call: &Call) -> Option<BindKind> {
             .rsplit_once("::")
             .is_some_and(|(class, _)| class.rsplit('\\').next() == Some("App"))
     } else {
+        // `app()->scoped(…)`: a fogadó kifejezés (`<expr>`) is lehet a konténer
         call.on
             .as_deref()
-            .is_none_or(|on| on.to_ascii_lowercase().contains("app"))
+            .is_none_or(|on| on == "<expr>" || on.to_ascii_lowercase().contains("app"))
     };
     on_app.then_some(kind)
 }
@@ -1883,6 +1884,8 @@ struct ClosureScan {
     opaque: bool,
     /// elágazás is van a törzsben
     branching: bool,
+    /// a deklarált visszatérési típus, ha osztály (`fn (): Foo => …`)
+    declared: Option<String>,
 }
 
 fn closure_scan(graph: &FileGraph, bind: &Call, end: u32) -> Option<ClosureScan> {
@@ -1916,17 +1919,55 @@ fn closure_scan(graph: &FileGraph, bind: &Call, end: u32) -> Option<ClosureScan>
         referenced: names("class_ref"),
         opaque,
         branching,
+        declared: closure
+            .return_type
+            .as_deref()
+            .and_then(|t| declared_class(graph, t)),
     })
 }
 
 fn closure_concrete(graph: &FileGraph, bind: &Call, end: u32) -> Option<Option<String>> {
     let scan = closure_scan(graph, bind, end)?;
     let complex = scan.opaque || scan.branching;
-    Some(match (complex, scan.created.len(), scan.referenced.len()) {
+    let body = match (complex, scan.created.len(), scan.referenced.len()) {
         (false, 1, _) => scan.created.into_iter().next(),
         (false, 0, 1) => scan.referenced.into_iter().next(),
         _ => None,
+    };
+    Some(match (body, scan.declared) {
+        // eltérő típus és törzs: a törzs osztálya (a hívó bizonytalanként kezeli)
+        (Some(body), _) => Some(body),
+        (None, Some(declared)) if !complex => Some(declared),
+        _ => None,
     })
+}
+
+/// A deklarált típus osztálynévként (beépített és összetett típusok nélkül).
+fn declared_class(graph: &FileGraph, declared: &str) -> Option<String> {
+    let name = declared.trim().trim_start_matches('?');
+    let builtin = matches!(
+        name.to_ascii_lowercase().as_str(),
+        "void"
+            | "int"
+            | "string"
+            | "bool"
+            | "float"
+            | "array"
+            | "mixed"
+            | "callable"
+            | "iterable"
+            | "object"
+            | "self"
+            | "static"
+            | "parent"
+            | "null"
+            | "never"
+            | "false"
+            | "true"
+            | "closure"
+    );
+    (!name.is_empty() && !builtin && !name.contains(['|', '&', '(']))
+        .then(|| resolve(graph, name).trim_start_matches('\\').to_owned())
 }
 
 /// A closure-törzs olyan metódus- / statikus hívása, amely nem a konténer feloldása (`make`, `get`, `resolve`):

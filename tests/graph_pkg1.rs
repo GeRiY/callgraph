@@ -541,6 +541,10 @@ fn config_and_env_keys_work_without_a_config_file_and_locate_names_the_closest_n
 fn a_project_facade_resolves_through_its_accessor_and_the_container_binding() {
     let project = Project::files(&[
         (
+            "composer.json",
+            r#"{"require": {"php": "^8.2", "laravel/framework": "^11.0"}}"#,
+        ),
+        (
             "app/Contracts/LicenseContract.php",
             "<?php\nnamespace App\\Contracts;\n\ninterface LicenseContract\n{\n    public function isPlus(): bool;\n}\n",
         ),
