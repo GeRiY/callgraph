@@ -37,10 +37,10 @@ impl Command for UsesCommand {
         let packages = crate::packages::open(&root);
         // `config.app.name` / `config:app.name` / `env.APP_NAME`: konfig-kulcs / környezeti változó, nem csomagnév
         let term = self.package.trim();
-        if let Some(rest) = ["config.", "config:", "env.", "env:"]
+        if ["config.", "config:", "env.", "env:"]
             .iter()
-            .find_map(|prefix| term.strip_prefix(prefix))
-            .filter(|rest| !rest.is_empty())
+            .filter_map(|prefix| term.strip_prefix(prefix))
+            .any(|rest| !rest.is_empty())
         {
             let key = term;
             let text = crate::uses::run(&root, &root, key, false);

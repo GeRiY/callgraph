@@ -206,8 +206,9 @@ impl<'a> Modifier<'a> {
         let prose = is_prose(&rel);
         for edit in &file.edits {
             let mut target = scope.resolve(edit).map_err(|e| with_file(e, &rel))?;
-            target.verbatim = target.secret = crate::io::envfile::is_env_file(&rel);
-            prose && matches!(edit.action, dsl::Action::After(_) | dsl::Action::Before(_));
+            target.secret = crate::io::envfile::is_env_file(&rel);
+            target.verbatim =
+                prose && matches!(edit.action, dsl::Action::After(_) | dsl::Action::Before(_));
             ops.push(op::build(edit, target));
         }
         let check = guard::Check {
