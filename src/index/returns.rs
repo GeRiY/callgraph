@@ -61,7 +61,7 @@ pub(crate) struct ReturnTable {
     /// A `@template` nevek típusonként.
     templates: HashMap<String, Vec<String>>,
     /// A közvetlen szülők (ős, interfész, trait) és a nekik adott argumentumok.
-    parents: HashMap<String, Vec<(String, Vec<Option<generics::TypeRef>>)>>,
+    parents: HashMap<String, Vec<generics::ParentArgs>>,
     /// Az interfészek: ha egy osztály / trait is deklarálja a metódust, az dönt.
     interfaces: HashSet<String>,
     /// A saját `@return`-nel dokumentált metódusok: nem öröklik az ős / interfész generikus docblockját.

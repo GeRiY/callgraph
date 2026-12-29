@@ -202,6 +202,7 @@ mod tests {
             attributes: Vec::new(),
             closures: Vec::new(),
             flows: Vec::new(),
+            generics: Vec::new(),
             binary: false,
             parse_errors: Vec::new(),
             facts: None,
