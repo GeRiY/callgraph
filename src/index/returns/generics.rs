@@ -53,7 +53,8 @@ impl Value {
 fn fetches(lower: &str) -> bool {
     matches!(
         lower,
-        "get" | "all"
+        "get"
+            | "all"
             | "findmany"
             | "createmany"
             | "cursor"
@@ -62,14 +63,15 @@ fn fetches(lower: &str) -> bool {
             | "paginate"
             | "simplepaginate"
             | "cursorpaginate"
-    /// Az egyetlen közös érték; üres sorozatnál vagy eltérésnél `None`.
-    fn same(mut values: impl Iterator<Item = Option<String>>) -> Option<String> {
-        let first = values.next()??;
-        values
-            .all(|value| value.as_deref() == Some(first.as_str()))
-            .then_some(first)
-    }
     )
+}
+
+/// Az egyetlen közös érték; üres sorozatnál vagy eltérésnél `None`.
+fn same(mut values: impl Iterator<Item = Option<String>>) -> Option<String> {
+    let first = values.next()??;
+    values
+        .all(|value| value.as_deref() == Some(first.as_str()))
+        .then_some(first)
 }
 
 /// A docblock-típusnév projekt-osztályként vagy a deklaráló osztály sablonjaként.
