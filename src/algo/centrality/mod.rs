@@ -253,21 +253,13 @@ pub(crate) fn report(
     if shown.is_empty() {
         return None;
     }
-    let mut sources: std::collections::HashMap<u32, Option<String>> = Default::default();
+    let mut sources = Sources::default();
     let lines: Vec<(String, Option<usize>)> = shown
         .iter()
         .take(TOP)
         .map(|ranked| {
             let info = graph.node(ranked.node);
-            let file = graph.file(info.file);
-            let cog = sources
-                .entry(info.file)
-                .or_insert_with(|| std::fs::read_to_string(file).ok())
-                .as_deref()
-                .and_then(|source| {
-                    let name = info.name.rsplit("::").next().unwrap_or(&info.name);
-                    crate::core::cognitive::cognitive(file, source, info.line, info.end_line, name)
-                });
+            let cog = cog_of(graph, ranked.node, &mut sources);
             let line = format!(
                 "{}  {}:{}-{}  pr:{} in:{} out:{}",
                 def_label(graph, ranked.node),
@@ -304,6 +296,21 @@ pub(crate) fn report(
         text.push_str(&size::section(project, scope, lang, limit));
     }
     Some(text)
+}
+
+/// A fájlok forrása fájlonként egyszer olvasva.
+type Sources = HashMap<u32, Option<String>>;
+
+/// A csomópont kognitív bonyolultsága; `None`: nem olvasható forrás / nem támogatott nyelv.
+fn cog_of(graph: &CallGraph, node: NodeId, sources: &mut Sources) -> Option<usize> {
+    let info = graph.node(node);
+    let file = graph.file(info.file);
+    let source = sources
+        .entry(info.file)
+        .or_insert_with(|| std::fs::read_to_string(file).ok())
+        .as_deref()?;
+    let name = info.name.rsplit("::").next().unwrap_or(&info.name);
+    crate::core::cognitive::cognitive(file, source, info.line, info.end_line, name)
 }
 
 /// A belépő: a projekt megnyitása és a jelentés.

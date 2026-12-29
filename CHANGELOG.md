@@ -42,7 +42,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   missing, and an unknown name gets a `closest:` suggestion. A single `--to` works as before.
 - **`show <dir> --format layout --depth N`:** lists the folders up to N levels below the shown folder with their file
   counts (MCP outline: format `layout` plus `depth`). A folder's own files and those in its subfolders are counted
-  separately; a folder that holds only subfolders gets a summary line.
+  separately; a folder that holds only subfolders gets a summary line. With `--project`, paths are relative to that
+  root.
+- **`show <dir> --format layout --budget [N]` gives a folder overview that fits in N bytes** (default 2000): folder
+  names and file counts only, the largest folders expanded first. It works without an index; command line only.
+- **`--format hotspots` shows cognitive complexity:** each row ends with `cog:N`, a score of the method's branches,
+  loops and nesting, computed for the listed rows. Not available for Python.
+- **`--format arch` has a `coupling` section:** the strongest namespace → namespace call counts (folders outside PHP),
+  top 8 with at least 5 calls; `--full` lists more.
 - **`--uses` and `uses` look up config keys and environment variables:** `config.app.name` finds the reads of the key,
   `env.APP_KEY` lists the `env()` / `getenv()` reads and which `.env` files define the key, as
   `.env:12 APP_KEY (set)` or `(empty)`; values are never shown.
@@ -57,6 +64,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **`callers` is more precise and keeps the uncertain section short:** calls to inherited methods through subclasses
   are found; uncertain (`?`) callers whose receiver is known to be another type are dropped, the rest are ordered by
   closeness. The `?` section is capped at 12 lines with a note counting the remaining callers; `--full` shows all.
+- **PHP receiver typing is more precise** (`callers`, `trace`, `impact`, `unused`):
+  - a chain through a link that gives a collection or an unknown value (`get`, `all`, `pluck`, `createMany`, `map`,
+    a factory with a count…) no longer keeps the model's type, so `->map()`, `->pluck()` or `->modelKeys()` on the
+    result are not listed as calls of the model's methods;
+  - a declared return type (`: T` or `@return T`) reaches the variable it is assigned to
+    (`$x = $service->make(); $x->run()`), also for free functions, `use function` included; such calls are certain
+    callers instead of name-only (`?` / `≈`) matches;
+  - common Eloquent calls are known: `find` / `first` / `findOrFail` / `create`… give the model, `where*` / `with` /
+    `orderBy`… a query builder (only scopes and custom builder methods resolve on it), `get` / `all`… a collection. A
+    project method with the same name takes precedence. Custom builders declared with `#[UseEloquentBuilder]` or as
+    the return type of `query()` / `newEloquentBuilder()` are followed;
+  - a declared type with a leading backslash (`: \App\Models\Playlist`) resolves to that class from any namespace;
+  - a variable assigned differently in the branches of an `if` or loop stays untyped, and a closure does not see outer
+    variables it does not take with `use`.
+- **An absolute folder path outside the current folder uses that folder's own project root** in `arch`, `unused`,
+  `clusters`, `risks` and folder `hotspots`, so the answer is the same as with `--project`.
 - **Writes through Eloquent relations** (`->contacts()->create()`) count as database writes in `trace --effects`.
 - **`--strings` and `--uses` skip test files by default:** a count line says how many hits were left out; `--tests` or
   `--full` brings them back. If every hit is in tests, they are shown.

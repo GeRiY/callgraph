@@ -16,10 +16,11 @@ Használat:
   bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format summary   fájlonként 1 sor (osztály, metódusszám, docblock)
   bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format coverage  dokumentálatlan publikus metódusok; fájlonként `untested N/M: név L60, …` (egy teszt sem éri el; ? = csak találgatott hívás)
   bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format clusters [--full]  funkció-szeletek: az egymást legtöbbet hívó fájlok (alias: features, slices); klaszterenként név, méret, kohézió 0-1, top fájlok, kapcsolatok
-  bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format hotspots  Top 15 metódus PageRank szerint a hívásgráfon (fájlon: fokszám) — hol nézz körül elsőként
+  bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format hotspots  Top 15 metódus PageRank szerint a hívásgráfon (fájlon: fokszám) — hol nézz körül elsőként; a sorokban cog:N (kognitív bonyolultság)
   bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format unused [--full]  metódusok, amelyeket senki sem hív (magas / közepes; a keretrendszer-belépők, dinamikus és csak tesztből hívottak kimaradnak, külön listázva); `dead branch (N): A::x → B::y  fájlok` = egymást hívó, el nem ért metódusok, fejsor `N dead branches · M unreachable from K entry points`
-  bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format arch      rétegek, réteget átugró / felfelé hívások, hívási körök (metódus, osztály, konstruktor)
+  bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format arch      rétegek, réteget átugró / felfelé hívások, hívási körök (metódus, osztály, konstruktor), `coupling` szakasz
   bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format risks     Laravel: író route jogosultság-ellenőrzés nélkül, tömeges értékadás
+  bash ~/.claude/skills/callgraph/callgraph.sh <mappa> --format layout --budget [N]  mappa-áttekintés N bájtba (alap: 2000)
   bash ~/.claude/skills/callgraph/callgraph.sh <mappa|fájl1 fájl2 ...> --format outline
                                                 több fájl/mappa — outline-ok egymás után
   bash ~/.claude/skills/callgraph/callgraph.sh <fájl>::<metódusnév>       CSAK egy metódus — a legtömörebb forma

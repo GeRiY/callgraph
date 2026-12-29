@@ -45,7 +45,14 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   hiányzóként sorolja fel, az ismeretlen névhez `closest:` javaslatot ad. Egyetlen `--to` a régi módon működik.
 - **`show <dir> --format layout --depth N`:** a megadott mappa alatti, legfeljebb N szint mélyen lévő mappákat listázza
   a fájlszámukkal (MCP outline: `layout` formátum és `depth`). A mappa saját és almappákban lévő fájljait külön
-  számolja; a csak almappákat tartalmazó mappa összesítő sort kap.
+  számolja; a csak almappákat tartalmazó mappa összesítő sort kap. `--project` esetén az utak ahhoz a gyökérhez
+  viszonyítottak.
+- **A `show <dir> --format layout --budget [N]` N bájtba férő mappa-áttekintést ad** (alapértéke 2000): csak a mappák
+  neve és fájlszáma, a legnagyobb mappákat bontja ki először. Index nélkül is működik; csak parancssorból érhető el.
+- **A `--format hotspots` kiírja a kognitív bonyolultságot:** minden sor végén `cog:N` áll, a metódus elágazásai,
+  ciklusai és beágyazása alapján számolt pontszám, a kiírt sorokra. Pythonhoz nincs.
+- **A `--format arch` kapott egy `coupling` szakaszt:** a legerősebb névtér → névtér hívásszámok (PHP-n kívül mappák
+  között), a 8 legnagyobb, legalább 5 hívástól; a `--full` többet listáz.
 - **A `--uses` és a `uses` config-kulcsokat és környezeti változókat is keres:** a `config.app.name` a kulcs
   olvasásait adja, az `env.APP_KEY` pedig az `env()` / `getenv()` olvasásokat, és hogy mely `.env` fájlok definiálják
   a kulcsot, `.env:12 APP_KEY (set)` vagy `(empty)` alakban; az értékek soha nem jelennek meg.
@@ -62,6 +69,23 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   át történő hívásait; kihagyja azokat a bizonytalan (`?`) hívókat, amelyeknél a fogadó ismerten más típus, a többit
   közelség szerint rendezi. A `?` szakasz legfeljebb 12 sor, a többi hívót egy megjegyzés számolja meg; a `--full`
   mindet mutatja.
+- **A PHP fogadó-típusok felismerése pontosabb** (`callers`, `trace`, `impact`, `unused`):
+  - a kollekciót vagy ismeretlen értéket adó láncszemen (`get`, `all`, `pluck`, `createMany`, `map`, darabszámos
+    factory…) átmenő lánc már nem tartja meg a modell típusát, így az eredményen hívott `->map()`, `->pluck()` vagy
+    `->modelKeys()` nem jelenik meg a modell metódusainak hívásaként;
+  - a deklarált visszatérési típus (`: T` vagy `@return T`) eljut a változóhoz, amely az értéket kapja
+    (`$x = $service->make(); $x->run()`), szabad függvényeknél is, a `use function`-t beleértve; az ilyen hívások
+    biztos hívók a csak névegyezésen alapuló (`?` / `≈`) találatok helyett;
+  - ismeri a gyakori Eloquent-hívásokat: a `find` / `first` / `findOrFail` / `create`… a modellt adja, a `where*` /
+    `with` / `orderBy`… query buildert (ezen csak a scope-ok és a saját builder metódusai oldódnak fel), a `get` /
+    `all`… kollekciót. A projekt azonos nevű metódusa elsőbbséget élvez. A `#[UseEloquentBuilder]` attribútummal vagy a
+    `query()` / `newEloquentBuilder()` visszatérési típusaként megadott saját buildereket követi;
+  - a vezető backslash-sel írt deklarált típus (`: \App\Models\Playlist`) bármely névtérből arra az osztályra
+    oldódik fel;
+  - az `if` vagy ciklus ágaiban eltérően beállított változó típus nélkül marad, a closure pedig nem látja azokat a
+    külső változókat, amelyeket nem vesz át `use`-zal.
+- **A munkamappán kívüli abszolút mappaútnál a mappa saját projektgyökere számít** az `arch`, `unused`, `clusters`,
+  `risks` és a mappára kért `hotspots` nézetben, így a válasz ugyanaz, mint `--project`-tel.
 - **Az Eloquent reláción át történő írások** (`->contacts()->create()`) adatbázis-írásnak számítanak a
   `trace --effects` kimenetében.
 - **A `--strings` és a `--uses` alapból kihagyja a tesztfájlokat:** egy számláló sor mondja meg, hány találat maradt

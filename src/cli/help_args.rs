@@ -79,6 +79,10 @@ pub(crate) fn topic_text(topic: &str) -> Option<String> {
         text.push_str("\n--format: ");
         text.push_str(super::bare_args::FORMATS);
         text.push('\n');
+        text.push_str(crate::t!(
+            "\nhotspots rows: cog:N (cognitive complexity) · arch: `coupling` section · layout --budget [N]: folder overview within N bytes (default 2000)",
+            "\nhotspots sorok: cog:N (kognitív bonyolultság) · arch: `coupling` szakasz · layout --budget [N]: mappa-áttekintés N bájtba (alap: 2000)"
+        ));
         text.push_str(crate::uses::usage());
     }
     text.push('\n');
