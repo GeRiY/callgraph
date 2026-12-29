@@ -160,6 +160,10 @@ pub(crate) fn builder_link(name: &str) -> bool {
 /// A késleltetett lánc egy szemének jele: az argumentumai miatt nem egy modellt ad (`find($ids)`, `factory(3)`).
 pub(crate) const MANY_MARK: char = '~';
 
+/// A változóban tartott, nem-modell osztályú statikus / példány-lánc láncszemének jele (`Ns\Factory::!make`): a
+/// projekt deklarált metódusának visszatérése dönt, deklaráció híján a láncszem az osztályt tartja meg (tábla).
+pub const OWN_MARK: char = '!';
+
 /// Egy factory-láncszem fajtája.
 pub(crate) enum FactoryLink {
     /// `count` / `times`: több példány.

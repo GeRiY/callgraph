@@ -1562,3 +1562,32 @@ fn name_only_calls_are_listed_in_the_footer_up_to_three() {
         "{hu}"
     );
 }
+
+#[test]
+fn a_write_through_a_relation_is_labelled_with_the_related_model() {
+    let sources = [
+        (
+            "/p/app/Models/User.php",
+            "<?php\nnamespace App\\Models;\n\nuse Illuminate\\Database\\Eloquent\\Model;\nuse Illuminate\\Database\\Eloquent\\Relations\\HasMany;\n\nclass User extends Model {\n  public function posts(): HasMany { return $this->hasMany(Post::class); }\n}\n",
+        ),
+        (
+            "/p/app/Models/Post.php",
+            "<?php\nnamespace App\\Models;\n\nuse Illuminate\\Database\\Eloquent\\Model;\n\nclass Post extends Model {}\n",
+        ),
+        (
+            "/p/app/Http/Ctl.php",
+            "<?php\nnamespace App\\Http;\n\nuse App\\Models\\User;\n\nclass Ctl {\n  public function store(User $u) {\n    $u->posts()->create([]);\n  }\n}\n",
+        ),
+    ];
+    let files: Vec<(String, FileGraph)> = sources
+        .iter()
+        .map(|(path, src)| {
+            let analyzed =
+                crate::lang::php::PhpBackend::with_defaults().analyze_source(path, src.as_bytes());
+            ((*path).to_owned(), analyzed.graph)
+        })
+        .collect();
+    let graph = graph_of(&files);
+    let report = analyze(&graph, &start(&graph, "App\\Http\\Ctl::store"), 3);
+    assert_eq!(labels(&report, Effect::DbWrite), ["Post::create"]);
+}

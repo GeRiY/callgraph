@@ -141,6 +141,15 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
     fn walk_out_block(&self, _: &Block<'arena>, s: &mut State) {
         self.leave_block(s);
     }
+    fn walk_in_match(&self, n: &Match<'arena>, s: &mut State) {
+        self.note_match_narrowing(s, n);
+    }
+    fn walk_in_expression(&self, n: &Expression<'arena>, s: &mut State) {
+        self.enter_expression(s, n);
+    }
+    fn walk_out_expression(&self, n: &Expression<'arena>, s: &mut State) {
+        self.leave_expression(s, n);
+    }
     fn walk_in_statement(&self, n: &Statement<'arena>, s: &mut State) {
         self.enter_statement(s, n);
     }

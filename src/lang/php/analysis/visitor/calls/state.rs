@@ -71,6 +71,8 @@ pub(super) struct State {
     pub(super) narrows: Vec<NarrowFrame>,
     /// Ág-utasítás kezdő offsete → a belépéskor érvényes szűkítés.
     pub(super) pending_narrows: HashMap<u32, Vec<Fact>>,
+    /// `match (true)` kar-kifejezés (kezdő, vég offset) → a belépéskor érvényes szűkítés.
+    pub(super) pending_arm_narrows: HashMap<(u32, u32), Vec<Fact>>,
     /// Closure kezdő offsete → az első paraméterének építő-lánca, a belépésig.
     pub(super) builder_params: HashMap<u32, String>,
     /// A megnyitott closure-csomópontok keretei (a legbelső a végén): a belépés előtti hívó.
@@ -164,6 +166,7 @@ impl Default for State {
             scopes: Vec::new(),
             narrows: Vec::new(),
             pending_narrows: HashMap::new(),
+            pending_arm_narrows: HashMap::new(),
             builder_params: HashMap::new(),
             closure_frames: Vec::new(),
             closure_counts: HashMap::new(),

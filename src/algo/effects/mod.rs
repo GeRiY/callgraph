@@ -593,6 +593,13 @@ impl<'g> Walk<'g> {
                             label = text;
                             unsure |= !sure;
                         }
+                        // `$account->users()->create()`: a reláció-osztály helyett a beírt modell
+                        if verdict.effect == Effect::DbWrite
+                            && let Some(model) = graph.write_model(node, edge)
+                            && let Some((_, method)) = target.name.rsplit_once("::")
+                        {
+                            label = format!("{}::{method}", rules::short(model));
+                        }
                         self.hit(
                             verdict.effect,
                             source,

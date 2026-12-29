@@ -77,7 +77,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
     the return type of `query()` / `newEloquentBuilder()` are followed;
   - a declared type with a leading backslash (`: \App\Models\Playlist`) resolves to that class from any namespace;
   - a variable assigned differently in the branches of an `if` or loop stays untyped, and a closure does not see outer
-    variables it does not take with `use`.
+    variables it does not take with `use`;
+  - PHPDoc class templates are followed: with `@template T` on a parent class, interface or trait and `@extends Base<X>`
+    / `@implements I<X>` / `@use Trait<X>` (also the `@phpstan-`, `@psalm-` and `@template-` spellings), a method
+    declared `@return T` gives the bound class (`Repository<Song>::getOne()` → `Song`), through several levels. A method
+    without its own `@return` (e.g. `@inheritDoc`) takes the tags of its parent or interface; a method-level template
+    with `@param class-string<T>` is bound by a literal `X::class` argument. A docblock only narrows the native type,
+    and an unbound or ambiguous template changes nothing;
+  - elements of collections are typed: `Collection<int, X>`, `X[]`, `array<X>`, `list<X>` or `iterable<X>` declared on
+    a method, function or property, and the result of `get()` / `all()` / `createMany()`… on a model query, give the
+    element class to the `foreach` variable and to the untyped first parameter of an `each` / `map` / `filter` /
+    `first`… callback. On a documented collection, `first()` / `last()` / `sole()` give the element. `filter` /
+    `sortBy` / `values`… keep the element type, `map` / `pluck` drop it. The collection variable itself has no model
+    type;
+  - a type check narrows the variable or `$this->prop`: inside `if ($x instanceof Foo)` (also joined with `&&`), after
+    an early exit such as `if (!$x instanceof Foo) { return; }`, and after `assert`, `abort_unless` or `throw_unless`
+    with `instanceof`; `||` and a plain negated condition do not narrow. An inline `/** @var Foo $x */` above a
+    statement types the variable, and a `?:` / `??` / `match` assignment is typed when every arm other than `null` or
+    `throw` gives the same class;
+  - query closures know their builder: the first parameter of a closure passed to `when` / `unless` / `tap` / `where` /
+    `orWhere` / `whereNot` is the same model's builder, so scopes and custom builder methods called on it are certain
+    callers. `whereHas` / `whereDoesntHave` / `withWhereHas` and the array forms of `with` / `withCount` / `load` give
+    the related model's builder (a dotted name only when every segment resolves). The first parameter of a `scopeX` or
+    `#[Scope]` method is the model's builder.
 - **An absolute folder path outside the current folder uses that folder's own project root** in `arch`, `unused`,
   `clusters`, `risks` and folder `hotspots`, so the answer is the same as with `--project`.
 - **Writes through Eloquent relations** (`->contacts()->create()`) count as database writes in `trace --effects`.
@@ -92,7 +114,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   of a large Rust file hints at `--format api`.
 - **Values in env files are never printed:** for `.env`, `.env.*`, `*.env` and `.envrc`, the output of `--lines`,
   `--strings`, `--grep` and `modify` shows `KEY=•••` instead of the value.
-- **The index is rebuilt once after updating** (index format 27).
+- **The index is rebuilt once after updating** (index format 28).
 
 ### Fixed
 

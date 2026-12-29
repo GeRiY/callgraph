@@ -318,6 +318,8 @@ pub(crate) struct CallGraph {
     /// A bekötés-élek többlet-adata (csak ahol van: string-nevű event, kifejezett regisztráció helye, a szolgáltató-
     /// bekötés, amely az interfész-hívást szűkítette).
     wire_notes: HashMap<WireKey, WireNote>,
+    /// Reláción át írt modell az élen (`HasMany::create` → `App\Models\User`), a hatás-címkéhez.
+    write_models: HashMap<WireKey, String>,
 }
 
 impl CallGraph {
@@ -385,6 +387,12 @@ impl CallGraph {
     pub(crate) fn wire_note(&self, from: NodeId, edge: &Edge) -> Option<&WireNote> {
         self.wire_notes.get(&(from, edge.to, edge.call_site))
     }
+    /// A reláció-lekérdezésen hívott író él célmodellje (`write_models`).
+    pub(crate) fn write_model(&self, from: NodeId, edge: &Edge) -> Option<&str> {
+        self.write_models
+            .get(&(from, edge.to, edge.call_site))
+            .map(String::as_str)
+    }
 
     /// A szolgáltató-bekötés helye az élen: `AppServiceProvider L23`, ha az interfész-hívás a bekötés miatt szűkült.
     pub(crate) fn binding_text(&self, from: NodeId, edge: &Edge) -> Option<String> {
@@ -448,6 +456,7 @@ struct Builder<'a> {
     restricted: HashMap<NodeId, bool>,
     raw: Vec<(NodeId, Edge)>,
     wire_notes: HashMap<WireKey, WireNote>,
+    write_models: HashMap<WireKey, String>,
     /// Az éppen felvett hívás ciklusban áll-e: a `push` ezt írja az élre.
     in_loop: bool,
     /// Az éppen felvett hívás ciklusa bizonytalan-e (`Edge::loop_guess`).
@@ -534,6 +543,7 @@ impl<'a> Builder<'a> {
             restricted: HashMap::new(),
             raw: Vec::new(),
             wire_notes: HashMap::new(),
+            write_models: HashMap::new(),
             in_loop: false,
             loop_guess: false,
             reference: false,
@@ -1293,6 +1303,9 @@ impl<'a> Builder<'a> {
                         .and_then(|key| self.exact(&key, true))
                         .map(|id| (id, Certainty::Certain))
                 });
+                let written = chained
+                    .as_deref()
+                    .and_then(|target| self.returns.write_model(&self.hierarchy, call, target));
                 let patched;
                 let call = match chained {
                     Some(target) => {
@@ -1349,6 +1362,9 @@ impl<'a> Builder<'a> {
                         target.trim_start_matches('\\').to_owned()
                     };
                     let to = self.leaf(category, &text);
+                    if let Some(model) = written {
+                        self.write_models.insert((from, to, site), model);
+                    }
                     self.push(from, to, site, Certainty::Certain, category);
                     continue;
                 }
@@ -1740,6 +1756,7 @@ impl<'a> Builder<'a> {
             back_offsets,
             back,
             wire_notes: self.wire_notes,
+            write_models: self.write_models,
         }
     }
 }

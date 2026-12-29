@@ -14,7 +14,7 @@ use crate::index::hierarchy::{TypeHierarchy, normalize};
 use crate::index::wiring::qualify;
 use crate::lang::php::analysis::docblock::{class_type, iterable_element};
 use crate::lang::php::eloquent::{
-    ARG_LINK, ELEMENT_LINK, MANY_MARK, element_returning, keeps_elements,
+    ARG_LINK, ELEMENT_LINK, MANY_MARK, OWN_MARK, element_returning, keeps_elements,
 };
 use crate::model::{Call, FileGraph, GenericMeta, Method};
 
@@ -448,6 +448,20 @@ impl ReturnTable {
         args: Option<&str>,
     ) -> Option<Value> {
         let Value { at, element } = value;
+        // `!név`: a projektben nem deklarált láncszem az osztályt tartja meg (a frontend tábla-típusa)
+        let link = match link.strip_prefix(OWN_MARK) {
+            Some(name) => {
+                if let Some(At::Class(class)) = &at
+                    && self
+                        .declared(hierarchy, class, name.trim_end_matches(MANY_MARK))
+                        .is_none()
+                {
+                    return Some(Value { at, element });
+                }
+                name
+            }
+            None => link,
+        };
         // `{}` / `{rel}`: egy builder-closure paraméterének építője (`calls/builders.rs`)
         if let Some(relation) = link.strip_prefix('{').and_then(|l| l.strip_suffix('}')) {
             let at = self.closure_builder(hierarchy, at?, relation)?;

@@ -17,7 +17,26 @@ use crate::model::{AUTH_USER_ROOT, Call, FileGraph, Method};
 use super::anchor::plain_name;
 use super::hierarchy::{TypeHierarchy, normalize};
 use super::wiring::{qualify, resolve};
-use crate::lang::php::eloquent::ARG_LINK;
+use crate::lang::php::eloquent::{ARG_LINK, MANY_MARK, OWN_MARK, builder_link};
+
+/// Reláción hívva a célmodell tábláját író metódusok (az `associate` / `attach` / `sync` nem: más táblát írnak).
+const MODEL_WRITERS: [&str; 15] = [
+    "create",
+    "createmany",
+    "createquietly",
+    "forcecreate",
+    "firstorcreate",
+    "updateorcreate",
+    "update",
+    "delete",
+    "forcedelete",
+    "insert",
+    "upsert",
+    "increment",
+    "decrement",
+    "save",
+    "savemany",
+];
 
 /// Legfeljebb ennyi láncszemet követünk (a kezdettel együtt).
 const MAX_LINKS: usize = 10;
@@ -370,6 +389,28 @@ impl ReturnTable {
         }
         None
     }
+    /// Reláció-lekérdezésen hívott író metódus (`$account->users()->create()` → `HasMany::create`) célmodellje: a
+    /// hatás-nézet ezt írja a reláció-osztály helyett. Bizonytalan vagy más reláción át vezető láncnál `None`.
+    pub(crate) fn write_model(
+        &self,
+        hierarchy: &TypeHierarchy,
+        call: &Call,
+        target: &str,
+    ) -> Option<String> {
+        let (class, method) = target.rsplit_once("::")?;
+        if !class
+            .trim_start_matches('\\')
+            .starts_with("Illuminate\\Database\\Eloquent\\Relations\\")
+            || !MODEL_WRITERS.contains(&method.to_ascii_lowercase().as_str())
+        {
+            return None;
+        }
+        let (model, rest, sure) = self.relation_query(hierarchy, call.deferred_chain()?)?;
+        let same_model = rest
+            .iter()
+            .all(|link| !relation_link(link) && builder_link(&link.to_ascii_lowercase()));
+        (sure && same_model).then_some(model)
+    }
 
     /// Egy láncszem (`step`) és hogy egyértelmű-e: a felhasználó-modell és a reláció-property célmodellje lehet
     /// bizonytalan, a visszatérési típus nem.
@@ -381,6 +422,15 @@ impl ReturnTable {
     ) -> Option<(String, bool)> {
         if class == auth_user_class() {
             return self.user_model.clone();
+        }
+        if let Some(name) = method.strip_prefix(OWN_MARK) {
+            if self
+                .declared(hierarchy, class, name.trim_end_matches(MANY_MARK))
+                .is_none()
+            {
+                return Some((class.to_owned(), true));
+            }
+            return self.step_sure(hierarchy, class, name);
         }
         if let Some(name) = method.strip_prefix(['*', '.']) {
             let ty = normalize(class);

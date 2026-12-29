@@ -17,7 +17,7 @@ use serde::de::DeserializeOwned;
 /// Az oldalfájl eleje.
 const MAGIC: &[u8; 4] = b"CGS1";
 /// Az oldalfájl saját formátum-verziója (a `facts.bin` `FORMAT_VERSION`-jétől független).
-const VERSION: u32 = 1;
+const VERSION: u32 = 2; // 2: `write_models` a hívásgráfban
 /// Ennél nagyobb (tömörített) tartalom nem kerül lemezre: a gráf ilyenkor folyamatonként épül, mint eddig.
 const MAX_BYTES: usize = if cfg!(test) { 1 << 16 } else { 32 << 20 };
 

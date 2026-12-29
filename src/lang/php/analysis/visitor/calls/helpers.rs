@@ -576,7 +576,11 @@ impl Collector<'_, '_> {
         self.container_type(s, e)
             .or_else(|| self.this_call_type(s, e))
             .or_else(|| self.builtin_return_type(s, e))
-            .or_else(|| self.chain_type(s, e))
+            .or_else(|| {
+                // a deklarálható láncot nem a tábla típusozza: az index dönt (`value_state`)
+                self.chain_type(s, e)
+                    .filter(|_| self.declarable_chain(s, e).is_none())
+            })
             .or_else(|| self.element_call_type(s, e))
     }
 

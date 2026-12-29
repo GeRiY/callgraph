@@ -4,7 +4,7 @@
 
 use super::{helpers::Collector, state::State};
 use crate::lang::php::eloquent::{
-    FETCHERS, FactoryLink, SELF_ON_MODEL, TYPE_CHANGING, builder_link, factory_link,
+    FETCHERS, FactoryLink, OWN_MARK, SELF_ON_MODEL, TYPE_CHANGING, builder_link, factory_link,
 };
 use crate::lang::php::printer::{lossy, strip_expr as strip};
 use mago_syntax::cst::Call as AstCall;
@@ -68,6 +68,13 @@ const FACADES: &[&str] = &[
 
 fn is_model(class: &str) -> bool {
     class.split('\\').any(|segment| segment == "Models")
+}
+
+/// Ismert keretrendszer-osztály (nem a projekté, így a metódusát sem deklarálhatja): marad tábla-típusú.
+fn is_framework(class: &str) -> bool {
+    ["Illuminate\\", "Laravel\\", "Carbon\\", "Symfony\\"]
+        .iter()
+        .any(|root| class.trim_start_matches('\\').starts_with(root))
 }
 
 /// `find([1, 2])`, `find($ids)`: tömbbel kollekciót ad. A változó akkor gyanús tömbnek, ha a neve többes (`$ids`) és
@@ -138,6 +145,35 @@ impl Collector<'_, '_> {
         matches!(kind, Kind::Facade | Kind::Model | Kind::Builder).then_some(class)
     }
 
+    /// A típus csak a tábla szerint ismert, és a metódust a projekt is deklarálhatja (nem-modell osztályon:
+    /// `Factory::make()`, `app(Foo::class)->fresh()`): ekkor a jelölt késleltetett lánc (`Ns\Factory::!make`), amelyet
+    /// az index a deklaráció ismeretében old fel. A modellek (`…\Models\…`) és a homlokzatok maradnak tábla-típusúak.
+    pub(super) fn declarable_chain(&self, s: &State, e: &Expression<'_>) -> Option<String> {
+        if !matches!(
+            strip(e),
+            Expression::Call(AstCall::Method(_) | AstCall::StaticMethod(_))
+        ) {
+            return None;
+        }
+        let (class, kind) = self.chain_state(s, e)?;
+        if !matches!(kind, Kind::Model | Kind::Builder) || is_model(&class) || is_framework(&class)
+        {
+            return None;
+        }
+        let chain = self.chain_ref(s, e)?;
+        let links: Vec<String> = chain
+            .split('>')
+            .enumerate()
+            .map(|(at, link)| match link.rsplit_once("::") {
+                Some((root, name)) if at == 0 => format!("{root}::{OWN_MARK}{name}"),
+                _ if at > 0 && !link.starts_with(crate::lang::php::eloquent::ARG_LINK) => {
+                    format!("{OWN_MARK}{link}")
+                }
+                _ => link.to_owned(),
+            })
+            .collect();
+        Some(links.join(">"))
+    }
     fn chain_state(&self, s: &State, e: &Expression<'_>) -> Option<(String, Kind)> {
         match strip(e) {
             Expression::Instantiation(i) => self

@@ -127,6 +127,10 @@ impl Collector<'_, '_> {
         if ty.is_some() {
             return (ty, None, None, None);
         }
+        // `$s = Factory::make()`: a projekt deklarált visszatérése erősebb a `make` / `create` táblánál
+        if let Some(chain) = self.declarable_chain(s, n.rhs) {
+            return (None, Some(chain), None, None);
+        }
         // `$m = $this->effects->mailer`: a property (reláció vagy deklarált típusú) késleltetett lánc-típusa
         if let Some(chain) = self.relation_chain(s, n.rhs, '.') {
             return if self.new_source(s, n.rhs) {

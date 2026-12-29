@@ -83,7 +83,28 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   - a vezető backslash-sel írt deklarált típus (`: \App\Models\Playlist`) bármely névtérből arra az osztályra
     oldódik fel;
   - az `if` vagy ciklus ágaiban eltérően beállított változó típus nélkül marad, a closure pedig nem látja azokat a
-    külső változókat, amelyeket nem vesz át `use`-zal.
+    külső változókat, amelyeket nem vesz át `use`-zal;
+  - követi a PHPDoc osztály-sablonokat: ha a szülőosztályon, interfészen vagy traiten `@template T` áll, és
+    `@extends Base<X>` / `@implements I<X>` / `@use Trait<X>` köti meg (a `@phpstan-`, `@psalm-` és `@template-`
+    írásmóddal is), a `@return T`-vel deklarált metódus a megkötött osztályt adja (`Repository<Song>::getOne()` →
+    `Song`), több szinten át is. A saját `@return` nélküli metódus (pl. `@inheritDoc`) a szülő vagy az interfész tagjeit
+    veszi át; a `@param class-string<T>` paraméterű metódus-sablont a literális `X::class` argumentum köti meg. A
+    docblock csak szűkítheti a natív típust, a megkötetlen vagy nem egyértelmű sablon pedig semmit sem változtat;
+  - a kollekciók elemei típust kapnak: a metóduson, függvényen vagy property-n deklarált `Collection<int, X>`, `X[]`,
+    `array<X>`, `list<X>` vagy `iterable<X>`, illetve a modell-lekérdezés `get()` / `all()` / `createMany()`… eredménye
+    az elem osztályát adja a `foreach` változójának és az `each` / `map` / `filter` / `first`… callback típus nélküli
+    első paraméterének. Dokumentált kollekción a `first()` / `last()` / `sole()` az elemet adja. A `filter` / `sortBy` /
+    `values`… megtartja az elemtípust, a `map` / `pluck` eldobja. Maga a kollekciót tartó változó nem kap modell-típust;
+  - a típusellenőrzés szűkíti a változót vagy a `$this->prop`-ot: az `if ($x instanceof Foo)` blokkon belül (`&&`-del
+    összekapcsolva is), a korai kilépés után, például `if (!$x instanceof Foo) { return; }`, valamint az `instanceof`-os
+    `assert`, `abort_unless` vagy `throw_unless` után; a `||` és az egyszerű tagadott feltétel nem szűkít. Az utasítás
+    fölötti inline `/** @var Foo $x */` típust ad a változónak, a `?:` / `??` / `match` értékadás pedig akkor kap
+    típust, ha minden, `null`-tól és `throw`-tól eltérő ág ugyanazt az osztályt adja;
+  - a query closure-ök ismerik a builderüket: a `when` / `unless` / `tap` / `where` / `orWhere` / `whereNot` kapta
+    closure első paramétere ugyanannak a modellnek a buildere, így a rajta hívott scope-ok és saját builder-metódusok
+    biztos hívók. A `whereHas` / `whereDoesntHave` / `withWhereHas`, valamint a `with` / `withCount` / `load` tömbös
+    alakja a kapcsolt modell builderét adja (pontozott névnél csak akkor, ha minden tagja feloldható). A `scopeX` vagy
+    `#[Scope]` metódus első paramétere a modell buildere.
 - **A munkamappán kívüli abszolút mappaútnál a mappa saját projektgyökere számít** az `arch`, `unused`, `clusters`,
   `risks` és a mappára kért `hotspots` nézetben, így a válasz ugyanaz, mint `--project`-tel.
 - **Az Eloquent reláción át történő írások** (`->contacts()->create()`) adatbázis-írásnak számítanak a
@@ -99,7 +120,7 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   kapcsolót; egy nagy Rust-fájl outline-ja a `--format api`-ra hívja fel a figyelmet.
 - **Az env fájlok értékei soha nem jelennek meg:** a `.env`, `.env.*`, `*.env` és `.envrc` fájloknál a `--lines`, a
   `--strings`, a `--grep` és a `modify` kimenete az érték helyett `KEY=•••` alakot mutat.
-- **Frissítés után az index egyszer újraépül** (27-es indexformátum).
+- **Frissítés után az index egyszer újraépül** (28-as indexformátum).
 
 ### Javítás
 

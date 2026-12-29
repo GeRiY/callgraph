@@ -406,4 +406,71 @@ mod tests {
         // az építőn a modell metódusa nem hívható
         assert_target(&["Song::where('a', 1)->title();"], "title", "-");
     }
+
+    const FACTORY: &str = "<?php\nnamespace App\\Services;\n\ninterface Storage { public function path(); }\nclass Cloud implements Storage { public function url() {} public function path() {} }\nclass StorageFactory {\n  public static function make(): Storage {}\n}\nclass SelfFactory {\n  public static function make(): static {}\n  public function path() {}\n}\nclass Untyped {\n  public static function make() {}\n  public function path() {}\n}\nclass Plain { public function path() {} }\n";
+
+    /// A `name` hívások célja a `$s = X::make()` típusozás után.
+    fn made(body: &str, name: &str) -> Vec<String> {
+        let caller = format!(
+            "<?php\nnamespace App\\Http;\n\nuse App\\Services\\StorageFactory;\nuse App\\Services\\SelfFactory;\nuse App\\Services\\Untyped;\nuse App\\Services\\Plain;\nuse App\\Services\\Cloud;\n\nclass C {{ function f() {{\n{body}\n}} }}\n"
+        );
+        let graphs: Vec<(&str, FileGraph)> = [("caller.php", caller.as_str()), ("f.php", FACTORY)]
+            .into_iter()
+            .map(|(path, src)| {
+                let analyzed = PhpBackend::with_defaults().analyze_source(path, src.as_bytes());
+                (path, analyzed.graph)
+            })
+            .collect();
+        let records: Vec<(&str, &FileGraph)> = graphs.iter().map(|(p, g)| (*p, g)).collect();
+        let returns = ReturnTable::build(&records);
+        let hierarchy = TypeHierarchy::from_graphs(records.iter().map(|(_, g)| *g));
+        graphs[0]
+            .1
+            .calls
+            .iter()
+            .filter(|c| c.target == name)
+            .map(|c| {
+                c.resolved
+                    .clone()
+                    .or_else(|| returns.chain_target(&hierarchy, c))
+                    .unwrap_or_else(|| "-".to_string())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_static_factory_gives_its_declared_return_not_itself() {
+        for (body, expected) in [
+            (
+                "$s = StorageFactory::make(); $s->path();",
+                "App\\Services\\Storage::path",
+            ),
+            (
+                "StorageFactory::make()->path();",
+                "App\\Services\\Storage::path",
+            ),
+            (
+                "$s = SelfFactory::make(); $s->path();",
+                "App\\Services\\SelfFactory::path",
+            ),
+            ("$s = Untyped::make(); $s->path();", "-"),
+            (
+                "$s = Plain::make(); $s->path();",
+                "App\\Services\\Plain::path",
+            ),
+            (
+                "$s = Plain::make()->load(); $s->path();",
+                "App\\Services\\Plain::path",
+            ),
+        ] {
+            assert_eq!(made(body, "path"), vec![expected.to_string()], "{body}");
+        }
+    }
+
+    #[test]
+    fn a_factory_made_variable_is_narrowed_in_match_arms() {
+        let body = "$s = StorageFactory::make(); match (true) { $s instanceof Cloud => $s->url(), default => $s->path() };";
+        assert_eq!(made(body, "url"), vec!["App\\Services\\Cloud::url"]);
+        assert_eq!(made(body, "path"), vec!["App\\Services\\Storage::path"]);
+    }
 }

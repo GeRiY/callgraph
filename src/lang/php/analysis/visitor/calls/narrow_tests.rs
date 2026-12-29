@@ -293,3 +293,24 @@ fn a_custom_builder_and_a_local_scope_body_resolve() {
         vec!["-"]
     );
 }
+
+#[test]
+fn match_true_narrows_each_arm_result() {
+    check(
+        "match (true) { $x instanceof Book => $x->coverUrl(), $x instanceof Ord => $x->coverUrl(), default => $x->coverUrl() };",
+        &[COVER, ORDER_COVER, "-"],
+    );
+    // a `,`-vel felsorolt feltételek csak egyező osztálynál szűkítenek
+    check(
+        "match (true) { $x instanceof Book, $x instanceof Ord => $x->coverUrl(), default => null };",
+        &["-"],
+    );
+    check(
+        "match (true) { $x instanceof Book && $c => $x->coverUrl(), default => null };\n$x->coverUrl();",
+        &[COVER, "-"],
+    );
+    check(
+        "match ($c) { $x instanceof Book => $x->coverUrl() };",
+        &["-"],
+    );
+}

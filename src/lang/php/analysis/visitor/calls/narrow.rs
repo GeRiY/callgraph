@@ -13,6 +13,8 @@ use mago_syntax::cst::*;
 pub(super) struct NarrowFrame {
     /// A blokk / ág kezdő offsete.
     start: u32,
+    /// Kifejezés-keretnél (`match (true)` kar) a kifejezés vég-offsete; blokknál / ág-utasításnál 0.
+    end: u32,
     /// Blokk (`{ … }`); `false`: a feltétel ága.
     block: bool,
     /// Blokknál a közvetlen utasításainak kezdő offsetei.
@@ -182,10 +184,70 @@ impl Collector<'_, '_> {
         }
     }
 
+    /// `match (true)` karjainak tényei a kar eredmény-kifejezésének belépéséig; a `,`-vel felsorolt feltételek
+    /// közül csak a mindegyikben egyező tény marad, a `default` nem szűkít.
+    pub(super) fn note_match_narrowing(&self, s: &mut State, n: &Match<'_>) {
+        if !matches!(strip(n.expression), Expression::Literal(Literal::True(_))) {
+            return;
+        }
+        for arm in n.arms.iter() {
+            let MatchArm::Expression(arm) = arm else {
+                continue;
+            };
+            let mut conditions = arm
+                .conditions
+                .iter()
+                .map(|condition| consistent(self.facts(s, condition)));
+            let Some(first) = conditions.next() else {
+                continue;
+            };
+            let common = conditions.fold(first, |mut kept, next| {
+                kept.retain(|fact| next.contains(fact));
+                kept
+            });
+            if !common.is_empty() {
+                let span = arm.expression.span();
+                s.pending_arm_narrows
+                    .insert((span.start.offset, span.end.offset), common);
+            }
+        }
+    }
+
+    pub(super) fn enter_expression(&self, s: &mut State, n: &Expression<'_>) {
+        if s.pending_arm_narrows.is_empty() {
+            return;
+        }
+        let span = n.span();
+        let key = (span.start.offset, span.end.offset);
+        if let Some(facts) = s.pending_arm_narrows.remove(&key) {
+            s.narrows.push(NarrowFrame {
+                start: key.0,
+                end: key.1,
+                block: false,
+                statements: Vec::new(),
+                saved: Vec::new(),
+            });
+            s.narrow(&facts);
+        }
+    }
+
+    pub(super) fn leave_expression(&self, s: &mut State, n: &Expression<'_>) {
+        if s.narrows.last().is_none_or(|frame| frame.end == 0) {
+            return;
+        }
+        let span = n.span();
+        if s.narrows
+            .last()
+            .is_some_and(|frame| (frame.start, frame.end) == (span.start.offset, span.end.offset))
+        {
+            s.pop_narrows();
+        }
+    }
     pub(super) fn enter_block(&self, s: &mut State, n: &Block<'_>) {
         s.narrows.push(NarrowFrame {
             start: n.span().start.offset,
             block: true,
+            end: 0,
             statements: n.statements.iter().map(|x| x.span().start.offset).collect(),
             saved: Vec::new(),
         });
@@ -207,6 +269,7 @@ impl Collector<'_, '_> {
             s.narrows.push(NarrowFrame {
                 start,
                 block: false,
+                end: 0,
                 statements: Vec::new(),
                 saved: Vec::new(),
             });
@@ -219,7 +282,7 @@ impl Collector<'_, '_> {
         let ends_branch = s
             .narrows
             .last()
-            .is_some_and(|frame| !frame.block && frame.start == start);
+            .is_some_and(|frame| !frame.block && frame.end == 0 && frame.start == start);
         if ends_branch {
             s.pop_narrows();
         }
