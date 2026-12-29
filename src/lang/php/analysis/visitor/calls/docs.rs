@@ -5,7 +5,7 @@
 use super::{helpers::Collector, state::State};
 use crate::lang::php::analysis::docblock::{
     class_type, doc_comment_before, element_class, method_tags, mixin_tags, param_tags,
-    property_tags, return_tag, var_tags,
+    property_tags, return_name, return_tag, template_tags, var_tags,
 };
 use crate::lang::php::analysis::type_tracker::TypeTracker;
 use crate::lang::php::printer::{lossy, strip_expr as strip};
@@ -118,11 +118,21 @@ impl Collector<'_, '_> {
         start: u32,
     ) {
         let mut docs = ClassDocs::default();
+        // `@return T` (osztály- vagy metódus-sablon): a docblock-név nem osztály, a típust az index adja
+        let templates = doc_comment_before(self.parsed, start)
+            .map(|raw| template_tags(&raw))
+            .unwrap_or_default();
         for m in members.iter() {
             let ClassLikeMember::Method(m) = m else {
                 continue;
             };
             let name = lossy(m.name.value).to_ascii_lowercase();
+            let templated =
+                doc_comment_before(self.parsed, m.span().start.offset).is_some_and(|raw| {
+                    return_name(&raw).is_some_and(|returned| {
+                        templates.contains(&returned) || template_tags(&raw).contains(&returned)
+                    })
+                });
             let ret = match &m.return_type_hint {
                 Some(r) => self.return_class(s, self.parsed.text(r.hint.span()).trim()),
                 None => doc_comment_before(self.parsed, m.span().start.offset)
@@ -131,7 +141,7 @@ impl Collector<'_, '_> {
                     // nincs típus: ha minden `return` a `$this`, a metódus önmagát adja vissza
                     .or_else(|| returns_only_this(m).then(|| s.resolver.resolve_class("self"))),
             };
-            if let Some(ty) = ret {
+            if let Some(ty) = ret.filter(|_| !templated) {
                 docs.returns.insert(name.clone(), ty);
             }
             docs.own.insert(name);

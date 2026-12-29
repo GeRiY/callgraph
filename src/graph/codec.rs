@@ -20,15 +20,16 @@ use super::record::{FileFacts, FileStamp};
 use crate::error::Result;
 use crate::model::{
     AttrSite, Call, ClosureMeta, Comment, Constant, Container, ControlFlow, FileGraph,
-    FrameworkFacts, Imports, LoopFact, Method, ParseError, Property, StringLit, Write,
+    FrameworkFacts, GenericMeta, Imports, LoopFact, Method, ParseError, Property, StringLit, Write,
 };
 
+// 28: PHP generics-lite (`generics` side table: class `@template` / `@extends Base<X>` / `@return T`).
 // 27: slim facts keep the first argument of PHP ORM-write / `middleware` / `abort_*` calls (`--format risks`).
 // 26: PHP closures / arrow functions as graph nodes (`closures` side table, `{closure@N}` methods, `closure` define edges).
 // 25: PHP attributes (`attributes` sites per class / method / property / parameter).
 // 24: PHP first-class callable references (`Foo::m(...)`, `$o->m(...)`, `f(...)`): `handler` = reference, `Edge::reference`.
 /// A tárolt szerkezet verziója; ha változik, a régi tároló csendben újraépül.
-pub(crate) const FORMAT_VERSION: u32 = 27; // 23: PHP property @var class type in the property record (`type`), local variables holding a property chain (`$m = $this->a->b; $m->c()` → `on` = `<expr>ret:Ns\A::.b`); 22: PHP logged-in user chain start (`on` = `<expr>ret:@auth::user>.account>contacts` for `Auth::user()`, `auth()->user()`, `$request->user()`, `request()->user()`; the user model is resolved at index time); 21: PHP relation-chain receivers (`on` = `<expr>ret:Ns\X::*rel>.prop`: to-many element / to-one relation property links); 20: PHP loop facts (`in_loop` flag on the call record, `loops`: loop line ranges with the lazily read relations of the loop variable); 19: PHP deferred chain receiver type (`on` = `<expr>ret:Ns\X::make>id`, resolved at index time from return types), PHP interpolated string text, "$row[key]" bare keys, inline HTML text (`inline` flag on the string record); PHP closure/arrow/function param types, property @var types, static/self/$this returns, top-level functions as definitions; 18: Blade expression string literals (`{{ $row['status'] }}`), two-letter PHP key literals (`'id'`); 17: JS / TS / Vue module-level constant reads (`const_fetch` calls, `a::LIMIT` / `a.js::LIMIT`); 16: Filament resource key (`filament::resource:Model` framework_use call in a resource class); 15: Livewire event keys (`livewire::event:x` framework_use calls in component classes and templates), `@livewire(..)` component_use; 14: React-komponens props (`react_comp` / `react_prop` konstansok), context-kulcs a hívásokban; 13: Vue emit-kulcs a komponenshez kötve (`X.vue::emit:`), Pinia store konténer, slot / expose konstansok; 12: a PHP-fájl framework-tényei (`facts`: Inertia render-helyek, megosztott props); 11: a JS-kulcsok (`module`, import-célok) a projekt-gyökérhez relatívak, nem a csomaghoz; 10: JS-függvényhivatkozás (`handler`) és PHP `X::class` (`class_ref`) élek; 9: a Kotlin nav-hívás útvonala (`args`) a szűkített tényekben; 8: a Vue-prop alapértéke külön mező (`default`); 7: a szűkített tények importjai (`uses`: a csak típus-hivatkozás)
+pub(crate) const FORMAT_VERSION: u32 = 28; // 23: PHP property @var class type in the property record (`type`), local variables holding a property chain (`$m = $this->a->b; $m->c()` → `on` = `<expr>ret:Ns\A::.b`); 22: PHP logged-in user chain start (`on` = `<expr>ret:@auth::user>.account>contacts` for `Auth::user()`, `auth()->user()`, `$request->user()`, `request()->user()`; the user model is resolved at index time); 21: PHP relation-chain receivers (`on` = `<expr>ret:Ns\X::*rel>.prop`: to-many element / to-one relation property links); 20: PHP loop facts (`in_loop` flag on the call record, `loops`: loop line ranges with the lazily read relations of the loop variable); 19: PHP deferred chain receiver type (`on` = `<expr>ret:Ns\X::make>id`, resolved at index time from return types), PHP interpolated string text, "$row[key]" bare keys, inline HTML text (`inline` flag on the string record); PHP closure/arrow/function param types, property @var types, static/self/$this returns, top-level functions as definitions; 18: Blade expression string literals (`{{ $row['status'] }}`), two-letter PHP key literals (`'id'`); 17: JS / TS / Vue module-level constant reads (`const_fetch` calls, `a::LIMIT` / `a.js::LIMIT`); 16: Filament resource key (`filament::resource:Model` framework_use call in a resource class); 15: Livewire event keys (`livewire::event:x` framework_use calls in component classes and templates), `@livewire(..)` component_use; 14: React-komponens props (`react_comp` / `react_prop` konstansok), context-kulcs a hívásokban; 13: Vue emit-kulcs a komponenshez kötve (`X.vue::emit:`), Pinia store konténer, slot / expose konstansok; 12: a PHP-fájl framework-tényei (`facts`: Inertia render-helyek, megosztott props); 11: a JS-kulcsok (`module`, import-célok) a projekt-gyökérhez relatívak, nem a csomaghoz; 10: JS-függvényhivatkozás (`handler`) és PHP `X::class` (`class_ref`) élek; 9: a Kotlin nav-hívás útvonala (`args`) a szűkített tényekben; 8: a Vue-prop alapértéke külön mező (`default`); 7: a szűkített tények importjai (`uses`: a csak típus-hivatkozás)
 
 /// A keretezett fájlok eleje.
 const MAGIC: &[u8; 4] = b"CGB1";
@@ -317,6 +318,9 @@ struct StoredGraph {
     /// A kérés → modell adatfolyam (a régi rekordokban nincs: üres).
     #[serde(default)]
     flows: Vec<crate::model::FlowFact>,
+    /// PHP generics-lite (a régi rekordokban nincs: üres).
+    #[serde(default)]
+    generics: Vec<GenericMeta>,
 }
 
 impl From<&FileGraph> for StoredGraph {
@@ -345,6 +349,7 @@ impl From<&FileGraph> for StoredGraph {
             attributes,
             closures,
             flows,
+            generics,
         } = graph;
         let (entries, object) = imports.parts();
         Self {
@@ -371,6 +376,7 @@ impl From<&FileGraph> for StoredGraph {
             attributes: attributes.clone(),
             closures: closures.clone(),
             flows: flows.clone(),
+            generics: generics.clone(),
         }
     }
 }
@@ -400,6 +406,7 @@ impl From<StoredGraph> for FileGraph {
             attributes: stored.attributes,
             closures: stored.closures,
             flows: stored.flows,
+            generics: stored.generics,
         }
     }
 }

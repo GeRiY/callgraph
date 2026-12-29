@@ -10,14 +10,14 @@
 
 use std::collections::{HashMap, HashSet};
 mod eloquent;
-
-use eloquent::At;
+mod generics;
 
 use crate::model::{AUTH_USER_ROOT, Call, FileGraph, Method};
 
 use super::anchor::plain_name;
 use super::hierarchy::{TypeHierarchy, normalize};
 use super::wiring::{qualify, resolve};
+use crate::lang::php::eloquent::ARG_LINK;
 
 /// Legfeljebb ennyi láncszemet követünk (a kezdettel együtt).
 const MAX_LINKS: usize = 10;
@@ -54,6 +54,20 @@ pub(crate) struct ReturnTable {
     declared: HashMap<(String, String), String>,
     /// A modellek építő-jelöltjei: normalizált modell → (teljes modellnév, építő-osztályok).
     builders: HashMap<String, (String, Vec<String>)>,
+    /// A docblockban deklarált kollekció-visszatérés elem-típusa: (típus, kisbetűs metódus).
+    elements: HashMap<(String, String), generics::TypeRef>,
+    /// A szabad függvények elem-típusa (`None`: nincs, vagy a deklarációk eltérnek).
+    function_elements: HashMap<String, Option<String>>,
+    /// A `@template` nevek típusonként.
+    templates: HashMap<String, Vec<String>>,
+    /// A közvetlen szülők (ős, interfész, trait) és a nekik adott argumentumok.
+    parents: HashMap<String, Vec<(String, Vec<Option<generics::TypeRef>>)>>,
+    /// Az interfészek: ha egy osztály / trait is deklarálja a metódust, az dönt.
+    interfaces: HashSet<String>,
+    /// A saját `@return`-nel dokumentált metódusok: nem öröklik az ős / interfész generikus docblockját.
+    documented: HashSet<(String, String)>,
+    /// A `@return T` metódusok.
+    template_returns: HashMap<(String, String), generics::TemplateMethod>,
 }
 
 /// A többes relációk (`hasMany` …): a property egy kollekció, az eleme a célmodell. A többi ismert fajta egy modellt
@@ -243,7 +257,7 @@ impl ReturnTable {
             .iter()
             .find(|known| users.contains(*known))
             .map(|known| ((*known).to_owned(), users.len() == 1));
-        Self {
+        let mut table = Self {
             returns,
             relations,
             ambiguous,
@@ -252,7 +266,10 @@ impl ReturnTable {
             functions,
             declared,
             builders,
-        }
+            ..Self::default()
+        };
+        table.collect_generics(records, &known);
+        table
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -262,6 +279,7 @@ impl ReturnTable {
             && self.properties.is_empty()
             && self.functions.is_empty()
             && self.declared.is_empty()
+            && self.function_elements.is_empty()
     }
 
     /// A `class` osztály `name` property-jének deklarált osztály-típusa (örökölt property-é is).
@@ -328,7 +346,8 @@ impl ReturnTable {
         if self.relations.is_empty() {
             return None;
         }
-        let mut links = chain.split('>');
+        // az `X::class` argumentum-jelölők nem láncszemek
+        let mut links = chain.split('>').filter(|link| !link.starts_with(ARG_LINK));
         let (root, first) = links.next()?.rsplit_once("::")?;
         let mut class = root.trim_start_matches('\\').to_owned();
         let mut link = first;
@@ -421,6 +440,9 @@ impl ReturnTable {
                 .relation(hierarchy, class, name, false)
                 .or_else(|| self.property(hierarchy, class, name));
         }
+        if let Some(found) = self.template_return(hierarchy, class, method, None) {
+            return Some(found);
+        }
         let ty = normalize(class);
         let name = method.to_ascii_lowercase();
         let found = self.returns.get(&(ty.clone(), name.clone())).or_else(|| {
@@ -441,22 +463,7 @@ impl ReturnTable {
         if self.is_empty() || call.resolved.is_some() {
             return None;
         }
-        let chain = call.deferred_chain()?;
-        let mut links = chain.split('>');
-        let (class, method) = links.next()?.rsplit_once("::")?;
-        // a felhasználó-modell és a függvény-gyökér saját feloldása; a többi gyökér a statikus hívás osztálya
-        let mut at = if class == auth_user_class() || class == FUNCTION_ROOT {
-            At::Class(self.step(hierarchy, class, method)?)
-        } else {
-            self.advance(hierarchy, At::Class(class.to_owned()), method)?
-        };
-        for (n, name) in links.enumerate() {
-            if n + 2 > MAX_LINKS {
-                return None;
-            }
-            at = self.advance(hierarchy, at, name)?;
-        }
-        self.target(hierarchy, at, &call.target)
+        self.walk_chain(hierarchy, call)
     }
 }
 

@@ -5,7 +5,7 @@ use crate::lang::php::{
         docblock::{class_type, doc_comment_before, element_class, var_tags},
         type_tracker::TypeTracker,
     },
-    eloquent::MANY_MARK,
+    eloquent::{ARG_LINK, MANY_MARK},
     parser::ParsedFile,
     printer::{Printer, lossy, strip_expr as strip},
 };
@@ -176,7 +176,8 @@ impl Collector<'_, '_> {
             Expression::Call(_) => self
                 .container_type(s, e)
                 .or_else(|| self.this_call_type(s, e))
-                .or_else(|| self.builtin_return_type(s, e)),
+                .or_else(|| self.builtin_return_type(s, e))
+                .or_else(|| self.element_call_type(s, e)),
             // `(new Foo())->bar()`, `new Foo()->bar()`: a példányosított osztály, mint a `$x = new Foo` változóé
             Expression::Instantiation(i) => {
                 self.class(i.class).map(|c| s.resolver.resolve_class(&c))
@@ -268,10 +269,10 @@ impl Collector<'_, '_> {
 
     /// A lánc egy szeme: a metódusnév, `~`-gel, ha az argumentumai miatt nem egy modellt ad: `find` tömbbel vagy
     /// nem bizonyítottan skalár értékkel (`find($ids)`), illetve `factory(3)`.
-    fn chain_link(&self, s: &State, name: String, args: &ArgumentList<'_>) -> String {
+    pub(super) fn chain_link(&self, s: &State, name: String, args: &ArgumentList<'_>) -> String {
         let lower = name.to_ascii_lowercase();
         let many = match lower.as_str() {
-            "factory" => !args.arguments.is_empty(),
+            "factory" | "random" | "pop" | "shift" => !args.arguments.is_empty(),
             _ if lower.starts_with("find") => !args.arguments.iter().next().is_some_and(|arg| {
                 let value = match arg {
                     Argument::Positional(x) if x.ellipsis.is_none() => x.value,
@@ -290,11 +291,39 @@ impl Collector<'_, '_> {
             }),
             _ => false,
         };
-        if many {
+        let mut link = if many {
             format!("{name}{MANY_MARK}")
         } else {
             name
+        };
+        // `make(Song::class)`: a `class-string<T>` sablonhoz az argumentum osztálya is kell
+        let classes: Vec<String> = args
+            .arguments
+            .iter()
+            .enumerate()
+            .filter_map(|(at, arg)| {
+                let Argument::Positional(x) = arg else {
+                    return None;
+                };
+                let Expression::Access(Access::ClassConstant(c)) = strip(x.value) else {
+                    return None;
+                };
+                let ClassLikeConstantSelector::Identifier(k) = &c.constant else {
+                    return None;
+                };
+                let Expression::Identifier(i) = strip(c.class) else {
+                    return None;
+                };
+                (k.value == b"class").then(|| {
+                    let class = s.resolver.resolve_class(&lossy(i.value()));
+                    format!("{at}={}", class.trim_start_matches('\\'))
+                })
+            })
+            .collect();
+        if !classes.is_empty() {
+            link = format!("{link}>{ARG_LINK}{}", classes.join(","));
         }
+        link
     }
 
     /// A reláció-property (`$order->customer`, `$item->product`, `$this->order->customer`) késleltetett lánc-típusa:
@@ -546,6 +575,7 @@ impl Collector<'_, '_> {
             .or_else(|| self.this_call_type(s, e))
             .or_else(|| self.builtin_return_type(s, e))
             .or_else(|| self.chain_type(s, e))
+            .or_else(|| self.element_call_type(s, e))
     }
 
     pub(super) fn set_receiver_type(&self, s: &State, e: &Expression<'_>) -> Option<String> {
@@ -597,6 +627,7 @@ impl Collector<'_, '_> {
             s.tracker.remove(&name);
             // a paraméter a reláción át típusos külső változót is elfedi
             s.relation_vars.remove(&name);
+            s.elem_vars.remove(&name);
             s.return_vars.remove(&name);
             s.assigned.insert(name.clone());
         }

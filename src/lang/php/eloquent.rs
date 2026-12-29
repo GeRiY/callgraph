@@ -183,3 +183,35 @@ pub(crate) fn factory_link(name: &str) -> FactoryLink {
         _ => FactoryLink::State,
     }
 }
+
+/// A lánc „elem” láncszeme: az előtte álló kollekció egy eleme (`foreach`, callback-paraméter).
+pub const ELEMENT_LINK: &str = "[]";
+
+/// Az `X::class` argumentumok jelölő láncszeme (`#0=App\Models\Song`): az előtte álló metódushoz tartozik.
+pub const ARG_LINK: char = '#';
+
+/// A kollekció egy elemét adó metódusok (kisbetűvel; a `find` / `random` / `pop` / `shift` listát adó alakja
+/// `MANY_MARK`-os).
+pub fn element_returning(lower: &str) -> bool {
+    matches!(
+        lower,
+        "first"
+            | "last"
+            | "sole"
+            | "firstorfail"
+            | "firstwhere"
+            | "find"
+            | "random"
+            | "pop"
+            | "shift"
+    )
+}
+
+/// Az elem-osztályt megtartó kollekció-metódusok (kisbetűvel).
+pub fn keeps_elements(lower: &str) -> bool {
+    matches!(
+        lower,
+        "filter" | "reject" | "values" | "unique" | "take" | "skip" | "reverse" | "only" | "except"
+    ) || lower.starts_with("sortby")
+        || lower.starts_with("where")
+}

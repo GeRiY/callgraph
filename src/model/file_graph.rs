@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use super::ParamAttrs;
 use super::{
     AttrSite, Attribute, Call, ClosureMeta, Comment, Constant, Container, ControlFlow,
-    FrameworkFacts, LoopFact, Method, ParseError, Property, StringLit, Write,
+    FrameworkFacts, GenericMeta, LoopFact, Method, ParseError, Property, StringLit, Write,
 };
 
 /// Egy PHP-fájl elemzésének eredménye (immutábilis; `FileGraphBuilder` állítja össze).
@@ -57,6 +57,9 @@ pub struct FileGraph {
     /// Kérés → modell adatfolyam-tények (`field`): a JSON-ba nem kerül, a pack és a szűkített rekordba igen.
     #[serde(default, skip_serializing)]
     pub flows: Vec<super::FlowFact>,
+    /// PHP generics-lite (`@template`, `@extends Base<X>`): a visszatérési típusok feloldója olvassa; a JSON-ba nem kerül.
+    #[serde(default, skip_serializing)]
+    pub generics: Vec<GenericMeta>,
 }
 
 impl FileGraph {

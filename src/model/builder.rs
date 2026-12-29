@@ -1,8 +1,8 @@
 //! Builder: a visitorok ebbe gyűjtenek, a végén immutábilis `FileGraph` lesz belőle.
 
 use super::{
-    AttrSite, Call, ClosureMeta, Comment, Constant, Container, ControlFlow, FileGraph, Imports,
-    LoopFact, Method, ParseError, Property, StringLit, Write,
+    AttrSite, Call, ClosureMeta, Comment, Constant, Container, ControlFlow, FileGraph, GenericMeta,
+    Imports, LoopFact, Method, ParseError, Property, StringLit, Write,
 };
 
 /// A `FileGraph` lépésenkénti összeállítója.
@@ -29,6 +29,7 @@ pub struct FileGraphBuilder {
     attributes: Vec<AttrSite>,
     closures: Vec<ClosureMeta>,
     flows: Vec<super::FlowFact>,
+    generics: Vec<GenericMeta>,
 }
 
 impl FileGraphBuilder {
@@ -106,6 +107,11 @@ impl FileGraphBuilder {
     /// Egy deklaráció attribútumainak felvétele (`FileGraph::attributes`).
     pub fn attribute_site(&mut self, site: AttrSite) -> &mut Self {
         self.attributes.push(site);
+        self
+    }
+    /// Egy típus generikus adatainak felvétele (`FileGraph::generics`).
+    pub fn generic(&mut self, meta: GenericMeta) -> &mut Self {
+        self.generics.push(meta);
         self
     }
     /// Egy PHP-closure csomópont többletadatának felvétele (`FileGraph::closures`); a csomópont a `method`-dal megy be.
@@ -206,6 +212,7 @@ impl FileGraphBuilder {
             attributes: self.attributes,
             closures: self.closures,
             flows: self.flows,
+            generics: self.generics,
         }
     }
 }

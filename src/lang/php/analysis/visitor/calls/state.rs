@@ -1,5 +1,6 @@
 use super::super::context::AnonFrames;
 use super::docs::ClassDocs;
+use super::elements::Elem;
 use super::loops::Shape;
 use super::vars::{BranchFrame, ScopeSave};
 use crate::lang::php::{
@@ -48,6 +49,10 @@ pub(super) struct State {
     /// A reláción át típusos helyi változók (`foreach ($order->orderItems as $item)`): `$változó` → késleltetett
     /// lánc-típus (`App\Models\Order::*orderItems`), amelyet az index old fel a modell relációiból. Metódusonként.
     pub(super) relation_vars: HashMap<String, String>,
+    /// A kollekciót tartó helyi változók elem-típusa (`$songs = $repo->getMany()`), metódusonként.
+    pub(super) elem_vars: HashMap<String, Elem>,
+    /// A callback-closure-ök (kezdő offset) első paraméterének eleme, a belépésig.
+    pub(super) callback_elements: HashMap<u32, Elem>,
     /// Metódushívás / függvény eredményét tartó helyi változók: `$változó` → késleltetett visszatérési lánc
     /// (`App\Svc::make`), amelyet az index old fel. A rajtuk hívott metódus `Call::from`-ja kapja.
     pub(super) return_vars: HashMap<String, String>,
@@ -84,6 +89,8 @@ pub(super) struct QueryInfo {
     pub(super) eager: Vec<String>,
     /// A `with(..)` argumentuma nem literál: bármi lehet előre betöltve.
     pub(super) eager_all: bool,
+    /// A lánc a modellek után mást ad tovább (`pluck`, `map`, `find(..)->comments()`): a gyökér-osztály nem elem.
+    pub(super) changed: bool,
 }
 
 /// Egy élő ciklus: a törzs bájt-tartománya, a ciklusváltozó és a forrás-lekérdezés.
@@ -140,6 +147,8 @@ impl Default for State {
             query_vars: HashMap::new(),
             shapes: HashMap::new(),
             relation_vars: HashMap::new(),
+            elem_vars: HashMap::new(),
+            callback_elements: HashMap::new(),
             return_vars: HashMap::new(),
             fn_imports: HashMap::new(),
             assigned: HashSet::new(),

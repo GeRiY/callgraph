@@ -191,6 +191,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
             s.tracker = frame.tracker;
             s.callables = frame.callables;
             s.relation_vars.clear();
+            s.elem_vars.clear();
             s.return_vars.clear();
         }
     }
@@ -206,6 +207,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         self.register_callable_params(s, &n.parameter_list);
         self.enter_scope(s, Some(&Self::closure_uses(n)));
         self.shadow_params(s, &n.parameter_list);
+        self.enter_callback_element(s, n.span().start.offset, &n.parameter_list);
         s.closure_depth += 1;
     }
     fn walk_out_closure(&self, _: &Closure<'arena>, s: &mut State) {
@@ -226,6 +228,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         self.register_callable_params(s, &n.parameter_list);
         self.enter_scope(s, None);
         self.shadow_params(s, &n.parameter_list);
+        self.enter_callback_element(s, n.span().start.offset, &n.parameter_list);
         s.closure_depth += 1;
     }
     fn walk_out_arrow_function(&self, _: &ArrowFunction<'arena>, s: &mut State) {

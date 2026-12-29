@@ -10,11 +10,12 @@ use mago_syntax::{cst, walker};
 
 use super::FileVisitor;
 use crate::lang::php::analysis::docblock::{
-    doc_for, doc_return_class, doc_returns_self, doc_types_for,
+    binding_tags, class_string_param, doc_comment_before, doc_for, doc_return_class,
+    doc_returns_self, doc_types_for, return_name, return_tag, template_tags,
 };
 use crate::lang::php::analysis::{AnalysisContext, NameResolver};
 use crate::lang::php::parser::ParsedFile;
-use crate::model::{Container, FileGraphBuilder, Method};
+use crate::model::{Container, FileGraphBuilder, GenericMeta, Method, TemplateReturn};
 
 /// A `namespace`, `imports`, `containers` és `methods` mezőket tölti.
 #[derive(Debug, Default, Clone, Copy)]
@@ -346,6 +347,10 @@ fn container(
             active_container = None;
         }
     }
+    let inherits = !extends.is_empty() || !implements.is_empty() || !traits.is_empty();
+    if let Some(meta) = generics(parsed, &name, span, members, inherits) {
+        b.generic(meta);
+    }
     b.container(Container {
         kind: kind.to_string(),
         name,
@@ -358,6 +363,74 @@ fn container(
         traits: Some(traits),
         doc: doc_for(parsed, span),
     });
+}
+
+/// A típus generikus adatai a docblockokból (osztály, `use` utasítás, metódusok); `None`, ha nincs mit tárolni.
+fn generics(
+    parsed: &ParsedFile<'_>,
+    container: &str,
+    span: Span,
+    members: &Sequence<'_, ClassLikeMember<'_>>,
+    inherits: bool,
+) -> Option<GenericMeta> {
+    let mut meta = GenericMeta {
+        container: container.to_owned(),
+        ..GenericMeta::default()
+    };
+    if let Some(raw) = doc_comment_before(parsed, span.start.offset) {
+        meta.templates = template_tags(&raw);
+        meta.bindings = binding_tags(&raw);
+    }
+    for member in members.iter() {
+        match member {
+            ClassLikeMember::TraitUse(t) => {
+                if let Some(raw) = doc_comment_before(parsed, t.span().start.offset) {
+                    meta.bindings.extend(binding_tags(&raw));
+                }
+            }
+            ClassLikeMember::Method(me) => {
+                let Some(raw) = doc_comment_before(parsed, me.span().start.offset) else {
+                    continue;
+                };
+                if inherits && return_tag(&raw).is_some() {
+                    meta.documented.push(text(me.name.value));
+                }
+                let Some(returned) = return_name(&raw) else {
+                    continue;
+                };
+                // a metódus saját sablonja elfedi az osztályét
+                let class_param = if template_tags(&raw).contains(&returned) {
+                    let Some(var) = class_string_param(&raw, &returned) else {
+                        continue;
+                    };
+                    let position = me
+                        .parameter_list
+                        .parameters
+                        .iter()
+                        .position(|p| text(p.variable.name) == var);
+                    let Some(position) = position.and_then(|p| u32::try_from(p).ok()) else {
+                        continue;
+                    };
+                    Some(position)
+                } else if meta.templates.contains(&returned) {
+                    None
+                } else {
+                    continue;
+                };
+                meta.returns.push(TemplateReturn {
+                    method: text(me.name.value),
+                    template: returned,
+                    class_param,
+                });
+            }
+            _ => {}
+        }
+    }
+    (!meta.templates.is_empty()
+        || !meta.bindings.is_empty()
+        || !meta.returns.is_empty()
+        || !meta.documented.is_empty())
+    .then_some(meta)
 }
 
 /// Típus-szöveg a referencia alakjában: a név eleji `\` elmarad (`?\Foo|\Bar` → `?Foo|Bar`).

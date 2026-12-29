@@ -286,6 +286,154 @@ pub fn return_tag(raw: &str) -> Option<String> {
         (name == "return").then(|| type_token(rest).to_owned())
     })
 }
+/// `@template T` / `@template-covariant T of Bound` nevek, sorrendben.
+pub fn template_tags(raw: &str) -> Vec<String> {
+    logical_tags(raw)
+        .iter()
+        .filter_map(|tag| {
+            let (name, rest) = split_tag(tag);
+            if !matches!(
+                name,
+                "template" | "template-covariant" | "template-contravariant"
+            ) {
+                return None;
+            }
+            rest.split_whitespace().next().map(str::to_owned)
+        })
+        .collect()
+}
+
+/// `@extends Base<X>` / `@implements I<X>` / `@use Tr<X>` (és a `@template-extends`-féle alakok): (szülő,
+/// argumentumok), ahogy a forrásban áll.
+pub fn binding_tags(raw: &str) -> Vec<(String, Vec<String>)> {
+    logical_tags(raw)
+        .iter()
+        .filter_map(|tag| {
+            let (name, rest) = split_tag(tag);
+            if !matches!(
+                name,
+                "extends"
+                    | "implements"
+                    | "use"
+                    | "template-extends"
+                    | "template-implements"
+                    | "template-use"
+            ) {
+                return None;
+            }
+            let (head, args) = generic_parts(type_token(rest))?;
+            Some((
+                head.to_owned(),
+                args.into_iter().map(str::to_owned).collect(),
+            ))
+        })
+        .collect()
+}
+
+/// `Base<A, B<C, D>>` → (`Base`, [`A`, `B<C, D>`]); nem generikus alak: `None`.
+fn generic_parts(ty: &str) -> Option<(&str, Vec<&str>)> {
+    let (head, args) = ty.split_once('<')?;
+    let args = args.strip_suffix('>')?;
+    let mut depth = 0i32;
+    let mut from = 0;
+    let mut parts = Vec::new();
+    for (at, c) in args.char_indices() {
+        match c {
+            '<' | '{' | '(' | '[' => depth += 1,
+            '>' | '}' | ')' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(args[from..at].trim());
+                from = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(args[from..].trim());
+    (depth == 0).then_some((head.trim(), parts))
+}
+
+/// A bejárható típusok nevei (az osztálynév utolsó tagja kisbetűvel); ezeken kívül csak a `…Collection` végűek. A
+/// reláció- és építő-generikusok utolsó argumentuma nem elem (`HasMany<Song, Playlist>`).
+const ITERABLES: &[&str] = &[
+    "array",
+    "list",
+    "iterable",
+    "non-empty-array",
+    "non-empty-list",
+    "paginator",
+    "lengthawarepaginator",
+    "cursorpaginator",
+    "enumerable",
+    "traversable",
+    "iterator",
+    "iteratoraggregate",
+];
+
+/// Egy visszatérési / `@var` típus elemének neve: `Song[]`, `Collection<int, Song>`, `list<Song>|null`. Csak
+/// bejárható típusnál, és ha az elem egyetlen név (sablon-név is lehet: `T`).
+pub fn iterable_element(ty: &str) -> Option<String> {
+    let mut parts = split_union(ty.trim())
+        .into_iter()
+        .map(|part| part.trim().trim_start_matches('?'))
+        .filter(|part| !part.eq_ignore_ascii_case("null"));
+    let only = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if let Some(inner) = only.strip_suffix("[]") {
+        return class_type(inner);
+    }
+    let (head, args) = generic_parts(only)?;
+    let short = head
+        .rsplit('\\')
+        .next()
+        .unwrap_or(head)
+        .to_ascii_lowercase();
+    if !(short.ends_with("collection") || ITERABLES.contains(&short.as_str())) {
+        return None;
+    }
+    class_type(args.last()?)
+}
+
+/// A nulla mélységű `|` menti részek.
+fn split_union(ty: &str) -> Vec<&str> {
+    let mut depth = 0i32;
+    let mut from = 0;
+    let mut parts = Vec::new();
+    for (at, c) in ty.char_indices() {
+        match c {
+            '<' | '{' | '(' | '[' => depth += 1,
+            '>' | '}' | ')' | ']' => depth -= 1,
+            '|' if depth == 0 => {
+                parts.push(&ty[from..at]);
+                from = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&ty[from..]);
+    parts
+}
+
+/// A `@return` egyetlen neve, ha a típus `T`, `?T` vagy `T|null`.
+pub fn return_name(raw: &str) -> Option<String> {
+    let ty = return_tag(raw)?;
+    let mut parts = ty
+        .split('|')
+        .map(|part| part.trim().trim_start_matches('?'))
+        .filter(|part| !part.eq_ignore_ascii_case("null"));
+    let only = parts.next()?;
+    (parts.next().is_none() && !only.is_empty()).then(|| only.to_owned())
+}
+
+/// A `@param class-string<T> $c` paraméter neve `$`-ral a `template` sablonhoz.
+pub fn class_string_param(raw: &str, template: &str) -> Option<String> {
+    let wanted = format!("class-string<{template}>");
+    param_tags(raw)
+        .into_iter()
+        .find(|(_, ty)| *ty == wanted)
+        .map(|(var, _)| var)
+}
 
 /// Az osztály-docblock `@mixin` típusai (feloldatlan nevek).
 pub fn mixin_tags(raw: &str) -> Vec<String> {

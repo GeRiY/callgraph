@@ -8,6 +8,7 @@ mod docs;
 #[cfg(test)]
 mod docs_tests;
 mod dynamic;
+mod elements;
 mod helpers;
 mod loops;
 #[cfg(test)]

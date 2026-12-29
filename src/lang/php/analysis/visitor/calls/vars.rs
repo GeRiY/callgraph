@@ -1,14 +1,14 @@
 //! A helyi változók típusa és késleltetett lánca: értékadás, elágazás / ciklus utáni egyeztetés, closure-hatókör.
 
-use super::{helpers::Collector, state::State};
+use super::{elements::Elem, helpers::Collector, state::State};
 use crate::lang::php::analysis::type_tracker::{TypeMap, TypeTracker};
 use crate::lang::php::printer::{lossy, strip_expr as strip};
 use mago_span::HasSpan;
 use mago_syntax::cst::*;
 use std::collections::{HashMap, HashSet};
 
-/// Egy változó ismert állapota: (osztály, késleltetett visszatérési lánc, reláció-property lánc).
-pub(super) type VarState = (Option<String>, Option<String>, Option<String>);
+/// Egy változó ismert állapota: (osztály, késleltetett visszatérési lánc, reláció-property lánc, kollekció-elem).
+pub(super) type VarState = (Option<String>, Option<String>, Option<String>, Option<Elem>);
 
 /// Egy változó egy elágazáson / cikluson belül.
 pub(super) struct Branch {
@@ -28,6 +28,7 @@ pub(super) struct ScopeSave {
     return_vars: HashMap<String, String>,
     relation_vars: HashMap<String, String>,
     assigned: HashSet<String>,
+    elem_vars: HashMap<String, Elem>,
     scalars: HashSet<String>,
     branches: Vec<BranchFrame>,
 }
@@ -38,10 +39,15 @@ impl State {
             self.tracker.type_of(name),
             self.return_vars.get(name).cloned(),
             self.relation_vars.get(name).cloned(),
+            self.elem_vars.get(name).cloned(),
         )
     }
 
-    fn set_var(&mut self, name: &str, (ty, returned, related): VarState) {
+    fn set_var(&mut self, name: &str, (ty, returned, related, element): VarState) {
+        match element {
+            Some(element) => self.elem_vars.insert(name.to_owned(), element),
+            None => self.elem_vars.remove(name),
+        };
         match ty {
             Some(ty) => self.tracker.set(name, ty),
             None => self.tracker.remove(name),
@@ -74,11 +80,12 @@ impl Collector<'_, '_> {
         }
         let before = s.var_state(&name);
         let fresh = !s.assigned.contains(&name);
-        let next = if self.self_chain_keeps(n.rhs, &name) {
+        let mut next = if self.self_chain_keeps(n.rhs, &name) {
             before.clone()
         } else {
             self.value_state(s, n, &name)
         };
+        next.3 = self.assigned_element(s, n, &name);
         for frame in &mut s.branches {
             frame
                 .entry(name.clone())
@@ -101,21 +108,21 @@ impl Collector<'_, '_> {
             .typed_expr(s, n.rhs)
             .or_else(|| self.var_doc_type(s, n.span().start.offset, name));
         if ty.is_some() {
-            return (ty, None, None);
+            return (ty, None, None, None);
         }
         // `$m = $this->effects->mailer`: a property (reláció vagy deklarált típusú) késleltetett lánc-típusa
         if let Some(chain) = self.relation_chain(s, n.rhs, '.') {
             return if self.new_source(s, n.rhs) {
-                (None, Some(chain), None)
+                (None, Some(chain), None, None)
             } else {
-                (None, None, Some(chain))
+                (None, None, Some(chain), None)
             };
         }
         // `$x = $svc->make()`, `$x = helper()`: a visszatérési típust az index oldja fel
         let returned = matches!(strip(n.rhs), Expression::Call(_))
             .then(|| self.chain_ref(s, n.rhs))
             .flatten();
-        (None, returned, None)
+        (None, returned, None, None)
     }
 
     /// A lánc függvényhívásból vagy visszatérési láncot hordozó változóból indul-e: az ilyen lánc a `Call::from`-ba
@@ -146,13 +153,21 @@ impl Collector<'_, '_> {
             let Some(first) = branch.values.first() else {
                 continue;
             };
-            let agree = branch.values.iter().all(|value| value == first)
-                && (branch.fresh || branch.before == *first);
-            let next = if agree {
+            // a típus és a láncok egyeztetése; az elem külön, hogy egy eltérő elem ne törölje az egyező típust
+            let known = |value: &VarState| (value.0.clone(), value.1.clone(), value.2.clone());
+            let agree = branch
+                .values
+                .iter()
+                .all(|value| known(value) == known(first))
+                && (branch.fresh || known(&branch.before) == known(first));
+            let mut next = if agree {
                 first.clone()
             } else {
                 VarState::default()
             };
+            let same_element = branch.values.iter().all(|value| value.3 == first.3)
+                && (branch.fresh || branch.before.3 == first.3);
+            next.3 = first.3.clone().filter(|_| same_element);
             s.set_var(&name, next);
         }
     }
@@ -165,6 +180,7 @@ impl Collector<'_, '_> {
             return_vars: s.return_vars.clone(),
             relation_vars: s.relation_vars.clone(),
             assigned: s.assigned.clone(),
+            elem_vars: s.elem_vars.clone(),
             scalars: s.scalars.clone(),
             branches: std::mem::take(&mut s.branches),
         });
@@ -175,6 +191,7 @@ impl Collector<'_, '_> {
         s.tracker.retain_locals(used);
         s.return_vars.retain(|name, _| used(name));
         s.relation_vars.retain(|name, _| used(name));
+        s.elem_vars.retain(|name, _| used(name));
         s.assigned.retain(|name| used(name));
     }
 
@@ -184,6 +201,7 @@ impl Collector<'_, '_> {
             s.return_vars = save.return_vars;
             s.relation_vars = save.relation_vars;
             s.assigned = save.assigned;
+            s.elem_vars = save.elem_vars;
             s.scalars = save.scalars;
             s.branches = save.branches;
         }
@@ -193,6 +211,7 @@ impl Collector<'_, '_> {
     pub(super) fn reset_vars(&self, s: &mut State, params: &FunctionLikeParameterList<'_>) {
         s.return_vars.clear();
         s.scalars.clear();
+        s.elem_vars.clear();
         s.branches.clear();
         s.assigned.clear();
         s.assigned

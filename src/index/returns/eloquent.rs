@@ -12,7 +12,7 @@ use super::ReturnTable;
 /// A `Builder`-t bővítő saját építő-osztály őse.
 const BUILDER_BASE: &str = "illuminate::database::eloquent::builder";
 /// Az Eloquent-modellek vendor őse (bármelyik).
-const MODEL_BASES: [&str; 4] = [
+pub(super) const MODEL_BASES: [&str; 4] = [
     "illuminate::database::eloquent::model",
     "illuminate::foundation::auth::user",
     "illuminate::database::eloquent::relations::pivot",
@@ -44,7 +44,7 @@ fn query(model: String, builder: Option<String>) -> At {
 }
 
 impl ReturnTable {
-    fn has_ancestor(hierarchy: &TypeHierarchy, class: &str, bases: &[&str]) -> bool {
+    pub(super) fn has_ancestor(hierarchy: &TypeHierarchy, class: &str, bases: &[&str]) -> bool {
         hierarchy
             .ancestors(&normalize(class))
             .iter()
@@ -52,7 +52,12 @@ impl ReturnTable {
     }
 
     /// A `class` (vagy őse / trait-je) deklarált `method` metódusának eredeti neve.
-    fn declared(&self, hierarchy: &TypeHierarchy, class: &str, method: &str) -> Option<&str> {
+    pub(super) fn declared(
+        &self,
+        hierarchy: &TypeHierarchy,
+        class: &str,
+        method: &str,
+    ) -> Option<&str> {
         let ty = normalize(class);
         let name = method.to_ascii_lowercase();
         self.declared

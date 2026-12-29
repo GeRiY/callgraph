@@ -153,6 +153,8 @@ impl FileFacts {
             closures: source.closures.clone(),
             // a kérés → modell adatfolyam kicsi; a `field` olvassa
             flows: source.flows.clone(),
+            // a generics-lite adatok a visszatérési típusok feloldójához kellenek
+            generics: source.generics.clone(),
         };
         Self {
             graph,

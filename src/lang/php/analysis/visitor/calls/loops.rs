@@ -456,6 +456,49 @@ fn quoted(text: &str) -> Vec<String> {
     out
 }
 
+/// A lánc ezek után mást ad tovább, mint a gyökér-modell példányait (kisbetűvel).
+fn changes_elements(name: &str) -> bool {
+    matches!(
+        name,
+        "map"
+            | "mapwithkeys"
+            | "mapspread"
+            | "mapinto"
+            | "maptogroups"
+            | "flatmap"
+            | "pluck"
+            | "keys"
+            | "groupby"
+            | "countby"
+            | "collapse"
+            | "flatten"
+            | "chunk"
+            | "transform"
+            | "zip"
+            | "partition"
+            | "split"
+            | "flip"
+            | "combine"
+    )
+}
+
+/// Egy modellt adó láncszem (kisbetűvel): ami utána jön, annak a gyökér-modell már nem eleme.
+fn returns_model(name: &str) -> bool {
+    matches!(
+        name,
+        "find"
+            | "findorfail"
+            | "first"
+            | "firstorfail"
+            | "sole"
+            | "create"
+            | "firstorcreate"
+            | "firstornew"
+            | "updateorcreate"
+            | "firstwhere"
+            | "last"
+    )
+}
 /// Egy megnyitandó ciklus-keret adatai.
 struct NewLoop<'k> {
     /// A keretet nyitó node (a kilépés ehhez párosít).
@@ -537,11 +580,20 @@ impl Collector<'_, '_> {
         };
         let query = self.query_info(s, n.expression);
         // a ciklusváltozó típusa a lekérdezés gyökér-modellje, ha a docblock / property nem adta meg
-        if let (Some(var), Some(class)) = (&var, query.as_ref().and_then(|q| q.class.as_deref()))
-            && class.split('\\').any(|segment| segment == "Models")
+        if let (Some(var), Some(class)) = (
+            &var,
+            query
+                .as_ref()
+                .filter(|q| !q.changed)
+                .and_then(|q| q.class.as_deref()),
+        ) && class.split('\\').any(|segment| segment == "Models")
             && s.tracker.type_of(var).is_none()
         {
             s.tracker.set(var.clone(), class.to_owned());
+        }
+        // a többi forrásnál (docblock-elem, másik fájl deklarált kollekciója) az elem-típus
+        if let Some(var) = &var {
+            self.foreach_element(s, n, var);
         }
         let source = self.short_text(n.expression);
         self.open_loop(
@@ -567,6 +619,7 @@ impl Collector<'_, '_> {
         let name = lossy(m.value);
         let lower = name.to_ascii_lowercase();
         self.retype_receiver(s, n, &name, &lower);
+        self.note_callback_element(s, n, &lower);
         if !CALLBACK_METHODS.contains(&lower.as_str()) {
             self.row_callback_frames(s, n, &name, &lower);
             return;
@@ -870,6 +923,8 @@ impl Collector<'_, '_> {
                     };
                     let name = lossy(m.value).to_ascii_lowercase();
                     self.note_eager(&mut info, &name, &c.argument_list);
+                    info.changed |=
+                        changes_elements(&name) || (last.is_some() && returns_model(&name));
                     if last.is_none() {
                         last = Some(name);
                     }
@@ -881,6 +936,8 @@ impl Collector<'_, '_> {
                     };
                     let name = lossy(m.value).to_ascii_lowercase();
                     self.note_eager(&mut info, &name, &c.argument_list);
+                    info.changed |=
+                        changes_elements(&name) || (last.is_some() && returns_model(&name));
                     let class = self.class(c.class)?;
                     let resolved = s.resolver.resolve_class(&class);
                     let short = resolved.rsplit('\\').next().unwrap_or("");
@@ -899,6 +956,7 @@ impl Collector<'_, '_> {
                     info.class = known.class.clone();
                     info.eager.extend(known.eager.iter().cloned());
                     info.eager_all |= known.eager_all;
+                    info.changed |= known.changed;
                     return Some(info);
                 }
                 _ => return None,
