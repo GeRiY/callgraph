@@ -18,12 +18,12 @@ use crate::lang::php::eloquent::{
 };
 use crate::model::{Call, FileGraph, GenericMeta, Method};
 
-/// Egy docblock-típus a generikus táblákban: konkrét projekt-osztály, vagy a deklaráló osztály sablonja.
 /// Egy metódus: (osztály, metódusnév).
 type MethodKey = (String, String);
 /// Egy közvetlen szülő és a neki adott sablon-argumentumok.
 pub(super) type ParentArgs = (String, Vec<Option<TypeRef>>);
 
+/// Egy docblock-típus a generikus táblákban: konkrét projekt-osztály, vagy a deklaráló osztály sablonja.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum TypeRef {
     Class(String),
