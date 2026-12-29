@@ -546,19 +546,29 @@ impl PhpWiring {
                 else {
                     continue;
                 };
-                let refs: BTreeSet<String> = graph
-                    .calls
-                    .iter()
-                    .filter(|c| {
-                        c.kind == "class_ref"
-                            && c.container == call.container
-                            && c.caller == call.caller
-                            && range.contains(&c.line)
-                    })
-                    .filter_map(|c| ref_name(graph, c))
-                    .collect();
-                let mut refs = refs.into_iter();
-                let (Some(concrete), None) = (refs.next(), refs.next()) else {
+                // zárlat (`fn () => app(X::class)`): a hivatkozások a zárlat saját hívói; különben a hívás sorai közt
+                let concrete = match closure_concrete(graph, call, end) {
+                    Some(found) => found,
+                    None => {
+                        let refs: BTreeSet<String> = graph
+                            .calls
+                            .iter()
+                            .filter(|c| {
+                                c.kind == "class_ref"
+                                    && c.container == call.container
+                                    && c.caller == call.caller
+                                    && range.contains(&c.line)
+                            })
+                            .filter_map(|c| ref_name(graph, c))
+                            .collect();
+                        let mut refs = refs.into_iter();
+                        match (refs.next(), refs.next()) {
+                            (Some(only), None) => Some(only),
+                            _ => None,
+                        }
+                    }
+                };
+                let Some(concrete) = concrete else {
                     continue;
                 };
                 for (fqn, key, own) in &keyed {
