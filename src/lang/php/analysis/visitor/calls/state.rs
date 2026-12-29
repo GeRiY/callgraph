@@ -1,6 +1,7 @@
 use super::super::context::AnonFrames;
 use super::docs::ClassDocs;
 use super::loops::Shape;
+use super::vars::{BranchFrame, ScopeSave};
 use crate::lang::php::{
     analysis::{NameResolver, type_tracker::TypeMap},
     categorize::{CallInfo, CategoryChain},
@@ -47,6 +48,17 @@ pub(super) struct State {
     /// A reláción át típusos helyi változók (`foreach ($order->orderItems as $item)`): `$változó` → késleltetett
     /// lánc-típus (`App\Models\Order::*orderItems`), amelyet az index old fel a modell relációiból. Metódusonként.
     pub(super) relation_vars: HashMap<String, String>,
+    /// Metódushívás / függvény eredményét tartó helyi változók: `$változó` → késleltetett visszatérési lánc
+    /// (`App\Svc::make`), amelyet az index old fel. A rajtuk hívott metódus `Call::from`-ja kapja.
+    pub(super) return_vars: HashMap<String, String>,
+    /// A `use function Ns\f;` importok: kisbetűs álnév → teljes név.
+    pub(super) fn_imports: HashMap<String, String>,
+    /// Az értéket kapott változók (paraméter, értékadás) — az elágazás utáni egyeztetéshez.
+    pub(super) assigned: HashSet<String>,
+    /// A nyitott elágazások / ciklusok (a legbelső a végén).
+    pub(super) branches: Vec<BranchFrame>,
+    /// A closure-ök belépése előtti változó-állapot.
+    pub(super) scopes: Vec<ScopeSave>,
     /// A megnyitott closure-csomópontok keretei (a legbelső a végén): a belépés előtti hívó.
     pub(super) closure_frames: Vec<Option<String>>,
     /// Az egy sorra eső azonos nevű closure-ök száma (a `{closure@14:2}` utótaghoz): teljes alapnév → darab.
@@ -126,6 +138,11 @@ impl Default for State {
             query_vars: HashMap::new(),
             shapes: HashMap::new(),
             relation_vars: HashMap::new(),
+            return_vars: HashMap::new(),
+            fn_imports: HashMap::new(),
+            assigned: HashSet::new(),
+            branches: Vec::new(),
+            scopes: Vec::new(),
             closure_frames: Vec::new(),
             closure_counts: HashMap::new(),
             closure_nodes: Vec::new(),

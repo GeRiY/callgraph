@@ -166,6 +166,19 @@ impl Call {
         self.on.as_deref()?.strip_prefix(CHAIN_MARK)
     }
 
+    /// A visszatérési típusok feloldójának lánca: a fogadóé (`on`), ennek híján a `from`-ban tárolt (PHP:
+    /// függvényből vagy metódus-eredményt tartó változóból induló lánc; a `from` PHP-ban másra nem használt).
+    pub fn deferred_chain(&self) -> Option<&str> {
+        self.chain_ref()
+            .or_else(|| self.from.as_deref()?.strip_prefix(CHAIN_MARK))
+    }
+
+    /// A `from` mint a nem helyi import forrása (JS / TS / Vue); a PHP késleltetett lánca nem az.
+    pub fn package_source(&self) -> Option<&str> {
+        self.from
+            .as_deref()
+            .filter(|from| !from.starts_with(CHAIN_MARK))
+    }
     /// Az `on` értéke egy késleltetett lánc-típussal.
     pub fn chain_on(chain: &str) -> String {
         format!("{CHAIN_MARK}{chain}")

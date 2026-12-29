@@ -101,6 +101,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         s.callables.clear();
         s.query_vars.clear();
         s.relation_vars.clear();
+        self.reset_vars(s, &n.parameter_list);
         self.register_callable_params(s, &n.parameter_list);
         s.tracker
             .set("__caller", s.caller.clone().unwrap_or_default());
@@ -109,51 +110,62 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
     fn walk_in_assignment(&self, n: &Assignment<'arena>, s: &mut State) {
         self.register_local_closure(s, n);
         self.note_query_var(s, n);
-        if !n.operator.is_assign() {
-            return;
-        }
-        let Expression::Variable(Variable::Direct(v)) = super::strip(n.lhs) else {
-            return;
-        };
-        // az értékből kikövetkeztetett típus erősebb a `@var`-nál
-        let name = super::lossy(v.name);
-        // az újra értékadott változó már nem a reláció eleme
-        s.relation_vars.remove(&name);
-        let ty = self
-            .typed_expr(s, n.rhs)
-            .or_else(|| self.var_doc_type(s, n.span().start.offset, &name));
-        if let Some(ty) = ty {
-            s.tracker.set(name, ty);
-        } else if let Some(chain) = self.relation_chain(s, n.rhs, '.') {
-            // `$m = $this->effects->mailer`: a property (reláció vagy deklarált típusú) késleltetett lánc-típusa
-            s.relation_vars.insert(name, chain);
-        }
+    }
+    fn walk_out_assignment(&self, n: &Assignment<'arena>, s: &mut State) {
+        // a jobb oldal bejárása után: a benne hívott `$x->m()` még a régi `$x`-et látja
+        self.assign_var(s, n);
+    }
+    fn walk_in_if(&self, _: &If<'arena>, s: &mut State) {
+        self.enter_branch(s);
+    }
+    fn walk_out_if(&self, _: &If<'arena>, s: &mut State) {
+        self.leave_branch(s);
+    }
+    fn walk_in_switch(&self, _: &Switch<'arena>, s: &mut State) {
+        self.enter_branch(s);
+    }
+    fn walk_out_switch(&self, _: &Switch<'arena>, s: &mut State) {
+        self.leave_branch(s);
+    }
+    fn walk_in_try(&self, _: &Try<'arena>, s: &mut State) {
+        self.enter_branch(s);
+    }
+    fn walk_out_try(&self, _: &Try<'arena>, s: &mut State) {
+        self.leave_branch(s);
     }
     fn walk_in_foreach(&self, n: &Foreach<'arena>, s: &mut State) {
+        self.enter_branch(s);
         self.foreach_var_types(s, n);
         self.foreach_relation_var(s, n);
         self.enter_foreach(s, n);
     }
     fn walk_out_foreach(&self, n: &Foreach<'arena>, s: &mut State) {
         self.close_loops(s, n.span());
+        self.leave_branch(s);
     }
     fn walk_in_while(&self, n: &While<'arena>, s: &mut State) {
+        self.enter_branch(s);
         self.enter_plain_loop(s, n.span(), n.body.span(), "while");
     }
     fn walk_out_while(&self, n: &While<'arena>, s: &mut State) {
         self.close_loops(s, n.span());
+        self.leave_branch(s);
     }
     fn walk_in_do_while(&self, n: &DoWhile<'arena>, s: &mut State) {
+        self.enter_branch(s);
         self.enter_plain_loop(s, n.span(), n.statement.span(), "do");
     }
     fn walk_out_do_while(&self, n: &DoWhile<'arena>, s: &mut State) {
         self.close_loops(s, n.span());
+        self.leave_branch(s);
     }
     fn walk_in_for(&self, n: &For<'arena>, s: &mut State) {
+        self.enter_branch(s);
         self.enter_plain_loop(s, n.span(), n.body.span(), "for");
     }
     fn walk_out_for(&self, n: &For<'arena>, s: &mut State) {
         self.close_loops(s, n.span());
+        self.leave_branch(s);
     }
     fn walk_out_method(&self, _: &Method<'arena>, s: &mut State) {
         s.caller = None
@@ -169,6 +181,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         s.tracker.clear_locals();
         s.query_vars.clear();
         s.relation_vars.clear();
+        self.reset_vars(s, &n.parameter_list);
         self.register_callable_params(s, &n.parameter_list);
         self.type_params(s, &n.parameter_list, Some(n.span().start.offset));
     }
@@ -178,6 +191,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
             s.tracker = frame.tracker;
             s.callables = frame.callables;
             s.relation_vars.clear();
+            s.return_vars.clear();
         }
     }
     fn walk_in_closure(&self, n: &Closure<'arena>, s: &mut State) {
@@ -190,12 +204,14 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         };
         self.enter_closure_node(s, n, shape);
         self.register_callable_params(s, &n.parameter_list);
+        self.enter_scope(s, Some(&Self::closure_uses(n)));
         self.shadow_params(s, &n.parameter_list);
         s.closure_depth += 1;
     }
     fn walk_out_closure(&self, _: &Closure<'arena>, s: &mut State) {
         s.closure_depth = s.closure_depth.saturating_sub(1);
         self.unshadow_params(s);
+        self.leave_scope(s);
         self.leave_closure_node(s);
     }
     fn walk_in_arrow_function(&self, n: &ArrowFunction<'arena>, s: &mut State) {
@@ -208,12 +224,14 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         };
         self.enter_closure_node(s, n, shape);
         self.register_callable_params(s, &n.parameter_list);
+        self.enter_scope(s, None);
         self.shadow_params(s, &n.parameter_list);
         s.closure_depth += 1;
     }
     fn walk_out_arrow_function(&self, _: &ArrowFunction<'arena>, s: &mut State) {
         s.closure_depth = s.closure_depth.saturating_sub(1);
         self.unshadow_params(s);
+        self.leave_scope(s);
         self.leave_closure_node(s);
     }
     fn walk_in_function_call(&self, n: &FunctionCall<'arena>, s: &mut State) {

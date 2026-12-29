@@ -1,5 +1,6 @@
 //! Hívások gyűjtése és kategorizálása.
 
+mod chain;
 mod closures;
 #[cfg(test)]
 mod closures_tests;
@@ -16,6 +17,7 @@ mod state;
 mod tests;
 #[cfg(test)]
 mod typing_tests;
+mod vars;
 mod walker;
 
 use super::FileVisitor;
@@ -42,10 +44,11 @@ impl FileVisitor for CallsVisitor {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         let collector = Collector { parsed: p };
-        let (resolver, imports) = collector.source_resolver();
+        let (resolver, imports, fn_imports) = collector.source_resolver();
         let mut state = State {
             resolver,
             imports,
+            fn_imports,
             framework: detector.detect(dir),
             pest: crate::locate::rank::is_test_path(&ctx.path),
             ..State::default()
@@ -80,11 +83,11 @@ impl FileVisitor for CallsVisitor {
 /// offsete → a feloldott osztálynév. A `field` / `--uses` mező-szkennere kéri (`property_sites`); az indexbe nem kerül.
 pub(crate) fn receiver_types(p: &ParsedFile<'_>) -> std::collections::HashMap<u32, String> {
     let collector = Collector { parsed: p };
-    let (resolver, imports) = collector.source_resolver();
+    let (resolver, imports, fn_imports) = collector.source_resolver();
     let mut state = State {
         resolver,
         imports,
-        property_receivers: Some(std::collections::HashMap::new()),
+        fn_imports,
         ..State::default()
     };
     ast_walker::walk_program(&collector, p.program, &mut state);

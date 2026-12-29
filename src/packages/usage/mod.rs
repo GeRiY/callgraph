@@ -248,7 +248,7 @@ fn relative(root: &Path, path: &Path) -> String {
 /// `json_encode`); JS / TS / Vue: a hívott kifejezés (`axios.get`, `useMouse`), a típusos fogadónál (`this.client.get()`)
 /// a feloldott `Típus::metódus`.
 fn api_symbol(call: &Call) -> String {
-    if call.from.is_some() {
+    if call.package_source().is_some() {
         return match call.resolved.as_deref() {
             Some(resolved) if call.target.starts_with("this.") => resolved.to_owned(),
             _ => call.target.clone(),
@@ -286,7 +286,7 @@ fn ref_symbol(alias: &str, full: &str) -> String {
 /// (`use GuzzleHttp\Client` ↔ `new Client`, `$client->get()`); JS-ben ugyanabból a forrásból, a helyi vagy az
 /// importált néven át hívják (`import { useMouse } from '@vueuse/core'` ↔ `useMouse()`, típusos fogadó).
 fn covers(path: &Path, call: &Call, alias: &str, full: &str) -> bool {
-    let Some(spec) = call.from.as_deref() else {
+    let Some(spec) = call.package_source() else {
         let full = full.trim_start_matches('\\');
         return SymbolRef::of_call(path, call)
             .is_some_and(|sym| sym.qualifier.eq_ignore_ascii_case(full));

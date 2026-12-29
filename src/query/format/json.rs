@@ -257,16 +257,27 @@ impl<'a> Listed<'a, crate::model::Property> {
 #[derive(serde::Serialize)]
 #[serde(untagged)]
 enum Calls<'a> {
-    Php(&'a [crate::model::Call]),
+    Php(Vec<std::borrow::Cow<'a, crate::model::Call>>),
     PhpPackages(Vec<PhpCall<'a>>),
     Js(Vec<JsCall<'a>>),
+}
+
+/// A PHP-hívás a kimenethez: a `from`-ban tárolt belső lánc nem látszik.
+fn shown_call(call: &crate::model::Call) -> std::borrow::Cow<'_, crate::model::Call> {
+    if call.from.is_none() || call.package_source().is_some() {
+        return std::borrow::Cow::Borrowed(call);
+    }
+    std::borrow::Cow::Owned(crate::model::Call {
+        from: None,
+        ..call.clone()
+    })
 }
 
 /// PHP- (nem JS-) sorrend: a `Call` saját mezői, utána a csomag, ha a cél egy csomagé.
 #[derive(serde::Serialize)]
 struct PhpCall<'a> {
     #[serde(flatten)]
-    call: &'a crate::model::Call,
+    call: std::borrow::Cow<'a, crate::model::Call>,
     #[serde(skip_serializing_if = "Option::is_none")]
     package: Option<String>,
     /// Inertia render-hívásnál a page-fájl a gyökérhez relatívan (`resources/js/Pages/Board.vue`).
@@ -283,7 +294,7 @@ impl<'a> PhpCall<'a> {
         let page = row.inertia_page(call);
         let inertia_page_missing = page.as_ref().filter(|page| !page.exists).map(|_| true);
         Self {
-            call,
+            call: shown_call(call),
             package,
             inertia_page: page.map(|page| page.rel),
             inertia_page_missing,
@@ -465,7 +476,7 @@ pub(super) fn ordered_graph(row: &QueryResult) -> OrderedGraph<'_> {
                     .collect(),
             )
         } else {
-            Calls::Php(&graph.calls)
+            Calls::Php(graph.calls.iter().map(shown_call).collect())
         },
         control_flow: &graph.control_flow,
         strings: &graph.strings,

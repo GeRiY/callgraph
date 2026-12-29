@@ -12,7 +12,7 @@ use crate::model::Call;
 use mago_span::HasSpan;
 use mago_syntax::cst::Call as AstCall;
 use mago_syntax::cst::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(super) struct Collector<'p, 'a> {
     pub(super) parsed: &'p ParsedFile<'a>,
@@ -247,7 +247,21 @@ impl Collector<'_, '_> {
             Expression::Access(Access::Property(_)) => self.relation_chain(s, e, '.'),
             // `$m = $this->effects->mailer; $m->send()`: a változó a property késleltetett lánc-típusát hordozza
             Expression::Variable(Variable::Direct(v)) => {
-                s.relation_vars.get(&lossy(v.name)).cloned()
+                let name = lossy(v.name);
+                s.relation_vars
+                    .get(&name)
+                    .or_else(|| s.return_vars.get(&name))
+                    .cloned()
+            }
+            // `create_user()->m()`: a függvény deklarált visszatérési típusa (a jelöltek sorrendben)
+            Expression::Call(AstCall::Function(f)) => {
+                let Expression::Identifier(i) = strip(f.function) else {
+                    return None;
+                };
+                Some(format!(
+                    "@fn::{}",
+                    self.function_candidates(s, &lossy(i.value())).join(",")
+                ))
             }
             _ => None,
         }
@@ -287,7 +301,11 @@ impl Collector<'_, '_> {
                 ))
             }
             Expression::Variable(Variable::Direct(v)) => {
-                let base = s.relation_vars.get(&lossy(v.name))?;
+                let var = lossy(v.name);
+                let base = s
+                    .relation_vars
+                    .get(&var)
+                    .or_else(|| s.return_vars.get(&var))?;
                 Some(format!("{base}>{mark}{name}"))
             }
             Expression::Access(Access::Property(_)) => {
@@ -310,6 +328,7 @@ impl Collector<'_, '_> {
         };
         let name = lossy(v.name);
         s.relation_vars.remove(&name);
+        s.return_vars.remove(&name);
         if s.tracker.type_of(&name).is_some() {
             return;
         }
@@ -319,17 +338,44 @@ impl Collector<'_, '_> {
     }
 
     /// A feloldatlan, kifejezésen hívott metódus (`X::make()->id()`) fogadója: az `on` a késleltetett lánc-típus.
+    /// A függvényből vagy visszatérési láncot hordozó változóból induló lánc a `from`-ba kerül (`new_source`).
     pub(super) fn defer_chain(&self, s: &mut State, at: usize, object: &Expression<'_>) {
         // a kifejezésen hívott metódus, vagy a lánc-típust hordozó változón (`$m = $this->effects->mailer`) hívott
         let chained_var = matches!(strip(object), Expression::Variable(Variable::Direct(v))
-            if s.relation_vars.contains_key(&lossy(v.name)));
+            if s.relation_vars.contains_key(&lossy(v.name)) || s.return_vars.contains_key(&lossy(v.name)));
         if s.calls[at].resolved.is_some()
             || (s.calls[at].on.as_deref() != Some("<expr>") && !chained_var)
         {
             return;
         }
         if let Some(chain) = self.chain_ref(s, object) {
-            s.calls[at].on = Some(crate::model::Call::chain_on(&chain));
+            let chain = Some(crate::model::Call::chain_on(&chain));
+            if self.new_source(s, object) {
+                s.calls[at].from = chain;
+            } else {
+                s.calls[at].on = chain;
+            }
+        }
+    }
+
+    /// Egy függvénynév lehetséges teljes nevei a PHP feloldási sorrendjében: `use function` → aktuális névtér →
+    /// globális.
+    fn function_candidates(&self, s: &State, name: &str) -> Vec<String> {
+        if let Some(global) = name.strip_prefix('\\') {
+            return vec![global.to_owned()];
+        }
+        if name.contains('\\') {
+            let full = s.resolver.resolve_class(name);
+            return vec![full.trim_start_matches('\\').to_owned()];
+        }
+        if let Some(full) = s.fn_imports.get(&name.to_ascii_lowercase()) {
+            return vec![full.clone()];
+        }
+        match s.resolver.namespace() {
+            Some(namespace) if !namespace.is_empty() => {
+                vec![format!("{namespace}\\{name}"), name.to_owned()]
+            }
+            _ => vec![name.to_owned()],
         }
     }
 
@@ -412,7 +458,7 @@ impl Collector<'_, '_> {
 
     /// A bejelentkezett felhasználó kifejezése-e: `Auth::user()` / `Request::user()` (homlokzat), `auth()->user()`,
     /// `request()->user()`, `$request->user()` (a `$request` nevű vagy `…Request` típusú változó).
-    fn is_auth_user(&self, s: &State, e: &Expression<'_>) -> bool {
+    pub(super) fn is_auth_user(&self, s: &State, e: &Expression<'_>) -> bool {
         match strip(e) {
             Expression::Call(AstCall::StaticMethod(c)) => {
                 let ClassLikeMemberSelector::Identifier(m) = &c.method else {
@@ -462,36 +508,14 @@ impl Collector<'_, '_> {
             || (raw.trim_start_matches('\\') == short && !s.imports.contains(short))
     }
 
-    /// Az `ast_graph.php` `resolveTypedExpr()` tükre: csak `Class::m()`, `new Class` és az
-    /// ezekből induló `->m()` láncok adnak típust (változó / property / nullsafe nem). Ezen felül a Laravel-konténer
-    /// `app(Foo::class)` / `resolve(Foo::class)` / `…->make(Foo::class)` / `App::make(Foo::class)` alakja is
-    /// (`container_type`; a referenciában nincs).
+    /// A kifejezés értékének típusa: a Laravel-konténer `app(Foo::class)` alakja (`container_type`), a saját
+    /// `$this->m()` deklarált típusa, illetve a `new` / statikus gyökerű lánc, amíg minden láncszeme igazolja a
+    /// gyökér-osztályt (`chain_type`).
     pub(super) fn typed_expr(&self, s: &State, e: &Expression<'_>) -> Option<String> {
-        if let Some(ty) = self.container_type(s, e) {
-            return Some(ty);
-        }
-        if let Some(ty) = self.this_call_type(s, e) {
-            return Some(ty);
-        }
-        if let Some(ty) = self.builtin_return_type(s, e) {
-            return Some(ty);
-        }
-        match strip(e) {
-            Expression::Instantiation(i) => {
-                self.class(i.class).map(|x| s.resolver.resolve_class(&x))
-            }
-            Expression::Call(AstCall::StaticMethod(c)) => {
-                self.class(c.class).map(|x| s.resolver.resolve_class(&x))
-            }
-            Expression::Call(AstCall::Method(c)) => {
-                // a `PendingRequest` nem építő metódusa (`->get()`) választ ad: a fogadó típusa nem a változóé
-                if self.builtin_return_type(s, c.object).is_some() {
-                    return None;
-                }
-                self.typed_expr(s, c.object)
-            }
-            _ => None,
-        }
+        self.container_type(s, e)
+            .or_else(|| self.this_call_type(s, e))
+            .or_else(|| self.builtin_return_type(s, e))
+            .or_else(|| self.chain_type(s, e))
     }
 
     pub(super) fn set_receiver_type(&self, s: &State, e: &Expression<'_>) -> Option<String> {
@@ -536,8 +560,10 @@ impl Collector<'_, '_> {
             let name = lossy(p.variable.name);
             saved.push((name.clone(), s.tracker.type_of(&name)));
             s.tracker.remove(&name);
-            // a paraméter a reláción át típusos külső változót is elfedi (az nem áll vissza: a biztos oldal)
+            // a paraméter a reláción át típusos külső változót is elfedi
             s.relation_vars.remove(&name);
+            s.return_vars.remove(&name);
+            s.assigned.insert(name.clone());
         }
         s.shadowed.push(saved);
         self.type_params(s, list, None);
@@ -606,9 +632,13 @@ impl Collector<'_, '_> {
         }
     }
 
-    pub(super) fn source_resolver(&self) -> (NameResolver, HashSet<String>) {
+    /// A fájl névtere és importjai: (feloldó, az importált osztály-álnevek, a `use function` importok).
+    pub(super) fn source_resolver(
+        &self,
+    ) -> (NameResolver, HashSet<String>, HashMap<String, String>) {
         let mut r = NameResolver::default();
         let mut i = HashSet::new();
+        let mut functions = HashMap::new();
         for l in self.parsed.text(self.parsed.program.span()).lines() {
             let l = l.trim();
             let l = l.strip_prefix("<?php").map_or(l, str::trim_start);
@@ -616,6 +646,13 @@ impl Collector<'_, '_> {
             if let Some(x) = l.strip_prefix("namespace ") {
                 r = NameResolver::new(Some(x.trim_end_matches('{').trim().into()))
             } else if let Some(x) = l.strip_prefix("use ") {
+                let (function, x) = match x.strip_prefix("function ") {
+                    Some(rest) => (true, rest),
+                    None => (false, x),
+                };
+                if x.starts_with("const ") {
+                    continue;
+                }
                 for x in x.split(',') {
                     let mut p = x.split_ascii_whitespace();
                     let f = p.next().unwrap_or("").trim_start_matches('\\');
@@ -627,12 +664,16 @@ impl Collector<'_, '_> {
                     } else {
                         f.rsplit('\\').next().unwrap_or(f)
                     };
-                    r.add_import(a, f);
-                    i.insert(a.into());
+                    if function {
+                        functions.insert(a.to_ascii_lowercase(), f.to_owned());
+                    } else {
+                        r.add_import(a, f);
+                        i.insert(a.into());
+                    }
                 }
             }
         }
-        (r, i)
+        (r, i, functions)
     }
 }
 

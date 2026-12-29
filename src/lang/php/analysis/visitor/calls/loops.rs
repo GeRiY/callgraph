@@ -827,7 +827,14 @@ impl Collector<'_, '_> {
         else {
             return;
         };
-        if call.resolved.is_none() {
+        // a típus nélkül maradt kollekció-változón (`$ids = X::query()->pluck('id')`) a kollekció-metódus is a kollekcióé
+        let collection_var = shape == Shape::Collection
+            && call.on.as_deref().is_some_and(|on| on.starts_with('$'))
+            && (COLLECTION_ONLY.contains(&lower)
+                || COLLECTION_ENDS.contains(&lower)
+                || CALLBACK_METHODS.contains(&lower)
+                || matches!(lower, "where" | "wherein" | "pluck"));
+        if call.resolved.is_none() && !collection_var {
             return;
         }
         call.resolved = match shape {

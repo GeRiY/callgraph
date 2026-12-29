@@ -43,6 +43,9 @@ pub(crate) struct ReturnTable {
     /// A property-k deklarált osztály-típusa: (normalizált osztály, property-név) → a típus teljes neve. A `.név`
     /// láncszem ezt követi, ha a `név` nem reláció (`$this->effects->mailer->send()`, `Effects::$mailer: Mailer`).
     properties: HashMap<(String, String), String>,
+    /// A szabad függvények deklarált osztály-visszatérése: kisbetűs teljes név → osztály (`None`: nincs, vagy a név
+    /// több deklarációja eltér).
+    functions: HashMap<String, Option<String>>,
 }
 
 /// A többes relációk (`hasMany` …): a property egy kollekció, az eleme a célmodell. A többi ismert fajta egy modellt
@@ -59,6 +62,8 @@ const ONE_RELATIONS: [&str; 4] = ["hasone", "belongsto", "hasonethrough", "morph
 /// A Laravel alap felhasználó-modelljei, előnyben az első (`config/auth.php` `providers.users.model` alapértéke).
 const USER_MODELS: [&str; 2] = ["App\\Models\\User", "App\\User"];
 
+/// A függvényhívásból induló lánc gyökere (`@fn::Ns\f,f`: a jelölt teljes nevek a feloldási sorrendben).
+const FUNCTION_ROOT: &str = "@fn";
 /// A bejelentkezett felhasználó lánc-kezdetének (`@auth::user`) osztály-része.
 fn auth_user_class() -> &'static str {
     AUTH_USER_ROOT
@@ -87,6 +92,7 @@ impl ReturnTable {
         let mut relations: HashMap<(String, String), (String, bool)> = HashMap::new();
         let mut ambiguous = HashSet::new();
         let mut properties = HashMap::new();
+        let mut functions: HashMap<String, Option<String>> = HashMap::new();
         let mut users: Vec<&str> = Vec::new();
         for (path, graph) in records {
             if !path.ends_with(".php") {
@@ -139,6 +145,26 @@ impl ReturnTable {
             }
             for method in &graph.methods {
                 let Some(container) = method.container.as_deref() else {
+                    if method.kind.as_deref() == Some("function") {
+                        let full = qualify(namespace, &method.name)
+                            .trim_start_matches('\\')
+                            .to_ascii_lowercase();
+                        // `self` / `static` függvényben nem osztály
+                        let ret = match method_return(graph, "", false, method) {
+                            Some(Ret::Class(class)) if !class.is_empty() => {
+                                Some(class.trim_start_matches('\\').to_owned())
+                            }
+                            _ => None,
+                        };
+                        functions
+                            .entry(full)
+                            .and_modify(|known| {
+                                if *known != ret {
+                                    *known = None;
+                                }
+                            })
+                            .or_insert(ret);
+                    }
                     continue;
                 };
                 let container = plain_name(container);
@@ -192,6 +218,7 @@ impl ReturnTable {
             ambiguous,
             user_model,
             properties,
+            functions,
         }
     }
 
@@ -200,6 +227,7 @@ impl ReturnTable {
             && self.relations.is_empty()
             && self.user_model.is_none()
             && self.properties.is_empty()
+            && self.functions.is_empty()
     }
 
     /// A `class` osztály `name` property-jének deklarált osztály-típusa (örökölt property-é is).
@@ -341,6 +369,14 @@ impl ReturnTable {
         // `@auth::user`: a bejelentkezett felhasználó modellje
         if class == auth_user_class() {
             return self.user_model.as_ref().map(|(model, _)| model.clone());
+            if class == FUNCTION_ROOT {
+                // az első létező jelölt dönt (a PHP a névtérbelit a globális előtt veszi)
+                return method
+                    .split(',')
+                    .find_map(|name| self.functions.get(&name.to_ascii_lowercase()))
+                    .cloned()
+                    .flatten();
+            }
         }
         if let Some(name) = method.strip_prefix('*') {
             return self.relation(hierarchy, class, name, true);
@@ -371,7 +407,7 @@ impl ReturnTable {
         if self.is_empty() || call.resolved.is_some() {
             return None;
         }
-        let chain = call.chain_ref()?;
+        let chain = call.deferred_chain()?;
         let mut links = chain.split('>');
         let (class, method) = links.next()?.rsplit_once("::")?;
         let mut class = self.step(hierarchy, class, method)?;

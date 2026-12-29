@@ -28,6 +28,12 @@ impl TypeMap {
         self.types.retain(|key, _| key.starts_with("this->"));
     }
 
+    /// Closure belépésekor: a helyi változókból csak a `keep` szerintiek (a `use (..)` listája) maradnak.
+    pub fn retain_locals(&mut self, keep: impl Fn(&str) -> bool) {
+        self.types
+            .retain(|key, _| key.starts_with("this->") || key.starts_with("__") || keep(key));
+    }
+
     /// A property-típusok (`this->…`) törlése — a referencia minden osztályba (a névtelenbe is) belépéskor üríti őket.
     pub fn clear_properties(&mut self) {
         self.types.retain(|key, _| !key.starts_with("this->"));

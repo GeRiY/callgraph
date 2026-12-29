@@ -1,8 +1,9 @@
 //! A típus-kikövetkeztetés tesztjei: closure / nyíl-függvény / függvény paraméterek, property `@var`, `static` / `self` /
 //! `$this` visszatérés.
 
+use crate::index::{ReturnTable, TypeHierarchy};
 use crate::lang::php::PhpBackend;
-use crate::model::Call;
+use crate::model::{Call, FileGraph};
 
 const HEAD: &str =
     "<?php\nnamespace App\\Http;\n\nuse App\\Models\\Book;\nuse App\\Models\\Order as Ord;\n\n";
@@ -277,4 +278,187 @@ fn a_method_called_on_a_new_expression_resolves_to_the_instantiated_class() {
     let body = "class C {\n  function a() {\n    (new Book())->coverUrl();\n    (new Book)?->coverUrl();\n    new Book()->coverUrl();\n    (new Book())->coverUrl()->next();\n  }\n}\n";
     assert_eq!(cover(body), vec![COVER.to_string(); 4]);
     assert_eq!(resolved(body, "next"), vec![unresolved()]);
+}
+
+/// `$x = <lánc>; $x->coverUrl();` a `Book`-ot használó metódusban: a `coverUrl` feloldott célja.
+fn assigned(chain: &str) -> Vec<String> {
+    cover(&format!(
+        "class C {{ function f() {{\n  $x = {chain};\n  $x->coverUrl();\n}} }}\n"
+    ))
+}
+
+/// Típusváltó vagy ismeretlen láncszem után nincs biztos él a gyökér-modellre.
+#[test]
+fn a_type_changing_link_ends_the_root_type() {
+    for chain in [
+        "Book::all()",
+        "Book::get()",
+        "Book::pluck('id')",
+        "Book::count()",
+        "Book::query()->exists()",
+        "Book::query()->value('title')",
+        "Book::query()->sum('n')",
+        "Book::max('n')",
+        "Book::min('n')",
+        "Book::avg('n')",
+        "Book::paginate()",
+        "Book::simplePaginate()",
+        "Book::cursorPaginate()",
+        "Book::query()->chunk(10, $cb)",
+        "Book::query()->lazy()",
+        "Book::cursor()",
+        "Book::factory()->createMany(2)",
+        "Book::factory()->makeMany(2)",
+        "Book::query()->first()->toArray()",
+        "Book::find(1)->toJson()",
+        "Book::where('a', 1)->get()->map($cb)",
+        "Book::all()->each($cb)",
+        "Book::all()->filter()",
+        "Book::all()->keyBy('id')",
+        "Book::all()->groupBy('id')",
+        "Book::query()->get()->collect()",
+        "Book::factory(3)->create()",
+        "Book::factory()->count(3)->make()",
+        "Book::factory()->times(2)->create()",
+        "Book::find([1, 2])",
+        "Book::query()->findOrFail([1, 2])",
+        "Book::query()->totals()",
+        "Book::query()->first()->author()",
+        "Book::query()->first()->shelves()->first()",
+        "(new Book())->shelf()",
+        "Book::factory()->state(['a' => 1])",
+    ] {
+        assert_eq!(assigned(chain), vec![unresolved()], "{chain}");
+    }
+}
+
+/// A modellt / építőt bizonyítottan megtartó láncok típusa marad.
+#[test]
+fn a_model_keeping_chain_stays_typed() {
+    for chain in [
+        "Book::find(1)",
+        "Book::find($id)",
+        "Book::findOrFail($id)",
+        "Book::first()",
+        "Book::firstOrFail()",
+        "Book::firstOrCreate(['a' => 1])",
+        "Book::firstOrNew(['a' => 1])",
+        "Book::updateOrCreate(['a' => 1])",
+        "Book::create(['a' => 1])",
+        "Book::make(['a' => 1])",
+        "Book::query()->sole()",
+        "Book::factory()->create()",
+        "Book::factory()->make()",
+        "Book::factory()->published()->create()",
+        "Book::factory(3)->createOne()",
+        "Book::query()",
+        "Book::where('a', 1)->with('b')->latest()->first()",
+        "Book::orderBy('a')->whereNotNull('b')->lockForUpdate()->firstOrFail()",
+        "Book::query()->accessible()->findOrFail($id)",
+        "Book::accessible()->latest()->first()",
+        "Book::find(1)->fresh()",
+        "new Book()",
+    ] {
+        assert_eq!(assigned(chain), vec![COVER.to_string()], "{chain}");
+    }
+}
+
+/// Saját magából továbbfűzött építő megtartja a típust; a `get()` után már nem.
+#[test]
+fn a_self_reassigned_builder_keeps_its_type_until_a_type_changing_link() {
+    let src = "class C { function f() {\n  $q = Book::query();\n  $q = $q->where('a', 1)->visible();\n  $q->coverUrl();\n  $q = $q->get();\n  $q->coverUrl();\n} }\n";
+    assert_eq!(cover(src), vec![COVER.to_string(), unresolved()]);
+}
+
+const SERVICE: &str = "<?php\nnamespace App\\Support;\n\nuse App\\Models\\Book;\nuse App\\Models\\Order;\n\ntrait Selfish {\n  function me(): self { return $this; }\n}\nclass Svc {\n  use Selfish;\n  function make(): Book {}\n  function maybe(): ?Book {}\n  /** @return Book */\n  function documented() {}\n  function order(): Order {}\n  function either(): Book|Order {}\n  function itself(): static { return $this; }\n}\n";
+
+const HELPERS: &str = "<?php\nnamespace App\\Support;\n\nuse App\\Models\\Book;\n\nif (!function_exists('create_book')) {\n  function create_book(): Book {}\n}\nfunction twice(): Book {}\n";
+
+const OTHER_HELPERS: &str =
+    "<?php\nnamespace App\\Support;\n\nuse App\\Models\\Order;\n\nfunction twice(): Order {}\n";
+
+/// A hívó törzsében a `name` hívások végső célja a visszatérési típusok feloldása után (`-`: feloldatlan).
+fn linked(body: &str, name: &str) -> Vec<String> {
+    let caller = format!(
+        "<?php\nnamespace App\\Http;\n\nuse App\\Support\\Svc;\nuse function App\\Support\\create_book;\nuse function App\\Support\\twice;\n\nclass C {{ function f(Svc $svc, $flag) {{\n{body}\n}} }}\n"
+    );
+    let graphs: Vec<(&str, FileGraph)> = [
+        ("caller.php", caller.as_str()),
+        ("svc.php", SERVICE),
+        ("helpers.php", HELPERS),
+        ("other.php", OTHER_HELPERS),
+    ]
+    .into_iter()
+    .map(|(path, src)| {
+        let analyzed = PhpBackend::with_defaults().analyze_source(path, src.as_bytes());
+        (path, analyzed.graph)
+    })
+    .collect();
+    let records: Vec<(&str, &FileGraph)> = graphs.iter().map(|(p, g)| (*p, g)).collect();
+    let returns = ReturnTable::build(&records);
+    let hierarchy = TypeHierarchy::from_graphs(records.iter().map(|(_, g)| *g));
+    graphs[0]
+        .1
+        .calls
+        .iter()
+        .filter(|c| c.target == name)
+        .map(|c| {
+            c.resolved
+                .clone()
+                .or_else(|| returns.chain_target(&hierarchy, c))
+                .unwrap_or_else(unresolved)
+        })
+        .collect()
+}
+
+#[test]
+fn declared_returns_reach_the_assigned_variable() {
+    for body in [
+        "$b = $svc->make(); $b->coverUrl();",
+        "$b = $svc->maybe(); $b->coverUrl();",
+        "$b = $svc->documented(); $b->coverUrl();",
+        "$s = $svc->itself(); $b = $s->make(); $b->coverUrl();",
+        "$s = $svc->me(); $b = $s->make(); $b->coverUrl();",
+        "$b = create_book(); $b->coverUrl();",
+        "create_book()->coverUrl();",
+        "$b = \\App\\Support\\create_book(); $b?->coverUrl();",
+        "$b = $svc->order(); $b = $svc->make(); $b->coverUrl();",
+        "if ($flag) { $b = $svc->make(); } else { $b = $svc->make(); } $b->coverUrl();",
+        "$b = null; if ($flag) { $b = $svc->make(); } $b->coverUrl();",
+        "$b = $svc->make(); $g = fn () => $b->coverUrl();",
+        "$b = $svc->make(); $g = function () use ($b) { $b->coverUrl(); };",
+        "$b = $svc->make(); $g = function () { $b = 1; }; $b->coverUrl();",
+    ] {
+        assert_eq!(linked(body, "coverUrl"), vec![COVER.to_string()], "{body}");
+    }
+}
+
+#[test]
+fn an_uncertain_variable_type_stays_unresolved() {
+    for body in [
+        "$b = $svc->either(); $b->coverUrl();",
+        "$b = $svc->unknown(); $b->coverUrl();",
+        "$b = twice(); $b->coverUrl();",
+        "$b = $svc->make(); $b = $flag; $b->coverUrl();",
+        "$b = $svc->make(); if ($flag) { $b = $svc->order(); } $b->coverUrl();",
+        "if ($flag) { $b = $svc->make(); } else { $b = $svc->order(); } $b->coverUrl();",
+        "$b = $flag; foreach ($flag as $f) { $b = $svc->make(); } $b->coverUrl();",
+        "$b = $svc->make(); $g = function () { $b->coverUrl(); };",
+    ] {
+        assert_eq!(linked(body, "coverUrl"), vec![unresolved()], "{body}");
+    }
+}
+
+/// A változóban tartott lánc a `from`-ba kerül: a fogadó (`on`) a változó marad.
+#[test]
+fn a_returned_value_keeps_the_variable_receiver() {
+    let all =
+        calls("class C { function f($svc) {\n  $b = create_book();\n  $b->coverUrl();\n} }\n");
+    let call = all.iter().find(|c| c.target == "coverUrl").unwrap();
+    assert_eq!(call.on.as_deref(), Some("$b"));
+    assert_eq!(
+        call.deferred_chain(),
+        Some("@fn::App\\Http\\create_book,create_book")
+    );
+    assert!(call.chain_ref().is_none() && call.package_source().is_none());
 }

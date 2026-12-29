@@ -104,7 +104,7 @@ impl<'a> SymbolRef<'a> {
         if call.is_dynamic() {
             return None;
         }
-        if let Some(spec) = call.from.as_deref() {
+        if let Some(spec) = call.package_source() {
             // egy ref / computed `.value`-ján át hívott metódus a saját adaté (`computed(…).value.pages.filter`),
             // nem a csomag API-ja
             if call
