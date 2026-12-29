@@ -72,7 +72,7 @@ fn strings_skip_test_files_with_a_count_line_unless_asked() {
     assert!(out.contains("src/lib.rs"), "{out}");
     assert!(!out.contains("tests/t.rs"), "{out}");
     assert!(
-        out.contains("(tests: 1 hits in 1 files — add --tests)"),
+        out.contains("(tests: 1 hit in 1 file — add --tests)"),
         "{out}"
     );
     let out = project.run(&["show", "--strings", "policy", "--tests"]);
@@ -173,9 +173,9 @@ fn the_layout_view_lists_folders_to_a_depth_with_counts() {
     ]);
     let out = project.run(&["show", "docs", "--format", "layout", "--depth", "1"]);
     // a saját és az összes szám külön: `1 files (+3 in sub/)`
-    assert!(out.contains("docs/  1 files (+3 in sub/) — a.rs"), "{out}");
+    assert!(out.contains("docs/  1 file (+3 in sub/) — a.rs"), "{out}");
     assert!(
-        out.contains("docs/sub/  1 files (+2 in deep/) — b.rs"),
+        out.contains("docs/sub/  1 file (+2 in deep/) — b.rs"),
         "{out}"
     );
     // a mélyebb fájlok nevei nem szerepelnek
@@ -535,4 +535,78 @@ fn config_and_env_keys_work_without_a_config_file_and_locate_names_the_closest_n
         out.contains("not indexed (non-code file): ./phpunit.xml.dist (closest name)"),
         "{out}"
     );
+}
+
+#[test]
+fn a_project_facade_resolves_through_its_accessor_and_the_container_binding() {
+    let project = Project::files(&[
+        (
+            "app/Contracts/LicenseContract.php",
+            "<?php\nnamespace App\\Contracts;\n\ninterface LicenseContract\n{\n    public function isPlus(): bool;\n}\n",
+        ),
+        (
+            "app/Services/LicenseService.php",
+            "<?php\nnamespace App\\Services;\n\nuse App\\Contracts\\LicenseContract;\n\nclass LicenseService implements LicenseContract\n{\n    public function isPlus(): bool\n    {\n        return true;\n    }\n}\n",
+        ),
+        (
+            "app/Services/BillingService.php",
+            "<?php\nnamespace App\\Services;\n\nclass BillingService\n{\n    public function charge(): void\n    {\n    }\n}\n",
+        ),
+        (
+            "app/Facades/License.php",
+            "<?php\nnamespace App\\Facades;\n\nuse Illuminate\\Support\\Facades\\Facade;\n\nclass License extends Facade\n{\n    protected static function getFacadeAccessor(): string\n    {\n        return 'License';\n    }\n}\n",
+        ),
+        (
+            "app/Facades/Billing.php",
+            "<?php\nnamespace App\\Facades;\n\nuse App\\Services\\BillingService;\nuse Illuminate\\Support\\Facades\\Facade;\n\nclass Billing extends Facade\n{\n    protected static function getFacadeAccessor(): string\n    {\n        return BillingService::class;\n    }\n}\n",
+        ),
+        (
+            "app/Providers/LicenseServiceProvider.php",
+            "<?php\nnamespace App\\Providers;\n\nuse App\\Contracts\\LicenseContract;\nuse App\\Services\\LicenseService;\nuse Illuminate\\Support\\ServiceProvider;\n\nclass LicenseServiceProvider extends ServiceProvider\n{\n    public function register(): void\n    {\n        $this->app->bind(LicenseContract::class, LicenseService::class);\n        app()->scoped('License', static fn (): LicenseContract => app(LicenseContract::class));\n    }\n}\n",
+        ),
+        (
+            "app/Console/Check.php",
+            "<?php\nnamespace App\\Console;\n\nuse App\\Facades\\Billing;\nuse App\\Facades\\License;\n\nclass Check\n{\n    public function handle(): void\n    {\n        License::isPlus();\n        Billing::charge();\n    }\n}\n",
+        ),
+    ]);
+    // a sztring-kulcsú akcesszor: az interfész és (a bekötésen át) a megvalósítás hívója, bizonytalanként
+    for def in [
+        "app/Contracts/LicenseContract.php::isPlus",
+        "app/Services/LicenseService.php::isPlus",
+    ] {
+        let out = project.run(&["callers", def]);
+        assert!(out.contains("Check::handle()"), "{def}\n{out}");
+    }
+    // az osztály-konstans akcesszor biztos hívót ad
+    let out = project.run(&["callers", "app/Services/BillingService.php::charge"]);
+    assert!(out.contains("Check::handle()"), "{out}");
+    assert!(!out.contains("== uncertain"), "{out}");
+}
+
+#[test]
+fn uses_skips_test_files_with_a_count_line_unless_asked() {
+    let project = Project::files(&[
+        (
+            "src/api.js",
+            "export function fetchThing() {\n  return 1\n}\n",
+        ),
+        (
+            "src/page.js",
+            "import { fetchThing } from './api'\n\nexport function show() {\n  return fetchThing()\n}\n",
+        ),
+        (
+            "tests/page.test.js",
+            "import { fetchThing } from '../src/api'\n\nit('works', () => {\n  fetchThing()\n})\n",
+        ),
+    ]);
+    let out = project.run(&["show", "--uses", "fetchThing"]);
+    assert!(out.contains("src/page.js"), "{out}");
+    assert!(!out.contains("tests/page.test.js"), "{out}");
+    assert!(
+        out.contains("in 1 file — add --tests)") && out.contains("(tests: "),
+        "{out}"
+    );
+    let out = project.run(&["show", "--uses", "fetchThing", "--tests"]);
+    assert!(out.contains("tests/page.test.js"), "{out}");
+    assert!(!out.contains("(tests:"), "{out}");
 }

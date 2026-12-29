@@ -371,6 +371,7 @@ pub enum CliArgs {
         path: Option<PathBuf>,
         project: Option<PathBuf>,
         full: bool,
+        tests: bool,
     },
     /// `impact [--diff [<tartomány>|-]] [--staged] [--depth N] [--compact] [--format json]`: mit érint a jelenlegi
     /// változtatás (`crate::impact`); `project`: alias vagy gyökér-út.
@@ -643,6 +644,7 @@ impl CliArgs {
                 path: opts.paths.into_iter().next(),
                 project: opts.project,
                 full: opts.full,
+                tests: opts.tests,
             });
         }
         if opts.paths.is_empty() {

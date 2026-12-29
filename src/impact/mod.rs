@@ -410,10 +410,20 @@ fn analyse(
             // a változott tesztfájl többi metódusa nem „tesztje” (egy tesztosztály nem a saját tesztje) — de maga a
             // változott teszt (metódus vagy Pest-closure) igen: azt kell futtatni
             if crate::locate::rank::is_test_path(&file.path) {
-                tests.retain(|test| {
-                    test.file != file.path
-                        || (test.name == touched.name && test.container == touched.container)
-                });
+                // a tesztosztály életciklus-/segéd-metódusának (setUp, adatszolgáltató) tesztjei az osztály saját tesztjei
+                if let Some(own) = own_class_tests(file_graph, &file.path, &touched) {
+                    tests = own;
+                } else {
+                    tests.retain(|test| {
+                        test.file != file.path
+                            || (test.name == touched.name && test.container == touched.container)
+                    });
+                }
+            } else if let Some(spec) = sibling_spec(root, &file.path) {
+                // a komponens saját tesztje (`Foo.vue` ↔ `Foo.spec.ts`): biztos, a név szerinti találgatás nélkül
+                if !tests.iter().any(|test| test.file == spec) {
+                    tests.insert(0, spec_caller(spec));
+                }
             }
             spaces
                 .entry(file.path.clone())
@@ -520,6 +530,91 @@ fn nodes_by_file(
     out
 }
 
+/// A tesztosztály nem-teszt metódusa (`setUp`, `tearDown`, adatszolgáltató, segéd): az osztály saját tesztmetódusai.
+/// `None`, ha a változott szimbólum maga teszt, nem osztály-metódus, vagy nincs ilyen teszt (marad a hívók szerinti lista).
+fn own_class_tests(
+    graph: &crate::model::FileGraph,
+    file: &str,
+    touched: &Touched,
+) -> Option<Vec<Caller>> {
+    let class = touched.container.as_deref()?;
+    if touched.kind != Kind::Method || crate::model::is_closure_name(&touched.name) {
+        return None;
+    }
+    let is_test = |name: &str| {
+        name.to_ascii_lowercase().starts_with("test")
+            || graph
+                .attributes_named("method", Some(class), name)
+                .iter()
+                .any(crate::model::is_test_attribute)
+    };
+    if is_test(&touched.name) {
+        return None;
+    }
+    let mut tests: Vec<Caller> = Vec::new();
+    for method in &graph.methods {
+        if method.container.as_deref() != Some(class)
+            || !is_test(&method.name)
+            || tests.iter().any(|seen| seen.name == method.name)
+        {
+            continue;
+        }
+        tests.push(Caller {
+            file: file.to_owned(),
+            container: Some(class.to_owned()),
+            name: method.name.clone(),
+            line: method.line,
+            level: 1,
+            uncertain: false,
+            fqn: String::new(),
+            reference: false,
+            attributes: Vec::new(),
+            label: None,
+        });
+    }
+    (!tests.is_empty()).then_some(tests)
+}
+
+/// A komponensfájl (`Foo.vue`, `.svelte`, `.tsx`, `.jsx`) saját tesztfájlja: `Foo.spec.ts|test.ts|spec.js|…` ugyanabban a
+/// mappában vagy a `__tests__`-ben.
+fn sibling_spec(root: &Path, file: &str) -> Option<String> {
+    let path = Path::new(file);
+    if !matches!(
+        path.extension()?.to_str()?,
+        "vue" | "svelte" | "tsx" | "jsx"
+    ) {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?;
+    let dir = path.parent().unwrap_or_else(|| Path::new(""));
+    for base in [dir.to_path_buf(), dir.join("__tests__")] {
+        for kind in ["spec", "test"] {
+            for ext in ["ts", "js", "tsx", "jsx"] {
+                let candidate = base.join(format!("{stem}.{kind}.{ext}"));
+                if root.join(&candidate).is_file() {
+                    return Some(candidate.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// A komponens tesztfájlja fájl-szintű (`__top__`), biztos tesztként.
+fn spec_caller(file: String) -> Caller {
+    Caller {
+        file,
+        container: None,
+        name: "__top__".to_owned(),
+        line: 1,
+        level: 1,
+        uncertain: false,
+        fqn: String::new(),
+        reference: false,
+        attributes: Vec::new(),
+        label: None,
+    }
+}
 /// The call-graph nodes of a changed symbol: the method (by name, starting in its span), every method of a class
 /// (starting in its span); file-level code has none.
 fn sources_of(calls: &CallGraph, nodes: &[NodeId], touched: &Touched) -> Vec<NodeId> {

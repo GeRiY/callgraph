@@ -86,7 +86,7 @@ fn the_layout_view_rolls_up_a_folder_without_own_files() {
         out.contains("app/Http/  3 files in 3 subfolders: Controllers/, Middleware/, Requests/"),
         "{out}"
     );
-    assert!(out.contains("app/  1 files (+3 in Http/) — z.rs"), "{out}");
+    assert!(out.contains("app/  1 file (+3 in Http/) — z.rs"), "{out}");
 }
 
 #[test]

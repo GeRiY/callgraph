@@ -258,3 +258,34 @@ fn a_php_receiver_typed_as_another_class_is_not_a_name_only_caller() {
     let lines: Vec<u32> = rows.iter().map(|row| row.line).collect();
     assert_eq!(lines, vec![8], "{rows:?}");
 }
+
+#[test]
+fn a_php_call_on_a_collection_chain_is_not_a_name_only_caller() {
+    use crate::lang::php::PhpBackend;
+    let php = |path: &str, text: &str| {
+        PhpBackend::with_defaults()
+            .analyze_source(path, text.as_bytes())
+            .graph
+    };
+    let resource = php(
+        "/p/app/SongResource.php",
+        "<?php\nnamespace App;\nclass SongResource {\n    public function toArray($r) {}\n}\n",
+    );
+    let user = php(
+        "/p/app/Helper.php",
+        "<?php\nnamespace App;\nclass Helper {\n    public function ids($songs) {\n        return $songs->pluck('id')->toArray();\n    }\n    public function other($x) {\n        return $x->toArray();\n    }\n}\n",
+    );
+    let index = CallerIndex::build([
+        ("/p/app/SongResource.php", &resource),
+        ("/p/app/Helper.php", &user),
+    ]);
+    let rows = index.name_matches_of(
+        r"(?-i)(^|\W)SongResource::toArray$",
+        "toArray",
+        "/p/app/SongResource.php",
+        &[],
+    );
+    // a `->pluck(…)->toArray()` gyűjteményen hívott; a `$x->toArray()` ismeretlen fogadójú: csak az utóbbi jelölt
+    let lines: Vec<u32> = rows.iter().map(|row| row.line).collect();
+    assert_eq!(lines, vec![8], "{rows:?}");
+}

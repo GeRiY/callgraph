@@ -383,7 +383,12 @@ pub(crate) fn layout(rows: &[QueryResult], lang: Lang, depth: usize, max: usize)
         };
         let n = dir.direct.len();
         if n > 0 {
-            write!(out, "  {n} {files_word}").unwrap();
+            let word = if n == 1 && matches!(lang, Lang::En) {
+                "file"
+            } else {
+                files_word
+            };
+            write!(out, "  {n} {word}").unwrap();
             if below > 0 {
                 let into = if kids.len() <= 2 {
                     list.clone()
@@ -400,9 +405,13 @@ pub(crate) fn layout(rows: &[QueryResult], lang: Lang, depth: usize, max: usize)
             }
         } else if below > 0 {
             let k = kids.len();
+            let (files_en, subs_en) = (
+                if below == 1 { "file" } else { "files" },
+                if k == 1 { "subfolder" } else { "subfolders" },
+            );
             let line = crate::tfl!(
                 lang,
-                "{below} files in {k} subfolders: {list}",
+                "{below} {files_en} in {k} {subs_en}: {list}",
                 "{below} fájl {k} almappában: {list}"
             );
             write!(out, "  {line}").unwrap();

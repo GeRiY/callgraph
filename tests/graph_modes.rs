@@ -1471,6 +1471,25 @@ fn p7_the_path_ends_with_what_the_target_does() {
 }
 
 #[test]
+fn p7_an_effect_kind_held_by_the_start_is_listed_in_the_connect_tree() {
+    let project = orders();
+    let out = project.trace(&[
+        "OrderController::store",
+        "--to",
+        "Gateway::charge",
+        "--to",
+        "mail",
+    ]);
+    // a fejléc szimbólum-száma = a fa + a felsorolt (a `mail` hordozója a gyökér: külön sor)
+    assert!(out.starts_with("connect 3 symbols · "), "{out}");
+    assert!(out.contains("→ Gateway::charge"), "{out}");
+    assert!(
+        out.lines().any(|l| l.starts_with("⇒ mail ")),
+        "the effect holder's call is listed:\n{out}"
+    );
+    assert!(!out.contains("missing"), "{out}");
+}
+#[test]
 fn p7_an_effect_kind_as_the_target_gives_the_path_to_the_effect_call_site() {
     let project = orders();
     let out = project.trace(&["route::orders.store", "--to", "http"]);

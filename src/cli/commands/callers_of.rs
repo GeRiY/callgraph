@@ -1489,11 +1489,17 @@ fn name_only_sections(view: &View<'_>, out: &mut String) {
                 out.push_str(line);
                 out.push('\n');
             }
-            let more = total - UNCERTAIN_LINES;
+            // a rejtett hívók száma (a hívó-fejlécek: két szóköz behúzás), nem a soroké
+            let more = section
+                .lines()
+                .skip(UNCERTAIN_LINES)
+                .filter(|line| line.starts_with("  ") && !line.starts_with("   "))
+                .count()
+                .max(1);
             out.push_str(&tfl!(
                 view.lang,
-                "  … +{more} more lines (--full)\n",
-                "  … +{more} további sor (--full)\n"
+                "  … +{more} more callers (--full)\n",
+                "  … +{more} további hívó (--full)\n"
             ));
         }
     }

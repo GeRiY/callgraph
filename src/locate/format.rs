@@ -73,8 +73,8 @@ impl Report<'_> {
         }
         if self.no_code_match() {
             out.push_str(crate::t!(
-                "⚠ no code match: every file below matches only UI text or translation strings\n",
-                "⚠ nincs kódtalálat: az alábbi fájlok csak felületi szövegre vagy fordítási stringre illeszkednek\n"
+                "⚠ no code match: every file below matches only string literals / UI text\n",
+                "⚠ nincs kódtalálat: az alábbi fájlok csak string-literálra vagy felületi szövegre illeszkednek\n"
             ));
         }
         if self.ui_text_only() {

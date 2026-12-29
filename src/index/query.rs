@@ -76,6 +76,9 @@ pub(super) struct Edge {
     /// PHP: a `$this->prop->m()` fogadó property-jének deklarált osztálya (utolsó névszegmens, kisbetűvel): ha nem a
     /// keresett típus családja, a hívás nem jelölt a név szerinti (`?`) egyezések közt.
     receiver_type: Option<Box<str>>,
+    /// PHP: a hívás fogadója egy kifejezés (`<expr>`), és a hívón belül, néhány sorral előtte gyűjtemény- / builder-metódus
+    /// hívás áll (`->pluck('id')->toArray()`): a fogadó gyűjtemény vagy builder, nem a keresett projekt-típus.
+    after_builder: bool,
     /// A hívó sorszáma: az egymást követő, azonos hívójú (fájl, konténer, hívó, kulcs, típus) élek közös száma.
     /// Azonos szám ⇒ azonos hívó, így a hívó szülő-élei (a `callbacks` kivételével) csak ettől függnek. Ugyanannak
     /// a hívónak nem szomszédos élei kaphatnak más számot: az csak kevesebb megosztás, nem hiba.
@@ -253,6 +256,72 @@ fn caller_id(row: &CallerRow) -> String {
     )
 }
 
+/// Gyűjtemény- / lekérdezés-építő metódusnevek: az ezek eredményén hívott név szerinti (`?`) jelölt nem projekt-metódus.
+fn builder_name(target: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "pluck",
+        "map",
+        "filter",
+        "collect",
+        "get",
+        "all",
+        "tobase",
+        "values",
+        "keys",
+        "where",
+        "wherein",
+        "select",
+        "first",
+        "flatten",
+        "unique",
+        "sort",
+        "sortby",
+        "merge",
+        "reject",
+        "take",
+        "only",
+        "except",
+        "groupby",
+        "mapwithkeys",
+        "flatmap",
+        "reverse",
+        "slice",
+        "chunk",
+        "pipe",
+        "tap",
+        "tocollection",
+        "orderby",
+        "latest",
+        "with",
+        "push",
+        "concat",
+        "diff",
+        "intersect",
+        "zip",
+        "sum",
+        "count",
+        "reduce",
+        "each",
+        "search",
+        "pop",
+        "shift",
+        "skip",
+        "when",
+        "unless",
+        "fresh",
+        "load",
+        "paginate",
+        "cursor",
+        "limit",
+        "wherehas",
+    ];
+    let last = target
+        .rsplit(['.', ':', '>'])
+        .next()
+        .unwrap_or(target)
+        .to_ascii_lowercase();
+    NAMES.contains(&last.as_str())
+}
 impl CallerIndex {
     /// A hívó-index a fájlok gráfjaiból (út, gráf). Az élek a megadott fájl-sorrendben követik egymást — a kimenet
     /// holtversenyei (azonos fájl és sor) ezt a sorrendet követik, ezért a hívó a bejárás sorrendjét adja.
@@ -280,8 +349,28 @@ impl CallerIndex {
         let mut edges = Vec::new();
         for &(path, graph) in &records {
             let namespace = graph.namespace.as_deref().unwrap_or("");
+            // PHP: a kifejezésen hívott metódusok előtti builder-hívások (hívó, sor) — az `after_builder` jelöléshez
+            let builders: Vec<(&Option<String>, &Option<String>, u32)> = if path.ends_with(".php") {
+                graph
+                    .calls
+                    .iter()
+                    .filter(|call| builder_name(&call.target))
+                    .map(|call| (&call.container, &call.caller, call.line))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             for call in &graph.calls {
                 let caller = call.caller.clone().unwrap_or_else(|| "__top__".to_string());
+                let after_builder = call.resolved.is_none()
+                    && call.on.as_deref() == Some("<expr>")
+                    && !builder_name(&call.target)
+                    && builders.iter().any(|(container, who, line)| {
+                        *container == &call.container
+                            && *who == &call.caller
+                            && *line <= call.line
+                            && call.line - *line <= 3
+                    });
                 let mut unsure = false;
                 // Swift: a másik fájlban elakadt fogadó-lánc (`Store::session.user`) feloldása a property-típusokon át
                 let chained = (call.resolved.is_none() && path.ends_with(".swift"))
@@ -322,6 +411,17 @@ impl CallerIndex {
                         path.ends_with(".php")
                             .then(|| wiring.scope_target(path, call))
                             .flatten()
+                    })
+                    .or_else(|| {
+                        // PHP: a projekt saját homlokzata (`License::isPlus()`): a `getFacadeAccessor` mögötti osztály
+                        // metódusa; a sztring-kulcsú akcesszor csak találgatás (`?`)
+                        let called = call.resolved.as_deref().unwrap_or(&call.target);
+                        let (target, certain) = path
+                            .ends_with(".php")
+                            .then(|| wiring.facade_target(called))
+                            .flatten()?;
+                        unsure |= !certain;
+                        Some(target)
                     });
                 // Python: `self.m()` / `cls.m()` a saját osztály `m` metódusa (örökölt is lehet: a hierarchia köti)
                 let own_python = (chained.is_none() && call.resolved.is_none())
@@ -385,6 +485,7 @@ impl CallerIndex {
                     receiver_type: (call.resolved.is_none() && path.ends_with(".php"))
                         .then(|| property_receiver_type(graph, call, &inherited, &hierarchy))
                         .flatten(),
+                    after_builder,
                     group: 0,
                 });
             }
@@ -429,6 +530,7 @@ impl CallerIndex {
                 form: CallForm::Unknown,
                 receiver: None,
                 receiver_type: None,
+                after_builder: false,
                 group: 0,
             });
         }
@@ -842,6 +944,7 @@ impl CallerIndex {
                 by_name(edge)
                     && edge.wire.is_none()
                     && !super::uncertain::framework_chain(edge.receiver.as_deref())
+                    && !edge.after_builder
                     && same_family(&edge.row.file, file)
                     && !own_elsewhere(edge)
                     && self.shapes.allows(&anchor, &edge.row.file, name, edge.form)
@@ -953,7 +1056,9 @@ impl CallerIndex {
             .iter()
             .enumerate()
             .filter(|(_, edge)| {
-                (direct(edge) || uncertain_match(&matcher, &edge.row.target)) && shaped(edge)
+                (direct(edge) || uncertain_match(&matcher, &edge.row.target))
+                    && shaped(edge)
+                    && !(edge.after_builder && is_uncertain(&edge.row.target))
             })
             .map(|(at, edge)| Hit {
                 at: index_of(at),

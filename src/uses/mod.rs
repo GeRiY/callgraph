@@ -288,6 +288,11 @@ fn same_name_note(class: &str, found: &crate::field::access::Access) -> Option<S
 
 /// A `root` projektben a `scope` (fájl vagy mappa) alatti érintések listája; mindig rövid szöveg.
 pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String {
+    run_with(root, scope, input, full, true)
+}
+
+/// A `run`, de a `tests: false` a tesztfájlok érintéseit elrejti (egy számláló sor jelzi; `--tests` / `--full`: mind).
+pub(crate) fn run_with(root: &Path, scope: &Path, input: &str, full: bool, tests: bool) -> String {
     let _timing = crate::timing::span("uses");
     // `--x`: CSS egyedi tulajdonság (mint a `--strings --x`), nem név
     if input.trim().starts_with("--") {
@@ -330,7 +335,7 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
             (a.kind, &a.file, a.line, a.unsure).cmp(&(b.kind, &b.file, b.line, b.unsure))
         });
         items.dedup_by(|b, a| a.kind == b.kind && a.file == b.file && a.line == b.line);
-        note.unwrap_or_default() + &render::render(input.trim(), &items, full, php_files)
+        note.unwrap_or_default() + &render::render(input.trim(), &items, full, php_files, tests)
     };
     // egy fájl útja (`src/comp/Card.vue`): ki importálja / regisztrálja / rendereli
     let file_input = input.trim();
@@ -429,7 +434,7 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
                 if !others.class_known {
                     // PHP-fájl nélküli projekt / hatókör: nem a PHP-s „nincs ilyen osztály”, hanem az általános válasz
                     if !php_files {
-                        return render::render(input.trim(), &[], full, php_files);
+                        return render::render(input.trim(), &[], full, php_files, tests);
                     }
                     return unknown_key.unwrap_or_else(|| access::not_found(&found, class, name));
                 }
@@ -508,7 +513,7 @@ pub(crate) fn run(root: &Path, scope: &Path, input: &str, full: bool) -> String 
     items.retain(|item| {
         item.kind != Kind::Key || !accessed.contains(&(item.file.clone(), item.line))
     });
-    let text = render::render(input.trim(), &items, full, php_files);
+    let text = render::render(input.trim(), &items, full, php_files, tests);
     match note {
         Some(note) => note + &text,
         None => text,

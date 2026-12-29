@@ -1,7 +1,7 @@
 //! The `impact` output: text (the L1 style: `root:` first line, no tips, no padding, no blank lines), `--compact`
 //! (one line per changed symbol) and `--format json`; text above the 400-line cap falls back to the compact form.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use serde_json::{Value, json};
@@ -181,11 +181,12 @@ fn generic_name(name: &str) -> bool {
 }
 
 /// The tests of a symbol for the text: name-only (`?`) matches on generic names are dropped (counted in the
-/// second value).
-fn text_tests(tests: &[Caller]) -> (Vec<&Caller>, usize) {
+/// second value) — a generic test name, or a generic changed symbol (Vue `setup`): the name says nothing.
+fn text_tests<'a>(tests: &'a [Caller], symbol: &str) -> (Vec<&'a Caller>, usize) {
+    let generic_symbol = generic_name(symbol);
     let (kept, dropped): (Vec<&Caller>, Vec<&Caller>) = tests
         .iter()
-        .partition(|test| !(test.uncertain && generic_name(&test.name)));
+        .partition(|test| !(test.uncertain && (generic_symbol || generic_name(&test.name))));
     (kept, dropped.len())
 }
 
@@ -258,7 +259,12 @@ fn routes_text(routes: &[RouteFact], indent: &str, out: &mut String) {
     }
 }
 
-fn symbol_text(symbol: &SymbolReport, seen_tests: &mut Option<String>, out: &mut String) {
+fn symbol_text(
+    symbol: &SymbolReport,
+    closures: usize,
+    seen_tests: &mut Option<String>,
+    out: &mut String,
+) {
     let touched = &symbol.touched;
     let mut head = vec![touched.label()];
     if !touched.span().is_empty() {
@@ -267,6 +273,9 @@ fn symbol_text(symbol: &SymbolReport, seen_tests: &mut Option<String>, out: &mut
     let changed = touched.changed_text();
     if !changed.is_empty() {
         head.push(format!("({changed})"));
+    }
+    if closures > 0 {
+        head.push(crate::tf!("+{closures} closures", "+{closures} closure"));
     }
     let _ = writeln!(out, "  {}", head.join("  "));
     if touched.kind == Kind::File {
@@ -316,7 +325,7 @@ fn symbol_text(symbol: &SymbolReport, seen_tests: &mut Option<String>, out: &mut
             let _ = writeln!(out, "    depth {level}: {}", capped(&items, MAX_LIST));
         }
     }
-    let (tests, name_only) = text_tests(&symbol.tests);
+    let (tests, name_only) = text_tests(&symbol.tests, &touched.name);
     if !tests.is_empty() || name_only > 0 {
         let items: Vec<String> = tests.iter().map(|test| test.who_in_file()).collect();
         // az azonos tesztlistát fájlonként egyszer írjuk ki
@@ -433,8 +442,36 @@ fn text(report: &Report) -> String {
         if let Some(line) = together_text(file) {
             let _ = writeln!(out, "  {line}");
         }
-        for symbol in &file.symbols {
-            symbol_text(symbol, &mut seen_tests, &mut out);
+        // a változott metódus closure-jai a metódus bejegyzésébe olvadnak (`+7 closures`), a JSON alakja változatlan
+        let parents: HashSet<(Option<&str>, &str)> = file
+            .symbols
+            .iter()
+            .filter(|s| !crate::model::is_closure_name(&s.touched.name))
+            .map(|s| (s.touched.container.as_deref(), s.touched.name.as_str()))
+            .collect();
+        let mut folded: HashMap<(Option<&str>, &str), usize> = HashMap::new();
+        let mut skipped: HashSet<usize> = HashSet::new();
+        for (at, symbol) in file.symbols.iter().enumerate() {
+            let touched = &symbol.touched;
+            let Some(cut) = touched.name.rfind(".{closure@") else {
+                continue;
+            };
+            let key = (touched.container.as_deref(), &touched.name[..cut]);
+            if parents.contains(&key) {
+                *folded.entry(key).or_default() += 1;
+                skipped.insert(at);
+            }
+        }
+        for (at, symbol) in file.symbols.iter().enumerate() {
+            if skipped.contains(&at) {
+                continue;
+            }
+            let key = (
+                symbol.touched.container.as_deref(),
+                symbol.touched.name.as_str(),
+            );
+            let closures = folded.get(&key).copied().unwrap_or(0);
+            symbol_text(symbol, closures, &mut seen_tests, &mut out);
         }
     }
     run_text(report, &mut out);
@@ -836,8 +873,8 @@ mod tests {
         let report = sample();
         let symbol = &report.files[0].symbols[0];
         let (mut seen, mut out) = (None, String::new());
-        symbol_text(symbol, &mut seen, &mut out);
-        symbol_text(symbol, &mut seen, &mut out);
+        symbol_text(symbol, 0, &mut seen, &mut out);
+        symbol_text(symbol, 0, &mut seen, &mut out);
         assert_eq!(out.matches("(2):").count(), 1, "{out}");
         assert!(
             out.contains("same as above") || out.contains("mint fent"),
@@ -866,6 +903,44 @@ mod tests {
             value["files"][0]["symbols"][0]["tests"][3]["uncertain"],
             true
         );
+    }
+
+    #[test]
+    fn a_generic_changed_symbol_drops_its_name_only_tests() {
+        // Vue `setup()`: a `?` teszt rajta semmit nem mond; a biztos teszt marad, a JSON mindet tartja
+        let mut report = sample();
+        let symbol = &mut report.files[0].symbols[0];
+        symbol.touched.name = "setup".into();
+        symbol.tests = vec![
+            caller("src/Foo.spec.ts", "", "__top__", 1, 1, false),
+            caller("src/TestHarness.ts", "", "mountIt", 4, 1, true),
+        ];
+        let out = text(&report);
+        assert!(
+            out.contains("    tests (1): src/Foo.spec.ts: (file-level) · +1 name-only ?\n"),
+            "{out}"
+        );
+        let value: Value = serde_json::from_str(&to_json(&report)).unwrap();
+        assert_eq!(
+            value["files"][0]["symbols"][0]["tests"][1]["uncertain"],
+            true
+        );
+    }
+
+    #[test]
+    fn the_closures_of_a_changed_method_fold_into_its_entry() {
+        let mut report = sample();
+        for line in [10, 20] {
+            let mut closure = sample().files.remove(0).symbols.remove(0);
+            closure.touched.name = format!("destroy.{{closure@{line}}}");
+            report.files[0].symbols.push(closure);
+        }
+        let out = text(&report);
+        assert!(!out.contains("{closure@"), "{out}");
+        assert!(out.contains("+2 closures"), "{out}");
+        // a JSON alakja változatlan: minden szimbólum külön bejegyzés
+        let value: Value = serde_json::from_str(&to_json(&report)).unwrap();
+        assert_eq!(value["files"][0]["symbols"].as_array().unwrap().len(), 3);
     }
     fn en() -> Request {
         Request::default()

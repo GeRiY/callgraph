@@ -461,10 +461,10 @@ fn the_uncertain_section_is_capped_unless_full() {
     };
     let capped = show(false);
     let section = capped.split_once("== uncertain (?)").unwrap().1;
-    assert!(section.contains("more lines (--full)"), "{capped}");
+    assert!(section.contains("more callers (--full)"), "{capped}");
     assert_eq!(section.lines().count(), 1 + UNCERTAIN_LINES + 1, "{capped}");
     let all = show(true);
-    assert!(!all.contains("more lines"), "{all}");
+    assert!(!all.contains("more callers"), "{all}");
     assert!(all.contains("users::f19()"), "{all}");
 }
 

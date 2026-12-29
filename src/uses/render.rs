@@ -63,8 +63,23 @@ fn shown(kind: Kind, group: &[&Item], full: bool) -> Vec<bool> {
 }
 
 /// A kimenet; üres találatra egy sor.
-pub(super) fn render(input: &str, items: &[Item], full: bool, php: bool) -> String {
+pub(super) fn render(input: &str, items: &[Item], full: bool, php: bool, tests: bool) -> String {
     let lang = crate::i18n::lang();
+    // alapból a tesztfájlok érintései kimaradnak (egy számláló sor jelzi); `--full` / `--tests`: mind. Ha minden
+    // érintés tesztfájlban van, azok maradnak (a kérdező nyilván ott keres)
+    let (items, hidden): (Vec<Item>, Vec<Item>) = if tests
+        || items
+            .iter()
+            .all(|item| crate::locate::rank::is_test_path(&item.file))
+    {
+        (items.to_vec(), Vec::new())
+    } else {
+        items
+            .iter()
+            .cloned()
+            .partition(|item| !crate::locate::rank::is_test_path(&item.file))
+    };
+    let items = items.as_slice();
     if items.is_empty() {
         let kinds = "def, import, write, read, call, key, tpl";
         let langs = if php {
@@ -111,6 +126,21 @@ pub(super) fn render(input: &str, items: &[Item], full: bool, php: bool) -> Stri
             out.push('\n');
         }
         overflow(&mut out, &rest, lang);
+    }
+    if !hidden.is_empty() {
+        let n = hidden.len();
+        let files: std::collections::HashSet<&str> =
+            hidden.iter().map(|item| item.file.as_str()).collect();
+        let m = files.len();
+        let (hits_word, files_word) = (
+            if n == 1 { "hit" } else { "hits" },
+            if m == 1 { "file" } else { "files" },
+        );
+        out.push_str(&crate::tfl!(
+            lang,
+            "(tests: {n} {hits_word} in {m} {files_word} — add --tests)\n",
+            "(tesztek: {n} találat {m} fájlban — add --tests)\n"
+        ));
     }
     // csupasz névnél a lezáró sor: a „nincs több régi hivatkozás” ellenőrzés megbízhatóan olvasható
     let bare = !input.is_empty()

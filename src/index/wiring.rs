@@ -236,6 +236,15 @@ pub(crate) struct PhpWiring {
     /// Normalizált absztrakció-kulcs → a futásidőben választott bekötései (dinamikus, vagy több szolgáltatótól
     /// különböző konkrét osztállyal): a `bindings` indexei.
     runtime: HashMap<String, Vec<usize>>,
+    /// Normalizált projekt-homlokzat (`App\Facades\License`) → a `getFacadeAccessor` mögötti osztály.
+    facades: HashMap<String, FacadeTarget>,
+}
+
+/// Egy projekt-homlokzat célja: az akcesszor osztálya, biztos-e (osztály-konstans akcesszor), a homlokzat saját metódusai.
+struct FacadeTarget {
+    concrete: String,
+    certain: bool,
+    own: BTreeSet<String>,
 }
 
 impl PhpWiring {
@@ -258,6 +267,7 @@ impl PhpWiring {
         wiring.collect_wayfinder(records, &classes);
         wiring.collect_http(records, &classes);
         wiring.collect_bindings(&php, &|path| std::fs::read_to_string(path).ok());
+        wiring.collect_facades(&php, &|path| std::fs::read_to_string(path).ok());
         wiring
     }
 
@@ -425,6 +435,145 @@ impl PhpWiring {
         self.bound
             .iter()
             .map(|(key, &at)| (key.as_str(), &self.bindings[at]))
+    }
+
+    /// A projekt saját homlokzatán (`License::isPlus`) hívott metódus célja az akcesszor mögötti osztályon:
+    /// (`Ns\Osztály::metódus`, biztos-e). `None`: nem homlokzat, vagy a homlokzat maga definiálja a metódust.
+    pub(crate) fn facade_target(&self, target: &str) -> Option<(String, bool)> {
+        if self.facades.is_empty() {
+            return None;
+        }
+        let (ty, method) = target.rsplit_once("::")?;
+        let found = self.facades.get(&normalize(ty))?;
+        if found.own.contains(&method.to_ascii_lowercase()) {
+            return None;
+        }
+        Some((format!("{}::{method}", found.concrete), found.certain))
+    }
+
+    /// A projekt homlokzatai (`extends Facade`): az akcesszor osztály-konstans (biztos), vagy sztring-kulcs, amelyet egy
+    /// szolgáltató `bind` / `singleton` / `scoped` hívása egyetlen osztályra köt (bizonytalan).
+    fn collect_facades(
+        &mut self,
+        php: &[(&str, &FileGraph)],
+        read: &dyn Fn(&str) -> Option<String>,
+    ) {
+        let base = normalize("Illuminate\\Support\\Facades\\Facade");
+        let mut keyed: Vec<(String, String, BTreeSet<String>)> = Vec::new();
+        for &(_, graph) in php {
+            let namespace = graph.namespace.as_deref().unwrap_or("");
+            for class in &graph.containers {
+                if !class.extends.iter().flatten().any(|e| normalize(e) == base) {
+                    continue;
+                }
+                let fqn = qualify(namespace, &class.name);
+                let own: BTreeSet<String> = graph
+                    .methods
+                    .iter()
+                    .filter(|m| m.container.as_deref() == Some(class.name.as_str()))
+                    .map(|m| m.name.to_ascii_lowercase())
+                    .collect();
+                let in_accessor = |container: &Option<String>, caller: &Option<String>| {
+                    container.as_deref() == Some(class.name.as_str())
+                        && caller.as_deref() == Some("getFacadeAccessor")
+                };
+                let class_ref = graph
+                    .calls
+                    .iter()
+                    .filter(|c| c.kind == "class_ref" && in_accessor(&c.container, &c.caller))
+                    .find_map(|c| ref_name(graph, c));
+                if let Some(concrete) = class_ref {
+                    self.facades.insert(
+                        normalize(&fqn),
+                        FacadeTarget {
+                            concrete,
+                            certain: true,
+                            own,
+                        },
+                    );
+                    continue;
+                }
+                let key = graph
+                    .strings
+                    .iter()
+                    .find(|s| in_accessor(&s.container, &s.caller))
+                    .map(|s| s.value.trim_matches(['\'', '"']).to_owned());
+                if let Some(key) = key {
+                    keyed.push((fqn, key, own));
+                }
+            }
+        }
+        if keyed.is_empty() {
+            return;
+        }
+        for &(path, graph) in php {
+            let containers = provider_containers(path, graph);
+            if containers.is_empty() || !graph.calls.iter().any(|c| binder_of(c).is_some()) {
+                continue;
+            }
+            let Some(text) = read(path) else { continue };
+            let lines: Vec<&str> = text.lines().collect();
+            for call in &graph.calls {
+                if binder_of(call).is_none()
+                    || !call
+                        .container
+                        .as_deref()
+                        .is_some_and(|c| containers.iter().any(|x| x == c))
+                {
+                    continue;
+                }
+                let name = call
+                    .target
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or(&call.target)
+                    .to_ascii_lowercase();
+                if !first_argument_is_string(&lines, call.line, &name) {
+                    continue;
+                }
+                let end = call_end(&lines, call.line, &name);
+                let range = call.line..=end;
+                let Some(literal) = graph
+                    .strings
+                    .iter()
+                    .find(|s| {
+                        s.container == call.container
+                            && s.caller == call.caller
+                            && range.contains(&s.line)
+                    })
+                    .map(|s| s.value.trim_matches(['\'', '"']).to_owned())
+                else {
+                    continue;
+                };
+                let refs: BTreeSet<String> = graph
+                    .calls
+                    .iter()
+                    .filter(|c| {
+                        c.kind == "class_ref"
+                            && c.container == call.container
+                            && c.caller == call.caller
+                            && range.contains(&c.line)
+                    })
+                    .filter_map(|c| ref_name(graph, c))
+                    .collect();
+                let mut refs = refs.into_iter();
+                let (Some(concrete), None) = (refs.next(), refs.next()) else {
+                    continue;
+                };
+                for (fqn, key, own) in &keyed {
+                    if *key == literal {
+                        self.facades.insert(
+                            normalize(fqn),
+                            FacadeTarget {
+                                concrete: concrete.clone(),
+                                certain: false,
+                                own: own.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// Csak a konténer-bekötések: a `--uses` ezzel építi a táblát. `read`: a fájl forrása.

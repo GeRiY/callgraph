@@ -298,7 +298,10 @@ fn ui_text_only_results_say_there_is_no_code_match() {
         "<?php\nnamespace App\\Mail;\nclass ResetPasswordMail\n{\n    public function build() {}\n}\n",
     );
     let out = project.run(&["levelet"], true);
-    assert!(out.contains("no code match"), "{out}");
+    assert!(
+        out.contains("no code match: every file below matches only string literals / UI text"),
+        "{out}"
+    );
     assert_eq!(
         ranked(&out).first().map(String::as_str),
         Some("lang/hu/passwords.php"),

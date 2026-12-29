@@ -508,9 +508,11 @@ impl Formatter for Strings {
             let files: std::collections::HashSet<&str> =
                 in_tests.iter().map(|hit| hit.file.as_str()).collect();
             let (n, m) = (in_tests.len(), files.len());
+            let files_word = if m == 1 { "file" } else { "files" };
+            let hits_word = if n == 1 { "hit" } else { "hits" };
             out.push_str(&ltf!(
                 lang,
-                "(tests: {n} hits in {m} files — add --tests)\n",
+                "(tests: {n} {hits_word} in {m} {files_word} — add --tests)\n",
                 "(tesztek: {n} találat {m} fájlban — add --tests)\n"
             ));
         }

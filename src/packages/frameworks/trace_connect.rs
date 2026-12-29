@@ -38,6 +38,8 @@ fn answer(
     lang: Lang,
 ) -> String {
     let (root, rel) = host;
+    // a hatás-fajta terminálok hordozói és a hatás szövege (`db write HasMany::create :51`), a szimbólum-index szerint
+    let mut effect_text: Vec<(usize, Vec<(NodeId, String)>)> = Vec::new();
     let mut unknown: Vec<String> = Vec::new();
     let mut symbols: Vec<(&str, Vec<NodeId>)> = Vec::new();
     // hatás-fajta (`db write`, `http`, `mail`) a listában: a fajta hordozói (az első szimbólumból elérhetők) a fa végpontjai
@@ -50,12 +52,12 @@ fn answer(
         if !nodes.is_empty() {
             symbols.push((*name, nodes.clone()));
         } else if let Some(effect) = effects::parse_kind(name) {
-            let holders: Vec<NodeId> =
+            let found: Vec<(NodeId, Vec<_>)> =
                 effects::holders(graph, &first, request.0.max(1) + 1, effect)
                     .into_iter()
-                    .map(|(holder, _)| holder)
                     .take(MAX_HOLDERS)
                     .collect();
+            let holders: Vec<NodeId> = found.iter().map(|(holder, _)| *holder).collect();
             if holders.is_empty() {
                 let first_name = names[0];
                 unknown.push(format!(
@@ -67,6 +69,13 @@ fn answer(
                     )
                 ));
             } else {
+                effect_text.push((
+                    symbols.len(),
+                    found
+                        .iter()
+                        .map(|(holder, entries)| (*holder, effects::kind_text(effect, entries)))
+                        .collect(),
+                ));
                 symbols.push((*name, holders));
             }
         } else {
@@ -98,7 +107,17 @@ fn answer(
         ))
     };
     let text = connect::render(graph, &found, &symbols, request, &links, rel, lang);
-    format!("{text}{}", unknown.concat())
+    // a hatás-fajta terminál elért hordozójának hatása: a hordozó a fában lehet a gyökér is, ott nem látszana
+    let mut shown = String::new();
+    for (index, holders) in &effect_text {
+        let Some(&(_, node)) = found.hits.iter().find(|(i, _)| i == index) else {
+            continue;
+        };
+        if let Some((_, line)) = holders.iter().find(|(holder, _)| *holder == node) {
+            shown.push_str(&format!("⇒ {line}\n"));
+        }
+    }
+    format!("{text}{shown}{}", unknown.concat())
 }
 
 /// Az ismeretlen név sora a legközelebbi szimbólum-nevekkel (mint a sima `trace` ismeretlen célja).

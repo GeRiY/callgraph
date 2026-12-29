@@ -14,6 +14,7 @@ pub struct TouchesCommand {
     path: Option<PathBuf>,
     project: Option<PathBuf>,
     full: bool,
+    tests: bool,
 }
 
 impl TouchesCommand {
@@ -22,11 +23,13 @@ impl TouchesCommand {
         path: Option<PathBuf>,
         project: Option<PathBuf>,
         full: bool,
+        tests: bool,
     ) -> Self {
         Self {
             target,
             path,
             project,
+            tests,
             full,
         }
     }
@@ -46,7 +49,14 @@ impl Command for TouchesCommand {
             Some(path) => canonical(path.clone()),
             None => root.clone(),
         };
-        let text = crate::uses::run(&root, &scope, &self.target, self.full);
+        // a tesztfájlok érintései alapból kimaradnak (mint a `--strings`-nél): `--tests` / `--full` hozza őket
+        let text = crate::uses::run_with(
+            &root,
+            &scope,
+            &self.target,
+            self.full,
+            self.tests || self.full,
+        );
         out.write_all(text.as_bytes())?;
         Ok(0)
     }

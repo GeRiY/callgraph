@@ -319,3 +319,48 @@ fn a_changed_line_inside_a_closure_is_the_closure_called_through_its_method() {
     assert_eq!(symbol.callers[0].who(), "BookingResources::register");
     assert!(symbol.callers[0].reference);
 }
+
+const ALPHA_TEST: &str = "<?php\nnamespace Tests;\n\nuse PHPUnit\\Framework\\TestCase;\n\nclass AlphaTest extends TestCase\n{\n    protected function setUp(): void\n    {\n        parent::setUp();\n    }\n\n    public function test_one(): void\n    {\n    }\n\n    public function test_two(): void\n    {\n    }\n}\n";
+const BETA_TEST: &str = "<?php\nnamespace Tests;\n\nuse PHPUnit\\Framework\\TestCase;\n\nclass BetaTest extends TestCase\n{\n    protected function setUp(): void\n    {\n        parent::setUp();\n    }\n\n    public function test_other(): void\n    {\n    }\n}\n";
+
+#[test]
+fn a_test_class_setup_has_only_the_tests_of_its_own_class() {
+    let project = TempProject::new(&[
+        ("tests/AlphaTest.php", ALPHA_TEST),
+        ("tests/BetaTest.php", BETA_TEST),
+    ]);
+    let symbols = project.changed("tests/AlphaTest.php", 10);
+    assert_eq!(symbols.len(), 1);
+    let mut names: Vec<&str> = symbols[0].tests.iter().map(|t| t.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["test_one", "test_two"], "{:?}", symbols[0].tests);
+    assert!(
+        symbols[0]
+            .tests
+            .iter()
+            .all(|t| t.file == "tests/AlphaTest.php" && !t.uncertain)
+    );
+}
+
+#[test]
+fn a_component_is_linked_to_its_own_spec_file() {
+    let project = TempProject::new(&[
+        (
+            "resources/js/Foo.vue",
+            "<template><div /></template>\n<script>\nexport default {\n  setup() {\n    return {}\n  },\n}\n</script>\n",
+        ),
+        ("resources/js/Foo.spec.ts", "import Foo from './Foo.vue'\n"),
+    ]);
+    let symbols = project.changed("resources/js/Foo.vue", 5);
+    assert!(!symbols.is_empty());
+    for symbol in &symbols {
+        assert!(
+            symbol
+                .tests
+                .iter()
+                .any(|t| t.file == "resources/js/Foo.spec.ts" && !t.uncertain),
+            "{:?}",
+            symbol.tests
+        );
+    }
+}

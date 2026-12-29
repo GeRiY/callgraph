@@ -173,8 +173,9 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             path,
             project,
             full,
+            tests,
         } => Ok(Box::new(commands::TouchesCommand::new(
-            target, path, project, full,
+            target, path, project, full, tests,
         ))),
         CliArgs::Field { target, project } => Ok(Box::new(commands::FieldCommand::new(
             target,

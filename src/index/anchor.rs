@@ -450,6 +450,14 @@ impl CallerIndex {
                 .collect();
             rows.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
             rows.dedup_by(|a, b| a.file == b.file && a.line == b.line);
+            // a célhoz közelebbi (azonos névtér / mappa) jelöltek elöl; a sorrend egyébként fájl, sor szerinti
+            let near = |path: &str| {
+                path.split('/')
+                    .zip(file.split('/'))
+                    .take_while(|(a, b)| a == b)
+                    .count()
+            };
+            rows.sort_by_key(|row| std::cmp::Reverse(near(&row.file)));
             rows
         };
         let (probable, uncertain) = anchor.promote(self, name, uncertain);
