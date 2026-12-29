@@ -624,6 +624,42 @@ fn only_loaded_route_files_count() {
     );
 }
 
+/// `base_path(sprintf('routes/%s.base.php', $type))`: a futásidőben összerakott nevű route-fájlok is betöltöttek.
+#[test]
+fn route_files_loaded_through_a_sprintf_path_count() {
+    let bootstrap = "<?php\nreturn Application::configure()->withRouting(commands: __DIR__.'/../routes/console.php');\n";
+    let provider = "<?php\nclass RouteServiceProvider {\n    public function load(string $type) {\n        Route::group([], base_path(sprintf('routes/%s.base.php', $type)));\n    }\n}\n";
+    let api = "<?php\nRoute::post('/songs', fn () => 1)->name('songs');\n";
+    let dead = "<?php\nRoute::get('/debug', fn () => 1)->name('debug');\n";
+    let files = MemFiles::new(&[
+        ("bootstrap/app.php", bootstrap),
+        ("app/Providers/RouteServiceProvider.php", provider),
+        ("routes/api.base.php", api),
+        ("routes/test_debug.php", dead),
+    ]);
+    let graphs: Vec<(PathBuf, FileGraph)> = ["api.base", "test_debug"]
+        .iter()
+        .map(|name| {
+            let rel = format!("routes/{name}.php");
+            (
+                root().join(&rel),
+                graph(&format!("/p/{rel}"), None, &[], Vec::new()),
+            )
+        })
+        .collect();
+    let mut laravel = Laravel::new(&root());
+    laravel.scan(
+        graphs.iter().map(|(path, graph)| (path.as_path(), graph)),
+        &files,
+        false,
+    );
+    let names: Vec<_> = laravel
+        .routes()
+        .iter()
+        .filter_map(|r| r.name.clone())
+        .collect();
+    assert_eq!(names, vec!["songs".to_owned()]);
+}
 /// Egy csoport által betöltött route-fájl (`->group(base_path(..))`, `->group(__DIR__.'/x.php')`, `require` egy
 /// csoportban, a `bootstrap/app.php` `then:` closure-je) a csoport uri- és név-előtagját örökli; a fájl a legfelső
 /// szinten nem számít (különben hamis „ismeretlen route-név” jönne az összefűzött nevekre).

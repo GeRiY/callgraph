@@ -239,6 +239,21 @@ impl ReturnTable {
         (*is_many == many).then(|| related.clone())
     }
 
+    /// A `name` reláció-metódust deklaráló összes modell célmodelljei (a fogadó ismeretlen, csak a lánc utolsó
+    /// reláció-neve látszik: `->contacts()->create()`); `None`, ha nincs ilyen reláció, vagy valamelyik célja feltételes.
+    pub(crate) fn relation_targets(&self, name: &str) -> Option<Vec<&str>> {
+        let name = name.to_ascii_lowercase();
+        if self.ambiguous.iter().any(|(_, method)| *method == name) {
+            return None;
+        }
+        let targets: Vec<&str> = self
+            .relations
+            .iter()
+            .filter(|((_, method), _)| *method == name)
+            .map(|(_, (related, _))| related.as_str())
+            .collect();
+        (!targets.is_empty()).then_some(targets)
+    }
     /// A reláció-lekérdezés lánca (`Ns\Account::contacts>orderByName`, `Ns\User::.account>contacts`): az első
     /// reláció-metódus hívásának (`contacts()`, nem a property-je) célmodellje, a hívás után következő láncszemek, és
     /// hogy a cél egyértelmű-e (a reláció-metódusnak egyetlen célmodellje van). Nincs ilyen láncszem, vagy előtte egy

@@ -849,3 +849,14 @@ fn the_classifier_knows_the_authorization_calls() {
         assert!(!authz_call(call), "{call:?}");
     }
 }
+
+#[test]
+fn an_authorize_call_in_an_arrow_function_belongs_to_the_action() {
+    // `$items->each(fn ($item) => $this->authorize('own', $item))`
+    let mut inner = authorize(11);
+    inner.caller = Some("store.{closure@11}".to_owned());
+    let files = [controller(vec![inner, create(12)])];
+    let report = scan(&files, &[route("POST", &["auth"], "store")], &[]);
+    assert!(report.findings.is_empty(), "{report:?}");
+    assert_eq!(report.checked, 1);
+}

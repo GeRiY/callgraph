@@ -7,6 +7,7 @@ use std::path::Path;
 
 use super::rel_path;
 use crate::analysis::Analyzer;
+use crate::index::ReturnTable;
 use crate::locate::ProjectSource;
 use crate::model::{FileGraph, FlowFact, FlowSource};
 use crate::packages::frameworks::laravel::{rule_sources, short_class};
@@ -30,8 +31,14 @@ struct Wanted<'a> {
 
 impl Wanted<'_> {
     /// A nyelő fogadója a kért osztály-e: `Some(bizonytalan)`.
-    fn receiver(&self, fact: &FlowFact) -> Option<bool> {
+    fn receiver(&self, fact: &FlowFact, returns: Option<&ReturnTable>) -> Option<bool> {
         let Some(ty) = fact.ty.as_deref() else {
+            // reláció-lánc (`->contacts()->create()`): a reláció célmodellje dönt
+            if let Some(targets) = relation_name(fact)
+                .and_then(|name| returns.and_then(|table| table.relation_targets(name)))
+            {
+                return self.among(&targets);
+            }
             // ismeretlen fogadó: csak a név szerint egyező kulcs, `?` jellel
             let named = !fact.prop.is_empty() && matches!(fact.src, FlowSource::Key(_));
             return named.then_some(true);
@@ -46,6 +53,23 @@ impl Wanted<'_> {
             self.family.contains(name).then_some(true)
         }
     }
+
+    /// A reláció-célok közt: mind a kért osztály → biztos, egyik sem (a családja sem) → nem ide tartozik.
+    fn among(&self, targets: &[&str]) -> Option<bool> {
+        let mine = |target: &&str| short_class(target) == self.class;
+        if targets.iter().all(mine) {
+            return Some(false);
+        }
+        targets
+            .iter()
+            .any(|target| mine(target) || self.family.contains(short_class(target)))
+            .then_some(true)
+    }
+}
+
+/// A nyelő fogadója reláció-hívás alakú-e (`contacts()`): a metódus neve.
+fn relation_name(fact: &FlowFact) -> Option<&str> {
+    fact.on.strip_suffix("()").filter(|name| !name.is_empty())
 }
 
 /// Szerepel-e a mező a szabályok közt; `None`: nem olvasható ki (nincs szabály-forrás, `...parent::rules()`).
@@ -169,9 +193,27 @@ pub(super) fn rows(
 fn collect(root: &Path, wanted: &Wanted<'_>, php: &[(&Path, &FileGraph)]) -> Flows {
     // (bizonytalan, fájl, sor, szöveg)
     let mut found: Vec<(bool, String, u32, String)> = Vec::new();
+    // a reláció-tábla csak akkor kell, ha van ismeretlen típusú reláció-láncos nyelő
+    let chained = php.iter().any(|(_, graph)| {
+        graph
+            .flows
+            .iter()
+            .any(|fact| fact.ty.is_none() && relation_name(fact).is_some())
+    });
+    let returns = chained.then(|| {
+        let paths: Vec<(String, &FileGraph)> = php
+            .iter()
+            .map(|(path, graph)| (path.to_string_lossy().into_owned(), *graph))
+            .collect();
+        let records: Vec<(&str, &FileGraph)> = paths
+            .iter()
+            .map(|(path, graph)| (path.as_str(), *graph))
+            .collect();
+        ReturnTable::build(&records)
+    });
     for &(path, graph) in php {
         for fact in &graph.flows {
-            let Some(mut unsure) = wanted.receiver(fact) else {
+            let Some(mut unsure) = wanted.receiver(fact, returns.as_ref()) else {
                 continue;
             };
             if fact.prop.is_empty() {

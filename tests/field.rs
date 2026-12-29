@@ -686,3 +686,127 @@ fn field_with_only_text_matches_is_reported_as_not_found() {
         "Client.status: no touchpoint found (table clients, model app/Models/Client.php)\nfillable: name, phone, born_on\n"
     );
 }
+
+const ACCOUNT_MODEL: &str = r"<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class Account extends Model
+{
+    public function contacts()
+    {
+        return $this->hasMany(Contact::class);
+    }
+
+    public function users()
+    {
+        return $this->hasMany(User::class);
+    }
+}
+";
+
+const CONTACT_MODEL: &str = r"<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class Contact extends Model
+{
+    protected $fillable = ['first_name', 'organization_id', 'tags'];
+}
+";
+
+const USER_MODEL: &str = r"<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class User extends Model
+{
+    protected $fillable = ['first_name'];
+}
+";
+
+const CONTACTS_CONTROLLER: &str = r"<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Contact;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Request;
+
+class ContactsController
+{
+    public function store()
+    {
+        Auth::user()->account->contacts()->create(Request::validate([
+            'first_name' => ['required', 'max:50'],
+            'organization_id' => ['nullable'],
+            'tags.*' => ['string'],
+        ]));
+    }
+
+    public function update(Contact $contact)
+    {
+        $data = Request::validate([
+            'organization_id' => ['nullable'],
+        ]);
+        $contact->update($data);
+    }
+}
+";
+
+const USERS_CONTROLLER: &str = r"<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Request;
+
+class UsersController
+{
+    public function store()
+    {
+        Auth::user()->account->users()->create([
+            'first_name' => Request::get('first_name'),
+        ]);
+    }
+}
+";
+
+#[test]
+fn request_facade_validate_flows_through_relation_chains_to_the_right_model() {
+    let project = Fixture::files(&[
+        ("composer.json", COMPOSER),
+        ("app/Models/Account.php", ACCOUNT_MODEL),
+        ("app/Models/Contact.php", CONTACT_MODEL),
+        ("app/Models/User.php", USER_MODEL),
+        (
+            "app/Http/Controllers/ContactsController.php",
+            CONTACTS_CONTROLLER,
+        ),
+        ("app/Http/Controllers/UsersController.php", USERS_CONTROLLER),
+    ]);
+    let out = project.run(&["field", "Contact.first_name"]);
+    assert!(
+        out.contains("request   ContactsController::store L14 Request::validate()['first_name']"),
+        "{out}"
+    );
+    assert!(out.contains("contacts()->create[first_name]"), "{out}");
+    // a `users()` reláció User-t ad: nem a Contact érintési pontja
+    assert!(!out.contains("UsersController"), "{out}");
+    assert!(!out.contains("validation rule"), "{out}");
+    let out = project.run(&["field", "Contact.organization_id"]);
+    assert!(out.contains("ContactsController::store L15"), "{out}");
+    assert!(out.contains("$contact->update[organization_id]"), "{out}");
+    assert!(!out.contains('?'), "{out}");
+    let out = project.run(&["field", "Contact.tags"]);
+    assert!(out.contains("contacts()->create[tags]"), "{out}");
+    let out = project.run(&["field", "User.first_name"]);
+    assert!(out.contains("users()->create[first_name]"), "{out}");
+    assert!(!out.contains("ContactsController::store L14"), "{out}");
+}

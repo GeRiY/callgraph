@@ -289,16 +289,20 @@ impl<'a> Analyzer<'a> {
                 if !authz_call(call) {
                     continue;
                 }
+                // a closure (`->each(fn ($x) => $this->authorize(..))`) a befoglaló metódus ellenőrzése
+                let owner = caller
+                    .split_once(".{closure@")
+                    .map_or(caller, |(owner, _)| owner);
                 let conditional = file.control_flow.iter().any(|flow| {
                     flow.container == call.container
-                        && flow.caller == call.caller
+                        && (flow.caller == call.caller || flow.caller.as_deref() == Some(owner))
                         && flow
                             .branches
                             .iter()
                             .any(|b| b.start_line <= call.line && call.line <= b.end_line)
                 });
                 let entry = sites
-                    .entry((path.to_owned(), call.container.clone(), caller.to_owned()))
+                    .entry((path.to_owned(), call.container.clone(), owner.to_owned()))
                     .or_default();
                 entry.any = true;
                 entry.uncond |= !conditional;

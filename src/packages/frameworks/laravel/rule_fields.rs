@@ -205,11 +205,11 @@ impl Scan<'_> {
         }
     }
 
-    /// Az inline validációk: `->validate([..])` / `->validateWithBag('x', [..])` első tömb-argumentuma (vagy
-    /// változója), a `Validator::make($x, [..])` / `validator($x, [..])` második argumentuma.
+    /// Az inline validációk: `->validate([..])` / `Request::validate([..])` / `->validateWithBag('x', [..])` első
+    /// tömb-argumentuma (vagy változója), a `Validator::make($x, [..])` / `validator($x, [..])` második argumentuma.
     fn inline_calls(&mut self) {
         static CALL: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?:->\s*validate(?:WithBag)?|Validator\s*::\s*make|\bvalidator)\s*\(")
+            Regex::new(r"(?:(?:->|\bRequest\s*::)\s*validate(?:WithBag)?|Validator\s*::\s*make|\bvalidator)\s*\(")
                 .expect("valid regex")
         });
         let text = self.text;
@@ -220,7 +220,7 @@ impl Scan<'_> {
                 continue;
             };
             let args = srcscan::split_args(text, open + 1, close, Dialect::Php);
-            let arg = if found.as_str().starts_with("->") {
+            let arg = if found.as_str().starts_with("->") || found.as_str().starts_with("Request") {
                 args.iter()
                     .copied()
                     .find(|&(from, _)| array_open(text, from).is_some())

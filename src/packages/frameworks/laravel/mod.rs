@@ -687,6 +687,7 @@ impl Laravel {
                     .map(|caps| format!("{ROUTES_DIR}{}", &caps[1]))
             })
             .collect();
+        loaded.extend(dynamic_route_files(&sources, route_files));
         if loaded.is_empty() {
             return None;
         }
@@ -740,6 +741,38 @@ impl Laravel {
             .and_then(|text| PREFIX.captures(&text).map(|caps| caps[1].to_owned()))
             .unwrap_or_else(|| "api".to_owned())
     }
+}
+
+/// A futásidőben összerakott route-fájl nevek (`base_path(sprintf('routes/%s.base.php', $type))`,
+/// `"routes/{$type}.php"`): a kitöltetlen rész bármely fájlnév-darab.
+fn dynamic_route_files(
+    sources: &[String],
+    route_files: &[(String, String, &FileGraph)],
+) -> Vec<String> {
+    static PATTERN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"routes/((?:[\w.-]|%s|\{\$\w+\}|\$\w+)+\.php)").expect("valid regex")
+    });
+    static HOLE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"%s|\{\$\w+\}|\$\w+").expect("valid regex"));
+    let mut out = Vec::new();
+    for caps in sources.iter().flat_map(|text| PATTERN.captures_iter(text)) {
+        let name = &caps[1];
+        if !HOLE.is_match(name) {
+            continue;
+        }
+        let parts: Vec<String> = HOLE.split(name).map(regex::escape).collect();
+        let pattern = format!("^{ROUTES_DIR}{}$", parts.join(r"[\w.-]+"));
+        let Ok(pattern) = regex::Regex::new(&pattern) else {
+            continue;
+        };
+        out.extend(
+            route_files
+                .iter()
+                .filter(|(rel, ..)| pattern.is_match(rel))
+                .map(|(rel, ..)| rel.clone()),
+        );
+    }
+    out
 }
 
 /// Hív-e a fájl `Route::` homlokzatot (route-regisztráló segéd lehet).

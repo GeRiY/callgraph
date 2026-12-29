@@ -370,6 +370,52 @@ impl State<'_, '_> {
         }
     }
 
+    /// `…->validate([literál szabályok])` visszatérése: szabályonként a felső szintű kulcs (`a.b`, `a.*` → `a`); ha a
+    /// tömb nem olvasható ki, a validált egész.
+    fn validated_rules(
+        &self,
+        form: Option<String>,
+        name: &str,
+        rules: Option<&Expression<'_>>,
+        at: &impl HasSpan,
+    ) -> Arr {
+        let elements: Option<Vec<&ArrayElement<'_>>> = match rules.map(bare) {
+            Some(Expression::Array(a)) => Some(a.elements.iter().collect()),
+            Some(Expression::LegacyArray(a)) => Some(a.elements.iter().collect()),
+            _ => None,
+        };
+        let keys: Option<Vec<(String, u32)>> = elements.and_then(|elements| {
+            elements
+                .into_iter()
+                .map(|element| match element {
+                    ArrayElement::KeyValue(e) => Some((literal(e.key)?, self.line(e.key))),
+                    _ => None,
+                })
+                .collect()
+        });
+        let Some(keys) = keys else {
+            return self.whole(form, true, at);
+        };
+        let call = self.text(at);
+        let head = call
+            .find(name)
+            .map_or(call.as_str(), |i| &call[..i + name.len()]);
+        let mut arr = Arr::default();
+        for (rule, line) in keys {
+            let key = rule.split('.').next().unwrap_or_default().to_owned();
+            if arr.keys.iter().any(|(known, _)| *known == key) {
+                continue;
+            }
+            let src = Src {
+                key: key.clone(),
+                text: format!("{head}()['{key}']"),
+                line,
+                maybe: false,
+            };
+            arr.keys.push((key, src));
+        }
+        arr
+    }
     /// `$request->név(args)`.
     fn request_call(
         &self,
@@ -387,6 +433,10 @@ impl State<'_, '_> {
                     .then(|| Val::Arr(self.whole(form, name == "validated", at))),
             },
             "all" if first.is_none() => Some(Val::Arr(self.whole(form, false, at))),
+            "validate" | "validateWithBag" => {
+                let rules = nth(args, usize::from(name == "validateWithBag"));
+                Some(Val::Arr(self.validated_rules(form, name, rules, at)))
+            }
             "safe" => Some(Val::Arr(self.whole(form, true, at))),
             "only" => {
                 let keys = keys_of(args)?;
