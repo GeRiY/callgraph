@@ -369,14 +369,14 @@ impl ReturnTable {
         // `@auth::user`: a bejelentkezett felhasználó modellje
         if class == auth_user_class() {
             return self.user_model.as_ref().map(|(model, _)| model.clone());
-            if class == FUNCTION_ROOT {
-                // az első létező jelölt dönt (a PHP a névtérbelit a globális előtt veszi)
-                return method
-                    .split(',')
-                    .find_map(|name| self.functions.get(&name.to_ascii_lowercase()))
-                    .cloned()
-                    .flatten();
-            }
+        }
+        if class == FUNCTION_ROOT {
+            // az első létező jelölt dönt (a PHP a névtérbelit a globális előtt veszi)
+            return method
+                .split(',')
+                .find_map(|name| self.functions.get(&name.to_ascii_lowercase()))
+                .cloned()
+                .flatten();
         }
         if let Some(name) = method.strip_prefix('*') {
             return self.relation(hierarchy, class, name, true);
