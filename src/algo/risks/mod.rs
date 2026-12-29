@@ -14,6 +14,7 @@
 
 mod authz;
 mod mass_assign;
+mod owner;
 #[cfg(test)]
 mod tests;
 
@@ -87,6 +88,7 @@ pub(crate) fn collect(project: &Project<'_>, scope: &Scope) -> Findings {
     let in_scope = |path: &str| scope.contains(&project.rel(path));
     let mut authz = authz::scan(project.graph, project.facts, laravel.route_table(), &read);
     authz.findings.retain(|f| in_scope(&f.file));
+    authz.skipped.retain(|s| in_scope(&s.file));
     let (mass, models) = laravel.model_data().map_or((Vec::new(), 0), |data| {
         let mut mass = mass_assign::scan(project.facts, data, &rel, &read);
         mass.retain(|f| in_scope(&f.file));
@@ -187,17 +189,61 @@ fn mass_line(f: &MassFinding) -> String {
     )
 }
 
+/// A kihagyott route-ok lábléce (üres, ha nincs ilyen); `--full` alatt a felsorolásuk is.
+fn skipped_lines(found: &Findings, lang: Lang, full: bool) -> Vec<String> {
+    let public = found.authz.skipped.iter().filter(|s| s.public).count();
+    let own = found.authz.skipped.len() - public;
+    let mut parts = Vec::new();
+    if own > 0 {
+        parts.push(crate::tfl!(
+            lang,
+            "{own} self-scoped",
+            "{own} saját hatókörű"
+        ));
+    }
+    if public > 0 {
+        parts.push(crate::tfl!(
+            lang,
+            "{public} public routes (no auth)",
+            "{public} nyilvános route (auth nélkül)"
+        ));
+    }
+    if parts.is_empty() {
+        return Vec::new();
+    }
+    let parts = parts.join(" · ");
+    let hint = if full { "" } else { " — --full" };
+    let mut lines = vec![crate::tfl!(
+        lang,
+        "skipped: {parts}{hint}",
+        "kihagyva: {parts}{hint}"
+    )];
+    if full {
+        lines.extend(found.authz.skipped.iter().map(|s| {
+            let why = if s.public { "public" } else { "self" };
+            format!("  {why}  {}", s.route)
+        }));
+    }
+    lines
+}
+
 /// A szöveges kimenet: fejléc, a jogosultság-megjegyzés, a találatok (a két fajta felváltva fér a korlátba).
 fn render(found: &Findings, lang: Lang, full: bool) -> String {
     let (authz_count, mass_count) = (found.authz.findings.len(), found.mass.len());
+    let footer = skipped_lines(found, lang, full);
     if authz_count + mass_count == 0 {
-        return crate::tfl!(
+        let mut out = crate::tfl!(
             lang,
             "risks · no findings\nchecked: authz on {} write routes with db writes · mass-assign on {} models\n",
             "kockázatok · nincs találat\nvizsgálva: jogosultság {} író route-on (adatbázis-írással) · tömeges értékadás {} modellen\n",
             found.authz.checked,
             found.models
         );
+        for line in footer {
+            out.push_str(&line);
+            out.push('\n');
+        }
+        return out;
     }
     let mut lines = vec![
         crate::tfl!(
@@ -221,7 +267,7 @@ fn render(found: &Findings, lang: Lang, full: bool) -> String {
     let slots = if full {
         usize::MAX
     } else {
-        MAX_LINES - HEADER_LINES - 1
+        MAX_LINES - HEADER_LINES - 1 - footer.len()
     };
     let (mut authz_take, mut mass_take) = (authz.len(), mass.len());
     if authz_take + mass_take > slots {
@@ -239,5 +285,6 @@ fn render(found: &Findings, lang: Lang, full: bool) -> String {
             "+{hidden} további (--full)"
         ));
     }
+    lines.extend(footer);
     lines.join("\n") + "\n"
 }

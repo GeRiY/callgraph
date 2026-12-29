@@ -649,7 +649,7 @@ fn route_middleware_with_a_guard_authorizes() {
 fn an_authorize_call_in_the_action_authorizes() {
     let files = [controller(vec![authorize(11), create(12)])];
     assert!(
-        scan(&files, &[route("PUT|PATCH", &[], "store")], &[])
+        scan(&files, &[route("PUT|PATCH", &["auth"], "store")], &[])
             .findings
             .is_empty()
     );
@@ -671,11 +671,11 @@ fn an_authorize_call_in_a_service_every_path_crosses_authorizes() {
             guard(create(7)),
         ]),
     ];
-    let report = scan(&files, &[route("POST", &[], "store")], &[]);
+    let report = scan(&files, &[route("POST", &["auth"], "store")], &[]);
     assert!(report.findings.is_empty(), "{report:?}");
     // ugyanez ellenőrzés nélkül: a találat a service-ben lévő írást nevezi meg
     let files = [controller(vec![place(11)]), service(vec![guard(create(7))])];
-    let report = scan(&files, &[route("POST", &[], "store")], &[]);
+    let report = scan(&files, &[route("POST", &["auth"], "store")], &[]);
     assert_eq!(report.findings.len(), 1, "{report:?}");
     assert_eq!(
         report.findings[0].write,
@@ -696,7 +696,7 @@ fn authorization_on_one_branch_only_is_partial() {
     .call(create(15))
     .flow("OrderController", "store", 11, 13)
     .done();
-    let report = scan(&[branch], &[route("POST", &[], "store")], &[]);
+    let report = scan(&[branch], &[route("POST", &["auth"], "store")], &[]);
     assert_eq!(report.findings.len(), 1, "{report:?}");
     assert!(report.findings[0].partial);
     // egy ágban hívott, ellenőrző service: az írás a kötelező pontokon kívül védett
@@ -713,7 +713,7 @@ fn authorization_on_one_branch_only_is_partial() {
         .done(),
         service(vec![guard(authorize(6))]),
     ];
-    let report = scan(&files, &[route("POST", &[], "store")], &[]);
+    let report = scan(&files, &[route("POST", &["auth"], "store")], &[]);
     assert_eq!(report.findings.len(), 1, "{report:?}");
     assert!(report.findings[0].partial);
 }
@@ -744,7 +744,7 @@ fn a_form_request_authorize_that_is_not_just_true_authorizes() {
     .done();
     let files = [controller_file, request];
     let trivial = "<?php\nclass StoreOrderRequest {\n public function authorize(): bool\n {\n  // everyone\n  return true;\n }\n}\n";
-    let routes = [route("POST", &[], "store")];
+    let routes = [route("POST", &["auth"], "store")];
     assert_eq!(
         scan(&files, &routes, &[(request_path, trivial)])
             .findings
@@ -792,7 +792,7 @@ fn a_constructor_authorize_resource_or_can_middleware_covers_the_controller() {
         .call(create(12))
         .done()];
         assert!(
-            scan(&files, &[route("POST", &[], "store")], &[])
+            scan(&files, &[route("POST", &["auth"], "store")], &[])
                 .findings
                 .is_empty()
         );
@@ -859,4 +859,124 @@ fn an_authorize_call_in_an_arrow_function_belongs_to_the_action() {
     let report = scan(&files, &[route("POST", &["auth"], "store")], &[]);
     assert!(report.findings.is_empty(), "{report:?}");
     assert_eq!(report.checked, 1);
+}
+
+// ---------------------------------------------------------------- saját hatókör és nyilvános route
+
+const PROFILE: &str = "app/Http/Controllers/OrderController.php";
+const SERVICE: &str = "app/Services/OrderService.php";
+
+/// A controller `store($param)` + a `$on->verb()` írás a forrásszöveggel együtt (a 12. sorban).
+fn write_in_action(param: &str, on: &str, verb: &str, middleware: &[&str]) -> AuthzReport {
+    let files = [Php::new(PROFILE, "App\\Http\\Controllers")
+        .class("OrderController", None)
+        .method("OrderController", "store", 10, &[param])
+        .call(inst(
+            "OrderController",
+            "store",
+            12,
+            verb,
+            on,
+            Some("App\\Models\\Order::save"),
+            None,
+        ))
+        .done()];
+    let text = format!(
+        "{}public function store({param})\n{{\n    {on}->{verb}();\n}}\n",
+        "\n".repeat(9)
+    );
+    scan(
+        &files,
+        &[route("PUT", middleware, "store")],
+        &[(PROFILE, &text)],
+    )
+}
+
+#[test]
+fn saving_the_current_user_is_self_scoped() {
+    for (param, on) in [
+        ("Authenticatable $user", "$user"),
+        ("Request $request", "$request->user()"),
+        ("Request $request", "auth()->user()"),
+    ] {
+        let report = write_in_action(param, on, "save", &["auth"]);
+        assert!(report.findings.is_empty(), "{on}: {report:?}");
+        assert!(
+            report.skipped.len() == 1 && !report.skipped[0].public,
+            "{on}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn saving_a_route_bound_model_is_a_certain_finding() {
+    let report = write_in_action("User $user", "$user", "save", &["auth"]);
+    assert_eq!(report.findings.len(), 1, "{report:?}");
+    assert!(!report.findings[0].guess);
+    assert!(report.skipped.is_empty());
+}
+
+#[test]
+fn an_instance_of_unknown_origin_is_a_guess() {
+    let report = write_in_action("Request $request", "$order", "save", &["auth"]);
+    assert_eq!(report.findings.len(), 1, "{report:?}");
+    assert!(report.findings[0].guess);
+}
+
+#[test]
+fn a_guest_route_is_public_and_a_signed_route_is_guarded() {
+    let guest = write_in_action("User $user", "$user", "save", &["api", "throttle:10,1"]);
+    assert!(guest.findings.is_empty(), "{guest:?}");
+    assert!(
+        guest.skipped.len() == 1 && guest.skipped[0].public,
+        "{guest:?}"
+    );
+    let signed = write_in_action("User $user", "$user", "save", &["signed:relative"]);
+    assert!(
+        signed.findings.is_empty() && signed.skipped.is_empty(),
+        "{signed:?}"
+    );
+}
+
+#[test]
+fn a_relation_create_on_the_user_passed_to_a_service_is_self_scoped() {
+    let call = stat(
+        "OrderController",
+        "store",
+        12,
+        "OrderService::place",
+        "App\\Services\\OrderService::place",
+        Some("$user"),
+    );
+    let files = [
+        Php::new(PROFILE, "App\\Http\\Controllers")
+            .class("OrderController", None)
+            .method("OrderController", "store", 10, &["Authenticatable $user"])
+            .call(call)
+            .done(),
+        Php::new(SERVICE, "App\\Services")
+            .class("OrderService", None)
+            .method("OrderService", "place", 5, &["User $owner"])
+            .call(inst(
+                "OrderService",
+                "place",
+                7,
+                "create",
+                "$owner->orders()",
+                Some("Illuminate\\Database\\Eloquent\\Relations\\HasMany::create"),
+                None,
+            ))
+            .done(),
+    ];
+    let service = format!(
+        "{}function place(User $owner)\n{{\n    return $owner\n        ->orders()->create([]);\n}}\n",
+        "\n".repeat(4)
+    );
+    let report = scan(
+        &files,
+        &[route("POST", &["auth"], "store")],
+        &[(SERVICE, &service)],
+    );
+    assert!(report.findings.is_empty(), "{report:?}");
+    assert_eq!(report.skipped.len(), 1, "{report:?}");
 }

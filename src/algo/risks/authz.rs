@@ -6,7 +6,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::mass_assign::{resolve, squeeze};
-use crate::algo::effects::{self, DEFAULT_DEPTH, Effect};
+use super::owner::{Owner, Subject};
+use crate::algo::effects::{self, DEFAULT_DEPTH, Effect, Entry};
 use crate::algo::project::Facts;
 use crate::algo::{CallGraph, Certainty, NodeId, dominators};
 use crate::model::{Call, FileGraph};
@@ -182,12 +183,12 @@ fn trivial(source: &str, from: u32, to: u32) -> bool {
     )
 }
 
-/// Egy osztály a fájljával (a FormRequest-keresésnek).
-struct ClassRef<'a> {
-    path: &'a str,
-    graph: &'a FileGraph,
-    name: &'a str,
-    parent: Option<String>,
+/// Egy osztály a fájljával (a FormRequest- és a property-keresésnek).
+pub(super) struct ClassRef<'a> {
+    pub path: &'a str,
+    pub graph: &'a FileGraph,
+    pub name: &'a str,
+    pub parent: Option<String>,
 }
 
 /// Az útvonal-elemzés eredménye egy controller-akcióra.
@@ -209,6 +210,8 @@ struct Analysis {
     file: String,
     /// Több kezdő metódus (felülírt / azonos nevű akció): bizonytalan.
     ambiguous: bool,
+    /// A hiányzó ellenőrzésű írások gazdája.
+    subject: Subject,
 }
 
 /// Egy hiányzó (vagy részleges) jogosultság-ellenőrzés egy író route-on.
@@ -228,10 +231,21 @@ pub(crate) struct AuthzFinding {
     pub guess: bool,
 }
 
-/// A jelentés: a találatok és a vizsgált író route-ok száma.
+/// Jogosultság nélkül is rendben lévő író route (nem találat, csak számoljuk).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Skip {
+    /// `POST /api/me ProfileController@update`.
+    pub route: String,
+    pub file: String,
+    /// Nincs auth middleware (különben: saját hatókörű írás).
+    pub public: bool,
+}
+
+/// A jelentés: a találatok, a kihagyottak és a vizsgált író route-ok száma.
 #[derive(Debug, Default)]
 pub(crate) struct AuthzReport {
     pub findings: Vec<AuthzFinding>,
+    pub skipped: Vec<Skip>,
     pub checked: usize,
 }
 
@@ -407,12 +421,42 @@ impl<'a> Analyzer<'a> {
         false
     }
 
+    /// A controller (vagy őse) maga köt middleware-t (`$this->middleware(..)`, `middleware()` metódus)?
+    fn own_middleware(&self, class: &str) -> bool {
+        let mut key = class.trim_start_matches('\\').to_ascii_lowercase();
+        for _ in 0..4 {
+            let Some(class) = self.classes.get(&key) else {
+                break;
+            };
+            let here = |container: Option<&str>| container == Some(class.name);
+            if class
+                .graph
+                .methods
+                .iter()
+                .any(|m| here(m.container.as_deref()) && m.name == "middleware")
+                || class.graph.calls.iter().any(|c| {
+                    here(c.container.as_deref())
+                        && c.on.as_deref() == Some("this")
+                        && c.target == "middleware"
+                })
+            {
+                return true;
+            }
+            match &class.parent {
+                Some(parent) => key.clone_from(parent),
+                None => break,
+            }
+        }
+        false
+    }
+
     fn analyse(&self, class: &str, method: &str) -> Analysis {
         let none = |file: String| Analysis {
             status: Status::NoWrite,
             write: String::new(),
             file,
             ambiguous: false,
+            subject: Subject::Other,
         };
         let starts = find_starts(self.graph, &[(class.to_owned(), method.to_owned())], "");
         let Some(&start) = starts.first() else {
@@ -420,28 +464,18 @@ impl<'a> Analyzer<'a> {
         };
         let file = self.graph.node_file(start).to_owned();
         let holders = effects::holders(self.graph, &starts, DEFAULT_DEPTH, Effect::DbWrite);
-        let certain: Vec<(NodeId, String)> = holders
+        let certain: Vec<(NodeId, Entry)> = holders
             .iter()
-            .filter_map(|(holder, entries)| {
+            .flat_map(|(holder, entries)| {
                 entries
                     .iter()
-                    .find(|e| !e.guess)
-                    .map(|e| (*holder, e.label.clone()))
+                    .filter(|e| !e.guess)
+                    .map(|e| (*holder, e.clone()))
             })
             .collect();
-        let Some((first, label)) = certain.first().cloned() else {
+        if certain.is_empty() {
             return none(file);
-        };
-        let write = if starts.contains(&first) {
-            label
-        } else {
-            let def = self.graph.node(first);
-            format!(
-                "{label} ({}::{})",
-                def.container.as_deref().map_or("", short_class),
-                def.name
-            )
-        };
+        }
         let (path, container, _) = self.key(start);
         let controller_guard = container
             .as_ref()
@@ -462,13 +496,56 @@ impl<'a> Analyzer<'a> {
                 Status::Missing
             }
         };
+        // a legsúlyosabb gazdájú írás a jelentett (egyenlőknél az első)
+        let mut shown = &certain[0];
+        let mut subject = Subject::Other;
+        if matches!(status, Status::Missing | Status::Partial) {
+            let owner = Owner::new(self.graph, &self.by_path, &self.classes, self.read, &starts);
+            subject = Subject::Own;
+            for (at, write) in certain.iter().enumerate() {
+                let found = owner.subject(write.0, &write.1);
+                if at == 0 || found > subject {
+                    subject = found;
+                    shown = write;
+                }
+            }
+        }
+        let (holder, entry) = shown;
+        let write = if starts.contains(holder) {
+            entry.label.clone()
+        } else {
+            let def = self.graph.node(*holder);
+            format!(
+                "{} ({}::{})",
+                entry.label,
+                def.container.as_deref().map_or("", short_class),
+                def.name
+            )
+        };
         Analysis {
             status,
             write,
             file,
             ambiguous: starts.len() > 1,
+            subject,
         }
     }
+}
+
+/// Aláírt URL-t követelő middleware: maga a jogosultság.
+fn signed(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("signed") || lower.contains("validatesignature")
+}
+
+/// Bejelentkezést követelő middleware.
+fn authenticating(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("auth")
+        || lower.starts_with("verified")
+        || lower.starts_with("password.confirm")
+        || lower.contains("sanctum")
+        || lower.contains("\\auth")
 }
 
 /// Író (POST / PUT / PATCH / DELETE) route-e.
@@ -491,7 +568,7 @@ pub(crate) fn scan(
         let Action::Controller { class, method } = &route.action else {
             continue;
         };
-        if !writes(&route.verb) || route.middleware.iter().any(|m| guarding(m)) {
+        if !writes(&route.verb) || route.middleware.iter().any(|m| guarding(m) || signed(m)) {
             continue;
         }
         let analysis = cache
@@ -506,15 +583,32 @@ pub(crate) fn scan(
             Status::Partial => true,
             _ => continue,
         };
+        let action = format!("{}@{method}", short_class(class));
+        // vendég-route-on nincs kit jogosítani; ismeretlen middleware nem számít vendégnek
+        let public = route
+            .middleware
+            .iter()
+            .all(|m| benign(m) && !authenticating(m))
+            && !analyzer.own_middleware(class);
+        if public || analysis.subject == Subject::Own {
+            report.skipped.push(Skip {
+                route: format!("{} {} {action}", route.verb, route.uri),
+                file: analysis.file.clone(),
+                public,
+            });
+            continue;
+        }
         report.findings.push(AuthzFinding {
             verb: route.verb.clone(),
             uri: route.uri.clone(),
             name: route.name.clone(),
-            action: format!("{}@{method}", short_class(class)),
+            action,
             write: analysis.write.clone(),
             file: analysis.file.clone(),
             partial,
-            guess: analysis.ambiguous || route.middleware.iter().any(|m| !benign(m)),
+            guess: analysis.ambiguous
+                || analysis.subject == Subject::Unknown
+                || route.middleware.iter().any(|m| !benign(m)),
         });
     }
     report

@@ -79,7 +79,7 @@ const ROUTES: &str = "<?php
 use App\\Http\\Controllers\\InvoiceController;
 use Illuminate\\Support\\Facades\\Route;
 
-Route::post('invoices', [InvoiceController::class, 'store']);
+Route::post('invoices', [InvoiceController::class, 'store'])->middleware('auth');
 Route::put('invoices/{invoice}', [InvoiceController::class, 'update'])->middleware('can:update,invoice');
 Route::delete('invoices/{invoice}', [InvoiceController::class, 'destroy']);
 ";
