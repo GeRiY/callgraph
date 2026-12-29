@@ -264,6 +264,8 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
                 _ => "<expr>".into(),
             });
             let name = super::lossy(m.value);
+            // a `flows` fogadó-típusa: a metódusnév helyével (nem ütközik tulajdonság-hozzáféréssel)
+            self.note_property_receiver(s, n.method.span().start.offset, n.object);
             if let Some(ty) = self.set_receiver_type(s, n.object) {
                 s.calls[x].resolved = Some(format!("{ty}::{name}"));
             } else if let Some(target) = self.this_method_target(s, n.object, &name) {
@@ -338,6 +340,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
     }
     fn walk_in_null_safe_method_call(&self, n: &NullSafeMethodCall<'arena>, s: &mut State) {
         if let ClassLikeMemberSelector::Identifier(m) = &n.method {
+            self.note_property_receiver(s, n.method.span().start.offset, n.object);
             let x = self.push(s, n, "nullsafe_method_call", super::lossy(m.value));
             self.note_closure_args(s, &super::lossy(m.value), false, &n.argument_list);
             s.calls[x].line = self.parsed.lines_of(&n.method).0;

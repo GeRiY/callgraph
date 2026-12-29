@@ -16,6 +16,7 @@
 //! deklarációja, írásai (`=`, `.=`, `[]=`, `++`, `unset` …) és olvasásai metódusonként.
 
 pub(crate) mod access;
+mod flow;
 mod front;
 mod php;
 
@@ -442,6 +443,7 @@ fn report(root: &Path, target: &Target) -> Option<String> {
     let data = php::database_hits(root, model, &models, field);
     let front = front::scan(root, model, &models, field);
     let access = access::scan(root, model, field);
+    let flows = flow::rows(root, model, field, Some(table), &access.family);
 
     // ha egyetlen biztos érintési pont sincs (csak más modellek azonos nevű mezőinek szöveg-egyezései), a mező ennél
     // a modellnél nem létezik: egy sor, nem egy csupa-hiány lista
@@ -456,7 +458,8 @@ fn report(root: &Path, target: &Target) -> Option<String> {
         && !sure(&data.factories)
         && !sure(&data.seeders)
         && !sure(&front.hits)
-        && !sure(&access.writes);
+        && !sure(&access.writes)
+        && !flows.sure;
     if nothing {
         let mut text = crate::tf!(
             "{model}.{field}: no touchpoint found (table {table}, model {})\n",
@@ -490,6 +493,7 @@ fn report(root: &Path, target: &Target) -> Option<String> {
         push(&mut lines, "model", std::slice::from_ref(&hit), 1);
     }
     push(&mut lines, "rule", &app.rules, MAX_RULES);
+    lines.extend(flows.lines);
     push(&mut lines, "resource", &app.resources, MAX_PER_KIND);
     push(&mut lines, "factory", &data.factories, MAX_PER_KIND);
     push(&mut lines, "seeder", &data.seeders, 1);

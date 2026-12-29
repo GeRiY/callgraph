@@ -151,6 +151,8 @@ impl FileFacts {
             attributes: source.attributes.clone(),
             // a PHP-closure csomópontok többletadata (kicsi): az outline, az impact címkéi és a tesztszerepek ebből jönnek
             closures: source.closures.clone(),
+            // a kérés → modell adatfolyam kicsi; a `field` olvassa
+            flows: source.flows.clone(),
         };
         Self {
             graph,

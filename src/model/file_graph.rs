@@ -54,6 +54,9 @@ pub struct FileGraph {
     /// A PHP-closure / nyíl-függvény csomópontok többletadata (maguk a csomópontok a `methods` közt): a JSON-ba nem kerül.
     #[serde(default, skip_serializing)]
     pub closures: Vec<ClosureMeta>,
+    /// Kérés → modell adatfolyam-tények (`field`): a JSON-ba nem kerül, a pack és a szűkített rekordba igen.
+    #[serde(default, skip_serializing)]
+    pub flows: Vec<super::FlowFact>,
 }
 
 impl FileGraph {

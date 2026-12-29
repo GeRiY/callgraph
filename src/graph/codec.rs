@@ -314,6 +314,9 @@ struct StoredGraph {
     /// A PHP-closure csomópontok többletadata (a régi rekordokban nincs: üres).
     #[serde(default)]
     closures: Vec<ClosureMeta>,
+    /// A kérés → modell adatfolyam (a régi rekordokban nincs: üres).
+    #[serde(default)]
+    flows: Vec<crate::model::FlowFact>,
 }
 
 impl From<&FileGraph> for StoredGraph {
@@ -341,6 +344,7 @@ impl From<&FileGraph> for StoredGraph {
             loops,
             attributes,
             closures,
+            flows,
         } = graph;
         let (entries, object) = imports.parts();
         Self {
@@ -366,6 +370,7 @@ impl From<&FileGraph> for StoredGraph {
             loops: loops.clone(),
             attributes: attributes.clone(),
             closures: closures.clone(),
+            flows: flows.clone(),
         }
     }
 }
@@ -394,6 +399,7 @@ impl From<StoredGraph> for FileGraph {
             loops: stored.loops,
             attributes: stored.attributes,
             closures: stored.closures,
+            flows: stored.flows,
         }
     }
 }

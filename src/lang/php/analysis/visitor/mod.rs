@@ -5,6 +5,7 @@ mod calls;
 mod comments;
 mod constants;
 mod context;
+mod flow;
 #[cfg(test)]
 mod function_tests;
 mod if_else;
@@ -19,6 +20,7 @@ pub use attributes::AttributesVisitor;
 pub use calls::CallsVisitor;
 pub use comments::CommentsVisitor;
 pub use constants::ConstantsVisitor;
+pub use flow::FlowVisitor;
 pub use if_else::IfElseVisitor;
 pub use match_switch::MatchSwitchVisitor;
 pub use properties::PropertiesVisitor;
@@ -54,5 +56,6 @@ pub fn default_visitors() -> Vec<Box<dyn FileVisitor>> {
         Box::new(WritesVisitor),
         Box::new(PropertiesVisitor),
         Box::new(AttributesVisitor),
+        Box::new(FlowVisitor),
     ]
 }

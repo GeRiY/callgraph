@@ -28,6 +28,7 @@ pub struct FileGraphBuilder {
     loops: Vec<LoopFact>,
     attributes: Vec<AttrSite>,
     closures: Vec<ClosureMeta>,
+    flows: Vec<super::FlowFact>,
 }
 
 impl FileGraphBuilder {
@@ -156,6 +157,14 @@ impl FileGraphBuilder {
         self
     }
 
+    /// Egy adatfolyam-tény felvétele (`FileGraph::flows`); az azonosat egyszer.
+    pub fn flow(&mut self, fact: super::FlowFact) -> &mut Self {
+        if !self.flows.contains(&fact) {
+            self.flows.push(fact);
+        }
+        self
+    }
+
     /// Lezárja az építést.
     /// Az első container `doc`-ja (a JS-frontend fő containeréhez; csak ha még üres).
     pub fn first_container_doc_is_none(&self) -> bool {
@@ -196,6 +205,7 @@ impl FileGraphBuilder {
             loops: self.loops,
             attributes: self.attributes,
             closures: self.closures,
+            flows: self.flows,
         }
     }
 }

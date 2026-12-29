@@ -421,6 +421,7 @@ pub(super) fn report(root: &Path, class: &str, field: &str) -> String {
     if access.write_count + access.read_count == 0 {
         out.push(crate::t!("no access found", "nincs hozzáférés").to_owned());
     }
+    out.extend(super::flow::rows(root, class, field, None, &access.family).lines);
     lines(&access, &mut out);
     out.join("\n") + "\n"
 }
