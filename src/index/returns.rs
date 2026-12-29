@@ -104,6 +104,7 @@ impl ReturnTable {
         let mut users: Vec<&str> = Vec::new();
         let mut declared = HashMap::new();
         let mut builders: HashMap<String, (String, Vec<String>)> = HashMap::new();
+        let known = KnownNames::collect(records);
         for (path, graph) in records {
             if !path.ends_with(".php") {
                 continue;
@@ -171,7 +172,7 @@ impl ReturnTable {
                             .trim_start_matches('\\')
                             .to_ascii_lowercase();
                         // `self` / `static` függvényben nem osztály
-                        let ret = match method_return(graph, "", false, method) {
+                        let ret = match method_return(graph, &known, "", false, method) {
                             Some(Ret::Class(class)) if !class.is_empty() => {
                                 Some(class.trim_start_matches('\\').to_owned())
                             }
@@ -199,7 +200,7 @@ impl ReturnTable {
                     (normalize(&owner), name.to_ascii_lowercase()),
                     name.to_owned(),
                 );
-                if let Some(ret) = method_return(graph, &owner, in_trait, method) {
+                if let Some(ret) = method_return(graph, &known, &owner, in_trait, method) {
                     if let Ret::Class(class) = &ret
                         && ["query", "newEloquentBuilder"]
                             .iter()
@@ -224,7 +225,7 @@ impl ReturnTable {
                     .iter()
                     .any(|c| c.name == container && c.kind == "trait");
                 let owner = qualify(namespace, container);
-                let ty = match class_return(graph, &owner, in_trait, raw) {
+                let ty = match class_return(graph, &known, &owner, in_trait, raw) {
                     Some(Ret::Class(class)) => class,
                     // `self` / `static` trait-ben: a használó osztály ismeretlen
                     Some(Ret::This) if !in_trait => owner.clone(),
@@ -471,7 +472,13 @@ fn add_builder(builders: &mut HashMap<String, (String, Vec<String>)>, model: &st
 }
 
 /// A metódus visszatérése: a natív típus, ennek híján a docblock `@return` típusa.
-fn method_return(graph: &FileGraph, owner: &str, in_trait: bool, method: &Method) -> Option<Ret> {
+fn method_return(
+    graph: &FileGraph,
+    known: &KnownNames,
+    owner: &str,
+    in_trait: bool,
+    method: &Method,
+) -> Option<Ret> {
     let doc = method.doc_types.as_deref().and_then(|text| {
         text.split(';')
             .find_map(|part| part.trim().strip_prefix("@return "))
@@ -479,12 +486,18 @@ fn method_return(graph: &FileGraph, owner: &str, in_trait: bool, method: &Method
     method
         .return_type
         .as_deref()
-        .and_then(|raw| class_return(graph, owner, in_trait, raw))
-        .or_else(|| doc.and_then(|raw| class_return(graph, owner, in_trait, raw)))
+        .and_then(|raw| class_return(graph, known, owner, in_trait, raw))
+        .or_else(|| doc.and_then(|raw| class_return(graph, known, owner, in_trait, raw)))
 }
 
 /// Egy típus-szöveg (`?self`, `static`, `Foo|null`, `\App\Foo`) osztály-visszatérése; beépített / összetett: `None`.
-fn class_return(graph: &FileGraph, owner: &str, in_trait: bool, raw: &str) -> Option<Ret> {
+fn class_return(
+    graph: &FileGraph,
+    known: &KnownNames,
+    owner: &str,
+    in_trait: bool,
+    raw: &str,
+) -> Option<Ret> {
     let parts: Vec<&str> = raw
         .split('|')
         .map(|part| part.trim().trim_start_matches('?'))
@@ -511,7 +524,67 @@ fn class_return(graph: &FileGraph, owner: &str, in_trait: bool, raw: &str) -> Op
         .chars()
         .next()
         .is_some_and(|c| c.is_uppercase() || c == '\\');
-    class_like.then(|| Ret::Class(resolve(graph, only)))
+    class_like.then(|| Ret::Class(resolve_type(graph, known, only)))
+}
+
+/// A projekt PHP-típusai és névterei (normalizálva): a vezető `\` nélkül tárolt típusnevek feloldásához.
+#[derive(Default)]
+struct KnownNames {
+    types: HashSet<String>,
+    /// Minden fájl névtere az összes szülő-névterével együtt.
+    namespaces: HashSet<String>,
+}
+
+impl KnownNames {
+    fn collect(records: &[(&str, &FileGraph)]) -> Self {
+        let mut known = Self::default();
+        for (_, graph) in records.iter().filter(|(path, _)| path.ends_with(".php")) {
+            let namespace = graph.namespace.as_deref().unwrap_or("");
+            let mut prefix = normalize(namespace);
+            while !prefix.is_empty() {
+                let parent = prefix.rfind("::").unwrap_or(0);
+                known.namespaces.insert(prefix.clone());
+                prefix.truncate(parent);
+            }
+            for container in &graph.containers {
+                known
+                    .types
+                    .insert(normalize(&qualify(namespace, plain_name(&container.name))));
+            }
+        }
+        known
+    }
+}
+
+/// Egy típusnév teljes neve. A parser a típus vezető `\`-jét elhagyja, így a több tagú, `use` nélküli név lehet
+/// teljes (`\App\Models\X`) vagy a névtérhez képest relatív (`Sub\X`): a projektben létező osztály dönt; ha
+/// mindkettő vagy egyik sem létezik, akkor relatív, ha az első tag a névtér meglévő al-névtere.
+fn resolve_type(graph: &FileGraph, known: &KnownNames, raw: &str) -> String {
+    let relative = resolve(graph, raw);
+    let Some((head, _)) = raw.split_once('\\') else {
+        return relative;
+    };
+    if head.is_empty() || graph.imports.get(head).is_some() {
+        return relative;
+    }
+    let is_relative = match (
+        known.types.contains(&normalize(&relative)),
+        known.types.contains(&normalize(raw)),
+    ) {
+        (true, false) => true,
+        (false, true) => false,
+        _ => {
+            let namespace = graph.namespace.as_deref().unwrap_or("");
+            known
+                .namespaces
+                .contains(&normalize(&qualify(namespace, head)))
+        }
+    };
+    if is_relative {
+        relative
+    } else {
+        raw.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -858,5 +931,67 @@ mod tests {
             let call = chain_call(&format!("App\\X::{name}"), "go");
             assert_eq!(returns.chain_target(&hierarchy, &call), None, "{name}");
         }
+    }
+
+    #[test]
+    fn a_declared_type_without_its_leading_backslash_still_finds_the_class() {
+        let class = |namespace: &str, name: &str| {
+            let path = format!("/p/{}/{name}.php", namespace.replace('\\', "/"));
+            file(&path, namespace, container(name, None), vec![], &[])
+        };
+        // a parser a vezető `\`-t elhagyja: `\App\Models\Playlist` → `App\Models\Playlist`
+        let builder = file(
+            "/p/app/Builders/B.php",
+            "App\\Builders",
+            container("B", None),
+            vec![
+                method("B", "full", Some("App\\Models\\Playlist"), None),
+                method("B", "doc", None, Some("@return App\\Models\\Playlist")),
+                method("B", "relative", Some("Sub\\Thing"), None),
+                method("B", "aliased", Some("M\\Playlist"), None),
+                method("B", "imported", Some("Song"), None),
+                method("B", "local", Some("Local"), None),
+                method("B", "vendor", Some("Illuminate\\Support\\Fluent"), None),
+                method("B", "unindexed", Some("Sub\\Missing"), None),
+            ],
+            &[("M", "App\\Models"), ("Song", "App\\Models\\Song")],
+        );
+        let (path, mut graph) = builder;
+        graph.properties.push(typed_property(
+            "B",
+            "playlist",
+            Some("App\\Models\\Playlist"),
+        ));
+        let mut make = method("B", "make", Some("App\\Models\\Playlist"), None);
+        make.container = None;
+        make.kind = Some("function".to_owned());
+        graph.methods.push(make);
+        let (returns, hierarchy) = table(&[
+            (path, graph),
+            class("App\\Models", "Playlist"),
+            class("App\\Builders\\Sub", "Thing"),
+        ]);
+        let target = |chain: &str| returns.chain_target(&hierarchy, &chain_call(chain, "go"));
+        for (link, class) in [
+            ("full", "App\\Models\\Playlist"),
+            ("doc", "App\\Models\\Playlist"),
+            (".playlist", "App\\Models\\Playlist"),
+            ("relative", "App\\Builders\\Sub\\Thing"),
+            ("aliased", "App\\Models\\Playlist"),
+            ("imported", "App\\Models\\Song"),
+            ("local", "App\\Builders\\Local"),
+            ("vendor", "Illuminate\\Support\\Fluent"),
+            ("unindexed", "App\\Builders\\Sub\\Missing"),
+        ] {
+            assert_eq!(
+                target(&format!("App\\Builders\\B::{link}")),
+                Some(format!("{class}::go")),
+                "{link}"
+            );
+        }
+        assert_eq!(
+            target("@fn::App\\Builders\\make").as_deref(),
+            Some("App\\Models\\Playlist::go")
+        );
     }
 }
