@@ -206,8 +206,8 @@ impl<'a> Modifier<'a> {
         let prose = is_prose(&rel);
         for edit in &file.edits {
             let mut target = scope.resolve(edit).map_err(|e| with_file(e, &rel))?;
-            target.verbatim =
-                prose && matches!(edit.action, dsl::Action::After(_) | dsl::Action::Before(_));
+            target.verbatim = target.secret = crate::io::envfile::is_env_file(&rel);
+            prose && matches!(edit.action, dsl::Action::After(_) | dsl::Action::Before(_));
             ops.push(op::build(edit, target));
         }
         let check = guard::Check {
@@ -319,9 +319,10 @@ impl<'a> Modifier<'a> {
         }
         // a feloldás megjegyzései, és az attribútum / doc-sor és eleme közé szúrt beszúrások figyelmeztetése
         let mut pre = scope.notes.take();
+        let secret = crate::io::envfile::is_env_file(&rel);
         pre.extend(ops.iter().filter_map(|o| {
             let (start, end) = o.span();
-            (start == end)
+            (start == end && !secret)
                 .then(|| split_warning(&old_lines, start))
                 .flatten()
         }));

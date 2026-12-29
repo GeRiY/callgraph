@@ -7,7 +7,8 @@
   🌐 <a href="https://callgraph.eu/">callgraph.eu</a><br>
   Guides: <a href="https://callgraph.eu/mcp/">MCP setup</a> · <a href="https://callgraph.eu/php/">PHP</a> · <a href="https://callgraph.eu/rust/">Rust</a> ·
   <a href="https://callgraph.eu/typescript/">TypeScript / Vue</a> · <a href="https://callgraph.eu/swift/">Swift</a> · <a href="https://callgraph.eu/locate/">locate</a> ·
-  <a href="https://callgraph.eu/profile/">Project profile</a> · <a href="https://callgraph.eu/changelog/">Changelog</a>
+  <a href="https://callgraph.eu/profile/">Project profile</a> · <a href="https://callgraph.eu/changelog/">Changelog</a><br>
+  💬 Community: <a href="https://group-chat.eu/join/bi9_eSwBlUwKdEzotELT">join the chat</a> · <a href="https://github.com/GeRiY/callgraph/discussions">Discussions</a>
 </p>
 
 **Who calls `User::isDemoUser`?** One call, no file reads (real output on [pingcrm](https://github.com/inertiajs/pingcrm), the Laravel demo app):

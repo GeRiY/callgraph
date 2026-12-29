@@ -21,6 +21,8 @@ pub struct Target {
     pub pad_after: bool,
     /// Szöveges (nem kód) fájl beszúrása: a tartalom szó szerint kerül be (se behúzás-levágás, se -másolás).
     pub verbatim: bool,
+    /// `.env*` fájl: a hibaüzenet nem idézheti a sorokat (titkok).
+    pub secret: bool,
 }
 
 impl Target {
@@ -33,6 +35,7 @@ impl Target {
             pad_before: false,
             pad_after: false,
             verbatim: false,
+            secret: false,
         }
     }
 

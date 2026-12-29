@@ -1,6 +1,7 @@
 //! I/O-réteg: fájlbejárás (a kizárási szabályokkal), JSONL-kiírás, cache.
 
 mod cache;
+pub(crate) mod envfile;
 pub mod git;
 mod ignore_rules;
 mod jsonl_writer;

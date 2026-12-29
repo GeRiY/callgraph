@@ -7,37 +7,75 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ### Added
 
+- **`show <dir> --format risks` lists Laravel security risks** (MCP outline: format `risks`): controller write routes
+  (POST / PUT / PATCH / DELETE) that reach a database write with no authorization, on any path or on some paths only,
+  and mass assignment of unfiltered request data (`Model::create($request->all())`) on a model without `$fillable`.
+  Not reported: routes that write only the signed-in user's own data, public routes without `auth` middleware, routes
+  guarded by `can:` / `permission:` / `role:` / `signed` or by a custom middleware that refuses requests, ownership
+  checks with `abort_unless` / `abort_if` / `throw_unless` / `Assert`, and records loaded through a user-scoped query.
+  Uncertain findings are marked `?` with the reason; a footer counts the skipped routes. `--full` shows every finding
+  and lists the skipped routes.
+- **`field Model.column` shows which request key flows into the column:** `request` rows name the route, the controller
+  line that reads the key and the line that writes it (`$request->x`, `validated('x')`, `Request::validate([...])`,
+  `->only([...])`, `->all()`; property assignment, `create` / `update` / `fill`, also through a relation); `?` when
+  uncertain. A `mass-assignable:` line appears when an unfiltered mass assignment can set the column.
+  `Request::validate([...])` rules now count as the field's validation rules.
 - **Laravel container bindings are followed:** a call on an interface goes to the implementation bound in a
-  ServiceProvider (`bind` / `singleton` / `scoped`, the `$bindings` / `$singletons` arrays, or a closure with a single
-  `new B` / `make(B::class)`). `callers` and `trace` show it as `via binding <Provider> L<n>`; `--uses <Interface>`
-  shows the bound class (`⇒ Concrete`). Other implementations of the interface stay as uncertain (`?`) candidates;
-  dynamic or conflicting bindings are left as before.
+  ServiceProvider (`bind` / `singleton` / `scoped`, the `$bindings` / `$singletons` arrays, or a closure that gives
+  exactly one class). `callers` and `trace` show it as `via binding <Provider> L<n>`; `--uses <Interface>` shows the
+  bound class (`⇒ Concrete`). Other implementations of the interface stay as uncertain (`?`) candidates. When the class
+  is chosen at runtime, callers are uncertain, e.g. `binding: closure <Provider> L<n> (chosen at runtime: A | B)`.
+  The `providers` and `di` formats print what each call binds (`bind Interface → Class`).
+- **Project facades are followed:** a class extending Laravel's `Facade` resolves through `getFacadeAccessor` (a class
+  constant, or a string key bound in a provider, then uncertain) to the class behind it, so `License::isPlus()` is
+  listed as a caller of the service method.
+- **Jobs dispatched through a facade or an instance** (`Dispatcher::dispatch(new Job)`, `$bus->dispatchNow(new Job)`)
+  lead to the job's `handle()`.
 - **Git co-change in `impact`, `locate` and `clusters`:** `impact` prints `usually changed together: …` for each
   changed file (up to 3 files that are missing from the diff); JSON has a `cochange` field. `locate` uses it as a small
   tiebreak (`co-change with …`) and `clusters` as a small weight. Turn it off with `--no-cochange` or
   `CALLGRAPH_NO_COCHANGE=1`; without git it is silent. It reads at most 5000 commits from the last 2 years, skips
   commits that touch more than 30 files and stores no author names.
 - **`trace A --to B --to C` prints one connecting tree:** several targets share the common path instead of separate
-  traces; the MCP `trace` tool takes a list in `to`. A single `--to` works as before.
+  traces; the MCP `trace` tool takes a list in `to`. A target can also be an effect (`db write`, `http`, `mail`).
+  Targets are not joined just because a route file or a common callee links them; unreachable ones are listed as
+  missing, and an unknown name gets a `closest:` suggestion. A single `--to` works as before.
 - **`show <dir> --format layout --depth N`:** lists the folders up to N levels below the shown folder with their file
-  counts (MCP outline: format `layout` plus `depth`).
+  counts (MCP outline: format `layout` plus `depth`). A folder's own files and those in its subfolders are counted
+  separately; a folder that holds only subfolders gets a summary line.
+- **`--uses` and `uses` look up config keys and environment variables:** `config.app.name` finds the reads of the key,
+  `env.APP_KEY` lists the `env()` / `getenv()` reads and which `.env` files define the key, as
+  `.env:12 APP_KEY (set)` or `(empty)`; values are never shown.
 - **Rust `type X = …;` aliases can be fetched by name** (`::X --body`).
 
 ### Changed
 
-- **`callers` keeps the uncertain section short:** the `?` section is capped at 12 lines with a `+N more` note;
-  `--full` shows all of them.
-- **`--strings` skips test files by default:** a count line says how many hits were left out; `--tests` or `--full`
-  brings them back. If every hit is in tests, they are shown.
-- **`locate` explains ignored files:** a file-name term that matches only a `.gitignore`d file prints a short
-  "not indexed, ignored by .gitignore" note.
+- **`impact` output is shorter and less noisy:** tests are grouped by file; name-only guesses are left out of the
+  suggested test command, and those on generic names (`setUp`, `up`, `handle`…) are only counted; a component is
+  linked to its own spec file and a test class's `setUp` to the tests of that class only; closures fold into their
+  method and identical caller lines collapse (`×33`). The JSON shape is unchanged.
+- **`callers` is more precise and keeps the uncertain section short:** calls to inherited methods through subclasses
+  are found; uncertain (`?`) callers whose receiver is known to be another type are dropped, the rest are ordered by
+  closeness. The `?` section is capped at 12 lines with a note counting the remaining callers; `--full` shows all.
+- **Writes through Eloquent relations** (`->contacts()->create()`) count as database writes in `trace --effects`.
+- **`--strings` and `--uses` skip test files by default:** a count line says how many hits were left out; `--tests` or
+  `--full` brings them back. If every hit is in tests, they are shown.
+- **`locate` explains files it does not index:** a file-name term that matches only a `.gitignore`d file prints a short
+  "not indexed, ignored by .gitignore" note, and a non-code file is named
+  (`not indexed (non-code file): ./phpunit.xml.dist (closest name)`) instead of "no match".
+- **`field` on a value that is not a table column says so** instead of listing missing parts.
+- **Route files loaded through a computed path** (`sprintf('routes/%s.base.php', …)`) are read.
 - **Clearer messages:** writing outside the project root names the root and the `--project <dir>` switch; the outline
   of a large Rust file hints at `--format api`.
+- **Values in env files are never printed:** for `.env`, `.env.*`, `*.env` and `.envrc`, the output of `--lines`,
+  `--strings`, `--grep` and `modify` shows `KEY=•••` instead of the value.
+- **The index is rebuilt once after updating** (index format 27).
 
 ### Fixed
 
 - **Rust `callers`:** calls such as `Command::new(..).args(..)` on external types are no longer name-only candidates
   for a project method, and `callers module::fn` selects a Rust free function by its module.
+- **`locate` "no code match" warning:** it now says the listed files match only string literals / UI text.
 
 ## [1.9.1] — 2026-12-22
 

@@ -168,12 +168,22 @@ impl Substitute {
     /// A nem talált / nem egyértelmű rész-szöveg hibája, a címzett sorok mostani tartalmával (így az agent
     /// újraolvasás nélkül javíthat).
     fn mismatch(&self, subst: &Subst, found: usize, lines: &[String], start: usize) -> GenError {
-        let shown: Vec<String> = lines
-            .iter()
-            .enumerate()
-            .take(8)
-            .map(|(i, l)| format!("  {}|{}", start + i + 1, l))
-            .collect();
+        let shown: Vec<String> = if self.target.secret {
+            vec![
+                crate::t!(
+                    "  (env file: values hidden)",
+                    "  (env fájl: az értékek rejtve)"
+                )
+                .to_owned(),
+            ]
+        } else {
+            lines
+                .iter()
+                .enumerate()
+                .take(8)
+                .map(|(i, l)| format!("  {}|{}", start + i + 1, l))
+                .collect()
+        };
         let head = if found == 0 {
             crate::tf!(
                 "edits L{}: `{}` is not in the addressed line(s):",

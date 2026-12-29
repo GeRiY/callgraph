@@ -42,7 +42,7 @@ impl Command for UsesCommand {
             .find_map(|prefix| term.strip_prefix(prefix))
             .filter(|rest| !rest.is_empty())
         {
-            let key = if term.starts_with("env") { rest } else { term };
+            let key = term;
             let text = crate::uses::run(&root, &root, key, false);
             out.write_all(text.as_bytes())?;
             return Ok(0);

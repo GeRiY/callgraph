@@ -156,6 +156,17 @@ impl Report {
         let mut ops = file.ops;
         ops.sort_by_key(|o| (o.new_at, o.input_line));
         let multi = ops.len() > 1;
+        // `.env*`: a kiírt régi / új sorok maszkoltak
+        let masked = crate::io::envfile::is_env_file(&file.rel).then(|| {
+            (
+                crate::io::envfile::mask_lines(old),
+                crate::io::envfile::mask_lines(new),
+            )
+        });
+        let (old, new) = match &masked {
+            Some((old, new)) => (old.as_slice(), new.as_slice()),
+            None => (old, new),
+        };
         for op in &ops {
             self.op_line(op, old, new, multi);
         }

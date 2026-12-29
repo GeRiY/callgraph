@@ -537,6 +537,57 @@ fn config_and_env_keys_work_without_a_config_file_and_locate_names_the_closest_n
     );
 }
 
+/// A `.env` értékei titkok: sem a `uses env.X`, sem a `--lines` / `--strings`, sem a `modify` kimenetébe nem kerülnek.
+#[test]
+fn env_file_values_are_never_printed() {
+    let project = Project::files(&[
+        (
+            "app/Boot.php",
+            "<?php\nnamespace App;\n\nclass Boot\n{\n    public function key(): string\n    {\n        return env('APP_KEY');\n    }\n}\n",
+        ),
+        (".env", "APP_KEY=base64:SECRETVALUE\nEMPTY=\n"),
+        (".env.example", "APP_KEY=SECRETVALUE\n"),
+    ]);
+    for args in [
+        &["show", ".", "--uses", "env.APP_KEY"][..],
+        &["show", ".", "--uses", "env.APP_KEY", "--format", "json"][..],
+        &["uses", "env.APP_KEY"][..],
+    ] {
+        let out = project.run(args);
+        assert!(!out.contains("SECRETVALUE"), "{args:?}: {out}");
+        assert!(out.contains(".env:1 APP_KEY (set)"), "{args:?}: {out}");
+        assert!(
+            out.contains(".env.example:1 APP_KEY (set)"),
+            "{args:?}: {out}"
+        );
+    }
+    let out = project.run(&["show", ".", "--uses", "env.EMPTY"]);
+    assert!(out.contains(".env:2 EMPTY (empty)"), "{out}");
+
+    let out = project.run(&["show", ".env", "--lines", "1-20"]);
+    assert!(
+        out.contains("APP_KEY=•••") && !out.contains("SECRETVALUE"),
+        "{out}"
+    );
+    // a keresés a maszkolt szövegben keres: az értékre nincs találat (nem jósda)
+    let out = project.run(&["show", ".env", "--strings", "SECRETVALUE"]);
+    assert!(out.contains("no matches"), "{out}");
+    let out = project.run(&["show", ".env", "--grep", "APP_KEY"]);
+    assert!(
+        out.contains("APP_KEY=•••") && !out.contains("SECRETVALUE"),
+        "{out}"
+    );
+
+    for edits in ["@@ 2 = EMPTY=x", "@@ 1 s/absent/x/"] {
+        let out = project.run(&["modify", ".env", edits, "--diff"]);
+        assert!(!out.contains("SECRETVALUE"), "{edits}: {out}");
+    }
+    let out = project.run(&["modify", ".env", "@@ 1 s/base64:/b64:/", "--diff"]);
+    assert!(
+        out.contains("APP_KEY=•••") && !out.contains("SECRETVALUE"),
+        "{out}"
+    );
+}
 #[test]
 fn a_project_facade_resolves_through_its_accessor_and_the_container_binding() {
     let project = Project::files(&[

@@ -200,13 +200,13 @@ impl Query {
 /// A parancs használata.
 pub(crate) fn usage() -> &'static str {
     crate::t!(
-        "callgraph show [<path>] --uses <X> [--full]  (everything touching X in PHP / JS / TS / Vue / Python: def, write, read, call, key, const, tpl (Blade, Vue template); X = name | Class.x | 'key' | PHP Class (impl, bind, cfg, new, static, type) | config.key (what it drives); ? = uncertain; --full lifts the per-kind caps)",
-        "callgraph show [<út>] --uses <X> [--full]  (minden, ami X-hez nyúl PHP-ban / JS-ben / TS-ben / Vue-ban / Pythonban: def, write, read, call, key, const, tpl (Blade, Vue template); X = név | Osztály.x | 'kulcs' | PHP Osztály (impl, bind, cfg, new, static, type) | config.kulcs (mit hajt); ? = bizonytalan; --full leveszi a fajtánkénti korlátot)"
+        "callgraph show [<path>] --uses <X> [--full]  (everything touching X in PHP / JS / TS / Vue / Python: def, write, read, call, key, const, tpl (Blade, Vue template); X = name | Class.x | 'key' | PHP Class (impl, bind, cfg, new, static, type) | config.key (what it drives) | env.NAME (reads + .env keys, never values); ? = uncertain; --full lifts the per-kind caps)",
+        "callgraph show [<út>] --uses <X> [--full]  (minden, ami X-hez nyúl PHP-ban / JS-ben / TS-ben / Vue-ban / Pythonban: def, write, read, call, key, const, tpl (Blade, Vue template); X = név | Osztály.x | 'kulcs' | PHP Osztály (impl, bind, cfg, new, static, type) | config.kulcs (mit hajt) | env.NÉV (olvasások + .env kulcsok, érték sosem); ? = bizonytalan; --full leveszi a fajtánkénti korlátot)"
     )
 }
 
 /// Az `env('NAME')` / `getenv('NAME')` olvasásai a PHP-fájlokban és a `NAME=` sorok a `.env*` fájlokban; nincs találat:
-/// `None`. Legfeljebb 20 sor.
+/// `None`. Legfeljebb 20 sor. A `.env*` fájlokból csak a hely, a kulcs és az „van-e értéke” jön, az érték soha.
 fn env_hits(root: &Path, name: &str, in_scope: &dyn Fn(&str) -> bool) -> Option<String> {
     let reads = [
         format!("env('{name}'"),
@@ -214,7 +214,6 @@ fn env_hits(root: &Path, name: &str, in_scope: &dyn Fn(&str) -> bool) -> Option<
         format!("getenv('{name}'"),
         format!("getenv(\"{name}\""),
     ];
-    let dotenv = format!("{name}=");
     let mut files: Vec<String> = files_under(root, &["php"])
         .iter()
         .map(|path| rel_path(root, path))
@@ -229,19 +228,39 @@ fn env_hits(root: &Path, name: &str, in_scope: &dyn Fn(&str) -> bool) -> Option<
         let Ok(text) = std::fs::read_to_string(root.join(file)) else {
             continue;
         };
-        let env_file = file.starts_with(".env");
-        for (at, line) in text.lines().enumerate() {
-            let trimmed = line.trim();
-            let hit = if env_file {
-                trimmed.starts_with(&dotenv)
-            } else {
-                reads.iter().any(|read| line.contains(read.as_str()))
-            };
-            if hit {
+        let env_file = crate::io::envfile::is_env_file(file);
+        let lines: Vec<String> = if env_file {
+            crate::io::envfile::scan(text.lines())
+                .into_iter()
+                .map(|line| match line.entry {
+                    Some((key, set)) if key == name => {
+                        let state = if set {
+                            crate::t!("set", "beállítva")
+                        } else {
+                            crate::t!("empty", "üres")
+                        };
+                        format!(" {key} ({state})")
+                    }
+                    _ => String::new(),
+                })
+                .collect()
+        } else {
+            text.lines()
+                .map(|line| {
+                    if reads.iter().any(|read| line.contains(read.as_str())) {
+                        format!(" │ {}", line.trim())
+                    } else {
+                        String::new()
+                    }
+                })
+                .collect()
+        };
+        for (at, hit) in lines.iter().enumerate() {
+            if !hit.is_empty() {
                 total += 1;
                 if shown < 20 {
                     shown += 1;
-                    out.push_str(&format!("{file}:{} │ {}\n", at + 1, trimmed));
+                    out.push_str(&format!("{file}:{}{hit}\n", at + 1));
                 }
             }
         }

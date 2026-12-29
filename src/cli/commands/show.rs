@@ -869,6 +869,12 @@ mod plain_text {
                 crate::t!("not UTF-8 text", "nem UTF-8 szöveg"),
             ),
         })?;
+        // a `.env*` értékei titkok: a `--lines`, a keresés és a fejléc is csak a maszkolt szöveget látja
+        let text = if crate::io::envfile::is_env_file(&path.to_string_lossy()) {
+            crate::io::envfile::mask_text(&text)
+        } else {
+            text
+        };
         Ok(TextFile {
             name: name.to_owned(),
             text,

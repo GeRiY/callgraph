@@ -8,38 +8,81 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ### Új
 
+- **A `show <dir> --format risks` a Laravel biztonsági kockázatait listázza** (MCP outline: `risks` formátum): azokat
+  az író controller route-okat (POST / PUT / PATCH / DELETE), amelyek úgy jutnak el adatbázis-írásig, hogy egyetlen
+  útvonalon vagy csak egyes útvonalakon van jogosultság-ellenőrzés, valamint a szűretlen kérés-adattal történő tömeges
+  értékadást (`Model::create($request->all())`) `$fillable` nélküli modellen. Nem jelzi a csak a bejelentkezett
+  felhasználó saját adatait író route-okat, az `auth` middleware nélküli nyilvános route-okat, a `can:` /
+  `permission:` / `role:` / `signed` vagy kéréseket visszautasító egyedi middleware által védett route-okat, az
+  `abort_unless` / `abort_if` / `throw_unless` / `Assert` tulajdonos-ellenőrzéseket, és a felhasználóra szűkített
+  lekéréssel betöltött rekordokat. A bizonytalan találat `?` jelet és indoklást kap; egy lábléc számolja a kihagyott
+  route-okat. A `--full` minden találatot mutat, és felsorolja a kihagyott route-okat.
+- **A `field Model.column` megmutatja, melyik kérés-kulcs kerül az oszlopba:** a `request` sorok megnevezik a route-ot,
+  a kulcsot olvasó controller-sort és az író sort (`$request->x`, `validated('x')`, `Request::validate([...])`,
+  `->only([...])`, `->all()`; property-értékadás, `create` / `update` / `fill`, reláción át is); bizonytalan esetben
+  `?`. `mass-assignable:` sor jelenik meg, ha az oszlop szűretlen tömeges értékadással beállítható. A
+  `Request::validate([...])` szabályai mostantól a mező validációs szabályának számítanak.
 - **A Laravel container-kötéseket követi:** az interfészen hívott metódus a ServiceProviderben hozzákötött
-  implementációra megy (`bind` / `singleton` / `scoped`, a `$bindings` / `$singletons` tömbök, vagy egyetlen
-  `new B` / `make(B::class)` hívást tartalmazó closure). A `callers` és a `trace` `via binding <Provider> L<n>`
-  jelöléssel mutatja; a `--uses <Interface>` a hozzákötött osztályt írja ki (`⇒ Concrete`). Az interfész többi
-  implementációja bizonytalan (`?`) jelölt marad; a dinamikus vagy egymásnak ellentmondó kötések a régiek szerint
-  viselkednek.
+  implementációra megy (`bind` / `singleton` / `scoped`, a `$bindings` / `$singletons` tömbök, vagy pontosan egy
+  osztályt adó closure). A `callers` és a `trace` `via binding <Provider> L<n>` jelöléssel mutatja; a
+  `--uses <Interface>` a hozzákötött osztályt írja ki (`⇒ Concrete`). Az interfész többi implementációja bizonytalan
+  (`?`) jelölt marad. Ha az osztály futásidőben dől el, a hívók bizonytalanok, pl.
+  `binding: closure <Provider> L<n> (chosen at runtime: A | B)`. A `providers` és a `di` formátum kiírja, mit mihez köt
+  egy-egy hívás (`bind Interface → Class`).
+- **A projekt saját facade-jeit is követi:** a Laravel `Facade`-ot bővítő osztály a `getFacadeAccessor` alapján
+  (osztály-konstans, vagy providerben kötött string kulcs, ekkor bizonytalanként) a mögötte álló osztályra oldódik fel,
+  így a `License::isPlus()` a szolgáltatás-metódus hívójaként jelenik meg.
+- **A facade-en vagy példányon át indított jobok** (`Dispatcher::dispatch(new Job)`, `$bus->dispatchNow(new Job)`) a
+  job `handle()` metódusához vezetnek.
 - **Git co-change az `impact`, a `locate` és a `clusters` parancsban:** az `impact` minden módosított fájlhoz kiírja:
   `usually changed together: …` (legfeljebb 3, a diffből hiányzó fájl); a JSON-ban `cochange` mező van. A `locate`
   kis döntetlen-feloldóként használja (`co-change with …`), a `clusters` kis súlyként. Kikapcsolás: `--no-cochange`
   vagy `CALLGRAPH_NO_COCHANGE=1`; git nélkül néma. Legfeljebb 5000 commitot olvas az utolsó 2 évből, a 30-nál több
   fájlt érintő commitokat kihagyja, és nem tárol szerzőneveket.
 - **A `trace A --to B --to C` egyetlen összekötő fát ír ki:** több cél esetén a közös szakasz osztott, nem külön
-  trace-ek; az MCP `trace` eszköz a `to` mezőben listát fogad. Egyetlen `--to` a régi módon működik.
+  trace-ek; az MCP `trace` eszköz a `to` mezőben listát fogad. Cél lehet hatás is (`db write`, `http`, `mail`). Nem köt
+  össze célokat pusztán azért, mert egy route-fájl vagy egy közösen hívott metódus kapcsolja őket; az elérhetetleneket
+  hiányzóként sorolja fel, az ismeretlen névhez `closest:` javaslatot ad. Egyetlen `--to` a régi módon működik.
 - **`show <dir> --format layout --depth N`:** a megadott mappa alatti, legfeljebb N szint mélyen lévő mappákat listázza
-  a fájlszámukkal (MCP outline: `layout` formátum és `depth`).
+  a fájlszámukkal (MCP outline: `layout` formátum és `depth`). A mappa saját és almappákban lévő fájljait külön
+  számolja; a csak almappákat tartalmazó mappa összesítő sort kap.
+- **A `--uses` és a `uses` config-kulcsokat és környezeti változókat is keres:** a `config.app.name` a kulcs
+  olvasásait adja, az `env.APP_KEY` pedig az `env()` / `getenv()` olvasásokat, és hogy mely `.env` fájlok definiálják
+  a kulcsot, `.env:12 APP_KEY (set)` vagy `(empty)` alakban; az értékek soha nem jelennek meg.
 - **A Rust `type X = …;` aliasok név szerint lekérhetők** (`::X --body`).
 
 ### Változás
 
-- **A `callers` rövidebben mutatja a bizonytalan részt:** a `?` szakasz legfeljebb 12 sor, `+N more` megjegyzéssel;
-  a `--full` mindet mutatja.
-- **A `--strings` alapból kihagyja a tesztfájlokat:** egy számláló sor mondja meg, hány találat maradt ki; a `--tests`
-  vagy a `--full` visszahozza őket. Ha minden találat tesztben van, azokat mutatja.
-- **A `locate` megmagyarázza a kihagyott fájlokat:** ha egy fájlnév-kifejezés csak `.gitignore`-ban szereplő fájlra
-  illik, rövid megjegyzést ír: „not indexed, ignored by .gitignore".
+- **Az `impact` kimenete rövidebb és kevésbé zajos:** a teszteket fájlonként csoportosítja; a csak névegyezésen alapuló
+  találgatások kimaradnak a javasolt tesztparancsból, az általános nevűek (`setUp`, `up`, `handle`…) pedig csak
+  darabszámként jelennek meg; a komponens a saját spec fájljához, egy tesztosztály `setUp`-ja csak az osztály saját
+  tesztjeihez kapcsolódik; a closure-ök a metódusukba olvadnak, az azonos hívósorok összevonódnak (`×33`). A JSON
+  szerkezete változatlan.
+- **A `callers` pontosabb, és rövidebben mutatja a bizonytalan részt:** megtalálja az örökölt metódusok alosztályokon
+  át történő hívásait; kihagyja azokat a bizonytalan (`?`) hívókat, amelyeknél a fogadó ismerten más típus, a többit
+  közelség szerint rendezi. A `?` szakasz legfeljebb 12 sor, a többi hívót egy megjegyzés számolja meg; a `--full`
+  mindet mutatja.
+- **Az Eloquent reláción át történő írások** (`->contacts()->create()`) adatbázis-írásnak számítanak a
+  `trace --effects` kimenetében.
+- **A `--strings` és a `--uses` alapból kihagyja a tesztfájlokat:** egy számláló sor mondja meg, hány találat maradt
+  ki; a `--tests` vagy a `--full` visszahozza őket. Ha minden találat tesztben van, azokat mutatja.
+- **A `locate` megmagyarázza a nem indexelt fájlokat:** ha egy fájlnév-kifejezés csak `.gitignore`-ban szereplő fájlra
+  illik, rövid megjegyzést ír: „not indexed, ignored by .gitignore", a nem kód fájlt pedig megnevezi
+  (`not indexed (non-code file): ./phpunit.xml.dist (closest name)`) a „no match" helyett.
+- **A `field` jelzi, ha a kért érték nem táblaoszlop**, ahelyett, hogy a hiányzó részeket sorolná.
+- **A számított útvonalon betöltött route-fájlokat** (`sprintf('routes/%s.base.php', …)`) is beolvassa.
 - **Érthetőbb üzenetek:** a projektgyökéren kívüli írás hibaüzenete megnevezi a gyökeret és a `--project <dir>`
   kapcsolót; egy nagy Rust-fájl outline-ja a `--format api`-ra hívja fel a figyelmet.
+- **Az env fájlok értékei soha nem jelennek meg:** a `.env`, `.env.*`, `*.env` és `.envrc` fájloknál a `--lines`, a
+  `--strings`, a `--grep` és a `modify` kimenete az érték helyett `KEY=•••` alakot mutat.
+- **Frissítés után az index egyszer újraépül** (27-es indexformátum).
 
 ### Javítás
 
 - **Rust `callers`:** a külső típusokon hívott `Command::new(..).args(..)`-szerű hívások már nem csak névegyezés alapján
   jelöltek egy projektbeli metódushoz, és a `callers module::fn` a Rust szabad függvényt a modulja alapján választja ki.
+- **A `locate` „no code match" figyelmeztetése** mostantól azt írja, hogy a felsorolt fájlok csak string-literálra vagy
+  felületi szövegre illeszkednek.
 
 ## [1.9.1] — 2026-12-22
 
