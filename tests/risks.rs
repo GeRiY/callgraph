@@ -206,3 +206,105 @@ fn field_names_the_unfiltered_write_that_makes_the_column_assignable() {
         "{out}"
     );
 }
+
+/// A tárolt (szűkített) gráf a hívás-argumentumokat eldobja: a `$this->user` → szolgáltatás → privát metódus lánc
+/// gazdája a forrásból is kiderül. (A kézzel épített egységteszt-gráfok ezt nem fedik le.)
+#[test]
+fn the_current_user_passed_through_services_is_self_scoped_in_the_stored_graph() {
+    let routes = "<?php
+
+use App\\Http\\Controllers\\ProfileController;
+use Illuminate\\Support\\Facades\\Route;
+
+Route::put('me', [ProfileController::class, 'update'])->middleware('auth');
+Route::post('me/themes', [ProfileController::class, 'theme'])->middleware('auth');
+Route::put('users/{user}', [ProfileController::class, 'other'])->middleware('auth');
+";
+    let controller = "<?php
+
+namespace App\\Http\\Controllers;
+
+use App\\Models\\User;
+use App\\Services\\UserService;
+use Illuminate\\Contracts\\Auth\\Authenticatable;
+use Illuminate\\Http\\Request;
+
+class ProfileController
+{
+    public function __construct(
+        private readonly UserService $userService,
+        private readonly Authenticatable $user,
+    ) {}
+
+    public function update(Request $request)
+    {
+        return $this->userService->updateOwnProfile($this->user, $request->toDto());
+    }
+
+    public function theme(Request $request)
+    {
+        return response($this->userService->createTheme(
+            $this->user,
+            $request->name,
+        ));
+    }
+
+    public function other(Request $request, User $user)
+    {
+        return $this->userService->updateOwnProfile($user, $request->toDto());
+    }
+}
+";
+    let service = "<?php
+
+namespace App\\Services;
+
+use App\\Models\\User;
+
+class UserService
+{
+    public function updateOwnProfile(User $user, object $dto): User
+    {
+        $this->applyUpdate($user, $dto, keepCurrentEmail: false);
+
+        return $user->refresh();
+    }
+
+    private function applyUpdate(User $user, object $dto, bool $keepCurrentEmail): void
+    {
+        $user->update(['name' => $dto->name]);
+    }
+
+    public function createTheme(User $owner, string $name): void
+    {
+        $owner->save();
+    }
+}
+";
+    let user = "<?php
+
+    namespace App\\Models;
+
+    use Illuminate\\Database\\Eloquent\\Model;
+
+    class User extends Model
+    {
+    }
+    ";
+    let project = Project::laravel(&[
+        ("app/Models/User.php", user),
+        ("routes/api.php", routes),
+        ("app/Http/Controllers/ProfileController.php", controller),
+        ("app/Services/UserService.php", service),
+    ]);
+    let out = project.run(&["show", ".", "--format", "risks", "--full"]);
+    assert!(
+        out.contains("self  PUT /api/me ProfileController@update"),
+        "{out}"
+    );
+    assert!(
+        out.contains("self  POST /api/me/themes ProfileController@theme"),
+        "{out}"
+    );
+    assert!(out.contains("authz  PUT /api/users/{user}"), "{out}");
+}

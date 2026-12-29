@@ -2,7 +2,8 @@
 //!
 //! A forrásutasításból vett fogadót (`$user->themes()` a `->create(` előtt) követi vissza: felhasználó-kifejezés
 //! (`auth()->user()`, `$request->user()`), `Authenticatable` / `#[CurrentUser]` paraméter és property, helyi
-//! értékadás, illetve a hívó azonos pozíciójú argumentuma (legfeljebb `MAX_HOPS` ugrás). Ami nem dönthető el: `Unknown`.
+//! értékadás, illetve a hívó azonos pozíciójú / nevű argumentuma (legfeljebb `MAX_HOPS` ugrás). Ami nem dönthető el:
+//! `Unknown`. Az argumentumokat a hívó forrásából vesszük: a tárolt (szűkített) gráf a PHP-argumentumokat nem tartja meg.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -126,7 +127,12 @@ impl<'a, 'g> Owner<'a, 'g> {
                 && last_name(&c.target) == verb
         });
         if let Some(call) = fixed {
-            let owned = call.args.iter().flatten().any(|a| SELF_ID.is_match(a));
+            // a szűkített gráfban csak az első argumentum marad meg: a többi a forrásutasításban
+            let owned = call.args.iter().flatten().any(|a| SELF_ID.is_match(a))
+                || self
+                    .statements(holder)
+                    .iter()
+                    .any(|(from, to, text)| *from <= line && line <= *to && SELF_ID.is_match(text));
             return if owned {
                 Subject::Unknown
             } else {
@@ -249,10 +255,27 @@ impl<'a, 'g> Owner<'a, 'g> {
                 Subject::Unknown
             };
         }
+        let callee = &*self.graph.node(home).name;
         self.calls_into(home)
-            .map(|(caller, call)| {
-                call.and_then(|c| c.args.as_ref()?.get(index))
-                    .map_or(Subject::Unknown, |arg| self.expr(caller, arg, depth + 1))
+            .map(|(caller, at, call)| {
+                let mut sites: Vec<Vec<String>> = self
+                    .statements(caller)
+                    .iter()
+                    .filter(|(from, to, _)| *from <= at && at <= *to)
+                    .flat_map(|(_, _, text)| call_arguments(text, callee))
+                    .collect();
+                // forrás nélkül (vagy más alakú hívásnál, pl. `new X(..)`) a gráf argumentumai
+                if sites.is_empty() {
+                    sites.extend(call.and_then(|c| c.args.clone()));
+                }
+                sites
+                    .iter()
+                    .map(|args| {
+                        argument(args, index, var)
+                            .map_or(Subject::Unknown, |arg| self.expr(caller, arg, depth + 1))
+                    })
+                    .max()
+                    .unwrap_or(Subject::Unknown)
             })
             .max()
             .unwrap_or(Subject::Unknown)
@@ -262,23 +285,28 @@ impl<'a, 'g> Owner<'a, 'g> {
     fn receiver(&self, node: NodeId, depth: usize) -> Subject {
         let home = self.enclosing(node);
         self.calls_into(home)
-            .map(|(caller, call)| match call.and_then(|c| c.on.as_deref()) {
-                Some(on) if !on.starts_with('<') => {
-                    let on = if on.starts_with('$') {
-                        on.to_owned()
-                    } else {
-                        format!("${on}")
-                    };
-                    self.expr(caller, &on, depth + 1)
-                }
-                _ => Subject::Unknown,
-            })
+            .map(
+                |(caller, _, call)| match call.and_then(|c| c.on.as_deref()) {
+                    Some(on) if !on.starts_with('<') => {
+                        let on = if on.starts_with('$') {
+                            on.to_owned()
+                        } else {
+                            format!("${on}")
+                        };
+                        self.expr(caller, &on, depth + 1)
+                    }
+                    _ => Subject::Unknown,
+                },
+            )
             .max()
             .unwrap_or(Subject::Unknown)
     }
 
-    /// A metódus hívói a részgráfban a hívás adataival.
-    fn calls_into(&self, node: NodeId) -> impl Iterator<Item = (NodeId, Option<&'a Call>)> + '_ {
+    /// A metódus hívói a részgráfban: (hívó, hívási sor, a hívás adatai).
+    fn calls_into(
+        &self,
+        node: NodeId,
+    ) -> impl Iterator<Item = (NodeId, u32, Option<&'a Call>)> + '_ {
         let name = &*self.graph.node(node).name;
         self.parents
             .get(&node)
@@ -294,7 +322,7 @@ impl<'a, 'g> Owner<'a, 'g> {
                             && last_name(&c.target) == name
                     })
                 });
-                (caller, call)
+                (caller, line, call)
             })
     }
 
@@ -448,6 +476,64 @@ fn short(ty: &str) -> &str {
 
 fn last_name(target: &str) -> &str {
     target.rsplit("::").next().unwrap_or(target)
+}
+
+/// A `name(..)` hívások argumentumai az utasításban (felső szintű vesszők mentén; a `function name(` nem hívás).
+fn call_arguments(text: &str, name: &str) -> Vec<Vec<String>> {
+    let mark = format!("{name}(");
+    text.match_indices(&mark)
+        .filter(|&(at, _)| {
+            let head = &text[..at];
+            !head.ends_with("function ")
+                && !head
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$')
+        })
+        .map(|(at, _)| {
+            let rest = &text[at + mark.len()..];
+            let (mut args, mut depth, mut from, mut end) = (Vec::new(), 0i32, 0, rest.len());
+            for (i, byte) in rest.bytes().enumerate() {
+                match byte {
+                    b'(' | b'[' => depth += 1,
+                    b')' | b']' if depth == 0 => {
+                        end = i;
+                        break;
+                    }
+                    b')' | b']' => depth -= 1,
+                    b',' if depth == 0 => {
+                        args.push(rest[from..i].trim().to_owned());
+                        from = i + 1;
+                    }
+                    _ => {}
+                }
+            }
+            let last = rest[from..end].trim();
+            if !last.is_empty() {
+                args.push(last.to_owned());
+            }
+            args
+        })
+        .collect()
+}
+
+/// Nevesített argumentum (`param: x`) neve és értéke; `self::X` nem az.
+fn named(arg: &str) -> Option<(&str, &str)> {
+    let (name, value) = arg.split_once(':')?;
+    let name = name.trim_end();
+    (is_word(name) && !value.starts_with(':')).then(|| (name, value.trim_start()))
+}
+
+/// A `param` nevű (`index`. helyű) paraméternek átadott argumentum: nevesített vagy pozíció szerinti.
+fn argument<'t>(args: &'t [String], index: usize, param: &str) -> Option<&'t str> {
+    args.iter()
+        .filter_map(|a| named(a))
+        .find_map(|(name, value)| (name == param).then_some(value))
+        .or_else(|| {
+            args.get(index)
+                .map(String::as_str)
+                .filter(|a| named(a).is_none())
+        })
 }
 
 /// `"Authenticatable readonly $user"` → `user`.
