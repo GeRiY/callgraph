@@ -1,5 +1,6 @@
 //! Hívások gyűjtése és kategorizálása.
 
+mod builders;
 mod chain;
 mod closures;
 #[cfg(test)]
@@ -13,6 +14,9 @@ mod helpers;
 mod loops;
 #[cfg(test)]
 mod loops_tests;
+mod narrow;
+#[cfg(test)]
+mod narrow_tests;
 mod state;
 #[cfg(test)]
 mod tests;

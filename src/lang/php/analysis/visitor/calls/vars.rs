@@ -1,6 +1,6 @@
 //! A helyi változók típusa és késleltetett lánca: értékadás, elágazás / ciklus utáni egyeztetés, closure-hatókör.
 
-use super::{elements::Elem, helpers::Collector, state::State};
+use super::{elements::Elem, helpers::Collector, narrow::NarrowFrame, state::State};
 use crate::lang::php::analysis::type_tracker::{TypeMap, TypeTracker};
 use crate::lang::php::printer::{lossy, strip_expr as strip};
 use mago_span::HasSpan;
@@ -31,10 +31,11 @@ pub(super) struct ScopeSave {
     elem_vars: HashMap<String, Elem>,
     scalars: HashSet<String>,
     branches: Vec<BranchFrame>,
+    narrows: Vec<NarrowFrame>,
 }
 
 impl State {
-    fn var_state(&self, name: &str) -> VarState {
+    pub(super) fn var_state(&self, name: &str) -> VarState {
         (
             self.tracker.type_of(name),
             self.return_vars.get(name).cloned(),
@@ -43,7 +44,7 @@ impl State {
         )
     }
 
-    fn set_var(&mut self, name: &str, (ty, returned, related, element): VarState) {
+    pub(super) fn set_var(&mut self, name: &str, (ty, returned, related, element): VarState) {
         match element {
             Some(element) => self.elem_vars.insert(name.to_owned(), element),
             None => self.elem_vars.remove(name),
@@ -69,19 +70,34 @@ impl Collector<'_, '_> {
         if !n.operator.is_assign() {
             return;
         }
-        let Expression::Variable(Variable::Direct(v)) = strip(n.lhs) else {
-            return;
+        let name = match strip(n.lhs) {
+            Expression::Variable(Variable::Direct(v)) => lossy(v.name),
+            // `$this->prop = …`: a property szűkítése itt véget ér
+            Expression::Access(Access::Property(_)) => {
+                if let Some(key) = self.subject(n.lhs)
+                    && let Some(original) = s.unnarrow(&key)
+                {
+                    s.set_var(&key, original);
+                }
+                return;
+            }
+            Expression::Array(_) | Expression::LegacyArray(_) | Expression::List(_) => {
+                s.restore_narrows();
+                return;
+            }
+            _ => return,
         };
-        let name = lossy(v.name);
         // a `null` nem új típus (`$u = null; if (..) { $u = new User; }`)
         if matches!(strip(n.rhs), Expression::Literal(Literal::Null(_))) {
             s.assigned.remove(&name);
             return;
         }
-        let before = s.var_state(&name);
+        let current = s.var_state(&name);
+        // a szűkítést az értékadás lezárja; az elágazás a szűkítés előtti állapothoz hasonlít
+        let before = s.unnarrow(&name).unwrap_or_else(|| current.clone());
         let fresh = !s.assigned.contains(&name);
         let mut next = if self.self_chain_keeps(n.rhs, &name) {
-            before.clone()
+            current
         } else {
             self.value_state(s, n, &name)
         };
@@ -106,6 +122,7 @@ impl Collector<'_, '_> {
         // az értékből kikövetkeztetett típus erősebb a `@var`-nál
         let ty = self
             .typed_expr(s, n.rhs)
+            .or_else(|| self.arms_type(s, n.rhs))
             .or_else(|| self.var_doc_type(s, n.span().start.offset, name));
         if ty.is_some() {
             return (ty, None, None, None);
@@ -183,6 +200,7 @@ impl Collector<'_, '_> {
             elem_vars: s.elem_vars.clone(),
             scalars: s.scalars.clone(),
             branches: std::mem::take(&mut s.branches),
+            narrows: std::mem::take(&mut s.narrows),
         });
         let Some(keep) = keep else {
             return;
@@ -204,6 +222,7 @@ impl Collector<'_, '_> {
             s.elem_vars = save.elem_vars;
             s.scalars = save.scalars;
             s.branches = save.branches;
+            s.narrows = save.narrows;
         }
     }
 

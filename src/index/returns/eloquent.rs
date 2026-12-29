@@ -204,6 +204,33 @@ impl ReturnTable {
         (!marked && FETCHERS.contains(&lower.as_str())).then_some(At::Class(model))
     }
 
+    /// Egy builder-closure paraméterének építője: `at` csak akkor marad, ha építő (vagy modell, amely a hívást új
+    /// építőre továbbítja); `relation`: a reláció egyetlen célmodelljének építője.
+    pub(super) fn closure_builder(
+        &self,
+        hierarchy: &TypeHierarchy,
+        at: At,
+        relation: &str,
+    ) -> Option<At> {
+        let (model, builder) = match at {
+            At::Query { model, builder, .. } => (model, builder),
+            At::Class(class) => match self.builder_model(hierarchy, &class) {
+                Some(model) => (model, Some(class)),
+                None if Self::has_ancestor(hierarchy, &class, &MODEL_BASES) => {
+                    let builder = self.custom_builder(hierarchy, &class);
+                    (class, builder)
+                }
+                None => return None,
+            },
+            At::Factory(..) => return None,
+        };
+        if relation.is_empty() {
+            return Some(query(model, builder));
+        }
+        let (related, unique) = self.relation_call(hierarchy, &model, relation)?;
+        let builder = self.custom_builder(hierarchy, &related);
+        unique.then(|| query(related, builder))
+    }
     /// A lánc végén hívott `target` metódus célja.
     pub(super) fn target(&self, hierarchy: &TypeHierarchy, at: At, target: &str) -> Option<String> {
         let scope = |model: &str| {

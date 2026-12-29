@@ -2,6 +2,7 @@ use super::super::context::AnonFrames;
 use super::docs::ClassDocs;
 use super::elements::Elem;
 use super::loops::Shape;
+use super::narrow::{Fact, NarrowFrame};
 use super::vars::{BranchFrame, ScopeSave};
 use crate::lang::php::{
     analysis::{NameResolver, type_tracker::TypeMap},
@@ -66,6 +67,12 @@ pub(super) struct State {
     pub(super) branches: Vec<BranchFrame>,
     /// A closure-ök belépése előtti változó-állapot.
     pub(super) scopes: Vec<ScopeSave>,
+    /// Az élő szűkítési keretek (blokkok és `instanceof`-ágak; a legbelső a végén).
+    pub(super) narrows: Vec<NarrowFrame>,
+    /// Ág-utasítás kezdő offsete → a belépéskor érvényes szűkítés.
+    pub(super) pending_narrows: HashMap<u32, Vec<Fact>>,
+    /// Closure kezdő offsete → az első paraméterének építő-lánca, a belépésig.
+    pub(super) builder_params: HashMap<u32, String>,
     /// A megnyitott closure-csomópontok keretei (a legbelső a végén): a belépés előtti hívó.
     pub(super) closure_frames: Vec<Option<String>>,
     /// Az egy sorra eső azonos nevű closure-ök száma (a `{closure@14:2}` utótaghoz): teljes alapnév → darab.
@@ -155,6 +162,9 @@ impl Default for State {
             scalars: HashSet::new(),
             branches: Vec::new(),
             scopes: Vec::new(),
+            narrows: Vec::new(),
+            pending_narrows: HashMap::new(),
+            builder_params: HashMap::new(),
             closure_frames: Vec::new(),
             closure_counts: HashMap::new(),
             closure_nodes: Vec::new(),

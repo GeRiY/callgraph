@@ -106,6 +106,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         s.tracker
             .set("__caller", s.caller.clone().unwrap_or_default());
         self.type_params(s, &n.parameter_list, Some(n.span().start.offset));
+        self.scope_param(s, n);
     }
     fn walk_in_assignment(&self, n: &Assignment<'arena>, s: &mut State) {
         self.register_local_closure(s, n);
@@ -115,8 +116,9 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         // a jobb oldal bejárása után: a benne hívott `$x->m()` még a régi `$x`-et látja
         self.assign_var(s, n);
     }
-    fn walk_in_if(&self, _: &If<'arena>, s: &mut State) {
+    fn walk_in_if(&self, n: &If<'arena>, s: &mut State) {
         self.enter_branch(s);
+        self.note_narrowing(s, n);
     }
     fn walk_out_if(&self, _: &If<'arena>, s: &mut State) {
         self.leave_branch(s);
@@ -133,8 +135,32 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
     fn walk_out_try(&self, _: &Try<'arena>, s: &mut State) {
         self.leave_branch(s);
     }
+    fn walk_in_block(&self, n: &Block<'arena>, s: &mut State) {
+        self.enter_block(s, n);
+    }
+    fn walk_out_block(&self, _: &Block<'arena>, s: &mut State) {
+        self.leave_block(s);
+    }
+    fn walk_in_statement(&self, n: &Statement<'arena>, s: &mut State) {
+        self.enter_statement(s, n);
+    }
+    fn walk_out_statement(&self, n: &Statement<'arena>, s: &mut State) {
+        self.leave_statement(s, n);
+    }
     fn walk_in_foreach(&self, n: &Foreach<'arena>, s: &mut State) {
         self.enter_branch(s);
+        // a ciklusváltozó értékadás: a szűkítés itt véget ér
+        let targets = match &n.target {
+            ForeachTarget::Value(t) => vec![t.value],
+            ForeachTarget::KeyValue(t) => vec![t.key, t.value],
+        };
+        for target in targets {
+            if let Some(name) = self.subject(target)
+                && let Some(original) = s.unnarrow(&name)
+            {
+                s.set_var(&name, original);
+            }
+        }
         self.foreach_var_types(s, n);
         self.foreach_relation_var(s, n);
         self.enter_foreach(s, n);
@@ -208,6 +234,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         self.enter_scope(s, Some(&Self::closure_uses(n)));
         self.shadow_params(s, &n.parameter_list);
         self.enter_callback_element(s, n.span().start.offset, &n.parameter_list);
+        self.enter_builder_param(s, n.span().start.offset, &n.parameter_list);
         s.closure_depth += 1;
     }
     fn walk_out_closure(&self, _: &Closure<'arena>, s: &mut State) {
@@ -229,6 +256,7 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         self.enter_scope(s, None);
         self.shadow_params(s, &n.parameter_list);
         self.enter_callback_element(s, n.span().start.offset, &n.parameter_list);
+        self.enter_builder_param(s, n.span().start.offset, &n.parameter_list);
         s.closure_depth += 1;
     }
     fn walk_out_arrow_function(&self, _: &ArrowFunction<'arena>, s: &mut State) {
@@ -268,6 +296,13 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
         if let ClassLikeMemberSelector::Identifier(m) = &n.method {
             let x = self.push(s, n, "method_call", super::lossy(m.value));
             self.note_closure_args(s, &super::lossy(m.value), false, &n.argument_list);
+            self.note_builder_closures(
+                s,
+                Some(n.object),
+                None,
+                &super::lossy(m.value),
+                &n.argument_list,
+            );
             // több soros láncnál (`X::make()\n->to()\n->send()`) a hívás sora a `->név(` sora, nem a lánc eleje
             s.calls[x].line = self.parsed.lines_of(&n.method).0;
             s.calls[x].on = Some(match super::strip(n.object) {
@@ -287,7 +322,11 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
             let name = super::lossy(m.value);
             // a `flows` fogadó-típusa: a metódusnév helyével (nem ütközik tulajdonság-hozzáféréssel)
             self.note_property_receiver(s, n.method.span().start.offset, n.object);
-            if let Some(ty) = self.set_receiver_type(s, n.object) {
+            // `Builder`-hintelt változón a nem beépített név (scope) a láncból oldódik fel, nem a hintből
+            if let Some(ty) = self
+                .set_receiver_type(s, n.object)
+                .filter(|_| !self.hinted_builder_scope(s, n.object, &name))
+            {
                 s.calls[x].resolved = Some(format!("{ty}::{name}"));
             } else if let Some(target) = self.this_method_target(s, n.object, &name) {
                 // `@method`-dal deklarált, vagy a `@mixin` osztályra továbbított `$this->m()`
@@ -364,6 +403,13 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
             self.note_property_receiver(s, n.method.span().start.offset, n.object);
             let x = self.push(s, n, "nullsafe_method_call", super::lossy(m.value));
             self.note_closure_args(s, &super::lossy(m.value), false, &n.argument_list);
+            self.note_builder_closures(
+                s,
+                Some(n.object),
+                None,
+                &super::lossy(m.value),
+                &n.argument_list,
+            );
             s.calls[x].line = self.parsed.lines_of(&n.method).0;
             s.calls[x].on = Some(match super::strip(n.object) {
                 Expression::Variable(Variable::Direct(v)) if v.name == b"$this" => "this".into(),
@@ -401,6 +447,8 @@ impl<'a, 'arena> Walker<'a, 'arena, State> for Collector<'_, '_> {
             let m = super::lossy(name.value);
             let x = self.push(s, n, "static_call", format!("{}::{m}", shown(&c)));
             self.note_closure_args(s, &m, false, &n.argument_list);
+            let class = s.resolver.resolve_class(&c);
+            self.note_builder_closures(s, None, Some(&class), &m, &n.argument_list);
             s.calls[x].resolved = Some(format!("{}::{m}", s.resolver.resolve_class(&c)));
             s.calls[x].args = self.args(&n.argument_list);
             self.invokable_route(s, n, &c, &m);

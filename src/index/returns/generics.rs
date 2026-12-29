@@ -448,6 +448,14 @@ impl ReturnTable {
         args: Option<&str>,
     ) -> Option<Value> {
         let Value { at, element } = value;
+        // `{}` / `{rel}`: egy builder-closure paraméterének építője (`calls/builders.rs`)
+        if let Some(relation) = link.strip_prefix('{').and_then(|l| l.strip_suffix('}')) {
+            let at = self.closure_builder(hierarchy, at?, relation)?;
+            return Some(Value {
+                at: Some(at),
+                element: None,
+            });
+        }
         if link == ELEMENT_LINK {
             return element.map(|(class, _)| Value::class(class));
         }

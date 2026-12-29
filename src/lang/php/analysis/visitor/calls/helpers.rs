@@ -233,7 +233,9 @@ impl Collector<'_, '_> {
                 };
                 let name = lossy(m.value);
                 let link = self.chain_link(s, name, &c.argument_list);
-                if let Some(ty) = self.receiver_type(s, c.object) {
+                if !self.hinted_builder(s, c.object)
+                    && let Some(ty) = self.receiver_type(s, c.object)
+                {
                     return Some(format!("{ty}::{link}"));
                 }
                 if matches!(strip(c.object), Expression::Variable(Variable::Direct(v)) if v.name == b"$this")

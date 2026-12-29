@@ -98,13 +98,17 @@ pub(super) fn relation_link(link: &str) -> bool {
     link.starts_with(['*', '.'])
 }
 
-/// Reláció-property-ből induló lánc-e (`Ns\Order::.customer>…`): a gyökér osztálya ekkor nem a fogadó típusa.
+/// Reláció-property-ből vagy reláció-closure-ből induló lánc-e (`Ns\Order::.customer>…`, `User::{}>{posts}`): a
+/// gyökér osztálya ekkor nem a fogadó típusa.
 pub(super) fn relation_rooted(chain: &str) -> bool {
     chain
         .split('>')
         .next()
         .and_then(|root| root.rsplit_once("::"))
         .is_some_and(|(_, link)| relation_link(link))
+        || chain
+            .split(['>', ':'])
+            .any(|link| link.len() > 2 && link.starts_with('{') && link.ends_with('}'))
 }
 
 impl ReturnTable {
