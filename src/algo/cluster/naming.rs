@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 /// Szerep- és keret-szavak: nem neveznek meg funkciót.
-const STOP: [&str; 80] = [
+const STOP: [&str; 81] = [
     "abstract",
     "action",
     "api",
