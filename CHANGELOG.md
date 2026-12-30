@@ -76,18 +76,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **`--uses` and `uses` look up config keys and environment variables:** `config.app.name` finds the reads of the key,
   `env.APP_KEY` lists the `env()` / `getenv()` reads and which `.env` files define the key, as
   `.env:12 APP_KEY (set)` or `(empty)`; values are never shown.
+- **`stats --clear` deletes the local usage data:** `callgraph stats --clear` (`callgraph.sh stats --clear` in a skill
+  install) removes the monthly counts, the session file and the per-call event log. Telemetry settings are kept, and
+  cleared days can no longer be sent.
 - **Rust `type X = …;` aliases can be fetched by name** (`::X --body`).
 
 ### Changed
 
 - **Anonymous usage statistics are now sent by default, once a day:** until now this happened only if you turned it
   on. Before the first packet a notice is shown once on a real terminal (by the installer, `setup` or after a
-  command), and the first packet goes the day after. It holds the version, the platform and values worked out on your
-  computer: per command a range for the number of calls, the error rate, the share of empty results, run time and
-  output size; which options were used (names from a fixed list, never values); ranges for how well results were used;
-  and which command followed which. There is no identifier of any kind, and never code, names, paths, search terms,
-  option values or project names. Where nobody has seen the notice (a machine used only by an agent), only the daily
-  count below is sent.
+  command); it also mentions the daily count. The first packet goes the day after and holds the version, the platform
+  and values worked out on your computer: per command a range for the number of calls, the error rate, the share of
+  empty results, run time and output size; which options were used (names from a fixed list, never values); ranges for
+  how well results were used; and which command followed which. There is no identifier of any kind, and never code,
+  names, paths, search terms, option values or project names. Where nobody has seen the notice (a machine used only by
+  an agent), only the daily count below is sent.
 - **How to turn it off:** `callgraph telemetry off` (`callgraph.sh telemetry off` in a skill install; it now also
   stops the daily count, and update checks then go straight to GitHub instead of through callgraph's counting update
   server; an earlier "Never" does the same), `DO_NOT_TRACK=1` or `CALLGRAPH_TELEMETRY=0`. `CALLGRAPH_COUNT=0` stops
@@ -105,8 +108,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   30 days. CI runs, which sent nothing before, now send only the version, the platform and a CI flag, and are counted
   separately.
 - **Local usage counts are also kept for MCPB bundles and hand-placed binaries:** in the bundle's own `stats/` folder,
-  or in the platform's user data folder for a binary. In every install they now also record empty results, option names
-  (never values), output size and the position of the result the next call used. `CALLGRAPH_STATS=0` turns them off.
+  or in the platform's user data folder for a binary. In every install they now also record empty results, option
+  names (never values), output size and the position of the result the next call used. `CALLGRAPH_STATS=0` turns them
+  off. `telemetry` commands are no longer counted (they appeared as `setup`), so they are not in the statistics packet
+  either.
 - **Telemetry messages say what happens and why:** `telemetry status` shows where the daily count goes and when it
   was last sent, `telemetry off` lists what stops, and `telemetry notice` or a manual `telemetry send` say when and why
   nothing counted or went out. `help telemetry` describes both things sent and every off switch, and `stats` with

@@ -82,18 +82,21 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **A `--uses` és a `uses` config-kulcsokat és környezeti változókat is keres:** a `config.app.name` a kulcs
   olvasásait adja, az `env.APP_KEY` pedig az `env()` / `getenv()` olvasásokat, és hogy mely `.env` fájlok definiálják
   a kulcsot, `.env:12 APP_KEY (set)` vagy `(empty)` alakban; az értékek soha nem jelennek meg.
+- **A `stats --clear` törli a helyi használati adatot:** a `callgraph stats --clear` (skill-telepítésnél
+  `callgraph.sh stats --clear`) eltávolítja a havi számlálókat, a munkamenet-fájlt és a hívásonkénti eseménynaplót. A
+  telemetria beállításai megmaradnak, a törölt napok pedig már nem küldhetők el.
 - **A Rust `type X = …;` aliasok név szerint lekérhetők** (`::X --body`).
 
 ### Változás
 
-- **A névtelen használati statisztika mostantól alapból elmegy, naponta egyszer:** eddig csak akkor, ha
-  bekapcsoltad. Az első csomag előtt egyszer egy tájékoztatás jelenik meg valódi terminálon (a telepítőtől, a
-  `setup`-tól vagy egy parancs után), és az első csomag a következő napon megy. Benne van a verzió, a platform és a
-  gépeden kiszámolt értékek: parancsonként a hívásszám sávja, a hibaarány, az üres eredmények aránya, a futási idő és
-  a kimenet méretének sávja; mely kapcsolókat használták (nevek rögzített listából, érték soha); sávok arról, mennyire
-  váltak be az eredmények; és melyik parancs után melyik jött. Semmilyen azonosító nincs benne, és soha nincs kód,
-  név, útvonal, keresőkifejezés, kapcsoló-érték vagy projektnév. Ahol a tájékoztatást senki nem látta (csak agent
-  által használt gép), ott csak az alábbi napi számlálás megy el.
+- **A névtelen használati statisztika mostantól alapból elmegy, naponta egyszer:** eddig csak akkor, ha bekapcsoltad.
+  Az első csomag előtt egyszer egy tájékoztatás jelenik meg valódi terminálon (a telepítőtől, a `setup`-tól vagy egy
+  parancs után); ez a napi számlálást is megemlíti. Az első csomag a következő napon megy, és benne van a verzió, a
+  platform és a gépeden kiszámolt értékek: parancsonként a hívásszám sávja, a hibaarány, az üres eredmények aránya, a
+  futási idő és a kimenet méretének sávja; mely kapcsolókat használták (nevek rögzített listából, érték soha); sávok
+  arról, mennyire váltak be az eredmények; és melyik parancs után melyik jött. Semmilyen azonosító nincs benne, és
+  soha nincs kód, név, útvonal, keresőkifejezés, kapcsoló-érték vagy projektnév. Ahol a tájékoztatást senki nem látta
+  (csak agent által használt gép), ott csak az alábbi napi számlálás megy el.
 - **Így kapcsolható ki:** `callgraph telemetry off` (skill-telepítésnél `callgraph.sh telemetry off`; mostantól a napi
   számlálást is leállítja, és a frissítés-ellenőrzés ekkor a callgraph számláló frissítő szervere helyett közvetlenül
   a GitHubhoz megy; a korábbi „Soha” ugyanígy hat), `DO_NOT_TRACK=1` vagy `CALLGRAPH_TELEMETRY=0`. A
@@ -114,7 +117,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **A helyi használati számlálók MCPB-csomagnál és kézzel elhelyezett binárisnál is vezetve vannak:** a csomag saját
   `stats/` mappájában, binárisnál a platform felhasználói adatmappájában. Minden telepítésnél mostantól az üres
   eredményeket, a kapcsolók nevét (értéket soha), a kimenet méretét és a következő hívás által használt eredmény
-  helyét is rögzítik. A `CALLGRAPH_STATS=0` kikapcsolja őket.
+  helyét is rögzítik. A `CALLGRAPH_STATS=0` kikapcsolja őket. A `telemetry` parancsok már nem számítanak bele (eddig
+  `setup`-ként jelentek meg), így a statisztikai csomagban sincsenek benne.
 - **A telemetria üzenetei megmondják, mi történik és miért:** a `telemetry status` mutatja, hova megy a napi
   számlálás és mikor ment el utoljára, a `telemetry off` felsorolja, mi áll le, a `telemetry notice` és a kézzel
   futtatott `telemetry send` pedig jelzi, ha valami nem számított vagy nem ment el, és miért. A `help telemetry` leírja
