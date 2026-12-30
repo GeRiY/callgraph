@@ -181,6 +181,9 @@ impl Switches {
         };
         let detailed = if self.kill {
             DetailedVerdict::Off(OffReason::Kill)
+        } else if self.update_check_off {
+            // a súgó ígérete: a `CALLGRAPH_UPDATE_CHECK=0` minden hálózati hozzáférést leállít
+            DetailedVerdict::Off(OffReason::UpdateCheckOff)
         } else if self.dnt {
             DetailedVerdict::Off(OffReason::DoNotTrack)
         } else if self.ci {
@@ -300,13 +303,13 @@ mod tests {
                 &[("CALLGRAPH_UPDATE_CHECK", "0")],
                 false,
                 P::Off(R::UpdateCheckOff),
-                D::Allowed,
+                D::Off(R::UpdateCheckOff),
             ),
             (
                 &[("CALLGRAPH_UPDATE_CHECK", "0"), ("CALLGRAPH_COUNT", "1")],
                 false,
                 P::Off(R::UpdateCheckOff),
-                D::Allowed,
+                D::Off(R::UpdateCheckOff),
             ),
             (&[], true, P::Off(R::Consent), D::Off(R::Consent)),
             (

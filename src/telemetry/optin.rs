@@ -8,8 +8,8 @@
 //! - Beküldés (`send.rs`): a normál futásokra ráülve (CLI, MCP indulás + óránként), ha az utolsó sikeres beküldés
 //!   több mint 24 órája volt és van lezárt, be nem küldött nap → leválasztott háttérfolyamat (`callgraph telemetry send`),
 //!   5 s időkorlát, zárfájl; a napok csak HTTP 2xx után számítanak beküldöttnek.
-//! - Soha: CI-ban, `CALLGRAPH_STATS=0`, `CALLGRAPH_TELEMETRY=0`, `DO_NOT_TRACK=1`, `telemetry off` mellett; az
-//!   alap-szint a `CALLGRAPH_COUNT=0` / `CALLGRAPH_UPDATE_CHECK=0` mellett sem. A döntés helye a `policy.rs`.
+//! - Soha: CI-ban, `CALLGRAPH_STATS=0`, `CALLGRAPH_TELEMETRY=0`, `CALLGRAPH_UPDATE_CHECK=0`, `DO_NOT_TRACK=1`,
+//!   `telemetry off` mellett; az alap-szint a `CALLGRAPH_COUNT=0` mellett sem. A döntés helye a `policy.rs`.
 
 use std::path::PathBuf;
 
