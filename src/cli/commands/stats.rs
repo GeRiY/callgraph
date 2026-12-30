@@ -36,14 +36,14 @@ impl StatsCommand {
 impl Command for StatsCommand {
     fn run(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32> {
         let env = StatsEnv::from_process();
-        let store = StatsStore::new(env.data_dir(&self.home));
+        let store = StatsStore::new(env.report_dir(&self.home));
         let today = Day::today();
         if self.events {
             out.write_all(render_events(&store, today, self.days).as_bytes())?;
             return Ok(0);
         }
         let totals = store.totals(today.minus(self.days.saturating_sub(1)), today);
-        let mut text = render(&totals, today, self.days, store.dir(), env.enabled());
+        let mut text = render(&totals, today, self.days, store.dir(), env.off_reason());
         // a „most nem” utáni egyetlen emlékeztető a beküldésről (tipp a paranccsal, nem kérdés)
         let telemetry = crate::telemetry::Telemetry::from_env(&self.home);
         if let Some(hint) = telemetry.stats_hint(crate::telemetry::now_secs()) {

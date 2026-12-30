@@ -40,12 +40,45 @@ impl StatsEnv {
             data: None,
         };
         if !env.opted_out() && env.dir.is_none() && !env.ci {
-            env.in_skill = crate::update::InstallTarget::current().is_some();
-            if !env.in_skill && !cfg!(debug_assertions) {
-                env.data = crate::telemetry::local_stats_dir(&SkillHome::from_env());
-            }
+            env.detect_install();
         }
         env
+    }
+
+    /// Skill-telepítés vagy a skill-mappán kívüli adatmappa felderítése.
+    fn detect_install(&mut self) {
+        self.in_skill = crate::update::InstallTarget::current().is_some();
+        if !self.in_skill && !cfg!(debug_assertions) {
+            self.data = crate::telemetry::local_stats_dir(&SkillHome::from_env());
+        }
+    }
+
+    /// A riport mappája: kikapcsolt mérésnél is ott olvas, ahol a meglévő számok vannak.
+    pub(crate) fn report_dir(&self, home: &SkillHome) -> PathBuf {
+        let mut env = self.clone();
+        if env.dir.is_none() {
+            env.detect_install();
+        }
+        env.data_dir(home)
+    }
+
+    /// Miért nem mérünk; `None`, ha mérünk.
+    pub(crate) fn off_reason(&self) -> Option<&'static str> {
+        if self.enabled() {
+            return None;
+        }
+        Some(if self.opted_out() {
+            "CALLGRAPH_STATS=0"
+        } else if self.ci {
+            "CI"
+        } else if cfg!(debug_assertions) {
+            crate::t!(
+                "development build outside a skill install",
+                "skill-telepítésen kívüli fejlesztői build"
+            )
+        } else {
+            crate::t!("no data directory", "nincs adatmappa")
+        })
     }
 
     /// Kifejezetten kikapcsolta-e a felhasználó.

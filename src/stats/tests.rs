@@ -256,7 +256,7 @@ fn report_is_short_and_shows_the_locate_hit_rate() {
     store.record_hit(today, RankBucket::First, None);
     store.record_hit(today, RankBucket::NotListed, None);
     let totals = store.totals(today.minus(6), today);
-    let text = render(&totals, today, 7, &dir, true);
+    let text = render(&totals, today, 7, &dir, None);
     assert!(text.lines().count() <= 32, "{text}");
     assert!(text.contains("2026-10-31"), "{text}");
     let lang = crate::i18n::lang();
@@ -264,7 +264,8 @@ fn report_is_short_and_shows_the_locate_hit_rate() {
     assert!(text.contains("CALLGRAPH_STATS=0"), "{text}");
     assert!(text.contains("mcp 26, cli 1"), "{text}");
 
-    let empty = render(&Default::default(), today, 7, &dir, false);
+    let empty = render(&Default::default(), today, 7, &dir, Some("CI"));
+    assert!(empty.contains("(CI)"), "{empty}");
     assert_eq!(empty.lines().count(), 3, "{empty}");
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -302,7 +303,7 @@ fn report_splits_user_and_internal_errors_and_shows_next_acceptance() {
         (show.user_error_count(), show.internal_error_count()),
         (3, 1)
     );
-    let text = render(&totals, today, 1, &dir, true);
+    let text = render(&totals, today, 1, &dir, None);
     assert!(text.contains("errors.jsonl"), "{text}");
     assert!(text.contains("locate 1/2"), "{text}");
     assert!(text.contains("(50%)"), "{text}");
@@ -351,6 +352,22 @@ fn recovery_hints_keep_the_error_class() {
     ] {
         assert_eq!(ErrorKind::of_message(message), kind, "{message}");
     }
+}
+
+#[test]
+fn recording_off_names_the_one_reason() {
+    let env = |setting: Option<&str>, ci| crate::stats::StatsEnv {
+        setting: setting.map(str::to_owned),
+        ci,
+        ..Default::default()
+    };
+    assert_eq!(env(Some("0"), true).off_reason(), Some("CALLGRAPH_STATS=0"));
+    assert_eq!(env(None, true).off_reason(), Some("CI"));
+    let on = crate::stats::StatsEnv {
+        in_skill: true,
+        ..Default::default()
+    };
+    assert_eq!(on.off_reason(), None);
 }
 
 #[test]

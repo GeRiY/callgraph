@@ -7,7 +7,7 @@ use std::io::Write;
 use crate::cli::{Command, TelemetryAction};
 use crate::error::{CallgraphError, Result};
 use crate::skill::SkillHome;
-use crate::telemetry::{Choice, SendOutcome, Telemetry, Tty, decided_line, now_secs};
+use crate::telemetry::{Choice, SendOutcome, Telemetry, Tty, command_name, decided_line, now_secs};
 
 /// A `telemetry` parancs.
 pub struct TelemetryCommand {
@@ -30,12 +30,13 @@ impl Command for TelemetryCommand {
             TelemetryAction::Preview => writeln!(out, "{}", telemetry.preview(now))?,
             TelemetryAction::Reset => {
                 telemetry.reset(now)?;
+                let cmd = command_name();
                 writeln!(
                     out,
                     "{}",
-                    crate::t!(
-                        "telemetry: reset — back to the default (basic statistics after the notice; detailed: callgraph.sh telemetry on)",
-                        "telemetry: visszaállítva — újra az alapállapot (a tájékoztatás után alap statisztika; részletes: callgraph.sh telemetry on)"
+                    crate::tf!(
+                        "telemetry: reset — back to the default (basic statistics after the notice; detailed: {cmd} telemetry on)",
+                        "telemetry: visszaállítva — újra az alapállapot (a tájékoztatás után alap statisztika; részletes: {cmd} telemetry on)"
                     )
                 )?;
             }
@@ -51,7 +52,8 @@ impl Command for TelemetryCommand {
                 let line = if on {
                     decided_line(Choice::Yes)
                 } else {
-                    crate::t!("Nothing changed.", "Nem változott semmi.")
+                    let unchanged = crate::t!("Nothing changed.", "Nem változott semmi.");
+                    unchanged.to_owned()
                 };
                 writeln!(out, "{line}")?;
             }
@@ -59,12 +61,26 @@ impl Command for TelemetryCommand {
             TelemetryAction::Send => match telemetry.send_detailed(now) {
                 SendOutcome::Sent(days) => writeln!(out, "telemetry: sent {days} day(s)")?,
                 SendOutcome::Failed(reason) => writeln!(err, "telemetry: {reason}")?,
-                SendOutcome::Skipped => {}
+                SendOutcome::Skipped => {
+                    let why = telemetry.skip_reason(now);
+                    writeln!(
+                        out,
+                        "{}",
+                        crate::tf!(
+                            "telemetry: nothing sent — {why}",
+                            "telemetry: semmi nem ment el — {why}"
+                        )
+                    )?;
+                }
             },
             TelemetryAction::Notice => {
                 // kifejezett kérésre a szöveg mindig látszik; látottnak csak a valódi terminálos kiírás számít
-                if !telemetry.notice(Tty::from_process().stderr, now, err) {
+                let terminal = Tty::from_process().stderr;
+                if !telemetry.notice(terminal, now, err) {
                     writeln!(out, "{}", Telemetry::notice_text())?;
+                    if let Some(note) = telemetry.notice_note(terminal, now) {
+                        writeln!(out, "{note}")?;
+                    }
                 }
             }
         }

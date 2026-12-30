@@ -185,6 +185,16 @@ impl Telemetry {
         self.optin.send_now(&HttpSender, now)
     }
 
+    /// Miért maradt ki a beküldés (`telemetry send` kézzel futtatva).
+    pub(crate) fn skip_reason(&self, now: u64) -> String {
+        self.optin.skip_reason(now)
+    }
+
+    /// A `telemetry notice` utáni sor, ha a kiírás nem számított.
+    pub(crate) fn notice_note(&self, terminal: bool, now: u64) -> Option<String> {
+        self.optin.notice_note(terminal, now)
+    }
+
     pub(crate) fn maybe_spawn(&self, now: u64) {
         self.optin.maybe_spawn(now);
     }
@@ -200,6 +210,15 @@ impl Telemetry {
     pub(crate) fn order_notice(&self) -> Option<String> {
         self.optin.order_notice()
     }
+}
+
+/// A parancs neve a felhasználónak szóló sorokban (skill-telepítés: `callgraph.sh`, különben `callgraph`).
+pub(crate) fn command_name() -> &'static str {
+    static NAME: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let home = SkillHome::from_env();
+        InstallMode::detect(InstallTarget::current().is_some(), home.dir()).command_name()
+    })
 }
 
 /// A helyi statisztika mappája skill-mappán kívüli telepítésnél (MCPB: a csomag mappája; kézi bináris: a

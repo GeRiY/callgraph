@@ -35,6 +35,14 @@ impl InstallMode {
             Self::Manual => "manual",
         }
     }
+
+    /// A parancs, ahogy a felhasználó ennél a telepítésnél beírja.
+    pub(super) fn command_name(self) -> &'static str {
+        match self {
+            Self::Skill => "callgraph.sh",
+            Self::Mcpb | Self::Manual => "callgraph",
+        }
+    }
 }
 
 /// A build-őr adatai.
@@ -207,6 +215,8 @@ mod tests {
     fn detects_the_mode() {
         let dir = crate::stats::tests::temp_dir("mode");
         assert_eq!(InstallMode::detect(false, &dir), InstallMode::Manual);
+        assert_eq!(InstallMode::Manual.command_name(), "callgraph");
+        assert_eq!(InstallMode::Skill.command_name(), "callgraph.sh");
         assert_eq!(InstallMode::detect(true, &dir), InstallMode::Skill);
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         std::fs::write(dir.join("manifest.json"), "{}").unwrap();

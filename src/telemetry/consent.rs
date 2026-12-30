@@ -91,3 +91,11 @@ impl Consent {
         matches!(self.choice, Some(Choice::Off | Choice::Never))
     }
 }
+
+/// A kifejezett nem „soha”-e (nem `telemetry off`): az első nemet mondó döntés számít, a saját, majd a `files`.
+pub(super) fn said_never(own: Consent, files: &[std::path::PathBuf]) -> bool {
+    std::iter::once(own)
+        .chain(files.iter().map(|file| Consent::load(file)))
+        .find(Consent::refused)
+        .is_some_and(|consent| consent.choice == Some(Choice::Never))
+}

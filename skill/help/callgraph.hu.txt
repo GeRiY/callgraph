@@ -149,6 +149,7 @@ kifejezés nélkül):
                                                 névtelen napi statisztika (arányok, sávok) az egyszeri tájékoztatás után;
                                                 preview: pontosan mi megy el; on: helyette a részletes napi számok,
                                                 terminálban y/N (csak a felhasználó kapcsolhatja be); off: semmi nem megy el
+                                                küldött mezők, mikor, minden kikapcsoló, adatvédelem: callgraph.sh help telemetry
 
 Javasolt következő lépés (opt-in: --next vagy CALLGRAPH_NEXT=1):
   egy eredmény végén "↪ r7 lehetséges következő: [1] …  [2] …" sor állhat (csak olvasó navigáció a kimenet neveiből)

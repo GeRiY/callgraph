@@ -38,12 +38,21 @@ impl OffReason {
             Self::CountOff => "CALLGRAPH_COUNT=0",
             Self::UpdateCheckOff => "CALLGRAPH_UPDATE_CHECK=0",
             Self::DoNotTrack => "DO_NOT_TRACK",
-            Self::Consent => crate::t!("telemetry off / never", "telemetry off / soha"),
+            Self::Consent => "telemetry off",
             Self::Ci => "CI",
             Self::DebugBuild => crate::t!("debug build", "debug build"),
             Self::CheckBuild => crate::t!("check build", "check build"),
             Self::NoStateDir => crate::t!("no data directory", "nincs adatmappa"),
             Self::StatsOff => "CALLGRAPH_STATS=0",
+        }
+    }
+
+    /// Mint a `label`, de a tárolt „soha” döntés a saját nevén (`never`: `consent::said_never`).
+    pub(super) fn shown(self, never: bool) -> &'static str {
+        if never && self == Self::Consent {
+            crate::t!("never", "soha")
+        } else {
+            self.label()
         }
     }
 }

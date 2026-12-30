@@ -18,11 +18,11 @@ impl OptIn {
         now: u64,
     ) -> Result<bool, String> {
         if !tty.interactive() {
-            return Err(crate::t!(
-                "telemetry on needs an interactive terminal: only the user can turn it on (run `callgraph.sh telemetry on` yourself in a terminal; an agent must not do it).",
-                "A telemetry on interaktív terminált kér: csak a felhasználó kapcsolhatja be (futtasd magad terminálban: `callgraph.sh telemetry on`; agent ezt nem teheti meg)."
-            )
-            .to_owned());
+            let cmd = crate::telemetry::command_name();
+            return Err(crate::tf!(
+                "telemetry on needs an interactive terminal: only the user can turn it on (run `{cmd} telemetry on` yourself in a terminal; an agent must not do it).",
+                "A telemetry on interaktív terminált kér: csak a felhasználó kapcsolhatja be (futtasd magad terminálban: `{cmd} telemetry on`; agent ezt nem teheti meg)."
+            ));
         }
         if !self.env.allowed() {
             return Err(crate::t!(
@@ -31,12 +31,13 @@ impl OptIn {
             )
             .to_owned());
         }
+        let cmd = crate::telemetry::command_name();
         let _ = write!(
             err,
             "{}",
-            crate::t!(
-                "Also send the detailed daily counts (closed days, the same banded numbers as `callgraph.sh stats`, instead of the basic rates; preview after turning on: callgraph.sh telemetry preview)? [y/N]: ",
-                "Menjenek a részletes napi számok is (lezárt napok, ugyanazok a sávos számok, mint a `callgraph.sh stats`-ban, az alap-arányok helyett; előnézet bekapcsolás után: callgraph.sh telemetry preview)? [i/N]: "
+            crate::tf!(
+                "Also send the detailed daily counts (closed days, the same banded numbers as `{cmd} stats`, instead of the basic rates; preview after turning on: {cmd} telemetry preview)? [y/N]: ",
+                "Menjenek a részletes napi számok is (lezárt napok, ugyanazok a sávos számok, mint a `{cmd} stats`-ban, az alap-arányok helyett; előnézet bekapcsolás után: {cmd} telemetry preview)? [i/N]: "
             )
         );
         let _ = err.flush();
@@ -67,13 +68,11 @@ impl OptIn {
         }
         consent.asked_count += 1;
         self.save(&consent).ok()?;
-        Some(
-            crate::t!(
-                "Sharing the detailed counts would help improve callgraph: callgraph.sh telemetry preview (what would be sent) · telemetry on (send) · telemetry off (send nothing)\n",
-                "Ha a részletes számokat is megosztod, az segít jobbá tenni a callgraph-ot: callgraph.sh telemetry preview (mi menne el) · telemetry on (beküldés) · telemetry off (semmi ne menjen)\n"
-            )
-            .to_owned(),
-        )
+        let cmd = crate::telemetry::command_name();
+        Some(crate::tf!(
+            "Sharing the detailed counts would help improve callgraph: {cmd} telemetry preview (what would be sent) · telemetry on (send) · telemetry off (send nothing)\n",
+            "Ha a részletes számokat is megosztod, az segít jobbá tenni a callgraph-ot: {cmd} telemetry preview (mi menne el) · telemetry on (beküldés) · telemetry off (semmi ne menjen)\n"
+        ))
     }
 
     /// Ritka sor az AGENTNEK, hogy szóljon a felhasználónak (csak nem döntött / „most nem” állapotban, naponta
@@ -112,27 +111,28 @@ impl OptIn {
 
 /// Az agentnek szóló sor szövege.
 fn hint_text() -> String {
-    crate::t!(
-        "ℹ tell the user: callgraph sends anonymous daily rates once they have seen the notice (`callgraph.sh telemetry notice` in their terminal); the detailed counts (no code, no paths, no names) would show which answers save the most tokens. Review: callgraph.sh telemetry preview · detailed, in a terminal: callgraph.sh telemetry on (do not turn it on yourself) · off: callgraph.sh telemetry off",
-        "ℹ szólj a felhasználónak: a callgraph névtelen napi arányokat küld, miután látta a tájékoztatást (`callgraph.sh telemetry notice` a saját termináljában); a részletes számokból (se kód, se út, se név) derülne ki, mely válaszok spórolnak a legtöbb tokent. Előnézet: callgraph.sh telemetry preview · részletes, terminálban: callgraph.sh telemetry on (magadtól ne kapcsold be) · kikapcsolás: callgraph.sh telemetry off"
+    let cmd = crate::telemetry::command_name();
+    crate::tf!(
+        "ℹ tell the user: callgraph sends anonymous daily rates once they have seen the notice (`{cmd} telemetry notice` in their terminal); the detailed counts (no code, no paths, no names) would show which answers save the most tokens. Review: {cmd} telemetry preview · detailed, in a terminal: {cmd} telemetry on (do not turn it on yourself) · off: {cmd} telemetry off",
+        "ℹ szólj a felhasználónak: a callgraph névtelen napi arányokat küld, miután látta a tájékoztatást (`{cmd} telemetry notice` a saját termináljában); a részletes számokból (se kód, se út, se név) derülne ki, mely válaszok spórolnak a legtöbb tokent. Előnézet: {cmd} telemetry preview · részletes, terminálban: {cmd} telemetry on (magadtól ne kapcsold be) · kikapcsolás: {cmd} telemetry off"
     )
-    .to_owned()
 }
 
 /// A döntés visszaigazolása.
-pub(crate) fn decided_line(choice: Choice) -> &'static str {
+pub(crate) fn decided_line(choice: Choice) -> String {
+    let cmd = crate::telemetry::command_name();
     match choice {
-        Choice::Yes => crate::t!(
-            "Telemetry on: the detailed counts of closed days are sent once a day in the background. Off: callgraph.sh telemetry off",
-            "Telemetria bekapcsolva: a lezárt napok részletes számai naponta egyszer, a háttérben mennek el. Kikapcsolás: callgraph.sh telemetry off"
+        Choice::Yes => crate::tf!(
+            "Telemetry on: the detailed counts of closed days are sent once a day in the background. Off: {cmd} telemetry off",
+            "Telemetria bekapcsolva: a lezárt napok részletes számai naponta egyszer, a háttérben mennek el. Kikapcsolás: {cmd} telemetry off"
         ),
-        Choice::Later => crate::t!(
-            "Not now — asking once more later. Decide any time: callgraph.sh telemetry on|off",
-            "Most nem — később még egyszer rákérdez. Bármikor dönthetsz: callgraph.sh telemetry on|off"
+        Choice::Later => crate::tf!(
+            "Not now — asking once more later. Decide any time: {cmd} telemetry on|off",
+            "Most nem — később még egyszer rákérdez. Bármikor dönthetsz: {cmd} telemetry on|off"
         ),
-        Choice::Never | Choice::Off => crate::t!(
-            "Telemetry off — nothing is sent, and it will not ask again.",
-            "Telemetria kikapcsolva — semmi nem megy el, és többet nem kérdez."
+        Choice::Never | Choice::Off => crate::tf!(
+            "Telemetry off — no statistics packet, no daily count; update checks go straight to GitHub. Local counts stay on this machine (off: CALLGRAPH_STATS=0). Back to the default: {cmd} telemetry reset",
+            "Telemetria kikapcsolva — nincs statisztika-csomag, nincs napi számlálás; a frissítés-keresés közvetlenül a GitHubra megy. A helyi számlálók a gépen maradnak (kikapcsolás: CALLGRAPH_STATS=0). Vissza az alapállapotba: {cmd} telemetry reset"
         ),
     }
 }

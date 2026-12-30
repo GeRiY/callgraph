@@ -4,14 +4,14 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use super::consent::Consent;
+use super::consent::{Consent, said_never};
 use super::install::{BuildInfo, InstallMode};
 use super::ping::{Plan, Query, Via};
 use super::policy::{OffReason, PingVerdict, Switches};
 use super::state::{State, StateStore};
 use super::transport::{CHECK_URL, NoSender, PingSender};
 use crate::stats::{CommandKind, Day, StatsStore};
-use crate::update::usage::day_number;
+use crate::update::usage::{day_number, format_day};
 
 /// A ping beállításai (DI: a tesztek maguk adják).
 pub(super) struct PingConfig {
@@ -147,28 +147,46 @@ impl DailyPing {
         self.sender.send(plan.query);
     }
 
-    /// A `telemetry status` sora.
+    /// A kikapcsolás oka szövegesen.
+    fn off_line(&self, reason: OffReason) -> String {
+        let never = said_never(Consent::default(), &self.config.consent_files);
+        format!("ping: {} ({})", crate::t!("off", "ki"), reason.shown(never))
+    }
+
+    /// A `telemetry status` sora: mi megy, mikor ment utoljára és hova.
     pub(super) fn status_line(&self) -> String {
-        match self.verdict() {
-            PingVerdict::Send => crate::t!(
-                "ping: on (at most once a day, no identifier)",
-                "ping: be (naponta legfeljebb egyszer, azonosító nélkül)"
-            )
-            .to_owned(),
-            PingVerdict::CiOnly => crate::t!(
-                "ping: on (CI: only the ci=1 form)",
-                "ping: be (CI: csak a ci=1 alak)"
-            )
-            .to_owned(),
-            PingVerdict::Off(reason) => off_line(reason),
+        let verdict = self.verdict();
+        if let PingVerdict::Off(reason) = verdict {
+            return self.off_line(reason);
         }
+        let state = self
+            .config
+            .state
+            .as_ref()
+            .map(StateStore::load)
+            .unwrap_or_default();
+        let ci = verdict == PingVerdict::CiOnly;
+        let what = if ci {
+            crate::t!("CI: only the ci=1 form", "CI: csak a ci=1 alak")
+        } else {
+            crate::t!(
+                "once a day, no identifier",
+                "naponta egyszer, azonosító nélkül"
+            )
+        };
+        let day = if ci { state.ci } else { state.last };
+        let last = day.map_or_else(|| "-".to_owned(), format_day);
+        crate::tf!(
+            "ping: on ({what} · last: {last} · {CHECK_URL})",
+            "ping: be ({what} · utolsó: {last} · {CHECK_URL})"
+        )
     }
 
     /// A `telemetry preview` sora: a mai első használat pontos kérése (nem ír semmit).
     pub(super) fn preview_line(&self, now: u64) -> String {
         let verdict = self.verdict();
         if let PingVerdict::Off(reason) = verdict {
-            return off_line(reason);
+            return self.off_line(reason);
         }
         let state = self
             .config
@@ -189,8 +207,4 @@ impl DailyPing {
             "ping: ma már elment; a holnapi első használat ezt küldené: GET {CHECK_URL}?{query}"
         )
     }
-}
-
-fn off_line(reason: OffReason) -> String {
-    format!("ping: {} ({})", crate::t!("off", "ki"), reason.label())
 }

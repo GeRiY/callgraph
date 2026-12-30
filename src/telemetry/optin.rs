@@ -13,8 +13,9 @@
 
 use std::path::PathBuf;
 
-use super::consent::{Choice, Consent};
+use super::consent::{Choice, Consent, said_never};
 use super::install::BuildInfo;
+use super::payload;
 use super::policy::{DetailedVerdict, OffReason, PacketVerdict, Switches};
 use super::send;
 use super::tier;
@@ -245,27 +246,108 @@ impl OptIn {
         send::send_now(self, sender, now)
     }
 
-    /// A pontos JSON, ami most elmenne (a beküldésre váró lezárt napok), vagy hogy miért nem megy semmi.
+    /// A pontos JSON, ami most elmenne (a beküldésre váró lezárt napok). Ha csak a tájékoztatás vagy a lezárt nap
+    /// hiányzik, az ok után minta is jön (ugyanaz az alak); kapcsoló / őr mellett csak az ok. Nem ír és nem küld.
     pub(super) fn preview(&self, now: u64) -> String {
         let consent = self.consent();
         let today = Day::from_secs(now);
         let verdict = self.verdict(&consent, today);
+        let why = self.why(verdict, &consent);
         let Some(tier) = tier::of(verdict) else {
-            let why = blocked_text(verdict);
-            return crate::tf!(
-                "packet: nothing would be sent — {why}",
-                "csomag: semmi nem menne el — {why}"
-            );
+            return match verdict {
+                PacketVerdict::NoticePending | PacketVerdict::NoticeToday => {
+                    self.sample(&consent, today, &why)
+                }
+                _ => crate::tf!(
+                    "packet: nothing would be sent — {why}",
+                    "csomag: semmi nem menne el — {why}"
+                ),
+            };
         };
         let days = tier.pending(&self.store(), &consent, today);
         if days.is_empty() {
-            return crate::t!(
-                "packet: nothing would be sent — no closed day is waiting",
-                "csomag: semmi nem menne el — nincs várakozó lezárt nap"
-            )
-            .to_owned();
+            let why = crate::t!("no closed day is waiting", "nincs várakozó lezárt nap");
+            let body = tier.body(&self.store(), &[today], true).unwrap_or_default();
+            return today_sample(why, &body);
         }
         tier.body(&self.store(), &days, true).unwrap_or_default()
+    }
+
+    /// Minta a tájékoztatás előtti / napi állapotban: a korábbi lezárt napokból (ezek nem mennek el), különben a mai
+    /// nap eddigi számaiból.
+    fn sample(&self, consent: &Consent, today: Day, why: &str) -> String {
+        let store = self.store();
+        let closed: Vec<Day> =
+            payload::pending_days(&store, consent.last_sent_day.as_deref(), today)
+                .into_iter()
+                .filter(|day| store.day_counters(*day).values().any(|c| c.calls > 0))
+                .collect();
+        let Some(tier) = tier::of(PacketVerdict::Basic) else {
+            return String::new();
+        };
+        let days: &[Day] = if closed.is_empty() {
+            std::slice::from_ref(&today)
+        } else {
+            &closed
+        };
+        let body = tier.body(&store, days, true).unwrap_or_default();
+        if closed.is_empty() {
+            return today_sample(why, &body);
+        }
+        crate::tf!(
+            "packet: nothing is sent yet — {why}; a sample from earlier days (days before the notice are never sent):\n{body}",
+            "csomag: még semmi nem megy el — {why}; minta korábbi napokból (a tájékoztatás előtti napok soha nem mennek el):\n{body}"
+        )
+    }
+
+    /// A kikapcsolás / várakozás oka, a tárolt „soha” döntést a nevén.
+    fn why(&self, verdict: PacketVerdict, consent: &Consent) -> String {
+        blocked_text(verdict, said_never(consent.clone(), &self.consent_files))
+    }
+
+    /// Miért nem ment most semmi (`telemetry send` kézzel futtatva).
+    pub(super) fn skip_reason(&self, now: u64) -> String {
+        let consent = self.consent();
+        let today = Day::from_secs(now);
+        let verdict = self.verdict(&consent, today);
+        if let PacketVerdict::Off(_) = verdict {
+            let why = self.why(verdict, &consent);
+            return crate::tf!("blocked by {why}", "tiltja: {why}");
+        }
+        if tier::of(verdict).is_none() {
+            return self.why(verdict, &consent);
+        }
+        let why = if self.pending(&consent, today).is_empty() {
+            crate::t!("nothing waiting", "nincs mit küldeni")
+        } else if !self.due(&consent, now) {
+            crate::t!("not due yet", "még nem esedékes")
+        } else {
+            crate::t!("another send is running", "egy másik beküldés fut")
+        };
+        why.to_owned()
+    }
+
+    /// A `telemetry notice` utáni sor: itt ki van kapcsolva, vagy a kiírás terminál híján nem számított.
+    pub(super) fn notice_note(&self, terminal: bool, now: u64) -> Option<String> {
+        let consent = self.consent();
+        let verdict = self.verdict(&consent, Day::from_secs(now));
+        match verdict {
+            PacketVerdict::Off(_) => {
+                let why = self.why(verdict, &consent);
+                Some(crate::tf!(
+                    "(statistics are currently off here: {why})",
+                    "(a statisztika itt most ki van kapcsolva: {why})"
+                ))
+            }
+            PacketVerdict::NoticePending if !terminal => Some(
+                crate::t!(
+                    "(not counted as shown: this is not a terminal)",
+                    "(nem számít látottnak: ez nem terminál)"
+                )
+                .to_owned(),
+            ),
+            _ => None,
+        }
     }
 
     /// Az állapot szövege (`telemetry status`): szint, tájékoztatás, utolsó nap, és hogy a csomag megy-e.
@@ -287,7 +369,7 @@ impl OptIn {
         let packet = if tier::of(verdict).is_some() {
             crate::t!("on", "be").to_owned()
         } else {
-            let why = blocked_text(verdict);
+            let why = self.why(verdict, &consent);
             crate::tf!("off ({why})", "ki ({why})")
         };
         crate::tf!(
@@ -342,15 +424,25 @@ impl OptIn {
     }
 }
 
+/// A mai nap eddigi számaiból készült minta a fejsorával.
+fn today_sample(why: &str, body: &str) -> String {
+    crate::tf!(
+        "packet: nothing is sent yet — {why}; today so far would look like this:\n{body}",
+        "csomag: még semmi nem megy el — {why}; a mai nap eddig így festene:\n{body}"
+    )
+}
+
 /// Miért nem megy csomag (a kapcsoló neve, vagy a tájékoztatás állapota).
-fn blocked_text(verdict: PacketVerdict) -> String {
+fn blocked_text(verdict: PacketVerdict, never: bool) -> String {
     match verdict {
-        PacketVerdict::Off(reason) => reason.label().to_owned(),
-        PacketVerdict::NoticePending => crate::t!(
-            "the notice has not been shown yet: callgraph telemetry notice",
-            "a tájékoztatás még nem jelent meg: callgraph telemetry notice"
-        )
-        .to_owned(),
+        PacketVerdict::Off(reason) => reason.shown(never).to_owned(),
+        PacketVerdict::NoticePending => {
+            let cmd = crate::telemetry::command_name();
+            crate::tf!(
+                "the notice has not been shown on a terminal yet (run: {cmd} telemetry notice)",
+                "a tájékoztatás még nem jelent meg terminálban (futtasd: {cmd} telemetry notice)"
+            )
+        }
         PacketVerdict::NoticeToday => crate::t!(
             "the notice was shown today, the first send is tomorrow",
             "a tájékoztatás ma jelent meg, az első küldés holnap"
@@ -362,11 +454,11 @@ fn blocked_text(verdict: PacketVerdict) -> String {
 
 /// Az egyszeri tájékoztatás szövege (`OptIn::order_notice`).
 fn order_notice_text() -> String {
-    crate::t!(
-        "ℹ callgraph telemetry now also sends daily command-order counts (which command followed which, timing bands, whether the next file / symbol was in the previous output — no names or paths). Preview: callgraph.sh telemetry preview · off: callgraph.sh telemetry off",
-        "ℹ a callgraph telemetria mostantól a parancsok sorrendjének napi számait is küldi (melyik parancs után melyik jött, időzítési sávok, benne volt-e a következő fájl / szimbólum az előző kimenetben — név és útvonal nélkül). Előnézet: callgraph.sh telemetry preview · kikapcsolás: callgraph.sh telemetry off"
+    let cmd = crate::telemetry::command_name();
+    crate::tf!(
+        "ℹ callgraph telemetry now also sends daily command-order counts (which command followed which, timing bands, whether the next file / symbol was in the previous output — no names or paths). Preview: {cmd} telemetry preview · off: {cmd} telemetry off",
+        "ℹ a callgraph telemetria mostantól a parancsok sorrendjének napi számait is küldi (melyik parancs után melyik jött, időzítési sávok, benne volt-e a következő fájl / szimbólum az előző kimenetben — név és útvonal nélkül). Előnézet: {cmd} telemetry preview · kikapcsolás: {cmd} telemetry off"
     )
-    .to_owned()
 }
 
 /// Unix-másodperc most.

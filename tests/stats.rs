@@ -75,7 +75,7 @@ fn records_cli_runs_and_reports_them() {
     let show = run(&root, &skill, dir, &["show", "src/Order.php"]);
     assert!(show.status.success(), "{show:?}");
     // az egyszeri tájékoztatás: csak az első rögzítéskor, a stderr-en
-    let notice = "ℹ callgraph keeps local usage counts on this machine only";
+    let notice = "ℹ callgraph keeps local usage counts (see: ";
     assert!(
         String::from_utf8_lossy(&show.stderr).contains(notice),
         "{show:?}"

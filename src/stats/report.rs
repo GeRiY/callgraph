@@ -15,12 +15,18 @@ use super::events::{EVENT_DAYS, EVENTS_DIR, EventLine, read as read_events};
 use super::reuse::{FILE_BANDS, SYM_BANDS};
 use super::store::{Counters, StatsStore, Totals};
 
-/// A riport a `today`-jel végződő `days` napra (a `totals` erre az időszakra összegzett), a mappa, és hogy most
-/// mérünk-e.
-pub(crate) fn render(totals: &Totals, today: Day, days: u32, dir: &Path, enabled: bool) -> String {
+/// A riport a `today`-jel végződő `days` napra (a `totals` erre az időszakra összegzett), a mappa, és ha most nem
+/// mérünk, annak oka.
+pub(crate) fn render(
+    totals: &Totals,
+    today: Day,
+    days: u32,
+    dir: &Path,
+    off: Option<&str>,
+) -> String {
     let (from, to) = (today.minus(days.saturating_sub(1)), today);
     let mut out = String::new();
-    let tail = footer(dir, enabled);
+    let tail = footer(dir, off);
     let calls = totals.calls();
     if calls == 0 {
         out.push_str(&crate::tf!(
@@ -261,17 +267,18 @@ fn next_line(totals: &Totals) -> Option<String> {
     ))
 }
 
-/// Az utolsó sor(ok): hol az adat, hogy nem megy sehova, és a kikapcsolás.
-fn footer(dir: &Path, enabled: bool) -> String {
+/// Az utolsó sor(ok): hol az adat, hogy nem megy sehova, és a kikapcsolás; `off`: miért nem mérünk most.
+fn footer(dir: &Path, off: Option<&str>) -> String {
     let dir = dir.display();
+    let cmd = crate::telemetry::command_name();
     let mut text = crate::tf!(
-        "Data: {dir} (the raw counts stay on this machine; what is sent: callgraph.sh telemetry status) · turn off: CALLGRAPH_STATS=0\n",
-        "Adat: {dir} (a nyers számok ezen a gépen maradnak; mi megy el: callgraph.sh telemetry status) · kikapcsolás: CALLGRAPH_STATS=0\n"
+        "Data: {dir} (the raw counts stay on this machine; what is sent: {cmd} telemetry status) · turn off: CALLGRAPH_STATS=0\n",
+        "Adat: {dir} (a nyers számok ezen a gépen maradnak; mi megy el: {cmd} telemetry status) · kikapcsolás: CALLGRAPH_STATS=0\n"
     );
-    if !enabled {
-        text.push_str(crate::t!(
-            "Recording is off here (CALLGRAPH_STATS=0, CI, or a development build outside a skill install).\n",
-            "A mérés itt ki van kapcsolva (CALLGRAPH_STATS=0, CI, vagy skill-telepítésen kívüli fejlesztői build).\n"
+    if let Some(why) = off {
+        text.push_str(&crate::tf!(
+            "Recording is off here ({why}).\n",
+            "A mérés itt ki van kapcsolva ({why}).\n"
         ));
     }
     text

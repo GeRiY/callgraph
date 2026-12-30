@@ -146,6 +146,7 @@ Local usage stats (kept on this computer; no paths, names or search terms):
                                                 anonymous daily statistics (rates and ranges) after a one-time notice;
                                                 preview: exactly what goes out; on: the detailed daily counts instead,
                                                 y/N in a terminal (only the user can); off: send nothing
+                                                fields sent, when, every off switch, privacy: callgraph.sh help telemetry
 
 Suggested next step (opt-in: --next or CALLGRAPH_NEXT=1):
   a result may end with "↪ r7 possible next: [1] …  [2] …" (read-only navigation from names in that output)

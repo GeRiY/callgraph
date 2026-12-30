@@ -525,7 +525,7 @@ fn report_adds_heavy_variants_user_errors_and_locate_misses() {
     store.record_hit(today, RankBucket::Beyond, Some(LocateMiss::Rank6To10));
     store.record_hit(today, RankBucket::First, None);
     let totals = store.totals(today, today);
-    let text = render(&totals, today, 1, &dir, true);
+    let text = render(&totals, today, 1, &dir, None);
     let lang = crate::i18n::lang();
     for expected in [
         lang.pick(

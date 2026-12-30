@@ -240,9 +240,28 @@ fn telemetry_off_and_never_stop_the_ping_too() {
         let (ping, rec) = ping_in(&dir, pairs);
         ping.after_use(NOW, Via::Cli);
         assert!(sent(&rec).is_empty(), "{choice:?} {pairs:?}");
-        assert!(ping.status_line().contains("telemetry off"));
+        let expected = if choice == Choice::Never {
+            "never"
+        } else {
+            "telemetry off"
+        };
+        assert!(ping.status_line().contains(expected), "{choice:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+#[test]
+fn status_names_the_ping_endpoint_and_the_last_day() {
+    let dir = temp_dir("status");
+    let (ping, _) = ping_in(&dir, &[]);
+    assert!(
+        ping.status_line()
+            .contains("last: - · https://check.callgraph.eu/v1/check")
+    );
+    ping.after_use(NOW, Via::Cli);
+    let line = ping.status_line();
+    assert!(line.contains("last: 2026-11-12"), "{line}");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

@@ -326,6 +326,55 @@ fn preview_and_status_say_the_tier_or_why_nothing_goes_out() {
 }
 
 #[test]
+fn preview_shows_a_sample_packet_while_only_the_notice_or_a_closed_day_is_missing() {
+    let dir = temp_dir("gated");
+    let store = StatsStore::new(dir.clone());
+    store.record(Day::from_secs(NOW), &event(CommandKind::Show, Outcome::Ok));
+    let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
+    let check = |reason: &str| {
+        let text = telemetry.preview(NOW);
+        let (head, json) = text.split_once('\n').unwrap();
+        assert!(
+            head.contains(reason) && head.contains("today so far"),
+            "{head}"
+        );
+        let body: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(body["schema"], 3);
+        assert_eq!(body["days"][0]["day"], "2026-11-10");
+    };
+    check("not been shown on a terminal yet");
+    assert_eq!(
+        telemetry.consent().notice_day,
+        None,
+        "preview marks nothing"
+    );
+    assert!(telemetry.show_notice(true, NOW, &mut Vec::new()));
+    check("shown today");
+    let mut consent = telemetry.consent();
+    consent.notice_day = Some(Day::from_secs(NOW - 86_400));
+    telemetry.save(&consent).unwrap();
+    check("no closed day is waiting");
+    assert_eq!(telemetry.skip_reason(NOW), "nothing waiting");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_skipped_send_and_a_repeated_notice_say_why() {
+    let dir = temp_dir("why");
+    let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
+    assert!(telemetry.skip_reason(NOW).contains("telemetry notice"));
+    let note = telemetry.notice_note(false, NOW).unwrap();
+    assert!(note.contains("not a terminal"), "{note}");
+    telemetry.decide(Choice::Never, NOW).unwrap();
+    assert_eq!(telemetry.skip_reason(NOW), "blocked by never");
+    telemetry.decide(Choice::Off, NOW).unwrap();
+    assert_eq!(telemetry.skip_reason(NOW), "blocked by telemetry off");
+    let note = telemetry.notice_note(true, NOW).unwrap();
+    assert!(note.contains("off here: telemetry off"), "{note}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn the_agent_hint_is_daily_capped_and_stops_after_never_or_on() {
     let dir = temp_dir("hint");
     let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
@@ -494,11 +543,12 @@ fn the_command_order_notice_is_shown_once_and_only_when_already_on() {
     let dir = temp_dir("order-on");
     let telemetry = turned_on(&dir, "http://127.0.0.1:1/");
     let notice = telemetry.order_notice().unwrap();
+    let cmd = crate::telemetry::command_name();
     assert!(
-        notice.contains("callgraph.sh telemetry preview"),
+        notice.contains(&format!("{cmd} telemetry preview")),
         "{notice}"
     );
-    assert!(notice.contains("callgraph.sh telemetry off"), "{notice}");
+    assert!(notice.contains(&format!("{cmd} telemetry off")), "{notice}");
     assert!(telemetry.order_notice().is_none());
     let _ = std::fs::remove_dir_all(dir);
 

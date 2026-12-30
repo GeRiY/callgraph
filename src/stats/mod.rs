@@ -72,11 +72,11 @@ use crate::skill::SkillHome;
 
 /// Az egyszeri tájékoztatás (stderr, csak CLI-n; MCP-n soha: az az agent csatornája).
 pub(crate) fn notice_text() -> String {
-    crate::t!(
-        "ℹ callgraph keeps local usage counts on this machine only; anonymous rates computed from them may be sent (callgraph.sh telemetry status) — see: callgraph.sh stats · off: CALLGRAPH_STATS=0",
-        "ℹ a callgraph helyi használati számlálókat vezet, csak ezen a gépen; az ezekből számolt névtelen arányok elmehetnek (callgraph.sh telemetry status) — lásd: callgraph.sh stats · kikapcsolás: CALLGRAPH_STATS=0"
+    let cmd = crate::telemetry::command_name();
+    crate::tf!(
+        "ℹ callgraph keeps local usage counts (see: {cmd} stats · off: CALLGRAPH_STATS=0); what is sent and how to turn it off: {cmd} telemetry status",
+        "ℹ a callgraph helyi használati számlálókat vezet (lásd: {cmd} stats · kikapcsolás: CALLGRAPH_STATS=0); mi megy el és hogyan kapcsolható ki: {cmd} telemetry status"
     )
-    .to_owned()
 }
 
 /// A `callgraph stats --days` alapértéke és felső határa.
