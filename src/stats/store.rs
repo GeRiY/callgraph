@@ -23,7 +23,7 @@ use super::buckets::{InputBucket, LatencyBucket, RankBucket, SizeBucket};
 use super::day::Day;
 use super::detail::{LocalDay, LocateMiss};
 use super::event::{Client, CommandKind, ErrorKind, Event, Outcome};
-use super::events::{EventLine, append as append_event, rfc3339_ms};
+use super::events::{EVENTS_DIR, EventLine, append as append_event, rfc3339_ms};
 use super::measure::DayMeasure;
 use super::reuse::{self, use_key};
 use super::session::{SESSION_FILE, SessionState, Sessions, Visit, add_edge, rep_band};
@@ -438,6 +438,20 @@ impl StatsStore {
         }
     }
 
+    /// `stats --clear`: a helyi használati adat törlése, és CSAK azé, amit ez a modul ír: a havi fájlok
+    /// (`YYYY-MM.json`), a munkamenet-állapot (`session.json`), ezek félbemaradt `.tmp-<pid>` másolatai, és az
+    /// eseménynapló napi fájljai. Minden más marad (`telemetry.json`, jelzőfájlok, zárfájl, idegen fájlok). Nem
+    /// rekurzív, és csak közönséges fájlt töröl (symlinket nem követ és nem bánt). Visszaadja a törölt fájlok számát.
+    pub(crate) fn clear(&self) -> std::io::Result<usize> {
+        let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut removed = remove_files(&self.dir, is_data_file)?;
+        let events = self.dir.join(EVENTS_DIR);
+        if std::fs::symlink_metadata(&events).is_ok_and(|m| m.is_dir()) {
+            removed += remove_files(&events, is_event_file)?;
+        }
+        Ok(removed)
+    }
+
     /// Egy nap parancsonkénti számlálói (üres, ha nincs adat).
     pub(crate) fn day_counters(&self, day: Day) -> BTreeMap<CommandKind, Counters> {
         MonthFile::load(&self.month_file(day))
@@ -542,6 +556,43 @@ fn add_counts(file: &mut MonthFile, day: Day, call: &Call) {
     if let Some(kind) = call.detail.user_error {
         *local.user_errors.entry(kind).or_default() += 1;
     }
+}
+
+/// A mappa (nem rekurzív) azon közönséges fájljainak törlése, amelyek neve `ours`; nem létező mappa: 0.
+fn remove_files(dir: &Path, ours: fn(&str) -> bool) -> std::io::Result<usize> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    let mut removed = 0;
+    for entry in entries {
+        let entry = entry?;
+        // a `file_type` nem követi a symlinket
+        if entry.file_name().to_str().is_some_and(ours) && entry.file_type()?.is_file() {
+            std::fs::remove_file(entry.path())?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// A stats-mappa saját adatfájlja: `YYYY-MM.json` vagy `session.json` (vagy ezek `.tmp-<pid>` másolata).
+fn is_data_file(name: &str) -> bool {
+    let name = match name.rsplit_once(".tmp-") {
+        Some((base, pid)) if !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) => base,
+        _ => name,
+    };
+    name == SESSION_FILE
+        || name
+            .strip_suffix(".json")
+            .is_some_and(|m| Day::parse_month(m).is_some_and(|day| day.month_key() == m))
+}
+
+/// Az eseménynapló napi fájlja: `YYYY-MM-DD.jsonl`.
+fn is_event_file(name: &str) -> bool {
+    name.strip_suffix(".jsonl")
+        .is_some_and(|d| Day::parse(d).is_some_and(|day| day.to_string() == d))
 }
 
 /// A lejárt havi fájlok nevei: `YYYY-MM.json`, amelynek az utolsó napja is régebbi `RETENTION_DAYS` napnál.

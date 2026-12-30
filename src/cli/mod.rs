@@ -257,9 +257,14 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
         CliArgs::Version => Ok(Box::new(commands::VersionCommand)),
         CliArgs::Help { topic } => Ok(Box::new(commands::HelpCommand::new(topic))),
         CliArgs::GenHelp => Ok(Box::new(commands::GenHelpCommand)),
-        CliArgs::Stats { days, events } => Ok(Box::new(
+        CliArgs::Stats {
+            days,
+            events,
+            clear,
+        } => Ok(Box::new(
             commands::StatsCommand::new(days, crate::skill::SkillHome::from_env())
-                .with_events(events),
+                .with_events(events)
+                .with_clear(clear),
         )),
         CliArgs::Profile {
             project,

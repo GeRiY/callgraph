@@ -504,8 +504,9 @@ hívásonkénti naplót mutatja (14 napig marad, soha nem megy el). Út, fájl- 
 projektnév és hibaszöveg soha nem kerül bele. Megnézni:
 `bash ~/.claude/skills/callgraph/callgraph.sh stats [--days N]` (alapból az elmúlt 7 nap). Helye
 `~/.claude/skills/callgraph/stats/` (MCPB-csomagnál a saját `stats/`, kézzel elhelyezett binárisnál a platform
-felhasználói adatmappája), havonta egy kis fájl, kb. 90 napig; kikapcsolás: `CALLGRAPH_STATS=0`. CI-ban is ki van
-kapcsolva. Gépenként az első rögzítéskor egy stderr-sor szól róla.
+felhasználói adatmappája), havonta egy kis fájl, kb. 90 napig; kikapcsolás: `CALLGRAPH_STATS=0`, törlés:
+`stats --clear` (a telemetria beállításai maradnak). CI-ban is ki van kapcsolva. Gépenként az első rögzítéskor egy
+stderr-sor szól róla. A `telemetry` parancsok maguk nem számolódnak.
 
 A hibák két oszlopban: **felhasználói** (rossz használat, nem létező vagy nem támogatott fájl) és **belső** (a
 callgraph hibája). A felhasználói hibákat 0.5.1 óta csak számolja, az `errors.jsonl`-be nem naplózza; a belső hibák
@@ -524,6 +525,7 @@ a `setup`-tól vagy egy parancs kimenete után; MCP-szerverből, hookból, csőb
 A callgraph naponta egyszer névtelen használati statisztikát küld: verzió, platform,
 mely parancsok és kapcsolók futottak, és mennyire váltak be az eredmények (a te
 gépeden számolt arányok és sávok). Kód, név, útvonal, keresőkifejezés soha.
+Emellett naponta egy számlálás is megy (verzió, platform, aktivitási sávok).
 Kikapcsolás: callgraph telemetry off  (vagy DO_NOT_TRACK=1)
 Pontosan mi megy el: callgraph telemetry preview
 Részletek: https://callgraph.eu/privacy

@@ -34,7 +34,7 @@ on: the older, more detailed daily counts instead (only you can: y/N in a termin
 Off: telemetry off, DO_NOT_TRACK=1 or CALLGRAPH_TELEMETRY=0 stop the daily count and the packet.\n  \
 CALLGRAPH_COUNT=0: the daily count and the basic packet (not the detailed one); CALLGRAPH_UPDATE_CHECK=0: all network access.\n  \
 CALLGRAPH_STATS=0: local counts and the packet, NOT the daily count. CALLGRAPH_COUNT=1: daily count despite DO_NOT_TRACK.\n\
-Local data: the directory shown by `{cmd} stats` (raw counts never leave) · https://callgraph.eu/privacy",
+Local data: the directory shown by `{cmd} stats` (raw counts never leave) · clear: {cmd} stats --clear · https://callgraph.eu/privacy",
         "{cmd} telemetry status|preview|notice|off|reset|on  (névtelen statisztika; alapból: status)\n\
 Napi számlálás (naponta egyszer, az első használatkor, a check.callgraph.eu-ra, azonosító nélkül): v verzió, p platform, via cli|mcp, n/w/m első valaha / a héten / a hónapban,\n  \
 inst telepítés módja, age a telepítés kora (sáv), d7/d30 aktív napok az elmúlt 7 / 30-ban, c hívások az előző aktív napon (sáv); CI-ban csak v, p, ci=1.\n\
@@ -45,7 +45,7 @@ on: helyette a régebbi, részletesebb napi számok (csak te kapcsolhatod be: y/
 Kikapcsolás: a telemetry off, a DO_NOT_TRACK=1 és a CALLGRAPH_TELEMETRY=0 a napi számlálást és a csomagot is leállítja.\n  \
 CALLGRAPH_COUNT=0: a napi számlálás és az alap-csomag (a részletes nem); CALLGRAPH_UPDATE_CHECK=0: minden hálózati hozzáférés.\n  \
 CALLGRAPH_STATS=0: a helyi számlálás és a csomag, a napi számlálás NEM. CALLGRAPH_COUNT=1: napi számlálás a DO_NOT_TRACK ellenére.\n\
-Helyi adat: a `{cmd} stats` által kiírt mappa (a nyers számok nem mennek el) · https://callgraph.eu/privacy"
+Helyi adat: a `{cmd} stats` által kiírt mappa (a nyers számok nem mennek el) · törlés: {cmd} stats --clear · https://callgraph.eu/privacy"
     )
 }
 

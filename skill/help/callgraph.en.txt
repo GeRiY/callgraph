@@ -138,7 +138,7 @@ Project profile (architecture, layers and patterns from folder / file names, che
   A big legacy subtree to leave out entirely (e.g. an old app copy): a path line in .callgraphignore ("sn_monitoring/").
 
 Local usage stats (kept on this computer; no paths, names or search terms):
-  bash ~/.claude/skills/callgraph/callgraph.sh stats [--days N]
+  bash ~/.claude/skills/callgraph/callgraph.sh stats [--days N] | --clear
                                                 calls per command / MCP tool, user errors vs internal errors, time and
                                                 output size in ranges, locate hit rate; last 7 days (max 90); off: CALLGRAPH_STATS=0
   bash ~/.claude/skills/callgraph/callgraph.sh stats --events [--days N]   local event log (one line per call, max 14 days, never sent) + top command transitions, and whether the next call's file / symbol was in the previous output

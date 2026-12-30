@@ -14,12 +14,14 @@ pub(super) fn text() -> &'static str {
         "callgraph sends anonymous usage statistics once a day: version, platform,\n\
 which commands and options ran, and how well the results worked (rates and\n\
 ranges computed on your machine). Never code, names, paths or search terms.\n\
+A daily count (version, platform, activity ranges) is sent as well.\n\
 Turn off: callgraph telemetry off  (or DO_NOT_TRACK=1)\n\
 See exactly what is sent: callgraph telemetry preview\n\
 Details: https://callgraph.eu/privacy",
         "A callgraph naponta egyszer névtelen használati statisztikát küld: verzió, platform,\n\
 mely parancsok és kapcsolók futottak, és mennyire váltak be az eredmények (a te\n\
 gépeden számolt arányok és sávok). Kód, név, útvonal, keresőkifejezés soha.\n\
+Emellett naponta egy számlálás is megy (verzió, platform, aktivitási sávok).\n\
 Kikapcsolás: callgraph telemetry off  (vagy DO_NOT_TRACK=1)\n\
 Pontosan mi megy el: callgraph telemetry preview\n\
 Részletek: https://callgraph.eu/privacy"
@@ -83,7 +85,7 @@ mod tests {
     #[test]
     fn the_text_is_the_approved_one() {
         let lines: Vec<&str> = text().lines().collect();
-        assert_eq!(lines.len(), 6);
+        assert_eq!(lines.len(), 7);
         if lines[0].starts_with("callgraph sends") {
             assert_eq!(
                 lines,
@@ -91,6 +93,7 @@ mod tests {
                     "callgraph sends anonymous usage statistics once a day: version, platform,",
                     "which commands and options ran, and how well the results worked (rates and",
                     "ranges computed on your machine). Never code, names, paths or search terms.",
+                    "A daily count (version, platform, activity ranges) is sent as well.",
                     "Turn off: callgraph telemetry off  (or DO_NOT_TRACK=1)",
                     "See exactly what is sent: callgraph telemetry preview",
                     "Details: https://callgraph.eu/privacy",

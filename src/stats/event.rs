@@ -43,7 +43,7 @@ pub(crate) enum CommandKind {
     /// Súgó és verzió (`help`, `--help`, `-h`, `--version`).
     Help,
     /// Beállítás és karbantartás: `setup`, `hook install|uninstall|status…`, `set-lang`, `self-update`,
-    /// `telemetry`, `prune`, `feedback`, `error`, `usage-check`.
+    /// `prune`, `feedback`, `error`, `usage-check`. (A `telemetry …` és a `stats` nem mért hívás.)
     Setup,
     /// A nyers JSON(L)-elemzés (`analyze`, `--json`, `--cache`…).
     Analyze,

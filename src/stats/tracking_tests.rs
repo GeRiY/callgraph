@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use super::Recorder;
 use super::buckets::{InputBucket, RankBucket, SizeBucket};
-use super::cli_probe::{Meter, classify};
+use super::cli_probe::{Meter, classify, unrecorded_client};
 use super::day::Day;
 use super::detail::{LocateMiss, UserError, variant_words};
 use super::event::{Client, CommandKind, ErrorKind, truncated};
@@ -135,6 +135,10 @@ fn classifies_cli_runs_and_skips_servers_and_background_children() {
         &["mcp"][..],
         &["mcp", "--auto-update"],
         &["stats"],
+        &["telemetry", "status"],
+        &["telemetry", "send"],
+        &["telemetry", "off"],
+        &["telemetry", "--help"],
         &["hook", "post-edit"],
     ] {
         assert_eq!(cli(skipped), None, "{skipped:?}");
@@ -144,6 +148,16 @@ fn classifies_cli_runs_and_skips_servers_and_background_children() {
         Some((CommandKind::Refresh, Client::Hook))
     );
     assert_eq!(classify(&args(&["refresh"]), Some("background")), None);
+    // a `telemetry` nem számolódik, de a tájékoztatások ugyanúgy járnak utána
+    assert_eq!(
+        unrecorded_client(&args(&["telemetry", "status"]), None),
+        Some(Client::Cli)
+    );
+    assert_eq!(
+        unrecorded_client(&args(&["telemetry", "send"]), Some("background")),
+        None
+    );
+    assert_eq!(unrecorded_client(&args(&["stats"]), None), None);
 }
 
 #[test]

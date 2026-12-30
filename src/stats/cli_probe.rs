@@ -42,6 +42,8 @@ const HEAD_BYTES: usize = 512;
 /// Egy CLI-futás mérése.
 pub struct CliProbe {
     target: Option<(CommandKind, Client)>,
+    /// Nem mért hívás, amely után a tájékoztatások és a beküldés indítása mégis jár (`telemetry …`).
+    unrecorded: Option<Client>,
     started: Instant,
     recorder: Recorder,
     /// A nyers argumentumok (csak a hívás céljának megkereséséhez a végén, `target::cli_target`; nem tárolódik).
@@ -52,13 +54,17 @@ impl CliProbe {
     /// A futás elején, a nyers argumentumokból (a program neve nélkül).
     pub fn start(args: &[String]) -> Self {
         let started = Instant::now();
-        let target = classify(args, std::env::var(CLIENT_ENV).ok().as_deref());
-        let recorder = match target {
-            Some(_) => Recorder::from_env(&SkillHome::from_env()),
-            None => Recorder::disabled(),
+        let env = std::env::var(CLIENT_ENV).ok();
+        let target = classify(args, env.as_deref());
+        let unrecorded = unrecorded_client(args, env.as_deref());
+        let recorder = if target.is_some() || unrecorded.is_some() {
+            Recorder::from_env(&SkillHome::from_env())
+        } else {
+            Recorder::disabled()
         };
         Self {
             target,
+            unrecorded,
             started,
             args: if recorder.enabled() {
                 args.to_vec()
@@ -150,7 +156,7 @@ impl CliProbe {
         user_error: Option<UserError>,
         empty: bool,
     ) {
-        let Some((command, client)) = self.target else {
+        let Some(client) = self.target.map(|(_, client)| client).or(self.unrecorded) else {
             return;
         };
         if !self.recorder.enabled() {
@@ -173,45 +179,43 @@ impl CliProbe {
                 &mut std::io::stderr(),
             );
         }
-        let elapsed = self.started.elapsed().as_millis();
-        let cwd = std::env::current_dir().unwrap_or_default();
-        self.recorder.record_call(&Call {
-            event: Event {
-                command,
-                client,
-                outcome,
-                latency: LatencyBucket::from_millis(elapsed),
-                size: SizeBucket::from_chars(chars),
-                truncated,
-            },
-            end_ms: now_ms(),
-            ms: u64::try_from(elapsed).unwrap_or(u64::MAX),
-            target: cli_target(command, &self.args, &cwd),
-            symbols: cli_symbols(command, &self.args),
-            output,
-            detail: Detail {
-                variant: cli_variant(command, &self.args),
-                user_error,
-                opts: options::names(&self.args),
-                empty,
-                chars,
-            },
-        });
+        if let Some((command, client)) = self.target {
+            let elapsed = self.started.elapsed().as_millis();
+            let cwd = std::env::current_dir().unwrap_or_default();
+            self.recorder.record_call(&Call {
+                event: Event {
+                    command,
+                    client,
+                    outcome,
+                    latency: LatencyBucket::from_millis(elapsed),
+                    size: SizeBucket::from_chars(chars),
+                    truncated,
+                },
+                end_ms: now_ms(),
+                ms: u64::try_from(elapsed).unwrap_or(u64::MAX),
+                target: cli_target(command, &self.args, &cwd),
+                symbols: cli_symbols(command, &self.args),
+                output,
+                detail: Detail {
+                    variant: cli_variant(command, &self.args),
+                    user_error,
+                    opts: options::names(&self.args),
+                    empty,
+                    chars,
+                },
+            });
+        }
         // opt-in beküldés a normál futásokra ráülve (bekapcsolva és esedékesen: leválasztott háttérfolyamat)
         telemetry.maybe_spawn(crate::telemetry::now_secs());
     }
 }
 
 /// A parancs és a kliens a nyers (a `cli::normalize` utáni: a puszta `<út>` / `<fájl>::m` alak már `show …`)
-/// argumentumokból; `None` = nem mérjük. A `hook pre-nudge` / `session-start` (a Claude Code-hookok: minden Grep /
-/// Read / Bash előtt, ill. munkamenet-induláskor) hook-kliensként, saját `hook` sorban; az `other` csak az
-/// ismeretlen alak.
+/// argumentumokból; `None` = nem mérjük (`mcp`, `stats`, `telemetry …`). A `hook pre-nudge` / `session-start` (a
+/// Claude Code-hookok: minden Grep / Read / Bash előtt, ill. munkamenet-induláskor) hook-kliensként, saját `hook`
+/// sorban; az `other` csak az ismeretlen alak.
 pub(crate) fn classify(args: &[String], client: Option<&str>) -> Option<(CommandKind, Client)> {
-    let client = match client {
-        None | Some("") => Client::Cli,
-        Some("hook") => Client::Hook,
-        Some(_) => return None,
-    };
+    let client = client_of(client)?;
     let first = args.first().map_or("", String::as_str);
     let second = args.get(1).map(String::as_str);
     // a súgó (`help …`, bárhol `--help` / `-h`) és a magában álló verzió-kérés a puszta alak előtt dől el
@@ -219,7 +223,7 @@ pub(crate) fn classify(args: &[String], client: Option<&str>) -> Option<(Command
         || args.iter().any(|a| a == "--help" || a == "-h")
         || (args.len() == 1 && matches!(first, "--version" | "-V" | "version"));
     let command = match first {
-        "mcp" | "stats" => return None,
+        "mcp" | "stats" | "telemetry" => return None,
         "hook" if second == Some("post-edit") => return None,
         "hook" if matches!(second, Some("pre-nudge" | "session-start")) => {
             return Some((CommandKind::Hook, Client::Hook));
@@ -241,12 +245,27 @@ pub(crate) fn classify(args: &[String], client: Option<&str>) -> Option<(Command
         "uses" => CommandKind::PackageUsage,
         "trace" | "field" => CommandKind::FrameworkView,
         "impact" => CommandKind::FindCallers,
-        "hook" | "setup" | "set-lang" | "self-update" | "telemetry" | "prune" | "feedback"
-        | "error" | "usage-check" => CommandKind::Setup,
+        "hook" | "setup" | "set-lang" | "self-update" | "prune" | "feedback" | "error"
+        | "usage-check" => CommandKind::Setup,
         _ if args.iter().any(|a| is_analyze_flag(a)) => CommandKind::Analyze,
         _ => CommandKind::Other,
     };
     Some((command, client))
+}
+
+/// A `CLIENT_ENV` értéke → kliens; `None`: háttérfolyamat (se mérés, se tájékoztatás).
+fn client_of(env: Option<&str>) -> Option<Client> {
+    match env {
+        None | Some("") => Some(Client::Cli),
+        Some("hook") => Some(Client::Hook),
+        Some(_) => None,
+    }
+}
+
+/// A `telemetry …` hívás nem számolódik (mint a `stats`), de ami eddig utána járt (egyszeri tájékoztatások, a
+/// beküldés indítása), az marad: ennek a kliense.
+pub(crate) fn unrecorded_client(args: &[String], env: Option<&str>) -> Option<Client> {
+    client_of(env).filter(|_| args.first().is_some_and(|a| a == "telemetry"))
 }
 
 /// A nyers JSON-elemzés kapcsolója-e (`--json`, `--cache`, `--no-cache`, `--lang`; `=érték` alakban is).
@@ -280,7 +299,6 @@ pub(crate) fn cli_variant(command: CommandKind, args: &[String]) -> Option<Strin
             "setup" => Some("setup"),
             "set-lang" => Some("set_lang"),
             "self-update" => Some("self_update"),
-            "telemetry" => Some("telemetry"),
             "prune" => Some("prune"),
             "feedback" => Some("feedback"),
             "error" => Some("error"),

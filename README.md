@@ -512,8 +512,9 @@ call's output — only its position band), session-length bands, and the target 
 paths, file or symbol names, search terms, project names or error texts. See it with
 `bash ~/.claude/skills/callgraph/callgraph.sh stats [--days N]` (last 7 days by default). It is kept in
 `~/.claude/skills/callgraph/stats/` (an MCPB bundle: its own `stats/`; a hand-placed binary: the platform's user data
-folder), one small file per month, for about 90 days; turn it off with `CALLGRAPH_STATS=0`. It is also off in CI. The
-first time it records on a machine, one line on stderr tells you so.
+folder), one small file per month, for about 90 days; turn it off with `CALLGRAPH_STATS=0`, delete it with
+`stats --clear` (telemetry settings are kept). It is also off in CI. The first time it records on a machine, one line
+on stderr tells you so. `telemetry` commands themselves are not counted.
 
 Errors are split in two columns: **user err** (wrong usage, a file that does not exist, an unsupported file) and
 **internal** (a fault of callgraph). Since 0.5.1 user mistakes are only counted, not logged to `errors.jsonl`; the
@@ -532,6 +533,7 @@ environment values (not hashed either). Controller: Makra Gergő (mgeri1993@gmai
 callgraph sends anonymous usage statistics once a day: version, platform,
 which commands and options ran, and how well the results worked (rates and
 ranges computed on your machine). Never code, names, paths or search terms.
+A daily count (version, platform, activity ranges) is sent as well.
 Turn off: callgraph telemetry off  (or DO_NOT_TRACK=1)
 See exactly what is sent: callgraph telemetry preview
 Details: https://callgraph.eu/privacy

@@ -130,12 +130,6 @@ fn the_common_cli_forms_get_a_real_command_not_other() {
             Client::Cli,
             Some("self_update"),
         ),
-        (
-            &["telemetry", "status"],
-            Setup,
-            Client::Cli,
-            Some("telemetry"),
-        ),
         (&["prune", "--dry-run"], Setup, Client::Cli, Some("prune")),
         (&["feedback", "list"], Setup, Client::Cli, Some("feedback")),
         (&["--version"], Help, Client::Cli, Some("version")),

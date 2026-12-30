@@ -395,8 +395,12 @@ pub enum CliArgs {
         settings: Option<PathBuf>,
     },
     /// `stats [--events] [--days N]`: a helyi használati statisztika az elmúlt N napról (`crate::stats`);
-    /// `--events`: a helyi eseménynapló és a leggyakoribb parancs-átmenetek.
-    Stats { days: u32, events: bool },
+    /// `--events`: a helyi eseménynapló és a leggyakoribb parancs-átmenetek; `--clear`: a helyi adat törlése.
+    Stats {
+        days: u32,
+        events: bool,
+        clear: bool,
+    },
     /// `next <rN> <k>[,<k>] [--project X]`: egy korábbi eredmény javasolt következő lépése (`crate::next`).
     Next {
         id: String,

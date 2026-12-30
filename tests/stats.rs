@@ -238,3 +238,55 @@ fn hook_bare_and_version_runs_get_their_own_rows() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+#[test]
+fn telemetry_calls_are_not_counted_and_clear_removes_the_data() {
+    let root = temp_dir("clear-project");
+    let skill = temp_dir("clear-skill");
+    let stats = temp_dir("clear-data");
+    project(&root);
+    let dir = Some(stats.as_path());
+
+    // a `telemetry` az egyszeri helyi tájékoztatást ugyanúgy kiírja, de nem számolódik
+    let status = run(&root, &skill, dir, &["telemetry", "status"]);
+    assert!(status.status.success(), "{status:?}");
+    assert!(
+        String::from_utf8_lossy(&status.stderr).contains("keeps local usage counts"),
+        "{status:?}"
+    );
+    assert!(
+        !stats.join("session.json").exists(),
+        "telemetry was recorded"
+    );
+    assert!(!stats.join("events").exists(), "telemetry was recorded");
+
+    let show = run(&root, &skill, dir, &["show", "src/Order.php"]);
+    assert!(show.status.success(), "{show:?}");
+    let off = run(&root, &skill, dir, &["telemetry", "off"]);
+    assert!(off.status.success(), "{off:?}");
+
+    let cleared = run(&root, &skill, dir, &["stats", "--clear"]);
+    assert!(cleared.status.success(), "{cleared:?}");
+    let cleared = String::from_utf8_lossy(&cleared.stdout);
+    assert!(
+        cleared.starts_with("Local usage data cleared: 3 file(s) in "),
+        "{cleared}"
+    );
+    assert!(
+        cleared.ends_with("(telemetry settings kept)\n"),
+        "{cleared}"
+    );
+    assert!(stats.join("telemetry.json").exists());
+    assert!(stats.join("notice-shown").exists());
+
+    let again = run(&root, &skill, dir, &["stats", "--clear"]);
+    let again = String::from_utf8_lossy(&again.stdout);
+    assert!(again.starts_with("No local usage data in "), "{again}");
+
+    let bad = run(&root, &skill, dir, &["stats", "--clear", "--days", "3"]);
+    assert!(!bad.status.success());
+
+    for dir in [root, skill, stats] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

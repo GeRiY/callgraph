@@ -140,7 +140,7 @@ Projekt-profil (architektúra, rétegek és minták a mappa- / fájlnevekből, a
 
 Helyi használati statisztika (a gépen marad; út, név és keresési
 kifejezés nélkül):
-  bash ~/.claude/skills/callgraph/callgraph.sh stats [--days N]
+  bash ~/.claude/skills/callgraph/callgraph.sh stats [--days N] | --clear
                                                 hívások parancsonként / MCP-eszközönként, felhasználói és belső hibák, idő
                                                 és kimenet-méret sávokban, locate-találati arány; az elmúlt 7 nap (max. 90);
                                                 kikapcsolás: CALLGRAPH_STATS=0

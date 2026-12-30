@@ -131,8 +131,8 @@ pub(crate) fn decided_line(choice: Choice) -> String {
             "Most nem — később még egyszer rákérdez. Bármikor dönthetsz: {cmd} telemetry on|off"
         ),
         Choice::Never | Choice::Off => crate::tf!(
-            "Telemetry off — no statistics packet, no daily count; update checks go straight to GitHub. Local counts stay on this machine (off: CALLGRAPH_STATS=0). Back to the default: {cmd} telemetry reset",
-            "Telemetria kikapcsolva — nincs statisztika-csomag, nincs napi számlálás; a frissítés-keresés közvetlenül a GitHubra megy. A helyi számlálók a gépen maradnak (kikapcsolás: CALLGRAPH_STATS=0). Vissza az alapállapotba: {cmd} telemetry reset"
+            "Telemetry off — no statistics packet, no daily count; update checks go straight to GitHub. Local counts stay on this machine (off: CALLGRAPH_STATS=0 · clear: {cmd} stats --clear). Back to the default: {cmd} telemetry reset",
+            "Telemetria kikapcsolva — nincs statisztika-csomag, nincs napi számlálás; a frissítés-keresés közvetlenül a GitHubra megy. A helyi számlálók a gépen maradnak (kikapcsolás: CALLGRAPH_STATS=0 · törlés: {cmd} stats --clear). Vissza az alapállapotba: {cmd} telemetry reset"
         ),
     }
 }

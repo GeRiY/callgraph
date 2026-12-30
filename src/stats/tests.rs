@@ -383,3 +383,59 @@ fn the_local_stats_notice_is_claimed_only_once() {
     assert!(Recorder::disabled().first_notice().is_none());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn clear_deletes_only_the_usage_data() {
+    let dir = temp_dir("clear");
+    let store = StatsStore::new(dir.clone());
+    assert_eq!(store.clear().unwrap(), 0);
+    std::fs::create_dir_all(dir.join("events")).unwrap();
+    let data = [
+        "2026-10.json",
+        "2026-11.json",
+        "2026-11.json.tmp-42",
+        "session.json",
+        "events/2026-11-10.jsonl",
+    ];
+    let kept = [
+        "telemetry.json",
+        "telemetry.lock",
+        "notice-shown",
+        "telemetry-order-notice-shown",
+        "usage-check.json",
+        "errors.jsonl",
+        "2026-1.json",
+        "notes.txt",
+        "events/other.jsonl",
+    ];
+    for name in data.iter().chain(&kept) {
+        std::fs::write(dir.join(name), "x").unwrap();
+    }
+    assert_eq!(store.clear().unwrap(), data.len());
+    for name in data {
+        assert!(!dir.join(name).exists(), "{name}");
+    }
+    for name in kept {
+        assert!(dir.join(name).exists(), "{name}");
+    }
+    assert_eq!(store.clear().unwrap(), 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn clear_does_not_follow_symlinks() {
+    let dir = temp_dir("clear-link");
+    let outside = temp_dir("clear-outside");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("2026-11-10.jsonl"), "x").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("events")).unwrap();
+    std::os::unix::fs::symlink(outside.join("2026-11-10.jsonl"), dir.join("session.json")).unwrap();
+    assert_eq!(StatsStore::new(dir.clone()).clear().unwrap(), 0);
+    assert!(outside.join("2026-11-10.jsonl").exists());
+    assert!(dir.join("session.json").exists());
+    for dir in [dir, outside] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
