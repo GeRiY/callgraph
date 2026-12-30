@@ -8,6 +8,27 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ### Új
 
+- **A sor-szerkesztés megnevezi, melyik metódusba ír:** a `gen` (`--replace <fájl>:L<a>-L<b>`, `--after L<n>`,
+  `--into … --at L<n>`) és a `modify` (sor- és `/regex/` címek) szerkesztésenként még egy sort ír ki a befoglaló
+  metódussal, függvénnyel vagy osztállyal, pl. `itt: Billing::cancel L5-11`, a `--dry` előnézetben és a sikeres
+  jelentésben is; a kettőn átívelő tartománynál mindkettő megjelenik. Szimbólum-címnél és szimbólum nélküli fájlnál
+  nincs plusz sor.
+- **A sor-szerkesztés metódushoz vagy osztályhoz rögzíthető:** `gen --in <Osztály::metódus | metódus | Osztály>` (MCP
+  `generate`: `in`) és `modify '@@ 42-45 in Billing::cancel = …'`. Ha a sorok már nincsenek benne, az egész hívást
+  elutasítja, és semmit nem ír; az üzenet megnevezi, mi tartalmazza most azokat a sorokat, és hol van a várt metódus.
+  Ez elkapja az azonos szöveggel egy másik metódusba került sorokat, amit az `--expect` nem; az `--expect` és az `@rev`
+  a régi módon működik.
+- **A Twig-sablonokat (`.twig`, `.html.twig`) is indexeli:** az outline mutatja az `extends` szülőt, a blokkokat
+  sortartománnyal és azt, hogy mely szülő-blokkokat írják felül, a makrókat, az include / embed hivatkozásokat, a
+  `set` és a kiolvasott változókat, valamint egy `használja:` sort. Az `extends`, `include`, `embed`, `use`, `import`,
+  `from … import` és `source()` hivatkozások a projekt fájljaira oldódnak fel, a `callers` pedig megtalálja a makró
+  `import … as` vagy `from … import` útján történő hívásait. A string-literálok (a `path('…')` route-nevei, a `|trans`
+  kulcsok) és a HTML szövege kereshetők, a `locate` a sablonokat is rangsorolja. A Symfony-bekötés (route-ok,
+  controller → sablon) nincs benne, a `@Namespace/…` nevek feloldatlanok maradnak, és az olyan attribútum-láncok, mint
+  a `user.profile.name`, nem kerülnek be azonosítóként.
+- **A `.phtml` fájlokat PHP-ként olvassa** mindenhol, ahol a `.php` fájlokat: outline, `locate`, string-keresés,
+  `callers`, a `modify` szintaxis-ellenőrzése és `rename`. A kiterjesztés vizsgálata nem különbözteti meg a kis- és
+  nagybetűt (`.PHP`).
 - **A `show <dir> --format risks` a Laravel biztonsági kockázatait listázza** (MCP outline: `risks` formátum): azokat
   az író controller route-okat (POST / PUT / PATCH / DELETE), amelyek úgy jutnak el adatbázis-írásig, hogy egyetlen
   útvonalon vagy csak egyes útvonalakon van jogosultság-ellenőrzés, valamint a szűretlen kérés-adattal történő tömeges
@@ -121,6 +142,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **Az env fájlok értékei soha nem jelennek meg:** a `.env`, `.env.*`, `*.env` és `.envrc` fájloknál a `--lines`, a
   `--strings`, a `--grep` és a `modify` kimenete az érték helyett `KEY=•••` alakot mutat.
 - **Frissítés után az index egyszer újraépül** (28-as indexformátum).
+- **A `.phtml` vagy `.twig` fájlokat tartalmazó projektekben ezek frissítés után bekerülnek az indexbe**, ezért az
+  összesítők fájl- és szimbólumszámai megváltoznak.
 
 ### Javítás
 
