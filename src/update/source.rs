@@ -37,7 +37,7 @@ pub(crate) fn default_source(platform: &Platform) -> Box<dyn ReleaseSource> {
         Ok(api) if !api.is_empty() => Box::new(ApiSource::new(api)),
         _ => source_chain(
             platform,
-            !super::usage::opted_out_env(),
+            crate::telemetry::Telemetry::update_server_allowed(),
             &Version::current().to_string(),
         ),
     }

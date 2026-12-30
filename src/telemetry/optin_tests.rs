@@ -1,4 +1,4 @@
-//! A telemetria tesztjei: egy helyi HTTP-szerverrel (std `TcpListener` egy szálon) a beküldés feltételei
+//! A részletes telemetria tesztjei: egy helyi HTTP-szerverrel (std `TcpListener` egy szálon) a beküldés feltételei
 //! (nem döntött / ki / be, egy nap egyszer, nem 2xx, kemény tiltás, CI), a törzs adatvédelme, a kérdés, az
 //! emlékeztető, az agent-tipp ritkítása és a `telemetry on` terminál-feltétele.
 
@@ -7,16 +7,16 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use super::{
-    Choice, HINT_GAP, HttpSender, MAX_HINTS, MIN_CALLS, REMIND_AFTER, SendOutcome, Telemetry,
+use super::consent::Choice;
+use super::optin::{
+    HINT_GAP, MAX_HINTS, MIN_CALLS, ORDER_NOTICE_MARKER, OptIn, REMIND_AFTER, SendOutcome,
     TelemetryEnv, Tty,
 };
+use super::transport::HttpSender;
 use crate::stats::buckets::{LatencyBucket, SizeBucket};
-use crate::stats::day::Day;
 use crate::stats::event::{Client, CommandKind, ErrorKind, Event, Outcome};
-use crate::stats::policy::StatsEnv;
-use crate::stats::store::StatsStore;
 use crate::stats::target::{Call, Target};
+use crate::stats::{Day, StatsEnv, StatsStore};
 
 /// 2026-11-10 01:00 UTC.
 const NOW: u64 = 1_794_268_800 + 3600;
@@ -118,8 +118,8 @@ fn populate(dir: &std::path::Path, calls_today: usize) {
     }
 }
 
-fn turned_on(dir: &std::path::Path, url: &str) -> Telemetry {
-    let telemetry = Telemetry::new(env(dir, url), dir.to_path_buf());
+fn turned_on(dir: &std::path::Path, url: &str) -> OptIn {
+    let telemetry = OptIn::new(env(dir, url), dir.to_path_buf());
     telemetry.decide(Choice::Yes, NOW - 10).unwrap();
     telemetry
 }
@@ -129,7 +129,7 @@ fn nothing_is_sent_unless_turned_on() {
     let (url, bodies) = server(200);
     let dir = temp_dir("undecided");
     populate(&dir, 3);
-    let telemetry = Telemetry::new(env(&dir, &url), dir.clone());
+    let telemetry = OptIn::new(env(&dir, &url), dir.clone());
     assert_eq!(telemetry.send_now(&HttpSender, NOW), SendOutcome::Skipped);
     telemetry.decide(Choice::Off, NOW).unwrap();
     assert_eq!(telemetry.send_now(&HttpSender, NOW), SendOutcome::Skipped);
@@ -203,7 +203,7 @@ fn kill_switch_stats_off_and_ci_block_sending_even_when_on() {
     let mut ci = env(&dir, &url);
     ci.stats.ci = true;
     for blocked in [killed, stats_off, ci] {
-        let telemetry = Telemetry::new(blocked, dir.clone());
+        let telemetry = OptIn::new(blocked, dir.clone());
         assert_eq!(telemetry.send_now(&HttpSender, NOW), SendOutcome::Skipped);
         assert!(telemetry.agent_hint(NOW).is_none());
     }
@@ -215,7 +215,7 @@ fn kill_switch_stats_off_and_ci_block_sending_even_when_on() {
 fn the_payload_has_no_paths_or_names() {
     let dir = temp_dir("payload");
     populate(&dir, 5);
-    let telemetry = Telemetry::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
+    let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
     let text = telemetry.preview(NOW);
     let dir_text = dir.display().to_string();
     assert!(!text.contains('/') && !text.contains('\\'), "{text}");
@@ -239,7 +239,7 @@ fn the_payload_has_no_paths_or_names() {
 #[test]
 fn asks_only_in_a_terminal_and_reminds_once_after_not_now() {
     let dir = temp_dir("ask");
-    let telemetry = Telemetry::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
+    let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
     let mut err = Vec::new();
     assert!(!telemetry.ask(NO_TTY, &mut "y\n".as_bytes(), &mut err, NOW));
     assert_eq!(telemetry.consent().choice, None);
@@ -254,7 +254,7 @@ fn asks_only_in_a_terminal_and_reminds_once_after_not_now() {
     let _ = std::fs::remove_dir_all(dir);
 
     let dir = temp_dir("never");
-    let telemetry = Telemetry::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
+    let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
     assert!(telemetry.ask(TTY, &mut "n\n".as_bytes(), &mut err, NOW));
     assert_eq!(telemetry.consent().choice, Some(Choice::Never));
     assert!(telemetry.stats_hint(NOW + REMIND_AFTER).is_none());
@@ -264,7 +264,7 @@ fn asks_only_in_a_terminal_and_reminds_once_after_not_now() {
 #[test]
 fn the_agent_hint_is_daily_capped_and_stops_after_never_or_on() {
     let dir = temp_dir("hint");
-    let telemetry = Telemetry::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
+    let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
     populate(&dir, MIN_CALLS as usize - 5);
     assert!(telemetry.agent_hint(NOW).is_none(), "too little usage");
     populate(&dir, 10);
@@ -291,7 +291,7 @@ fn the_agent_hint_is_daily_capped_and_stops_after_never_or_on() {
     for choice in [Choice::Never, Choice::Yes, Choice::Off] {
         let dir = temp_dir("hint-decided");
         populate(&dir, MIN_CALLS as usize);
-        let telemetry = Telemetry::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
+        let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
         telemetry.decide(choice, NOW).unwrap();
         assert!(telemetry.agent_hint(NOW).is_none(), "{choice:?}");
         let _ = std::fs::remove_dir_all(dir);
@@ -301,7 +301,7 @@ fn the_agent_hint_is_daily_capped_and_stops_after_never_or_on() {
 #[test]
 fn turning_on_needs_a_terminal_and_a_yes() {
     let dir = temp_dir("confirm");
-    let telemetry = Telemetry::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
+    let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
     let mut err = Vec::new();
     let refused = telemetry.confirm_on(NO_TTY, &mut "y\n".as_bytes(), &mut err, NOW);
     assert!(refused.is_err());
@@ -351,7 +351,7 @@ fn payload_schema_2_adds_edges_and_sessions_without_names() {
     let dir = temp_dir("schema2");
     populate(&dir, 2);
     populate_flow(&dir);
-    let telemetry = Telemetry::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
+    let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
     let text = telemetry.preview(NOW);
     let body: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(body["schema"], 2);
@@ -439,7 +439,7 @@ fn the_command_order_notice_is_shown_once_and_only_when_already_on() {
 
     // nem döntött: semmi, és később bekapcsolva sem (az új leírást már látta)
     let dir = temp_dir("order-off");
-    let telemetry = Telemetry::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
+    let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
     assert!(telemetry.order_notice().is_none());
     telemetry.decide(Choice::Yes, NOW).unwrap();
     assert!(telemetry.order_notice().is_none());
@@ -450,10 +450,10 @@ fn the_command_order_notice_is_shown_once_and_only_when_already_on() {
     turned_on(&dir, "http://127.0.0.1:1/");
     let mut killed = env(&dir, "http://127.0.0.1:1/");
     killed.killed = true;
-    assert!(Telemetry::new(killed, dir.clone()).order_notice().is_none());
-    assert!(!dir.join(super::ORDER_NOTICE_MARKER).exists());
+    assert!(OptIn::new(killed, dir.clone()).order_notice().is_none());
+    assert!(!dir.join(ORDER_NOTICE_MARKER).exists());
     assert!(
-        Telemetry::new(env(&dir, "http://127.0.0.1:1/"), dir.clone())
+        OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone())
             .order_notice()
             .is_some()
     );

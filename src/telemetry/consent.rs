@@ -1,5 +1,6 @@
-//! A beküldés hozzájárulási állapota: `<skill>/stats/telemetry.json` (egyetlen kis objektum, mint az
-//! `update-check.json`). Alapból (nincs fájl / nincs döntés) KI.
+//! Minta: Repository. A beküldés hozzájárulási állapota: `<skill>/stats/telemetry.json` (egyetlen kis objektum,
+//! mint az `update-check.json`). Alapból (nincs fájl / nincs döntés) a részletes beküldés KI; a kifejezett „ki” /
+//! „soha” a napi pinget is leállítja.
 
 use std::path::Path;
 
@@ -22,36 +23,36 @@ pub(crate) enum Choice {
 /// Az állapotfájl.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub(crate) struct Consent {
+pub(super) struct Consent {
     /// Be van-e kapcsolva a beküldés (csak `Choice::Yes` mellett igaz).
-    pub enabled: bool,
+    pub(super) enabled: bool,
     /// A döntés; `None` = még nem döntött (KI).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub choice: Option<Choice>,
+    pub(super) choice: Option<Choice>,
     /// A döntés ideje (Unix-másodperc).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub decided_at: Option<u64>,
+    pub(super) decided_at: Option<u64>,
     /// Hányszor kérdeztük meg (telepítéskor / frissítéskor, és a „most nem” utáni egy emlékeztető).
-    pub asked_count: u32,
+    pub(super) asked_count: u32,
     /// Az utolsó sikeresen beküldött nap (`YYYY-MM-DD`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_sent_day: Option<String>,
+    pub(super) last_sent_day: Option<String>,
     /// Az utolsó sikeres beküldés ideje.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_send: Option<u64>,
+    pub(super) last_send: Option<u64>,
     /// Az utolsó beküldési kísérlet ideje (sikertelen szervernél se induljon minden futásnál).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_attempt: Option<u64>,
+    pub(super) last_attempt: Option<u64>,
     /// Hányszor kérte meg az agentet, hogy szóljon a felhasználónak (legfeljebb 3).
-    pub hint_count: u32,
+    pub(super) hint_count: u32,
     /// Az utolsó ilyen sor ideje.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hint_at: Option<u64>,
+    pub(super) hint_at: Option<u64>,
 }
 
 impl Consent {
     /// Betöltés; hiányzó vagy sérült fájlnál az alapállapot (nem döntött, KI).
-    pub(crate) fn load(path: &Path) -> Self {
+    pub(super) fn load(path: &Path) -> Self {
         std::fs::read(path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -59,7 +60,7 @@ impl Consent {
     }
 
     /// Mentés atomikusan.
-    pub(crate) fn save(&self, path: &Path) -> std::io::Result<()> {
+    pub(super) fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -69,14 +70,19 @@ impl Consent {
     }
 
     /// Döntés rögzítése.
-    pub(crate) fn decide(&mut self, choice: Choice, now: u64) {
+    pub(super) fn decide(&mut self, choice: Choice, now: u64) {
         self.choice = Some(choice);
         self.enabled = choice == Choice::Yes;
         self.decided_at = Some(now);
     }
 
     /// Még nem döntött, vagy „most nem”-et mondott (csak ilyenkor szabad kérdezni / szólni).
-    pub(crate) fn open(&self) -> bool {
+    pub(super) fn open(&self) -> bool {
         matches!(self.choice, None | Some(Choice::Later))
+    }
+
+    /// Kifejezett nem (`telemetry off` / „soha”): a napi ping sem megy.
+    pub(super) fn refused(&self) -> bool {
+        matches!(self.choice, Some(Choice::Off | Choice::Never))
     }
 }

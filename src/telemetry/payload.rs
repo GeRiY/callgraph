@@ -1,7 +1,7 @@
-//! A beküldött JSON: a meglévő napi összesítők (ugyanazok a sávos számok, mint a `stats`-ban — út, név, szöveg,
-//! azonosító nincs bennük), csak LEZÁRT napok (a mai nem), legfeljebb 7 nap visszamenőleg, és mellé a verzió, az
-//! os/arch, napónként egy véletlen kötegazonosító (a szerveroldali duplikátum-szűréshez; nem tároljuk) és a séma
-//! verziója.
+//! Minta: Data Transfer Object (és az összeállítója). A beküldött JSON: a meglévő napi összesítők (ugyanazok a
+//! sávos számok, mint a `stats`-ban — út, név, szöveg, azonosító nincs bennük), csak LEZÁRT napok (a mai nem),
+//! legfeljebb 7 nap visszamenőleg, és mellé a verzió, az os/arch, napónként egy véletlen kötegazonosító (a
+//! szerveroldali duplikátum-szűréshez; nem tároljuk) és a séma verziója.
 //!
 //! A 2-es séma naponként a parancs-sorrend számait is hordozza: `edges` (`{előző}[!]>{ez}|{rel}|{szünet}` → darab;
 //! csak parancsnevek, a cél-viszony neve és sávok) és `sessions` (a lezárt munkamenetek hossz-, időtartam- és
@@ -13,46 +13,45 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::stats::day::Day;
-use crate::stats::event::CommandKind;
 use crate::stats::session::Sessions;
-use crate::stats::store::{Counters, StatsStore};
+use crate::stats::store::Counters;
+use crate::stats::{CommandKind, Day, StatsStore};
 
 /// A séma verziója (2: `edges` és `sessions` naponként).
-pub(crate) const SCHEMA: u32 = 2;
+const SCHEMA: u32 = 2;
 /// Ennyi lezárt napot küld legfeljebb visszamenőleg.
-pub(crate) const MAX_DAYS: u32 = 7;
+const MAX_DAYS: u32 = 7;
 
 /// A beküldés törzse.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Payload {
-    pub schema: u32,
-    pub version: String,
-    pub platform: String,
-    pub days: Vec<DayEntry>,
+pub(super) struct Payload {
+    pub(super) schema: u32,
+    pub(super) version: String,
+    pub(super) platform: String,
+    pub(super) days: Vec<DayEntry>,
 }
 
 /// Egy lezárt nap.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct DayEntry {
-    pub day: String,
+pub(super) struct DayEntry {
+    pub(super) day: String,
     /// Véletlen kötegazonosító (UUID v4 alakú), naponként új.
-    pub batch: String,
-    pub commands: BTreeMap<CommandKind, Counters>,
+    pub(super) batch: String,
+    pub(super) commands: BTreeMap<CommandKind, Counters>,
     /// Az átmenet-élek (melyik parancs után melyik jött) → darab.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub edges: BTreeMap<String, u64>,
+    pub(super) edges: BTreeMap<String, u64>,
     /// A lezárt munkamenetek sávjai.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sessions: Option<Sessions>,
+    pub(super) sessions: Option<Sessions>,
     /// Az előző kimenet felhasználása (`{előző}[!]>{ez}|f:{sáv}|s:{sáv}`) → darab.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub uses: BTreeMap<String, u64>,
+    pub(super) uses: BTreeMap<String, u64>,
 }
 
 /// A beküldésre váró lezárt napok (régebbi elöl): a `today` előtti legfeljebb 7 nap, az utolsó beküldött nap után,
 /// amelyekre van adat.
-pub(crate) fn pending_days(store: &StatsStore, last_sent: Option<&str>, today: Day) -> Vec<Day> {
+pub(super) fn pending_days(store: &StatsStore, last_sent: Option<&str>, today: Day) -> Vec<Day> {
     let last = last_sent.and_then(Day::parse);
     (1..=MAX_DAYS)
         .rev()
@@ -63,7 +62,7 @@ pub(crate) fn pending_days(store: &StatsStore, last_sent: Option<&str>, today: D
 }
 
 /// A törzs a megadott napokra.
-pub(crate) fn build(store: &StatsStore, days: &[Day]) -> Payload {
+pub(super) fn build(store: &StatsStore, days: &[Day]) -> Payload {
     Payload {
         schema: SCHEMA,
         version: crate::update::build_version().to_owned(),
@@ -86,7 +85,7 @@ pub(crate) fn build(store: &StatsStore, days: &[Day]) -> Payload {
 }
 
 /// Véletlen UUID v4 alakú azonosító (a szabványos könyvtár véletlen hash-kulcsaiból).
-pub(crate) fn batch_id() -> String {
+fn batch_id() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut words = [0u64; 2];
     for (at, word) in words.iter_mut().enumerate() {

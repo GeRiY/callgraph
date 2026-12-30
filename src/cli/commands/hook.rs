@@ -418,9 +418,7 @@ impl HookCommand {
         };
         let telemetry_open = !off("CALLGRAPH_TELEMETRY")
             && !off("CALLGRAPH_STATS")
-            && crate::stats::telemetry::Telemetry::from_env(&self.home)
-                .consent()
-                .open();
+            && crate::telemetry::Telemetry::from_env(&self.home).decision_open();
         // a frissítés-ellenőrzés hook-csatornája: szükség esetén háttérben indul; értesítés, ha most szólni kell
         let update = self.update_check().poll(now, true);
         let facts = Facts {

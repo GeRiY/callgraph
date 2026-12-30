@@ -10,7 +10,7 @@ use super::policy::StatsEnv;
 use super::store::{StatsStore, expired_months};
 use super::{Recorder, render};
 
-pub(super) fn temp_dir(name: &str) -> PathBuf {
+pub(crate) fn temp_dir(name: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());

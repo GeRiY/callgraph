@@ -1,12 +1,12 @@
-//! A helyi statisztika opt-in beküldése (csak kliensoldal). Kemény szabály: SEMMI nem megy el, amíg a felhasználó
-//! kifejezetten be nem kapcsolta (`telemetry on`: interaktív terminálban y/N megerősítés; agent nem kapcsolhatja be).
+//! Minta: Service (a részletes, opt-in csomag folyamata). A helyi statisztika beküldése (csak kliensoldal). Kemény
+//! szabály: SEMMI nem megy el ebből, amíg a felhasználó kifejezetten be nem kapcsolta (`telemetry on`: interaktív
+//! terminálban y/N megerősítés; agent nem kapcsolhatja be).
 //!
 //! - Állapot: `<skill>/stats/telemetry.json` (`consent.rs`); alapból nem döntött = KI.
 //! - Kérdezés: csak interaktív terminálban (stdin ÉS stderr terminál), telepítéskor / az első frissítéskor, ha még
 //!   nem döntött (Igen / Most nem / Soha); „Most nem” után egyszer még, ~14 nap múlva, a `stats` kimenetében (tipp,
 //!   nem kérdés). „Soha” végleges.
-//! - Szólás az agentnek (`agent_hint`): ritkán (14 naponként legfeljebb egyszer, összesen legfeljebb 3-szor, legalább
-//!   50 rögzített hívás után), csak nem döntött / „most nem” állapotban; a felhasználó dönt.
+//! - Szólás az agentnek (`agent_hint`): ritkán, csak nem döntött / „most nem” állapotban; a felhasználó dönt.
 //! - Beküldés (`send.rs`): a normál futásokra ráülve (CLI, MCP indulás + óránként), ha be van kapcsolva, az utolsó
 //!   sikeres beküldés > 24 órája volt és van lezárt, be nem küldött nap → leválasztott háttérfolyamat
 //!   (`callgraph telemetry send`), 5 s időkorlát, zárfájl; a napok csak HTTP 2xx után számítanak beküldöttnek.
@@ -16,72 +16,60 @@
 //! - Soha: CI-ban, `CALLGRAPH_STATS=0` mellett, `CALLGRAPH_TELEMETRY=0` vagy `DO_NOT_TRACK=1` (kemény tiltás)
 //!   mellett, kikapcsolt állapotban.
 
-mod consent;
-mod payload;
-mod prompt;
-mod send;
-#[cfg(test)]
-mod tests;
-
 use std::path::PathBuf;
 
-pub(crate) use consent::{Choice, Consent};
-pub(crate) use prompt::decided_line;
-pub(crate) use send::{HttpSender, Sender};
+use super::consent::{Choice, Consent};
+use super::install::BuildInfo;
+use super::policy::{DetailedVerdict, OffReason, Switches};
+use super::transport::Sender;
+use super::{payload, send};
+use crate::stats::{Day, StatsEnv, StatsStore};
 
-use super::day::Day;
-use super::policy::StatsEnv;
-use super::store::StatsStore;
-use crate::skill::SkillHome;
-
-/// A kemény tiltás (`0` / `off` / `false` / `no`).
-pub(crate) const KILL_ENV: &str = "CALLGRAPH_TELEMETRY";
 /// A végpont felülírása.
-pub(crate) const URL_ENV: &str = "CALLGRAPH_TELEMETRY_URL";
+const URL_ENV: &str = "CALLGRAPH_TELEMETRY_URL";
 /// Az alapértelmezett végpont (POST JSON).
-pub(crate) const DEFAULT_URL: &str = "https://telemetry.callgraph.eu/v1";
+const DEFAULT_URL: &str = "https://telemetry.callgraph.eu/v1";
 /// Az állapotfájl neve a stats-mappában.
-pub(crate) const CONSENT_FILE: &str = "telemetry.json";
+pub(super) const CONSENT_FILE: &str = "telemetry.json";
 /// Az egyszeri „mostantól a parancs-sorrend is megy” tájékoztatás (2-es séma) jelzőfájlja a stats-mappában.
-pub(crate) const ORDER_NOTICE_MARKER: &str = "telemetry-order-notice-shown";
+pub(super) const ORDER_NOTICE_MARKER: &str = "telemetry-order-notice-shown";
 
 const DAY_SECS: u64 = 24 * 60 * 60;
 /// Két beküldés között legalább ennyi.
-pub(crate) const SEND_INTERVAL: u64 = DAY_SECS;
+pub(super) const SEND_INTERVAL: u64 = DAY_SECS;
 /// Két kísérlet között (sikertelen szervernél) legalább ennyi.
-pub(crate) const ATTEMPT_INTERVAL: u64 = 60 * 60;
+pub(super) const ATTEMPT_INTERVAL: u64 = 60 * 60;
 /// A „most nem” utáni emlékeztető és két agent-tipp között legalább ennyi.
-pub(crate) const REMIND_AFTER: u64 = 14 * DAY_SECS;
+pub(super) const REMIND_AFTER: u64 = 14 * DAY_SECS;
 /// Két agent-tipp között legalább ennyi (naponta egy; Geri seq 1915).
-pub(crate) const HINT_GAP: u64 = DAY_SECS;
+pub(super) const HINT_GAP: u64 = DAY_SECS;
 /// Legfeljebb ennyi agent-tipp összesen (kb. két hónap napi egy, ha addig sem dönt).
-pub(crate) const MAX_HINTS: u32 = 60;
+pub(super) const MAX_HINTS: u32 = 60;
 /// Agent-tipp csak legalább ennyi rögzített hívás után.
-pub(crate) const MIN_CALLS: u64 = 10;
+pub(super) const MIN_CALLS: u64 = 10;
 /// Legfeljebb ennyi kérdés összesen (az első + a „most nem” utáni egy).
-pub(crate) const MAX_ASKS: u32 = 2;
+pub(super) const MAX_ASKS: u32 = 2;
 
 /// A beküldést befolyásoló környezet.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct TelemetryEnv {
-    pub stats: StatsEnv,
-    /// `CALLGRAPH_TELEMETRY=0`.
-    pub killed: bool,
-    pub url: String,
+pub(super) struct TelemetryEnv {
+    pub(super) stats: StatsEnv,
+    /// `CALLGRAPH_TELEMETRY=0` vagy `DO_NOT_TRACK`.
+    pub(super) killed: bool,
+    pub(super) url: String,
 }
 
 impl TelemetryEnv {
-    pub(crate) fn from_process() -> Self {
+    pub(super) fn from_process() -> Self {
+        let detailed = Switches::read(|key| std::env::var(key).ok())
+            .evaluate(false, &BuildInfo::current())
+            .detailed;
         Self {
             stats: StatsEnv::from_process(),
-            // a DO_NOT_TRACK=1 (bármely nem üres, nem `0` érték) ugyanúgy mindent leállít
-            killed: std::env::var(KILL_ENV).is_ok_and(|v| {
-                matches!(
-                    v.trim().to_ascii_lowercase().as_str(),
-                    "0" | "off" | "false" | "no"
-                )
-            }) || std::env::var("DO_NOT_TRACK")
-                .is_ok_and(|v| !v.trim().is_empty() && v.trim() != "0"),
+            killed: matches!(
+                detailed,
+                DetailedVerdict::Off(OffReason::Kill | OffReason::DoNotTrack)
+            ),
             url: std::env::var(URL_ENV)
                 .ok()
                 .filter(|u| !u.trim().is_empty())
@@ -90,7 +78,7 @@ impl TelemetryEnv {
     }
 
     /// Szabad-e egyáltalán a telemetriával foglalkozni (kérdezni, szólni, küldeni).
-    pub(crate) fn allowed(&self) -> bool {
+    pub(super) fn allowed(&self) -> bool {
         self.stats.enabled() && !self.stats.ci && !self.killed
     }
 }
@@ -98,8 +86,8 @@ impl TelemetryEnv {
 /// Interaktív-e a futás (a kérdéshez stdin ÉS stderr terminál kell).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Tty {
-    pub stdin: bool,
-    pub stderr: bool,
+    pub(crate) stdin: bool,
+    pub(crate) stderr: bool,
 }
 
 impl Tty {
@@ -111,7 +99,7 @@ impl Tty {
         }
     }
 
-    pub(crate) fn interactive(self) -> bool {
+    pub(super) fn interactive(self) -> bool {
         self.stdin && self.stderr
     }
 }
@@ -127,52 +115,62 @@ pub(crate) enum SendOutcome {
     Failed(String),
 }
 
-/// A telemetria homlokzata: a környezet és a stats-mappa.
-#[derive(Debug, Clone)]
-pub(crate) struct Telemetry {
-    env: TelemetryEnv,
-    dir: PathBuf,
+/// Az opt-in beküldés: a környezet, a stats-mappa és a döntés mappája.
+#[derive(Debug, Clone, Default)]
+pub(super) struct OptIn {
+    pub(super) env: TelemetryEnv,
+    pub(super) dir: PathBuf,
+    /// Skill-mappán kívüli telepítésnél más, mint a `dir`.
+    consent_dir: PathBuf,
 }
 
-impl Telemetry {
-    pub(crate) fn from_env(home: &SkillHome) -> Self {
-        let env = TelemetryEnv::from_process();
-        let dir = env.stats.data_dir(home);
-        Self { env, dir }
+impl OptIn {
+    pub(super) fn with_consent_dir(env: TelemetryEnv, dir: PathBuf, consent_dir: PathBuf) -> Self {
+        Self {
+            env,
+            dir,
+            consent_dir,
+        }
     }
 
     #[cfg(test)]
-    pub(crate) fn new(env: TelemetryEnv, dir: PathBuf) -> Self {
-        Self { env, dir }
+    pub(super) fn new(env: TelemetryEnv, dir: PathBuf) -> Self {
+        Self::with_consent_dir(env, dir.clone(), dir)
     }
 
-    pub(crate) fn env(&self) -> &TelemetryEnv {
+    pub(super) fn env(&self) -> &TelemetryEnv {
         &self.env
     }
 
     fn consent_path(&self) -> PathBuf {
-        self.dir.join(CONSENT_FILE)
+        self.consent_dir.join(CONSENT_FILE)
     }
 
-    fn store(&self) -> StatsStore {
+    pub(super) fn store(&self) -> StatsStore {
         StatsStore::new(self.dir.clone())
     }
 
-    pub(crate) fn consent(&self) -> Consent {
-        Consent::load(&self.consent_path())
+    /// A döntés; ha az új helyen még nincs, a stats-mappában korábban rögzített.
+    pub(super) fn consent(&self) -> Consent {
+        let path = self.consent_path();
+        if path.exists() {
+            Consent::load(&path)
+        } else {
+            Consent::load(&self.dir.join(CONSENT_FILE))
+        }
     }
 
-    pub(crate) fn save(&self, consent: &Consent) -> std::io::Result<()> {
+    pub(super) fn save(&self, consent: &Consent) -> std::io::Result<()> {
         consent.save(&self.consent_path())
     }
 
     /// A beküldésre váró lezárt napok.
-    pub(crate) fn pending(&self, consent: &Consent, today: Day) -> Vec<Day> {
+    pub(super) fn pending(&self, consent: &Consent, today: Day) -> Vec<Day> {
         payload::pending_days(&self.store(), consent.last_sent_day.as_deref(), today)
     }
 
     /// Esedékes-e egy beküldés.
-    pub(crate) fn due(&self, consent: &Consent, now: u64) -> bool {
+    pub(super) fn due(&self, consent: &Consent, now: u64) -> bool {
         self.env.allowed()
             && consent.enabled
             && consent.choice == Some(Choice::Yes)
@@ -186,19 +184,19 @@ impl Telemetry {
     }
 
     /// A normál futásokra ráülve: esedékes beküldésnél leválasztott háttérfolyamat (`callgraph telemetry send`).
-    pub(crate) fn maybe_spawn(&self, now: u64) {
+    pub(super) fn maybe_spawn(&self, now: u64) {
         if self.env.allowed() && self.due(&self.consent(), now) {
             crate::update::check::spawn_detached(["telemetry", "send"]);
         }
     }
 
     /// A beküldés (a háttérfolyamatban; a tesztek a `sender`-t cserélik).
-    pub(crate) fn send_now(&self, sender: &dyn Sender, now: u64) -> SendOutcome {
+    pub(super) fn send_now(&self, sender: &dyn Sender, now: u64) -> SendOutcome {
         send::send_now(self, sender, now)
     }
 
     /// A pontos JSON, ami most elmenne (a beküldésre váró lezárt napok).
-    pub(crate) fn preview(&self, now: u64) -> String {
+    pub(super) fn preview(&self, now: u64) -> String {
         let consent = self.consent();
         let days = self.pending(&consent, Day::from_secs(now));
         let payload = payload::build(&self.store(), &days);
@@ -206,7 +204,7 @@ impl Telemetry {
     }
 
     /// Az állapot szövege (`telemetry status`).
-    pub(crate) fn status(&self, now: u64) -> String {
+    pub(super) fn status(&self, now: u64) -> String {
         let consent = self.consent();
         let state = match (consent.enabled, consent.choice) {
             (true, _) => crate::t!("on", "be"),
@@ -234,7 +232,7 @@ impl Telemetry {
     }
 
     /// Döntés rögzítése (`telemetry on` a megerősítés után, `telemetry off`, a kérdés válasza).
-    pub(crate) fn decide(&self, choice: Choice, now: u64) -> std::io::Result<()> {
+    pub(super) fn decide(&self, choice: Choice, now: u64) -> std::io::Result<()> {
         let mut consent = self.consent();
         consent.decide(choice, now);
         self.save(&consent)
@@ -244,7 +242,7 @@ impl Telemetry {
     /// parancs-sorrend napi számai is mennek (2-es séma). A jelzőfájl az első vizsgálatkor létrejön akkor is, ha a
     /// beküldés nincs bekapcsolva (aki később kapcsolja be, már az új leírást látta), így legfeljebb egyszer jelenik
     /// meg. Tiltott környezetben semmit nem csinál.
-    pub(crate) fn order_notice(&self) -> Option<String> {
+    pub(super) fn order_notice(&self) -> Option<String> {
         if !self.env.allowed() {
             return None;
         }
@@ -262,7 +260,7 @@ impl Telemetry {
 
     /// Vissza a „még nem döntött” állapotba: a beküldés ki, a döntés és a kérdezés-számlálók törölve (bekapcsolni
     /// továbbra is csak a `telemetry on` tud, terminálban).
-    pub(crate) fn reset(&self) -> std::io::Result<()> {
+    pub(super) fn reset(&self) -> std::io::Result<()> {
         let mut consent = self.consent();
         consent.enabled = false;
         consent.choice = None;
@@ -274,8 +272,8 @@ impl Telemetry {
     }
 }
 
-/// Az egyszeri tájékoztatás szövege (`Telemetry::order_notice`).
-pub(crate) fn order_notice_text() -> String {
+/// Az egyszeri tájékoztatás szövege (`OptIn::order_notice`).
+fn order_notice_text() -> String {
     crate::t!(
         "ℹ callgraph telemetry now also sends daily command-order counts (which command followed which, timing bands, whether the next file / symbol was in the previous output — no names or paths). Preview: callgraph.sh telemetry preview · off: callgraph.sh telemetry off",
         "ℹ a callgraph telemetria mostantól a parancsok sorrendjének napi számait is küldi (melyik parancs után melyik jött, időzítési sávok, benne volt-e a következő fájl / szimbólum az előző kimenetben — név és útvonal nélkül). Előnézet: callgraph.sh telemetry preview · kikapcsolás: callgraph.sh telemetry off"

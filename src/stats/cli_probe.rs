@@ -68,7 +68,7 @@ impl CliProbe {
         }
     }
 
-    /// Ritka sor az agentnek a beküldés lehetőségéről (`telemetry::Telemetry::agent_hint`): csak sikeres, mért
+    /// Ritka sor az agentnek a beküldés lehetőségéről (`crate::telemetry`): csak sikeres, mért
     /// parancssori lekérdezés (`show` / `locate` / `profile`) végén.
     pub fn agent_hint(&self) -> Option<String> {
         let (command, Client::Cli) = self.target? else {
@@ -82,8 +82,8 @@ impl CliProbe {
         {
             return None;
         }
-        super::telemetry::Telemetry::from_env(&SkillHome::from_env())
-            .agent_hint(super::telemetry::now_secs())
+        crate::telemetry::Telemetry::from_env(&SkillHome::from_env())
+            .agent_hint(crate::telemetry::now_secs())
     }
 
     /// Az argumentumok hibásak voltak (a parancs el sem indult).
@@ -150,7 +150,7 @@ impl CliProbe {
         if !self.recorder.enabled() {
             return;
         }
-        let telemetry = super::telemetry::Telemetry::from_env(&SkillHome::from_env());
+        let telemetry = crate::telemetry::Telemetry::from_env(&SkillHome::from_env());
         // egyszer gépenként, csak a parancssorban (a hook háttérfolyamatának nincs terminálja)
         if client == Client::Cli {
             if let Some(notice) = self.recorder.first_notice() {
@@ -183,7 +183,7 @@ impl CliProbe {
             },
         });
         // opt-in beküldés a normál futásokra ráülve (bekapcsolva és esedékesen: leválasztott háttérfolyamat)
-        telemetry.maybe_spawn(super::telemetry::now_secs());
+        telemetry.maybe_spawn(crate::telemetry::now_secs());
     }
 }
 

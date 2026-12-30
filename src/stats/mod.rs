@@ -1,5 +1,5 @@
-//! Helyi, passzív használati mérés és a `callgraph stats` riport. Hálózat csak az opt-in beküldésnél van
-//! (`telemetry`: alapból KI, csak a felhasználó kapcsolhatja be).
+//! Helyi, passzív használati mérés és a `callgraph stats` riport. Hálózat itt nincs: a küldés a `telemetry` modulé
+//! (a részletes csomag alapból KI, csak a felhasználó kapcsolhatja be).
 //!
 //! Minden CLI-parancs (`main.rs`: `CliProbe`) és minden MCP-eszköz-hívás (`mcp::server`: `McpStats`) után egy
 //! napi összesítőbe kerül: a parancs neve a rögzített listából, a kliens (cli / mcp / hook), siker vagy a hiba
@@ -25,22 +25,21 @@
 //! formátum / nézet neve és a fő kapcsolók rögzített listából), a felhasználói hibák fajtája, és a `locate` utáni
 //! „egyik sem” esetek kategóriája.
 
-mod buckets;
+pub(crate) mod buckets;
 mod cli_probe;
 mod day;
-mod detail;
-mod event;
+pub(crate) mod detail;
+pub(crate) mod event;
 mod events;
 mod hmac;
 mod locate_hits;
 mod mcp_probe;
 mod policy;
 mod report;
-mod reuse;
-mod session;
-mod store;
-mod target;
-pub(crate) mod telemetry;
+pub(crate) mod reuse;
+pub(crate) mod session;
+pub(crate) mod store;
+pub(crate) mod target;
 
 #[cfg(test)]
 mod detail_tests;
@@ -49,9 +48,9 @@ mod flow_tests;
 #[cfg(test)]
 mod reuse_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
-mod tracking_tests;
+pub(crate) mod tracking_tests;
 
 pub(crate) use cli_probe::{CLIENT_ENV, note_failure};
 pub use cli_probe::{CliProbe, Meter};

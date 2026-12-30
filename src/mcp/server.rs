@@ -24,15 +24,15 @@ use super::params::{
 use super::request::ShowQuery;
 use super::runner::QueryRunner;
 use crate::stats::{CommandKind, McpStats, ToolCall};
-use crate::update::usage::{UsageCheck, Via};
+use crate::telemetry::{Telemetry, Via};
 
 /// Az MCP-kiszolgáló; a lekérdezéseket a befecskendezett `QueryRunner` futtatja, a hívásokat a `McpStats` méri.
 #[derive(Clone)]
 pub(crate) struct CallgraphServer {
     runner: Arc<dyn QueryRunner>,
     stats: Arc<McpStats>,
-    /// A napi névtelen check (alapból kikapcsolva; a valódi szerver a `with_usage`-dzsel kapcsolja be).
-    usage: Arc<UsageCheck>,
+    /// A telemetria (alapból kikapcsolva; a valódi szerver a `with_telemetry`-vel kapcsolja be).
+    telemetry: Arc<Telemetry>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -69,14 +69,14 @@ impl CallgraphServer {
         Self {
             runner,
             stats: Arc::new(stats),
-            usage: Arc::new(UsageCheck::disabled()),
+            telemetry: Arc::new(Telemetry::disabled()),
             tool_router,
         }
     }
 
-    /// A napi névtelen check bekapcsolása (a nap első eszközhívásakor, háttérszálon; lásd `update::usage`).
-    pub(crate) fn with_usage(mut self, usage: UsageCheck) -> Self {
-        self.usage = Arc::new(usage);
+    /// A valódi telemetria bekapcsolása (napi ping a nap első eszközhívásakor, háttérszálon).
+    pub(crate) fn with_telemetry(mut self, telemetry: Telemetry) -> Self {
+        self.telemetry = Arc::new(telemetry);
         self
     }
 
@@ -114,7 +114,7 @@ impl CallgraphServer {
     /// Minden eszköz-hívás vége: a helyi mérés (kikapcsolva semmi), majd az eszköz-eredmény.
     fn finish(&self, call: &ToolCall<'_>, result: Result<String, String>) -> CallToolResult {
         self.stats.tool_call(call, &result);
-        self.usage
+        self.telemetry
             .after_use(crate::update::check::now_secs(), Via::Mcp);
         to_result(result)
     }

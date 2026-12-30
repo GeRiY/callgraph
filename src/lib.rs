@@ -30,6 +30,7 @@ pub mod rename;
 pub mod setup;
 pub mod skill;
 pub mod stats;
+pub(crate) mod telemetry;
 pub mod timing;
 pub mod update;
 pub mod uses;

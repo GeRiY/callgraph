@@ -1,4 +1,4 @@
-//! `callgraph telemetry on|off|status|preview` — a helyi statisztika opt-in beküldése (`stats::telemetry`). Az `on`
+//! `callgraph telemetry on|off|status|preview` — a helyi statisztika opt-in beküldése (`telemetry`). Az `on`
 //! csak interaktív terminálban, y/N megerősítéssel működik (agent nem kapcsolhatja be). Belső alparancsok: `send`
 //! (a leválasztott háttér-beküldés) és `ask` (a telepítés / frissítés végi kérdés, csak terminálban).
 
@@ -7,9 +7,7 @@ use std::io::Write;
 use crate::cli::{Command, TelemetryAction};
 use crate::error::{CallgraphError, Result};
 use crate::skill::SkillHome;
-use crate::stats::telemetry::{
-    Choice, HttpSender, SendOutcome, Telemetry, Tty, decided_line, now_secs,
-};
+use crate::telemetry::{Choice, SendOutcome, Telemetry, Tty, decided_line, now_secs};
 
 /// A `telemetry` parancs.
 pub struct TelemetryCommand {
@@ -58,7 +56,7 @@ impl Command for TelemetryCommand {
                 writeln!(out, "{line}")?;
             }
             // a leválasztott háttérfolyamatban fut (null stdout/stderr); kézzel futtatva látszik az eredmény
-            TelemetryAction::Send => match telemetry.send_now(&HttpSender, now) {
+            TelemetryAction::Send => match telemetry.send_detailed(now) {
                 SendOutcome::Sent(days) => writeln!(out, "telemetry: sent {days} day(s)")?,
                 SendOutcome::Failed(reason) => writeln!(err, "telemetry: {reason}")?,
                 SendOutcome::Skipped => {}

@@ -388,7 +388,7 @@ pub(super) fn is_variant_key(key: &str) -> bool {
 }
 
 /// Egy átmenet-él kulcsa a rögzített szerkezetben: `{előző}[!]>{ez}|{rel}|{szünet}` vagy `other`.
-pub(super) fn is_edge_key(key: &str) -> bool {
+pub(crate) fn is_edge_key(key: &str) -> bool {
     if key == "other" {
         return true;
     }
@@ -410,7 +410,7 @@ pub(super) fn is_edge_key(key: &str) -> bool {
 }
 
 /// Egy újrahasznosítás-kulcs a rögzített szerkezetben: `{előző}[!]>{ez}|f:{sáv}|s:{sáv}` vagy `other`.
-pub(super) fn is_use_key(key: &str) -> bool {
+pub(crate) fn is_use_key(key: &str) -> bool {
     if key == "other" {
         return true;
     }

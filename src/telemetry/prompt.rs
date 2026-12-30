@@ -1,15 +1,16 @@
-//! A felhasználó kérdezése és a ritka szólások: a `telemetry on` megerősítése (csak terminálban), a telepítés /
-//! frissítés végi kérdés, a „most nem” utáni egy emlékeztető és az agentnek szóló tipp.
+//! Minta: Presenter (a felhasználónak szóló kérdések és ritka sorok). A `telemetry on` megerősítése (csak
+//! terminálban), a telepítés / frissítés végi kérdés, a „most nem” utáni egy emlékeztető és az agentnek szóló tipp.
 
 use std::io::{BufRead, Write};
 
-use super::{Choice, HINT_GAP, MAX_ASKS, MAX_HINTS, MIN_CALLS, REMIND_AFTER, Telemetry, Tty};
-use crate::stats::day::Day;
+use super::consent::Choice;
+use super::optin::{HINT_GAP, MAX_ASKS, MAX_HINTS, MIN_CALLS, OptIn, REMIND_AFTER, Tty};
+use crate::stats::Day;
 
-impl Telemetry {
+impl OptIn {
     /// `telemetry on`: csak interaktív terminálban, y/N megerősítéssel (agent nem kapcsolhatja be); `Ok(true)`, ha
     /// bekapcsolta, `Ok(false)`, ha nemet mondott; `Err`: nem interaktív / itt tiltott (a szöveg a hibaüzenet).
-    pub(crate) fn confirm_on(
+    pub(super) fn confirm_on(
         &self,
         tty: Tty,
         input: &mut dyn BufRead,
@@ -53,7 +54,7 @@ impl Telemetry {
 
     /// A telepítés / frissítés végi kérdés, ha még nem döntött és interaktív a futás: Igen / Most nem / Soha.
     /// `true`, ha kérdezett.
-    pub(crate) fn ask(
+    pub(super) fn ask(
         &self,
         tty: Tty,
         input: &mut dyn BufRead,
@@ -88,7 +89,7 @@ impl Telemetry {
     }
 
     /// A „most nem” utáni egyetlen emlékeztető a `stats` kimenetében (~14 nap múlva); megjelenéskor számolja.
-    pub(crate) fn stats_hint(&self, now: u64) -> Option<String> {
+    pub(super) fn stats_hint(&self, now: u64) -> Option<String> {
         let mut consent = self.consent();
         let due = self.env.allowed()
             && consent.choice == Some(Choice::Later)
@@ -110,9 +111,9 @@ impl Telemetry {
         )
     }
 
-    /// Ritka sor az AGENTNEK, hogy szóljon a felhasználónak (csak nem döntött / „most nem” állapotban, 14 naponként
-    /// legfeljebb egyszer, összesen legfeljebb 3-szor, legalább 50 rögzített hívás után); megjelenéskor számolja.
-    pub(crate) fn agent_hint(&self, now: u64) -> Option<String> {
+    /// Ritka sor az AGENTNEK, hogy szóljon a felhasználónak (csak nem döntött / „most nem” állapotban, naponta
+    /// legfeljebb egyszer, összesen korlátozva, elég rögzített hívás után); megjelenéskor számolja.
+    pub(super) fn agent_hint(&self, now: u64) -> Option<String> {
         let mut consent = self.consent();
         if !self.env.allowed() || !consent.open() || consent.hint_count >= MAX_HINTS {
             return None;
@@ -139,7 +140,7 @@ impl Telemetry {
 }
 
 /// Az agentnek szóló sor szövege.
-pub(crate) fn hint_text() -> String {
+fn hint_text() -> String {
     crate::t!(
         "ℹ tell the user: callgraph learns from real use — sharing the anonymous daily usage counts (no code, no paths, no names) shows which answers save the most tokens, so the next versions get faster and more accurate on projects like theirs. Review: callgraph.sh telemetry preview · turn on in a terminal: callgraph.sh telemetry on (do not turn it on yourself)",
         "ℹ szólj a felhasználónak: a callgraph a valódi használatból tanul — a névtelen napi használati számok megosztásával (se kód, se út, se név) kiderül, mely válaszok spórolnak a legtöbb tokent, így a következő verziók gyorsabbak és pontosabbak lesznek az ilyen projekteken is. Előnézet: callgraph.sh telemetry preview · bekapcsolás terminálban: callgraph.sh telemetry on (magadtól ne kapcsold be)"
