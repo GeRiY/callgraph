@@ -578,7 +578,7 @@ Once a day, on the first real use (a `callgraph.sh` command or an MCP tool call)
 (`via`), three yes/no flags from a local date file (first use on this install `n`, first this week `w`, first this
 month `m`), the kind of install (`inst`: skill, mcpb or manual), the install's age (`age`: `0`, `1-7`, `8-30`,
 `31-90`, `90+`, `old`), how many of the last 7 and 30 days it was used (`d7`: 0-7, `d30`: `0`, `1`, `2-5`, `6-15`,
-`16-30`) and yesterday's number of calls (`c`: `0`, `1-10`, `11-50`, `51-200`, `200+`; left out without local stats).
+`16-30`) and the number of calls on the previous day callgraph was used (`c`: `0`, `1-10`, `11-50`, `51-200`, `200+`; left out without local stats).
 In CI only `v`, `p` and `ci=1` are sent, which does not count as an active install. The server stores no IP addresses, only daily
 totals. Update checks and downloads go through `https://update.callgraph.eu` (redirects to GitHub; straight to GitHub
 if it is down). Off: `telemetry off`, `CALLGRAPH_COUNT=0`, `DO_NOT_TRACK=1`, `CALLGRAPH_UPDATE_CHECK=0` or

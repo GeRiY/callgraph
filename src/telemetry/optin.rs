@@ -326,7 +326,7 @@ impl OptIn {
 
     /// Vissza a „még nem döntött” állapotba: a beküldés ki, a döntés és a kérdezés-számlálók törölve (bekapcsolni
     /// továbbra is csak a `telemetry on` tud, terminálban).
-    pub(super) fn reset(&self) -> std::io::Result<()> {
+    pub(super) fn reset(&self, now: u64) -> std::io::Result<()> {
         let mut consent = self.consent();
         consent.enabled = false;
         consent.choice = None;
@@ -334,6 +334,10 @@ impl OptIn {
         consent.asked_count = 0;
         consent.hint_count = 0;
         consent.hint_at = None;
+        // aki már látta a tájékoztatást, annál a küldés mától számít újra: a kikapcsolt időszak napjai soha nem mennek
+        if consent.notice_day.is_some() {
+            consent.notice_day = Some(Day::from_secs(now));
+        }
         self.save(&consent)
     }
 }

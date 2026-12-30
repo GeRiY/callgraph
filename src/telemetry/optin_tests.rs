@@ -251,7 +251,7 @@ fn an_old_not_now_gets_one_reminder_about_the_detailed_counts() {
     assert!(telemetry.stats_hint(NOW + REMIND_AFTER).is_some());
     assert!(telemetry.stats_hint(NOW + 2 * REMIND_AFTER).is_none());
     // a tájékoztatás után nincs emlékeztető
-    telemetry.reset().unwrap();
+    telemetry.reset(NOW).unwrap();
     let mut err = Vec::new();
     assert!(telemetry.show_notice(true, NOW, &mut err));
     telemetry.decide(Choice::Later, NOW).unwrap();

@@ -109,9 +109,13 @@ mod tests {
         assert!(shown.contains("callgraph telemetry off"), "{shown}");
         assert_eq!(telemetry.consent().notice_day, Some(Day::from_secs(NOW)));
         assert_eq!(show(&telemetry, true, NOW + 86_400), None);
-        telemetry.reset().unwrap();
-        assert_eq!(telemetry.consent().notice_day, Some(Day::from_secs(NOW)));
-        assert_eq!(show(&telemetry, true, NOW), None);
+        // a visszaállítás nem mutatja újra, de a küldés a visszaállítás napjától számít
+        telemetry.reset(NOW + 3 * 86_400).unwrap();
+        assert_eq!(
+            telemetry.consent().notice_day,
+            Some(Day::from_secs(NOW + 3 * 86_400))
+        );
+        assert_eq!(show(&telemetry, true, NOW + 3 * 86_400), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 

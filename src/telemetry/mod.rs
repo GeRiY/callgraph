@@ -162,8 +162,8 @@ impl Telemetry {
         )
     }
 
-    pub(crate) fn reset(&self) -> std::io::Result<()> {
-        self.optin.reset()
+    pub(crate) fn reset(&self, now: u64) -> std::io::Result<()> {
+        self.optin.reset(now)
     }
 
     pub(crate) fn decide(&self, choice: Choice, now: u64) -> std::io::Result<()> {

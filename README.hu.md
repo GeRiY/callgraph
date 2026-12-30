@@ -570,7 +570,7 @@ Naponta egyszer, az első valódi használatkor (`callgraph.sh` parancs vagy MCP
 (`via`), három igen/nem jelző egy helyi dátumfájlból (első használat ezen a telepítésen `n`, az első a héten `w`, a
 hónapban `m`), a telepítés fajtája (`inst`: skill, mcpb vagy manual), a telepítés kora (`age`: `0`, `1-7`, `8-30`,
 `31-90`, `90+`, `old`), az elmúlt 7 és 30 napból hányon használtad (`d7`: 0-7, `d30`: `0`, `1`, `2-5`, `6-15`,
-`16-30`) és a tegnapi hívások száma (`c`: `0`, `1-10`, `11-50`, `51-200`, `200+`; helyi statisztika nélkül kimarad).
+`16-30`) és az előző használati nap hívásszáma (`c`: `0`, `1-10`, `11-50`, `51-200`, `200+`; helyi statisztika nélkül kimarad).
 CI-ban csak `v`, `p` és `ci=1` megy, ez nem számít aktív telepítésnek. A szerver IP-címet nem tárol, csak napi
 összesítést. A frissítés-ellenőrzés és a letöltés a `https://update.callgraph.eu`-n megy (GitHubra irányít; ha nem
 elérhető, egyenesen a GitHubra). Kikapcsolás: `telemetry off`, `CALLGRAPH_COUNT=0`, `DO_NOT_TRACK=1`,

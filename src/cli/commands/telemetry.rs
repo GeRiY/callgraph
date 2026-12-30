@@ -29,7 +29,7 @@ impl Command for TelemetryCommand {
             TelemetryAction::Status => write!(out, "{}", telemetry.status(now))?,
             TelemetryAction::Preview => writeln!(out, "{}", telemetry.preview(now))?,
             TelemetryAction::Reset => {
-                telemetry.reset()?;
+                telemetry.reset(now)?;
                 writeln!(
                     out,
                     "{}",
