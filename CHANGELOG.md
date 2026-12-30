@@ -9,20 +9,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 - **Line edits name the method they land in:** `gen` (`--replace <file>:L<a>-L<b>`, `--after L<n>`,
   `--into … --at L<n>`) and `modify` (line and `/regex/` addresses) print one more line per edit with the enclosing
-  method, function or class, e.g. `in Billing::cancel L5-11`, both in the `--dry` preview and in the success report; a
-  range that spans two shows both. Symbol addresses and files without symbols get no extra line.
+  method, function or class, e.g. `in Billing::cancel L5-11`, both in the `--dry` preview and in the success report. A
+  range across two methods is flagged instead: `⚠ spans A L5-11 … B L13-19`. A failed `s///` on a line or `/regex/`
+  address also ends its error with the `in <symbol> L<a>-<b>` line. Symbol addresses and files without symbols get no
+  extra line.
 - **A line edit can be pinned to its method or class:** `gen --in <Class::method | method | Class>` (MCP `generate`:
-  `in`) and `modify '@@ 42-45 in Billing::cancel = …'`. If the lines are no longer inside it, the whole call is refused
-  and nothing is written; the message names what holds those lines now and where the expected method is. This catches
-  lines that moved into another method with the same text, which `--expect` does not; `--expect` and `@rev` work as
-  before.
+  `in`) and `modify '@@ 42-45 in Billing::cancel = …'`. If the lines are no longer inside it, the whole call is
+  refused and nothing is written. The message says how the lines miss it (they are elsewhere, run past its end, start
+  before it or fall between methods), names what holds them and ends with `— fix the lines or the pinned name`. This
+  catches lines that moved into another method with the same text, which `--expect` does not; `--expect` and `@rev`
+  work as before.
 - **Twig templates (`.twig`, `.html.twig`) are indexed:** the outline shows the `extends` parent, blocks with line
   ranges and which parent blocks they override, macros, includes / embeds, `set` and read variables and a `used by:`
   line. `extends`, `include`, `embed`, `use`, `import`, `from … import` and `source()` resolve to project files, and
-  `callers` finds the calls of a macro made through `import … as` or `from … import`. String literals (route names in
-  `path('…')`, `|trans` keys) and HTML text are searchable, and `locate` ranks templates. Symfony wiring (routes,
-  controller → template) is not included, `@Namespace/…` names stay unresolved and attribute chains such as
-  `user.profile.name` are not stored as identifiers.
+  `callers` finds the calls of a macro made through `import … as` or `from … import`. `callers` on a template
+  (`<file>::template`) lists the templates that extend / include / embed / import it, `uses <template path>` lists the
+  references to a template, and `parent()` resolves to the nearest ancestor that defines the block. String literals
+  (route names in `path('…')`, `|trans` keys) and HTML text are searchable, and `locate` ranks templates. Symfony
+  wiring (routes, controller → template) is not included, `@Namespace/…` names stay unresolved and attribute chains
+  such as `user.profile.name` are not stored as identifiers. The manual has a new topic: `guide twig`.
 - **`.phtml` files are read as PHP** wherever `.php` files are: outline, `locate`, string search, `callers`, the syntax
   check of `modify` and `rename`. The extension check ignores case (`.PHP`).
 - **`show <dir> --format risks` lists Laravel security risks** (MCP outline: format `risks`): controller write routes
