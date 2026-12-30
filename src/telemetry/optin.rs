@@ -6,7 +6,7 @@
 //! - Állapot: `<stats>/telemetry.json` (`consent.rs`): döntés, tájékoztatás napja, beküldések.
 //! - Szólás az agentnek (`agent_hint`): ritkán, csak nem döntött állapotban és amíg a tájékoztatás nem jelent meg.
 //! - Beküldés (`send.rs`): a normál futásokra ráülve (CLI, MCP indulás + óránként), ha az utolsó sikeres beküldés
-//!   > 24 órája volt és van lezárt, be nem küldött nap → leválasztott háttérfolyamat (`callgraph telemetry send`),
+//!   több mint 24 órája volt és van lezárt, be nem küldött nap → leválasztott háttérfolyamat (`callgraph telemetry send`),
 //!   5 s időkorlát, zárfájl; a napok csak HTTP 2xx után számítanak beküldöttnek.
 //! - Soha: CI-ban, `CALLGRAPH_STATS=0`, `CALLGRAPH_TELEMETRY=0`, `DO_NOT_TRACK=1`, `telemetry off` mellett; az
 //!   alap-szint a `CALLGRAPH_COUNT=0` / `CALLGRAPH_UPDATE_CHECK=0` mellett sem. A döntés helye a `policy.rs`.

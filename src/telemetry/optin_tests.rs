@@ -237,6 +237,7 @@ fn the_payload_has_no_paths_or_names() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[test]
 fn an_old_not_now_gets_one_reminder_about_the_detailed_counts() {
     let dir = temp_dir("later");
     let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
