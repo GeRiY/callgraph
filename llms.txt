@@ -35,6 +35,7 @@ claude mcp add -s user callgraph -- ~/.claude/skills/callgraph/bin/$(uname -s | 
 - [Project profile](https://callgraph.eu/profile/index.md): callgraph profile describes an unfamiliar project in about 15 lines: architecture, layers and folders, patterns, call direction. Plus --layer filters.
 - [Save tokens](https://callgraph.eu/tokens/index.md): Why Claude Code burns tokens on Grep and whole-file reads, and how a call graph code map finds the right method in a few lines.
 - [Changelog](https://callgraph.eu/changelog/index.md): Every callgraph release with its date: what was added, changed and fixed, in plain language. Also as an Atom feed; downloads on GitHub releases.
+- [Privacy](https://callgraph.eu/privacy/index.md): What callgraph sends, what stays on your computer, how to see it and how to turn it off.
 
 ## Optional
 

@@ -35,6 +35,7 @@ claude mcp add -s user callgraph -- ~/.claude/skills/callgraph/bin/$(uname -s | 
 - [Projekt-profil](https://callgraph.eu/hu/profile/index.md): A callgraph profile kb. 15 sorban leírja az ismeretlen projektet: architektúra, rétegek és mappák, minták, hívásirány. Hozzá a --layer szűrők.
 - [Tokenspórolás](https://callgraph.eu/hu/tokens/index.md): Miért fogyaszt sok tokent a Claude Code Grep-pel és teljes fájlok olvasásával, és hogyan talál meg egy metódust pár sorban a call graph kód-térkép.
 - [Változásnapló](https://callgraph.eu/hu/changelog/index.md): Minden callgraph-kiadás dátummal: mi új, mi változott és mi javult, közérthetően. Atom-feed is van; a letöltések a GitHub kiadási oldalán.
+- [Adatvédelem](https://callgraph.eu/hu/privacy/index.md): Mit küld a callgraph, mi marad a gépeden, hogyan nézheted meg és hogyan kapcsolhatod ki.
 
 ## További
 

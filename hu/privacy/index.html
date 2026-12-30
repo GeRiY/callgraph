@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Adatvédelem: mit küld a callgraph — callgraph</title>
+<meta name="description" content="Mit küld a callgraph, mi marad a gépeden, hogyan nézheted meg és hogyan kapcsolhatod ki.">
+<link rel="canonical" href="https://callgraph.eu/hu/privacy/">
+<link rel="alternate" hreflang="en" href="https://callgraph.eu/privacy/">
+<link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/privacy/">
+<link rel="alternate" hreflang="x-default" href="https://callgraph.eu/privacy/">
+<meta name="author" content="Makra Gergő">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#0c152a">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css">
+<script>document.documentElement.className += ' js';</script>
+<link rel="alternate" type="text/markdown" href="/hu/privacy/index.md" title="Az oldal Markdown-változata">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="callgraph">
+<meta property="og:title" content="Adatvédelem: mit küld a callgraph — callgraph">
+<meta property="og:description" content="Mit küld a callgraph, mi marad a gépeden, hogyan nézheted meg és hogyan kapcsolhatod ki.">
+<meta property="og:url" content="https://callgraph.eu/hu/privacy/">
+<meta property="og:image" content="https://callgraph.eu/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="callgraph terminál-kimenet: osztály-outline sortartománnyal és kategorizált hívásokkal">
+<meta property="og:locale" content="hu_HU">
+<meta property="og:locale:alternate" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Adatvédelem: mit küld a callgraph — callgraph">
+<meta name="twitter:description" content="Mit küld a callgraph, mi marad a gépeden, hogyan nézheted meg és hogyan kapcsolhatod ki.">
+<meta name="twitter:image" content="https://callgraph.eu/assets/og-image.png">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Kezdőlap", "item": "https://callgraph.eu/hu/"}, {"@type": "ListItem", "position": 2, "name": "Adatvédelem", "item": "https://callgraph.eu/hu/privacy/"}]}
+</script>
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "WebPage", "name": "Adatvédelem", "description": "Mit küld a callgraph, mi marad a gépeden, hogyan nézheted meg és hogyan kapcsolhatod ki.", "url": "https://callgraph.eu/hu/privacy/", "inLanguage": "hu", "dateModified": "2026-12-30"}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Ugrás a tartalomra</a>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="/hu/"><img src="/assets/favicon.svg" alt="" width="32" height="32">callgraph</a>
+  <nav class="links" aria-label="Fő navigáció">
+    <details class="menu"><summary>Használat</summary><div class="menu-list"><a href="/hu/#usage">Minden parancs</a><a href="/hu/locate/">locate</a><a href="/hu/profile/">Profil</a><a href="/hu/laravel/">Laravel &amp; Inertia</a><a href="/hu/gen/">Generátor</a><a href="/hu/modify/">Szerkesztés (modify)</a><a href="/hu/tokens/">Tokenspórolás</a></div></details>
+    <details class="menu"><summary>Nyelvek</summary><div class="menu-list"><a href="/hu/php/">PHP</a><a href="/hu/rust/">Rust</a><a href="/hu/typescript/">TS / Vue</a><a href="/hu/swift/">Swift</a><a href="/hu/python/">Python</a><a href="/hu/go/">Go</a><a href="/hu/#languages">Minden nyelv</a></div></details>
+    <a href="/hu/mcp/">MCP</a>
+    <a href="/hu/recipes/">Receptek</a>
+    <a href="/hu/changelog/">Változásnapló</a>
+    <a href="https://github.com/GeRiY/callgraph">GitHub</a>
+    <a class="lang" href="/privacy/" hreflang="en" lang="en">English</a>
+  </nav>
+</header>
+<main id="main">
+<nav class="crumbs" aria-label="Morzsamenü"><ol><li><a href="/hu/">Kezdőlap</a></li><li aria-current="page">Adatvédelem</li></ol></nav>
+<section class="hero page" aria-labelledby="title">
+  <div>
+    <h1 id="title">Adatvédelem</h1>
+    <p class="lead">A callgraph két dolgot küld, mindkettőt naponta legfeljebb egyszer: egy kis <b>napi számlálást</b> és egy <b>statisztika-csomagot</b>, amely a gépeden kiszámolt sávokból áll. Kódot, nevet, útvonalat, keresőkifejezést soha, és nincs benne azonosító.<br>Mindkettő kikapcsolása: <code>callgraph telemetry off</code> (vagy <code>DO_NOT_TRACK=1</code>). Mi menne el: <code>callgraph telemetry preview</code>.</p>
+    <p>Skill-telepítésnél ezeket így futtasd: <code>bash ~/.claude/skills/callgraph/callgraph.sh telemetry …</code>.</p>
+  </div>
+</section>
+
+<section id="notice" aria-labelledby="h-notice">
+  <h2 id="h-notice">A tájékoztatás</h2>
+  <p>Ez a szöveg jelenik meg a terminálodban (angol nyelvű beállításnál az angol változata):</p>
+<pre class="code out"><code>A callgraph naponta egyszer névtelen használati statisztikát küld: verzió, platform,
+mely parancsok és kapcsolók futottak, és mennyire váltak be az eredmények (a te
+gépeden számolt arányok és sávok). Kód, név, útvonal, keresőkifejezés soha.
+Emellett naponta egy számlálás is megy (verzió, platform, aktivitási sávok).
+Kikapcsolás: callgraph telemetry off  (vagy DO_NOT_TRACK=1)
+Pontosan mi megy el: callgraph telemetry preview
+Részletek: https://callgraph.eu/privacy</code></pre>
+</section>
+
+<section id="start" aria-labelledby="h-start">
+  <h2 id="h-start">Mikortól küld</h2>
+  <ul> <li><b>Napi számlálás:</b> a nap első valódi használatakor (parancs vagy MCP-eszközhívás). Nem várja meg a tájékoztatást.</li> <li><b>Statisztika-csomag:</b> csak azután, hogy a tájékoztatás valódi terminálon megjelent (a telepítőtől, a <code>setup</code>-tól vagy egy parancs után). Az első csomag a következő napon mehet. MCP-szerver, hook, csővezeték és CI soha nem jeleníti meg a tájékoztatást.</li> <li><b>Csak agent által használt gépek:</b> ha a tájékoztatás sosem jelent meg terminálon, csak a napi számlálás megy el.</li> </ul>
+</section>
+
+<section id="daily-count" aria-labelledby="h-daily-count">
+  <h2 id="h-daily-count">A napi számlálás</h2>
+  <p>Egyetlen kérés a <code>https://check.callgraph.eu/v1/check</code> címre, ezekkel az értékekkel a címben:</p>
+  <div class="tablewrap wide"><table>
+    <thead><tr><th scope="col">mező</th><th scope="col">jelentése</th><th scope="col">lehetséges értékek</th></tr></thead>
+    <tbody>
+      <tr><td><code>v</code></td><td>a callgraph verziója</td><td>pl. <code>1.9.2</code></td></tr>
+      <tr><td><code>p</code></td><td>operációs rendszer és architektúra</td><td><code>darwin-arm64</code>, <code>darwin-x86_64</code>, <code>linux-x86_64</code>, <code>linux-aarch64</code>, <code>windows-x86_64</code></td></tr>
+      <tr><td><code>via</code></td><td>hogyan használtad</td><td><code>cli</code>, <code>mcp</code></td></tr>
+      <tr><td><code>n</code></td><td>a telepítés első használata</td><td><code>0</code>, <code>1</code></td></tr>
+      <tr><td><code>w</code></td><td>az első használat a héten</td><td><code>0</code>, <code>1</code></td></tr>
+      <tr><td><code>m</code></td><td>az első használat a hónapban</td><td><code>0</code>, <code>1</code></td></tr>
+      <tr><td><code>inst</code></td><td>a telepítés fajtája</td><td><code>skill</code>, <code>mcpb</code>, <code>manual</code></td></tr>
+      <tr><td><code>age</code></td><td>az első használat óta eltelt napok</td><td><code>0</code>, <code>1-7</code>, <code>8-30</code>, <code>31-90</code>, <code>90+</code>, <code>old</code> (már azelőtt telepítve volt, hogy ezt rögzítette volna)</td></tr>
+      <tr><td><code>d7</code></td><td>az előző 7 napból hányon használtad</td><td><code>0</code>–<code>7</code></td></tr>
+      <tr><td><code>d30</code></td><td>ugyanez az előző 30 napra, sávban</td><td><code>0</code>, <code>1</code>, <code>2-5</code>, <code>6-15</code>, <code>16-30</code></td></tr>
+      <tr><td><code>c</code></td><td>hívások száma az előző olyan napon, amikor használtad</td><td><code>0</code>, <code>1-10</code>, <code>11-50</code>, <code>51-200</code>, <code>200+</code> (kikapcsolt helyi statisztikánál kimarad)</td></tr>
+    </tbody>
+  </table></div>
+  <p>Az <code>n</code>, <code>w</code>, <code>m</code>, <code>age</code>, <code>d7</code> és <code>d30</code> egy kis, a gépeden tárolt dátumfájlból származik.</p>
+  <p>CI-ban (ha a <code>CI</code> változó be van állítva) a kérés csak ennyi: <code>v</code>, <code>p</code> és <code>ci=1</code>.</p>
+</section>
+
+<section id="packet" aria-labelledby="h-packet">
+  <h2 id="h-packet">A statisztika-csomag</h2>
+  <p>A háttérben megy a <code>https://telemetry.callgraph.eu/v1</code> címre. Tartalma: egy formátum-verzió (<code>schema</code>), a callgraph verziója, a platform, és legfeljebb az utolsó 7 lezárt nap, a tájékoztatás napjánál nem korábbi. Az a nap teljes egészében benne van. A parancssori és az MCP-szerveres hívások együtt számítanak.</p>
+  <p>Egy nap mezői:</p>
+  <div class="tablewrap wide"><table>
+    <thead><tr><th scope="col">mező</th><th scope="col">jelentése</th><th scope="col">lehetséges értékek</th></tr></thead>
+    <tbody>
+      <tr><td><code>day</code></td><td>a dátum (UTC)</td><td><code>ÉÉÉÉ-HH-NN</code></td></tr>
+      <tr><td><code>batch</code></td><td>naponta új véletlen szám, a duplikátumok kiszűrésére</td><td>UUID-szerű szöveg</td></tr>
+      <tr><td><code>commands.&lt;fajta&gt;.calls</code></td><td>a hívások száma</td><td><code>1-10</code>, <code>11-50</code>, <code>51-200</code>, <code>200p</code> (200 felett)</td></tr>
+      <tr><td><code>commands.&lt;fajta&gt;.err</code></td><td>a hibás hívások aránya</td><td><code>0</code>, <code>lt5</code>, <code>5-20</code>, <code>20-50</code>, <code>50p</code> (százalék; <code>lt5</code> = 5 alatt, <code>50p</code> = 50 vagy több)</td></tr>
+      <tr><td><code>commands.&lt;fajta&gt;.empty</code></td><td>az eredmény nélküli sikeres hívások aránya (csak a kereső parancsoknál)</td><td>mint az <code>err</code></td></tr>
+      <tr><td><code>commands.&lt;fajta&gt;.lat</code></td><td>medián futási idő</td><td><code>lt50ms</code>, <code>50-200ms</code>, <code>200ms-1s</code>, <code>1-5s</code>, <code>5sp</code> (5 s vagy több)</td></tr>
+      <tr><td><code>commands.&lt;fajta&gt;.size</code></td><td>medián kimenet-méret karakterben</td><td><code>lt1k</code>, <code>1-4k</code>, <code>4-16k</code>, <code>16kp</code> (16 000 vagy több)</td></tr>
+      <tr><td><code>opts.&lt;fajta&gt;.&lt;kapcsoló&gt;</code></td><td>a kapcsolót használó hívások, naponta legfeljebb 60</td><td>mint a <code>calls</code></td></tr>
+      <tr><td><code>quality.used</code></td><td>azok a hívások, amelyek célfájlja vagy szimbóluma benne volt az előző kimenetben</td><td>mint az <code>err</code></td></tr>
+      <tr><td><code>quality.reask</code></td><td>azok a hívások, amelyek ugyanazt a parancsot ismételték a kimenete felhasználása nélkül</td><td>mint az <code>err</code></td></tr>
+      <tr><td><code>quality.rank</code></td><td>a következő hívás által használt találat tipikus helye</td><td><code>1</code>, <code>2-3</code>, <code>4-10</code>, <code>10p</code> (a 10. után), <code>none</code></td></tr>
+      <tr><td><code>quality.session</code></td><td>medián hívásszám egy munkamenetben</td><td><code>1</code>, <code>2-5</code>, <code>6-20</code>, <code>20p</code> (20 felett)</td></tr>
+      <tr><td><code>order.&lt;előző&gt;&gt;&lt;következő&gt;</code></td><td>a 20 leggyakoribb „ez a parancs, utána az” pár</td><td>mint a <code>calls</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>Ha egy mezőhöz nincs adat, kimarad.</p>
+  <p><b>A parancsfajták</b> (<code>&lt;fajta&gt;</code>, <code>&lt;előző&gt;</code>, <code>&lt;következő&gt;</code>) rögzített listából származnak: <code>show</code>, <code>outline</code>, <code>method_body</code>, <code>find_callers</code>, <code>search</code>, <code>framework_view</code>, <code>locate</code>, <code>profile</code>, <code>project_profile</code>, <code>refresh</code>, <code>callers</code>, <code>notes</code>, <code>guide</code>, <code>projects</code>, <code>next</code>, <code>package_usage</code>, <code>deps</code>, <code>generate</code>, <code>undo</code>, <code>modify</code>, <code>rename</code>, <code>hook</code>, <code>help</code>, <code>setup</code>, <code>analyze</code>, <code>other</code>.</p>
+  <p><b>A kapcsolónevek</b> is rögzített listából származnak, és csak a név kerül be, az érték soha: <code>after</code>, <code>all</code>, <code>allow</code>, <code>at</code>, <code>auto-update</code>, <code>before</code>, <code>body</code>, <code>budget</code>, <code>by-layer</code>, <code>cache</code>, <code>calls</code>, <code>category</code>, <code>check</code>, <code>client</code>, <code>compact</code>, <code>const</code>, <code>days</code>, <code>def</code>, <code>depth</code>, <code>deps</code>, <code>dev</code>, <code>diff</code>, <code>doc</code>, <code>dry</code>, <code>dry-run</code>, <code>effects</code>, <code>events</code>, <code>expect</code>, <code>force</code>, <code>format</code>, <code>from</code>, <code>full</code>, <code>generate</code>, <code>grep</code>, <code>guess</code>, <code>in</code>, <code>into</code>, <code>json</code>, <code>keep-table</code>, <code>lang</code>, <code>layer</code>, <code>layers</code>, <code>limit</code>, <code>lines</code>, <code>method</code>, <code>next</code>, <code>no-cache</code>, <code>no-cochange</code>, <code>no-gitignore</code>, <code>no-imports</code>, <code>notes</code>, <code>open</code>, <code>packages</code>, <code>pin</code>, <code>project</code>, <code>raw</code>, <code>replace</code>, <code>signatures</code>, <code>staged</code>, <code>strict</code>, <code>strings</code>, <code>tests</code>, <code>to</code>, <code>uninstall</code>, <code>upsert</code>, <code>user</code>, <code>uses</code>, <code>with-vendor</code>, <code>write</code>, <code>yes</code>.</p>
+  <h3>Példa</h3>
+  <p>Egy néhány hívásos nap csomagja (a <code>batch</code> kitalált érték):</p>
+<pre class="code out"><code>{
+  "schema": 3,
+  "version": "1.9.2",
+  "platform": "linux-x86_64",
+  "days": [
+    {
+      "day": "2026-11-09",
+      "batch": "3f2b8c1e-9a47-4d2a-b6e0-5c1d7e8f9a0b",
+      "commands": {
+        "outline": { "calls": "1-10", "err": "0", "empty": "0", "lat": "50-200ms", "size": "1-4k" },
+        "method_body": { "calls": "1-10", "err": "0", "lat": "200ms-1s", "size": "4-16k" },
+        "search": { "calls": "1-10", "err": "50p", "empty": "50p", "lat": "1-5s", "size": "lt1k" },
+        "locate": { "calls": "1-10", "err": "0", "empty": "50p", "lat": "lt50ms", "size": "lt1k" }
+      },
+      "opts": { "locate.all": "1-10", "outline.full": "1-10", "search.strings": "1-10" },
+      "quality": { "used": "20-50", "rank": "1", "reask": "5-20", "session": "2-5" },
+      "order": {
+        "locate&gt;outline": "1-10",
+        "method_body&gt;search": "1-10",
+        "outline&gt;method_body": "1-10",
+        "search&gt;search": "1-10"
+      }
+    }
+  ]
+}</code></pre>
+  <h3>Részletes számok (csak ha te kapcsolod be)</h3>
+  <p>A <code>telemetry on</code> terminálban y/N megerősítést kér. Ezután a fenti csomag <b>helyett</b> a lezárt napok (legfeljebb 7) részletesebb számait küldi:</p>
+  <ul> <li>parancsonként: a hívások pontos száma, parancssor / MCP / hook szerint bontva; hibák típus szerint; a futási idők és kimenet-méretek eloszlása; a levágott kimenetek;</li> <li>a <code>locate</code> után megnyitott fájl helye a találatok között, és hogy a javasolt következő lépések hányszor jelentek meg, illetve hányszor futottak;</li> <li>a célfájlok nyelve (rögzített listáról) és méretsávja;</li> <li>melyik parancs után melyik jött, a köztük eltelt idő sávjával, és hogy ugyanarra a fájlra, mappára vagy projektre, illetve az előző kimenet valamelyik elemére vonatkozott-e;</li> <li>a munkamenetek száma, valamint hosszuk, időtartamuk és ismétléseik sávjai.</li> </ul>
+  <p>Kód, név, útvonal és keresőkifejezés ebben sincs. Ha korábban bekapcsoltad, bekapcsolva marad.</p>
+</section>
+
+<section id="never" aria-labelledby="h-never">
+  <h2 id="h-never">Ami soha nem megy el</h2>
+  <p>Kód, fájlnév, útvonal, osztály- vagy metódusnév, keresőkifejezés, kapcsoló-érték, projektnév, repository-URL, git-felhasználó, gépnév, e-mail-cím, környezeti változók értéke, hibaüzenetek szövege. Hash-elve sem. Nincs felhasználó-, gép- vagy telepítés-azonosító.</p>
+  <p>Mint minden webes kérésnél, a szerver a feldolgozás közben látja az IP-címedet. Nem tárolja, egy kivétellel: lásd lent, a „Meddig őrzi a szerver” részben.</p>
+</section>
+
+<section id="updates" aria-labelledby="h-updates">
+  <h2 id="h-updates">Frissítés-ellenőrzés</h2>
+  <p>A callgraph azt is ellenőrzi, van-e új kiadás. Ha nincs kikapcsolva (lásd lent), az ellenőrzés és a letöltés a <code>https://update.callgraph.eu</code> címen megy, amely a GitHubra irányít át. A kérésben a verzió és a platform szerepel (letöltésnél a kiadás, és hogy telepítés vagy frissítés). Ha ez a szerver nem elérhető, a callgraph egyenesen a GitHubhoz fordul.</p>
+</section>
+
+<section id="off" aria-labelledby="h-off">
+  <h2 id="h-off">Kikapcsolás</h2>
+  <p>A legegyszerűbb a <code>telemetry off</code>: leállítja a napi számlálást és mindkét fajta csomagot, a frissítés-ellenőrzés pedig egyenesen a GitHubra megy. Arra a telepítésre mentődik, amelyikben futtatod.</p>
+  <div class="tablewrap wide"><table>
+    <thead><tr><th scope="col">kapcsoló</th><th scope="col">mit állít le</th><th scope="col">frissítés-ellenőrzés</th></tr></thead>
+    <tbody>
+      <tr><td><code>callgraph telemetry off</code></td><td>a napi számlálást és minden csomagot</td><td>egyenesen a GitHubra</td></tr>
+      <tr><td><code>DO_NOT_TRACK=1</code></td><td>a napi számlálást és minden csomagot</td><td>egyenesen a GitHubra</td></tr>
+      <tr><td><code>CALLGRAPH_TELEMETRY=0</code></td><td>a napi számlálást és minden csomagot</td><td>egyenesen a GitHubra</td></tr>
+      <tr><td><code>CALLGRAPH_COUNT=0</code></td><td>a napi számlálást és az alapcsomagot (az általad bekapcsolt részletes számokat nem)</td><td>egyenesen a GitHubra</td></tr>
+      <tr><td><code>CALLGRAPH_UPDATE_CHECK=0</code></td><td>a napi számlálást és az alapcsomagot (az általad bekapcsolt részletes számokat nem)</td><td>nincs automatikus ellenőrzés; a kézi frissítés egyenesen a GitHubra megy</td></tr>
+      <tr><td><code>CALLGRAPH_STATS=0</code></td><td>minden csomagot és a helyi statisztikát; a napi számlálás megy tovább, <code>c</code> nélkül</td><td>nem változik</td></tr>
+      <tr><td><code>CI</code> beállítva</td><td>minden csomagot; a napi számlálás <code>v</code>, <code>p</code>, <code>ci=1</code>-re szűkül</td><td>nem a mi szerverünkön át</td></tr>
+    </tbody>
+  </table></div>
+  <ul> <li>A <code>CALLGRAPH_COUNT=1</code> a <code>DO_NOT_TRACK</code> ellenére visszahozza a napi számlálást (és a frissítés-ellenőrzést a mi szerverünkön át). A csomagot nem hozza vissza.</li> <li>A környezeti változót a callgraph folyamatának látnia kell. MCP-szervernél az MCP-kliensed beállításában add meg.</li> <li>Ha több telepítésed van (például skill-telepítés és MCPB-csomag), a teljes felhasználói fiókodra beállított <code>DO_NOT_TRACK=1</code> fedi le őket a legbiztosabban.</li> <li>A <code>telemetry reset</code> visszaállítja az alapállapotot, és a küldés attól a naptól indul újra: a <code>telemetry off</code>-fal kikapcsolt időszak napjai soha nem mennek el. Ha csak egy környezeti kapcsolót veszel ki (például a <code>DO_NOT_TRACK</code>-ot), a következő csomagban a beállítás idejének lezárt napjai (legfeljebb 7) is benne lehetnek, mert a helyi számlálás közben folytatódik; ha helyi számlálást sem szeretnél, állítsd be a <code>CALLGRAPH_STATS=0</code>-t is.</li> </ul>
+</section>
+
+<section id="see" aria-labelledby="h-see">
+  <h2 id="h-see">Hogyan nézheted meg</h2>
+  <ul> <li>A <code>callgraph telemetry preview</code> kiírja az elküldésre váró csomagot (vagy hogy miért nem menne semmi), és a napi számlálás pontos kérését. Semmit nem küld el.</li> <li>A <code>callgraph telemetry status</code> mutatja a szintet, a tájékoztatás napját, az utolsó beküldött napot, és hogy a számlálás és a csomag be van-e kapcsolva.</li> <li>A <code>callgraph telemetry notice</code> újra kiírja a tájékoztatást.</li> </ul>
+</section>
+
+<section id="local" aria-labelledby="h-local">
+  <h2 id="h-local">Ami a gépeden marad</h2>
+  <p>A callgraph helyi használati számokat vezet: melyik parancs hányszor futott, hibák, futási idő, kimenet-méret, használt kapcsolók, melyik parancs után melyik jött, valamint a célfájlok nyelve és méretsávja. Útvonal, név, keresőkifejezés és hibaszöveg nincs bennük.</p>
+  <ul> <li>Hol: <code>~/.claude/skills/callgraph/stats/</code>; MCPB-csomagnál a saját <code>stats/</code> mappája; kézzel elhelyezett binárisnál a platform felhasználói adatmappája.</li> <li>Meddig: kb. 90 napig. A hívásonkénti napló (<code>callgraph stats --events</code>) 14 napig marad meg, és soha nem megy el.</li> <li>Megnézni: <code>callgraph stats</code>. Kikapcsolni: <code>CALLGRAPH_STATS=0</code>.</li> <li>Törölni: a <code>callgraph stats --clear</code> törli a helyi számokat és a hívásonkénti naplót. A telemetria-beállításod megmarad. Az így törölt napok már nem küldhetők el.</li> <li>Nem számolódnak: maguk a <code>callgraph telemetry …</code> és a <code>callgraph stats</code> hívások.</li> </ul>
+  <p>Ettől külön a hibanapló (<code>errors.jsonl</code>) és a visszajelzéseid (<code>feedback.jsonl</code>) helyi fájlok. Egy hibabejegyzés tartalmazhatja a sikertelen parancs részleteit, például egy útvonalat. A callgraph nem tölti fel őket.</p>
+</section>
+
+<section id="retention" aria-labelledby="h-retention">
+  <h2 id="h-retention">Meddig őrzi a szerver</h2>
+  <ul> <li>A szerver nem tárol azonosítót, és IP-címet sem, egyetlen kivétellel: ha egy kliens a szokásos használatnál sokkal több kérést küld, a webszerver hibanaplója kb. egy hétig megőrzi annak a kliensnek a címét.</li> <li>A napi számlálás kéréseit csak megszámolja: naponta egy szám a verzió, a platform és a fenti sávok minden együttesére. Ezek a napi összegek időkorlát nélkül megmaradnak.</li> <li>A véletlen <code>batch</code> számot 10 nap után olyan számra cseréli, amely nem köthető vissza.</li> <li>A statisztikai csomagok napi sorait 90 napig őrzi, utána csak havi összesítők maradnak.</li> </ul>
+</section>
+
+<section id="limits" aria-labelledby="h-limits">
+  <h2 id="h-limits">Ennek a korlátai</h2>
+  <p>Nincs azonosító, és az értékek durvák. A callgraphnak viszont kevés felhasználója van, ezért egy tárolt sor akár egyetlen telepítés egy napját is leírhatja. Az is következik ebből, hogy egy adott ember sorait nem lehet azonosító alapján kikeresni, mert nincs ilyen.</p>
+</section>
+
+<section id="website" aria-labelledby="h-website">
+  <h2 id="h-website">Ez a weboldal</h2>
+  <p>Az eszköz és a weboldal külön dolog. A callgraph.eu csak akkor használ Google Analyticset és Google Tag Managert, ha a sütisávban elfogadod. A láblécben lévő linkkel a sáv újra megnyitható.</p>
+</section>
+
+<section id="contact" aria-labelledby="h-contact">
+  <h2 id="h-contact">Kapcsolat</h2>
+  <p>Adatkezelő: Makra Gergő, <a href="mailto:mgeri1993@gmail.com">mgeri1993@gmail.com</a>. Kérdéssel vagy kéréssel erre a címre írj.</p>
+</section>
+</main>
+
+<footer>
+  <nav class="foot" aria-label="Oldalak"><a href="/hu/">Kezdőlap</a> · <a href="/hu/mcp/">MCP</a> · <a href="/hu/php/">PHP</a> · <a href="/hu/rust/">Rust</a> · <a href="/hu/typescript/">TypeScript / Vue</a> · <a href="/hu/swift/">Swift</a> · <a href="/hu/python/">Python</a> · <a href="/hu/go/">Go</a> · <a href="/hu/locate/">locate</a> · <a href="/hu/profile/">Profil</a> · <a href="/hu/laravel/">Laravel &amp; Inertia</a> · <a href="/hu/gen/">Generátor</a> · <a href="/hu/modify/">Szerkesztés (modify)</a> · <a href="/hu/recipes/">Receptek</a> · <a href="/hu/tokens/">Tokenspórolás</a> · <a href="/hu/changelog/">Változásnapló</a> · <a href="/hu/privacy/">Adatvédelem</a></nav>
+  <div>callgraph · készítette: <a href="https://www.linkedin.com/in/gergomakra/" rel="author me">Makra Gergő</a> · MIT licenc · <a href="https://github.com/GeRiY/callgraph">GitHub</a> · <a href="https://github.com/GeRiY/callgraph/releases/latest">Kiadások</a> · <a href="/privacy/" hreflang="en" lang="en">English</a></div>
+  <div class="sub" id="privacy">Adatvédelem: a saját látogatásszámlálónk süti nélküli — az oldalmegtekintéseket napi számként rögzítjük (oldal, hivatkozó oldal, letöltés-kattintás), IP-cím és azonosító nélkül. A Google Analytics 4 (Google Ireland Ltd., adatfeldolgozó) csak akkor fut, ha elfogadod: sütit helyez el, IP-címet nem tárol, az adatokat 2 hónapig őrzi; <a href="#" data-consent>süti-beállítások</a>. A callgraph eszköz naponta egyszer névtelen használati statisztikát küld (azonosító nélkül; kikapcsolás: <code>callgraph telemetry off</code> vagy DO_NOT_TRACK=1): <a href="/hu/privacy/">mi megy el</a>. Adatkezelő: Makra Gergő, mgeri1993@gmail.com.</div>
+</footer>
+</div>
+<script>
+// nyelv-menü: kívül kattintásra / Escape-re bezárul (JS nélkül is működik)
+document.addEventListener('click', function (e) {
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { d.open = false; d.querySelector('summary').focus(); });
+});
+</script>
+<script>
+(function(){try{var u="https://telemetry.callgraph.eu/hit",r="";
+try{var h=new URL(document.referrer).hostname;if(h&&h.indexOf("callgraph.eu")<0)r=h.toLowerCase()}catch(e){}
+try{var q=new URLSearchParams(location.search),t=q.get("ref")||q.get("utm_source");if(t)r=t.toLowerCase().replace(/[^a-z0-9.-]/g,"").slice(0,64)}catch(e){}
+function s(e){var d=JSON.stringify({p:location.pathname.toLowerCase().slice(0,80),r:r,e:e});
+if(navigator.sendBeacon)navigator.sendBeacon(u,d);else fetch(u,{method:"POST",body:d,keepalive:true,mode:"no-cors"})}
+s("view");document.addEventListener("click",function(ev){var a=ev.target.closest&&ev.target.closest("a");
+if(a&&/github\.com\/GeRiY\/callgraph\/releases/.test(a.href))s("download")})}catch(e){}})();
+</script>
+<script>
+// másoló gomb a parancs- és konfig-blokkokon (JS nélkül a blokk ugyanúgy olvasható)
+if (navigator.clipboard) document.querySelectorAll('pre.code:not(.out)').forEach(function (pre) {
+  var wrap = document.createElement('div'); wrap.className = 'copywrap';
+  pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+  var b = document.createElement('button'); b.type = 'button'; b.className = 'copy';
+  b.textContent = "M\u00e1sol\u00e1s"; b.setAttribute('aria-label', "K\u00f3d m\u00e1sol\u00e1sa a v\u00e1g\u00f3lapra"); wrap.appendChild(b);
+  b.addEventListener('click', function () {
+    navigator.clipboard.writeText(pre.innerText.replace(/\n$/, '')).then(function () {
+      b.textContent = "M\u00e1solva"; setTimeout(function () { b.textContent = "M\u00e1sol\u00e1s"; }, 1600);
+    });
+  });
+});
+</script>
+<script src="/assets/consent.js" defer></script>
+</body>
+</html>

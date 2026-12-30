@@ -118,3 +118,7 @@ border-radius:14px;box-shadow:0 14px 44px rgba(0,0,0,.28);display:flex;gap:14px;
 .consent button{font:inherit;cursor:pointer;border-radius:10px}
 .consent-yes{padding:11px 22px;font-weight:600;border:0;background:linear-gradient(135deg,var(--primary),var(--primary-2));color:var(--primary-fg)}
 .consent-no{padding:11px 10px;border:0;background:transparent;color:inherit;text-decoration:underline;opacity:.85}
+
+/* wide reference tables (privacy): field names stay whole, the table scrolls sideways on narrow screens */
+.tablewrap.wide table{min-width:600px}
+.tablewrap.wide td:first-child code{white-space:nowrap;word-break:normal}

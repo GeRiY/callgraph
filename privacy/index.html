@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privacy: what callgraph sends — callgraph</title>
+<meta name="description" content="What callgraph sends, what stays on your computer, how to see it and how to turn it off.">
+<link rel="canonical" href="https://callgraph.eu/privacy/">
+<link rel="alternate" hreflang="en" href="https://callgraph.eu/privacy/">
+<link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/privacy/">
+<link rel="alternate" hreflang="x-default" href="https://callgraph.eu/privacy/">
+<meta name="author" content="Gergő Makra">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#0c152a">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css">
+<script>document.documentElement.className += ' js';</script>
+<link rel="alternate" type="text/markdown" href="/privacy/index.md" title="Markdown version of this page">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="callgraph">
+<meta property="og:title" content="Privacy: what callgraph sends — callgraph">
+<meta property="og:description" content="What callgraph sends, what stays on your computer, how to see it and how to turn it off.">
+<meta property="og:url" content="https://callgraph.eu/privacy/">
+<meta property="og:image" content="https://callgraph.eu/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="callgraph terminal output: class outline with line ranges and categorized calls">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="hu_HU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Privacy: what callgraph sends — callgraph">
+<meta name="twitter:description" content="What callgraph sends, what stays on your computer, how to see it and how to turn it off.">
+<meta name="twitter:image" content="https://callgraph.eu/assets/og-image.png">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://callgraph.eu/"}, {"@type": "ListItem", "position": 2, "name": "Privacy", "item": "https://callgraph.eu/privacy/"}]}
+</script>
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "WebPage", "name": "Privacy", "description": "What callgraph sends, what stays on your computer, how to see it and how to turn it off.", "url": "https://callgraph.eu/privacy/", "inLanguage": "en", "dateModified": "2026-12-30"}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="/"><img src="/assets/favicon.svg" alt="" width="32" height="32">callgraph</a>
+  <nav class="links" aria-label="Main">
+    <details class="menu"><summary>Usage</summary><div class="menu-list"><a href="/#usage">All commands</a><a href="/locate/">locate</a><a href="/profile/">Profile</a><a href="/laravel/">Laravel &amp; Inertia</a><a href="/gen/">Generator</a><a href="/modify/">Edit (modify)</a><a href="/tokens/">Save tokens</a></div></details>
+    <details class="menu"><summary>Languages</summary><div class="menu-list"><a href="/php/">PHP</a><a href="/rust/">Rust</a><a href="/typescript/">TS / Vue</a><a href="/swift/">Swift</a><a href="/python/">Python</a><a href="/go/">Go</a><a href="/#languages">All languages</a></div></details>
+    <a href="/mcp/">MCP</a>
+    <a href="/recipes/">Recipes</a>
+    <a href="/changelog/">Changelog</a>
+    <a href="https://github.com/GeRiY/callgraph">GitHub</a>
+    <a class="lang" href="/hu/privacy/" hreflang="hu" lang="hu">Magyar</a>
+  </nav>
+</header>
+<main id="main">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">Privacy</li></ol></nav>
+<section class="hero page" aria-labelledby="title">
+  <div>
+    <h1 id="title">Privacy</h1>
+    <p class="lead">callgraph sends two things, each at most once a day: a small <b>daily count</b> and a <b>statistics packet</b> made of ranges computed on your machine. Never your code, names, paths or search terms, and no identifier.<br>Turn both off: <code>callgraph telemetry off</code> (or <code>DO_NOT_TRACK=1</code>). See what would be sent: <code>callgraph telemetry preview</code>.</p>
+    <p>In a skill install, run these as <code>bash ~/.claude/skills/callgraph/callgraph.sh telemetry …</code>.</p>
+  </div>
+</section>
+
+<section id="notice" aria-labelledby="h-notice">
+  <h2 id="h-notice">The notice</h2>
+  <p>This is the text shown in your terminal:</p>
+<pre class="code out"><code>callgraph sends anonymous usage statistics once a day: version, platform,
+which commands and options ran, and how well the results worked (rates and
+ranges computed on your machine). Never code, names, paths or search terms.
+A daily count (version, platform, activity ranges) is sent as well.
+Turn off: callgraph telemetry off  (or DO_NOT_TRACK=1)
+See exactly what is sent: callgraph telemetry preview
+Details: https://callgraph.eu/privacy</code></pre>
+</section>
+
+<section id="start" aria-labelledby="h-start">
+  <h2 id="h-start">When sending starts</h2>
+  <ul> <li><b>Daily count:</b> on the first real use of a day (a command or an MCP tool call). It does not wait for the notice.</li> <li><b>Statistics packet:</b> only after the notice has been written to a real terminal (by the installer, <code>setup</code> or after a command). The first packet can go the next day. The MCP server, hooks, pipes and CI never show the notice.</li> <li><b>Machines used only by an agent:</b> if the notice was never shown on a terminal, only the daily count is sent.</li> </ul>
+</section>
+
+<section id="daily-count" aria-labelledby="h-daily-count">
+  <h2 id="h-daily-count">The daily count</h2>
+  <p>One request to <code>https://check.callgraph.eu/v1/check</code>, with these values in the address:</p>
+  <div class="tablewrap wide"><table>
+    <thead><tr><th scope="col">field</th><th scope="col">meaning</th><th scope="col">possible values</th></tr></thead>
+    <tbody>
+      <tr><td><code>v</code></td><td>callgraph version</td><td>e.g. <code>1.9.2</code></td></tr>
+      <tr><td><code>p</code></td><td>operating system and architecture</td><td><code>darwin-arm64</code>, <code>darwin-x86_64</code>, <code>linux-x86_64</code>, <code>linux-aarch64</code>, <code>windows-x86_64</code></td></tr>
+      <tr><td><code>via</code></td><td>how it was used</td><td><code>cli</code>, <code>mcp</code></td></tr>
+      <tr><td><code>n</code></td><td>first use of this install</td><td><code>0</code>, <code>1</code></td></tr>
+      <tr><td><code>w</code></td><td>first use this week</td><td><code>0</code>, <code>1</code></td></tr>
+      <tr><td><code>m</code></td><td>first use this month</td><td><code>0</code>, <code>1</code></td></tr>
+      <tr><td><code>inst</code></td><td>kind of install</td><td><code>skill</code>, <code>mcpb</code>, <code>manual</code></td></tr>
+      <tr><td><code>age</code></td><td>days since first use</td><td><code>0</code>, <code>1-7</code>, <code>8-30</code>, <code>31-90</code>, <code>90+</code>, <code>old</code> (installed before this was recorded)</td></tr>
+      <tr><td><code>d7</code></td><td>on how many of the previous 7 days it was used</td><td><code>0</code> to <code>7</code></td></tr>
+      <tr><td><code>d30</code></td><td>the same for the previous 30 days, as a range</td><td><code>0</code>, <code>1</code>, <code>2-5</code>, <code>6-15</code>, <code>16-30</code></td></tr>
+      <tr><td><code>c</code></td><td>calls on the previous day you used it</td><td><code>0</code>, <code>1-10</code>, <code>11-50</code>, <code>51-200</code>, <code>200+</code> (left out if local stats are off)</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>n</code>, <code>w</code>, <code>m</code>, <code>age</code>, <code>d7</code> and <code>d30</code> come from a small date file on your computer.</p>
+  <p>In CI (the <code>CI</code> variable is set) the request holds only <code>v</code>, <code>p</code> and <code>ci=1</code>.</p>
+</section>
+
+<section id="packet" aria-labelledby="h-packet">
+  <h2 id="h-packet">The statistics packet</h2>
+  <p>Sent in the background to <code>https://telemetry.callgraph.eu/v1</code>. It holds a format version (<code>schema</code>), the callgraph version, the platform, and up to the last 7 finished days, none earlier than the day you saw the notice. That day is included in full. Calls from the command line and from the MCP server are counted together.</p>
+  <p>Each day holds:</p>
+  <div class="tablewrap wide"><table>
+    <thead><tr><th scope="col">field</th><th scope="col">meaning</th><th scope="col">possible values</th></tr></thead>
+    <tbody>
+      <tr><td><code>day</code></td><td>the date (UTC)</td><td><code>YYYY-MM-DD</code></td></tr>
+      <tr><td><code>batch</code></td><td>a new random number for every day, used to drop duplicates</td><td>UUID-like text</td></tr>
+      <tr><td><code>commands.&lt;kind&gt;.calls</code></td><td>number of calls</td><td><code>1-10</code>, <code>11-50</code>, <code>51-200</code>, <code>200p</code> (over 200)</td></tr>
+      <tr><td><code>commands.&lt;kind&gt;.err</code></td><td>share of calls that failed</td><td><code>0</code>, <code>lt5</code>, <code>5-20</code>, <code>20-50</code>, <code>50p</code> (percent; <code>lt5</code> = under 5, <code>50p</code> = 50 or more)</td></tr>
+      <tr><td><code>commands.&lt;kind&gt;.empty</code></td><td>share of successful calls with no result (only for commands that search)</td><td>as <code>err</code></td></tr>
+      <tr><td><code>commands.&lt;kind&gt;.lat</code></td><td>median run time</td><td><code>lt50ms</code>, <code>50-200ms</code>, <code>200ms-1s</code>, <code>1-5s</code>, <code>5sp</code> (5 s or more)</td></tr>
+      <tr><td><code>commands.&lt;kind&gt;.size</code></td><td>median output size in characters</td><td><code>lt1k</code>, <code>1-4k</code>, <code>4-16k</code>, <code>16kp</code> (16,000 or more)</td></tr>
+      <tr><td><code>opts.&lt;kind&gt;.&lt;option&gt;</code></td><td>calls that used an option, at most 60 per day</td><td>as <code>calls</code></td></tr>
+      <tr><td><code>quality.used</code></td><td>share of calls whose target file or symbol was in the previous output</td><td>as <code>err</code></td></tr>
+      <tr><td><code>quality.reask</code></td><td>share of calls that repeated the same command without using its output</td><td>as <code>err</code></td></tr>
+      <tr><td><code>quality.rank</code></td><td>typical position of the result the next call used</td><td><code>1</code>, <code>2-3</code>, <code>4-10</code>, <code>10p</code> (below 10th), <code>none</code></td></tr>
+      <tr><td><code>quality.session</code></td><td>median number of calls in a session</td><td><code>1</code>, <code>2-5</code>, <code>6-20</code>, <code>20p</code> (over 20)</td></tr>
+      <tr><td><code>order.&lt;previous&gt;&gt;&lt;next&gt;</code></td><td>the 20 most frequent "this command, then that one" pairs</td><td>as <code>calls</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>A field with nothing to report is left out.</p>
+  <p><b>Command kinds</b> (<code>&lt;kind&gt;</code>, <code>&lt;previous&gt;</code>, <code>&lt;next&gt;</code>) come from a fixed list: <code>show</code>, <code>outline</code>, <code>method_body</code>, <code>find_callers</code>, <code>search</code>, <code>framework_view</code>, <code>locate</code>, <code>profile</code>, <code>project_profile</code>, <code>refresh</code>, <code>callers</code>, <code>notes</code>, <code>guide</code>, <code>projects</code>, <code>next</code>, <code>package_usage</code>, <code>deps</code>, <code>generate</code>, <code>undo</code>, <code>modify</code>, <code>rename</code>, <code>hook</code>, <code>help</code>, <code>setup</code>, <code>analyze</code>, <code>other</code>.</p>
+  <p><b>Option names</b> also come from a fixed list, and only the name is recorded, never the value: <code>after</code>, <code>all</code>, <code>allow</code>, <code>at</code>, <code>auto-update</code>, <code>before</code>, <code>body</code>, <code>budget</code>, <code>by-layer</code>, <code>cache</code>, <code>calls</code>, <code>category</code>, <code>check</code>, <code>client</code>, <code>compact</code>, <code>const</code>, <code>days</code>, <code>def</code>, <code>depth</code>, <code>deps</code>, <code>dev</code>, <code>diff</code>, <code>doc</code>, <code>dry</code>, <code>dry-run</code>, <code>effects</code>, <code>events</code>, <code>expect</code>, <code>force</code>, <code>format</code>, <code>from</code>, <code>full</code>, <code>generate</code>, <code>grep</code>, <code>guess</code>, <code>in</code>, <code>into</code>, <code>json</code>, <code>keep-table</code>, <code>lang</code>, <code>layer</code>, <code>layers</code>, <code>limit</code>, <code>lines</code>, <code>method</code>, <code>next</code>, <code>no-cache</code>, <code>no-cochange</code>, <code>no-gitignore</code>, <code>no-imports</code>, <code>notes</code>, <code>open</code>, <code>packages</code>, <code>pin</code>, <code>project</code>, <code>raw</code>, <code>replace</code>, <code>signatures</code>, <code>staged</code>, <code>strict</code>, <code>strings</code>, <code>tests</code>, <code>to</code>, <code>uninstall</code>, <code>upsert</code>, <code>user</code>, <code>uses</code>, <code>with-vendor</code>, <code>write</code>, <code>yes</code>.</p>
+  <h3>Example</h3>
+  <p>A packet for one day with a handful of calls (<code>batch</code> is a made-up value):</p>
+<pre class="code out"><code>{
+  "schema": 3,
+  "version": "1.9.2",
+  "platform": "linux-x86_64",
+  "days": [
+    {
+      "day": "2026-11-09",
+      "batch": "3f2b8c1e-9a47-4d2a-b6e0-5c1d7e8f9a0b",
+      "commands": {
+        "outline": { "calls": "1-10", "err": "0", "empty": "0", "lat": "50-200ms", "size": "1-4k" },
+        "method_body": { "calls": "1-10", "err": "0", "lat": "200ms-1s", "size": "4-16k" },
+        "search": { "calls": "1-10", "err": "50p", "empty": "50p", "lat": "1-5s", "size": "lt1k" },
+        "locate": { "calls": "1-10", "err": "0", "empty": "50p", "lat": "lt50ms", "size": "lt1k" }
+      },
+      "opts": { "locate.all": "1-10", "outline.full": "1-10", "search.strings": "1-10" },
+      "quality": { "used": "20-50", "rank": "1", "reask": "5-20", "session": "2-5" },
+      "order": {
+        "locate&gt;outline": "1-10",
+        "method_body&gt;search": "1-10",
+        "outline&gt;method_body": "1-10",
+        "search&gt;search": "1-10"
+      }
+    }
+  ]
+}</code></pre>
+  <h3>Detailed counts (only if you turn them on)</h3>
+  <p><code>telemetry on</code> asks for a y/N confirmation in a terminal. It then sends, <b>instead of</b> the packet above, more detailed numbers for the finished days (up to 7):</p>
+  <ul> <li>per command: exact numbers of calls, split by command line / MCP / hook; errors by type; run-time and output-size distributions; shortened outputs;</li> <li>the position of the file opened after <code>locate</code>, and how often suggested next steps were shown and used;</li> <li>the language (from a fixed list) and size range of target files;</li> <li>which command followed which, with time-gap ranges and whether it concerned the same file, folder or project, or something from the previous output;</li> <li>number of sessions, with ranges for their length, duration and repetition.</li> </ul>
+  <p>It still holds no code, names, paths or search terms. If you turned this on earlier, it stays on.</p>
+</section>
+
+<section id="never" aria-labelledby="h-never">
+  <h2 id="h-never">What is never sent</h2>
+  <p>Code, file names, paths, class or method names, search terms, option values, project names, repository URLs, git user, hostname, e-mail address, environment variable values, error message texts. Not in hashed form either. There is no user, machine or install identifier.</p>
+  <p>As with any web request, the server sees your IP address while handling it. It does not store it, with one exception: if a client sends far more requests than normal use ever does, the web server's error log records that client's address for about a week.</p>
+</section>
+
+<section id="updates" aria-labelledby="h-updates">
+  <h2 id="h-updates">Update checks</h2>
+  <p>callgraph also checks for new releases. Unless switched off (see below), the check and the download go through <code>https://update.callgraph.eu</code>, which redirects to GitHub. The request carries the version and platform (a download: the release, and whether it is an install or an update). If that server fails, callgraph goes straight to GitHub.</p>
+</section>
+
+<section id="off" aria-labelledby="h-off">
+  <h2 id="h-off">How to turn it off</h2>
+  <p><code>telemetry off</code> is the simplest: it stops the daily count and both kinds of packet, and update checks then go straight to GitHub. It is saved for the install you run it in.</p>
+  <div class="tablewrap wide"><table>
+    <thead><tr><th scope="col">switch</th><th scope="col">what it stops</th><th scope="col">update checks</th></tr></thead>
+    <tbody>
+      <tr><td><code>callgraph telemetry off</code></td><td>daily count and all packets</td><td>straight to GitHub</td></tr>
+      <tr><td><code>DO_NOT_TRACK=1</code></td><td>daily count and all packets</td><td>straight to GitHub</td></tr>
+      <tr><td><code>CALLGRAPH_TELEMETRY=0</code></td><td>daily count and all packets</td><td>straight to GitHub</td></tr>
+      <tr><td><code>CALLGRAPH_COUNT=0</code></td><td>daily count and the default packet (not the detailed counts you turned on)</td><td>straight to GitHub</td></tr>
+      <tr><td><code>CALLGRAPH_UPDATE_CHECK=0</code></td><td>daily count and the default packet (not the detailed counts you turned on)</td><td>no automatic checks; a manual update goes straight to GitHub</td></tr>
+      <tr><td><code>CALLGRAPH_STATS=0</code></td><td>all packets and local stats; the daily count continues, without <code>c</code></td><td>unchanged</td></tr>
+      <tr><td><code>CI</code> set</td><td>all packets; the daily count shrinks to <code>v</code>, <code>p</code>, <code>ci=1</code></td><td>not through our server</td></tr>
+    </tbody>
+  </table></div>
+  <ul> <li><code>CALLGRAPH_COUNT=1</code> brings back the daily count (and update checks through our server) despite <code>DO_NOT_TRACK</code>. It does not bring back the packet.</li> <li>An environment variable has to be visible to the callgraph process. For the MCP server, set it in your MCP client's configuration.</li> <li>If you have several installs (for example a skill install and an MCPB bundle), <code>DO_NOT_TRACK=1</code> set for your whole user account is the surest way to cover all of them.</li> <li><code>telemetry reset</code> returns to the default, and sending then starts again from that day: days recorded while it was turned off with <code>telemetry off</code> are never sent. If you only remove an environment switch such as <code>DO_NOT_TRACK</code>, the next packet can include finished days (up to 7) from the time it was set, because local counting continues; set <code>CALLGRAPH_STATS=0</code> as well if you want no local counts at all.</li> </ul>
+</section>
+
+<section id="see" aria-labelledby="h-see">
+  <h2 id="h-see">How to see it</h2>
+  <ul> <li><code>callgraph telemetry preview</code> prints the packet that is waiting to be sent, or why nothing would be, and the exact daily-count request. It sends nothing.</li> <li><code>callgraph telemetry status</code> shows the level, the day the notice was shown, the last day sent, and whether the count and the packet are on.</li> <li><code>callgraph telemetry notice</code> prints the notice again.</li> </ul>
+</section>
+
+<section id="local" aria-labelledby="h-local">
+  <h2 id="h-local">What stays on your computer</h2>
+  <p>callgraph keeps local usage counts: how often each command ran, errors, run time, output size, options used, which command followed which, and the language and size range of target files. They hold no paths, names, search terms or error texts.</p>
+  <ul> <li>Where: <code>~/.claude/skills/callgraph/stats/</code>; an MCPB bundle uses its own <code>stats/</code>; a hand-placed binary uses your platform's user data folder.</li> <li>How long: about 90 days. The per-call log (<code>callgraph stats --events</code>) is kept for 14 days and is never sent.</li> <li>See it: <code>callgraph stats</code>. Turn it off: <code>CALLGRAPH_STATS=0</code>.</li> <li>Delete it: <code>callgraph stats --clear</code> removes the local counts and the per-call log. Your telemetry setting is kept. Days deleted this way can no longer be sent.</li> <li>Not counted: <code>callgraph telemetry …</code> and <code>callgraph stats</code> calls themselves.</li> </ul>
+  <p>Separately, the error log (<code>errors.jsonl</code>) and your feedback notes (<code>feedback.jsonl</code>) are local files. An error entry can contain details of the failed command, such as a path. callgraph does not upload them.</p>
+</section>
+
+<section id="retention" aria-labelledby="h-retention">
+  <h2 id="h-retention">How long the server keeps it</h2>
+  <ul> <li>The server stores no identifier, and no IP address apart from the error-log exception above (clients far over the request limit, about a week).</li> <li>Daily-count requests are only counted: one number per day for each combination of version, platform and the ranges above. These daily totals are kept without a time limit.</li> <li>The random <code>batch</code> number is replaced after 10 days with a number that cannot be linked back.</li> <li>The daily rows of the statistics packets are kept for 90 days, then only monthly totals.</li> </ul>
+</section>
+
+<section id="limits" aria-labelledby="h-limits">
+  <h2 id="h-limits">Limits of this</h2>
+  <p>There is no identifier and the values are coarse. But callgraph has few users, so a single stored row may describe one install's day. It also means that a particular person's rows cannot be picked out by an ID, because there is none.</p>
+</section>
+
+<section id="website" aria-labelledby="h-website">
+  <h2 id="h-website">This website</h2>
+  <p>The tool and the website are separate. callgraph.eu uses Google Analytics and Google Tag Manager only if you accept it in the cookie banner. The link in the footer reopens the banner.</p>
+</section>
+
+<section id="contact" aria-labelledby="h-contact">
+  <h2 id="h-contact">Contact</h2>
+  <p>Controller: Makra Gergő, <a href="mailto:mgeri1993@gmail.com">mgeri1993@gmail.com</a>. Write to this address with questions or requests.</p>
+</section>
+</main>
+
+<footer>
+  <nav class="foot" aria-label="Pages"><a href="/">Home</a> · <a href="/mcp/">MCP</a> · <a href="/php/">PHP</a> · <a href="/rust/">Rust</a> · <a href="/typescript/">TypeScript / Vue</a> · <a href="/swift/">Swift</a> · <a href="/python/">Python</a> · <a href="/go/">Go</a> · <a href="/locate/">locate</a> · <a href="/profile/">Profile</a> · <a href="/laravel/">Laravel &amp; Inertia</a> · <a href="/gen/">Generator</a> · <a href="/modify/">Edit (modify)</a> · <a href="/recipes/">Recipes</a> · <a href="/tokens/">Save tokens</a> · <a href="/changelog/">Changelog</a> · <a href="/privacy/">Privacy</a></nav>
+  <div>callgraph · made by <a href="https://www.linkedin.com/in/gergomakra/" rel="author me">Gergő Makra</a> · MIT license · <a href="https://github.com/GeRiY/callgraph">GitHub</a> · <a href="https://github.com/GeRiY/callgraph/releases/latest">Releases</a> · <a href="/hu/privacy/" hreflang="hu" lang="hu">Magyar</a></div>
+  <div class="sub" id="privacy">Privacy: our own page counter uses no cookies — page views are counted per day (page, referring site, download clicks), no IP address, no identifiers. Google Analytics 4 (Google Ireland Ltd., data processor) runs only if you accept it: it sets cookies, IP addresses are not stored, data is kept for 2 months; <a href="#" data-consent>cookie settings</a>. The callgraph tool sends anonymous usage statistics once a day (no ID; off: <code>callgraph telemetry off</code> or DO_NOT_TRACK=1): <a href="/privacy/">what is sent</a>. Controller: Makra Gergő, mgeri1993@gmail.com.</div>
+</footer>
+</div>
+<script>
+// nyelv-menü: kívül kattintásra / Escape-re bezárul (JS nélkül is működik)
+document.addEventListener('click', function (e) {
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.menu[open]').forEach(function (d) { d.open = false; d.querySelector('summary').focus(); });
+});
+</script>
+<script>
+(function(){try{var u="https://telemetry.callgraph.eu/hit",r="";
+try{var h=new URL(document.referrer).hostname;if(h&&h.indexOf("callgraph.eu")<0)r=h.toLowerCase()}catch(e){}
+try{var q=new URLSearchParams(location.search),t=q.get("ref")||q.get("utm_source");if(t)r=t.toLowerCase().replace(/[^a-z0-9.-]/g,"").slice(0,64)}catch(e){}
+function s(e){var d=JSON.stringify({p:location.pathname.toLowerCase().slice(0,80),r:r,e:e});
+if(navigator.sendBeacon)navigator.sendBeacon(u,d);else fetch(u,{method:"POST",body:d,keepalive:true,mode:"no-cors"})}
+s("view");document.addEventListener("click",function(ev){var a=ev.target.closest&&ev.target.closest("a");
+if(a&&/github\.com\/GeRiY\/callgraph\/releases/.test(a.href))s("download")})}catch(e){}})();
+</script>
+<script>
+// másoló gomb a parancs- és konfig-blokkokon (JS nélkül a blokk ugyanúgy olvasható)
+if (navigator.clipboard) document.querySelectorAll('pre.code:not(.out)').forEach(function (pre) {
+  var wrap = document.createElement('div'); wrap.className = 'copywrap';
+  pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+  var b = document.createElement('button'); b.type = 'button'; b.className = 'copy';
+  b.textContent = "Copy"; b.setAttribute('aria-label', "Copy code to clipboard"); wrap.appendChild(b);
+  b.addEventListener('click', function () {
+    navigator.clipboard.writeText(pre.innerText.replace(/\n$/, '')).then(function () {
+      b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1600);
+    });
+  });
+});
+</script>
+<script src="/assets/consent.js" defer></script>
+</body>
+</html>

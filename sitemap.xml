@@ -320,4 +320,20 @@
     <lastmod>2026-12-17</lastmod>
     <priority>0.6</priority>
   </url>
+  <url>
+    <loc>https://callgraph.eu/privacy/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/privacy/"/>
+    <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/privacy/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/privacy/"/>
+    <lastmod>2026-12-30</lastmod>
+    <priority>0.5</priority>
+  </url>
+  <url>
+    <loc>https://callgraph.eu/hu/privacy/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://callgraph.eu/privacy/"/>
+    <xhtml:link rel="alternate" hreflang="hu" href="https://callgraph.eu/hu/privacy/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://callgraph.eu/privacy/"/>
+    <lastmod>2026-12-30</lastmod>
+    <priority>0.4</priority>
+  </url>
 </urlset>
