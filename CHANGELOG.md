@@ -90,14 +90,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   count below is sent.
 - **How to turn it off:** `callgraph telemetry off` (`callgraph.sh telemetry off` in a skill install; it now also
   stops the daily count, and update checks then go straight to GitHub instead of through callgraph's counting update
-  server; an earlier "Never" does the same), `DO_NOT_TRACK=1` or `CALLGRAPH_TELEMETRY=0`. `CALLGRAPH_COUNT=0` and
-  `CALLGRAPH_UPDATE_CHECK=0` stop the daily count and the default packet, `CALLGRAPH_STATS=0` stops the packet.
-  `telemetry preview` shows exactly what would be sent, `telemetry status` the current state, `telemetry notice`
-  prints the notice, and `telemetry reset` now returns to this default.
+  server; an earlier "Never" does the same), `DO_NOT_TRACK=1` or `CALLGRAPH_TELEMETRY=0`. `CALLGRAPH_COUNT=0` stops
+  the daily count and the default packet, `CALLGRAPH_STATS=0` stops the packet. `CALLGRAPH_UPDATE_CHECK=0` turns off
+  all network access, now including the detailed counts you turned on with `telemetry on`. `telemetry preview` shows
+  exactly what would be sent (before the notice is shown, or with no finished day waiting, what the packet would look
+  like), `telemetry status` the current state, `telemetry notice` prints the notice, and `telemetry reset` now returns
+  to this default.
 - **The installer and `self-update` no longer ask Yes / Not now / Never:** the installer shows the notice instead. An
   earlier "Never" or `telemetry off` stays off; "Not now" does not count as a no. `telemetry on` still exists for the
-  older, more detailed counts, which are sent instead of the default packet; if you had turned it on, nothing changes
-  for you.
+  older, more detailed counts, which are sent instead of the default packet; if you had turned it on, it stays on.
 - **The anonymous daily count comes from every kind of install and says a little more:** skill, MCPB bundle and
   hand-placed binary all send it, on the first use of the day, now with the install kind, ranges for the install's age
   and the previous active day's number of calls, on how many of the last 7 days it was used, and a range for the last
@@ -106,6 +107,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **Local usage counts are also kept for MCPB bundles and hand-placed binaries:** in the bundle's own `stats/` folder,
   or in the platform's user data folder for a binary. In every install they now also record empty results, option names
   (never values), output size and the position of the result the next call used. `CALLGRAPH_STATS=0` turns them off.
+- **Telemetry messages say what happens and why:** `telemetry status` shows where the daily count goes and when it
+  was last sent, `telemetry off` lists what stops, and `telemetry notice` or a manual `telemetry send` say when and why
+  nothing counted or went out. `help telemetry` describes both things sent and every off switch, and `stats` with
+  recording off shows the real data folder and the one reason. Messages use the command name of your install
+  (`callgraph.sh` or `callgraph`).
 - **`impact` output is shorter and less noisy:** tests are grouped by file; name-only guesses are left out of the
   suggested test command, and those on generic names (`setUp`, `up`, `handle`…) are only counted; a component is
   linked to its own spec file and a test class's `setUp` to the tests of that class only; closures fold into their

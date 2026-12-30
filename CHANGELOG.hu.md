@@ -97,14 +97,15 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **Így kapcsolható ki:** `callgraph telemetry off` (skill-telepítésnél `callgraph.sh telemetry off`; mostantól a napi
   számlálást is leállítja, és a frissítés-ellenőrzés ekkor a callgraph számláló frissítő szervere helyett közvetlenül
   a GitHubhoz megy; a korábbi „Soha” ugyanígy hat), `DO_NOT_TRACK=1` vagy `CALLGRAPH_TELEMETRY=0`. A
-  `CALLGRAPH_COUNT=0` és a `CALLGRAPH_UPDATE_CHECK=0` a napi számlálást és az alap csomagot állítja le, a
-  `CALLGRAPH_STATS=0` a csomagot. A `telemetry preview` pontosan megmutatja, mi menne el, a `telemetry status` az
-  aktuális állapotot, a `telemetry notice` kiírja a tájékoztatást, a `telemetry reset` pedig mostantól erre az
-  alapállapotra állít vissza.
+  `CALLGRAPH_COUNT=0` a napi számlálást és az alap csomagot állítja le, a `CALLGRAPH_STATS=0` a csomagot. A
+  `CALLGRAPH_UPDATE_CHECK=0` minden hálózati hozzáférést leállít, mostantól a `telemetry on`-nal bekapcsolt részletes
+  számokét is. A `telemetry preview` pontosan megmutatja, mi menne el (a tájékoztatás megjelenése előtt, vagy ha nincs
+  várakozó lezárt nap, azt, hogy hogyan festene a csomag), a `telemetry status` az aktuális állapotot, a
+  `telemetry notice` kiírja a tájékoztatást, a `telemetry reset` pedig mostantól erre az alapállapotra állít vissza.
 - **A telepítő és a `self-update` már nem kérdez Igen / Most nem / Soha kérdést:** a telepítő helyette a tájékoztatást
   mutatja. A korábbi „Soha” vagy `telemetry off` érvényben marad; a „Most nem” nem számít nemnek. A `telemetry on`
   továbbra is megvan a régebbi, részletesebb számokhoz, amelyek az alap csomag helyett mennek el; ha korábban
-  bekapcsoltad, számodra semmi nem változik.
+  bekapcsoltad, bekapcsolva marad.
 - **A névtelen napi számlálás minden telepítési módból elmegy, és valamivel többet mond:** a skill, az MCPB-csomag és
   a kézzel elhelyezett bináris is küldi a nap első használatakor, mostantól a telepítés módjával, a telepítés korának
   és az előző aktív nap hívásszámának sávjával, azzal, hogy az utolsó 7 napból hányon használták, és az utolsó 30 nap
@@ -114,6 +115,11 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   `stats/` mappájában, binárisnál a platform felhasználói adatmappájában. Minden telepítésnél mostantól az üres
   eredményeket, a kapcsolók nevét (értéket soha), a kimenet méretét és a következő hívás által használt eredmény
   helyét is rögzítik. A `CALLGRAPH_STATS=0` kikapcsolja őket.
+- **A telemetria üzenetei megmondják, mi történik és miért:** a `telemetry status` mutatja, hova megy a napi
+  számlálás és mikor ment el utoljára, a `telemetry off` felsorolja, mi áll le, a `telemetry notice` és a kézzel
+  futtatott `telemetry send` pedig jelzi, ha valami nem számított vagy nem ment el, és miért. A `help telemetry` leírja
+  mindkét elküldött adatot és minden kikapcsolót, a `stats` pedig kikapcsolt mérésnél a valódi adatmappát és az egyetlen
+  okot mutatja. Az üzenetek a telepítésednek megfelelő parancsnevet használják (`callgraph.sh` vagy `callgraph`).
 - **Az `impact` kimenete rövidebb és kevésbé zajos:** a teszteket fájlonként csoportosítja; a csak névegyezésen alapuló
   találgatások kimaradnak a javasolt tesztparancsból, az általános nevűek (`setUp`, `up`, `handle`…) pedig csak
   darabszámként jelennek meg; a komponens a saját spec fájljához, egy tesztosztály `setUp`-ja csak az osztály saját
