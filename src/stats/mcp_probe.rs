@@ -12,6 +12,7 @@ use super::detail::{Detail, UserError};
 use super::event::{Client, CommandKind, ErrorKind, Event, Outcome, truncated};
 use super::events::now_ms;
 use super::locate_hits::{LocateHits, ranked_files};
+use super::measure;
 use super::reuse::{OutputItems, query_symbols};
 use super::target::{Call, Target};
 use crate::skill::SkillHome;
@@ -32,6 +33,8 @@ pub(crate) struct ToolCall<'a> {
     pub(crate) invalid: bool,
     /// A hívás változata rögzített nevekből (`detail::variant`; csak helyben), ha van.
     pub(crate) variant: Option<String>,
+    /// A megadott paraméterek nevei a rögzített listából (`options.rs`).
+    pub(crate) opts: Vec<&'static str>,
 }
 
 /// A projekt-gyökér feloldása a cél megkereséséhez (DI): alias (`None` = a szerver munkakönyvtára) → gyökér.
@@ -132,6 +135,11 @@ impl McpStats {
             detail: Detail {
                 variant: call.variant.clone(),
                 user_error,
+                opts: call.opts.clone(),
+                empty: result
+                    .as_ref()
+                    .is_ok_and(|text| measure::is_empty_result(call.tool, text, "")),
+                chars,
             },
         });
         let (hit, miss) = {

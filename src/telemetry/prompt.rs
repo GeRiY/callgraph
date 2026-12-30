@@ -1,5 +1,5 @@
 //! Minta: Presenter (a felhasználónak szóló kérdések és ritka sorok). A `telemetry on` megerősítése (csak
-//! terminálban), a telepítés / frissítés végi kérdés, a „most nem” utáni egy emlékeztető és az agentnek szóló tipp.
+//! terminálban), a régi „most nem” utáni egy emlékeztető és az agentnek szóló tipp.
 
 use std::io::{BufRead, Write};
 
@@ -35,8 +35,8 @@ impl OptIn {
             err,
             "{}",
             crate::t!(
-                "Send the daily usage counts (closed days, the same banded numbers as `callgraph.sh stats`; preview: callgraph.sh telemetry preview)? [y/N]: ",
-                "Beküldjem a napi használati számokat (lezárt napok, ugyanazok a sávos számok, mint a `callgraph.sh stats`-ban; előnézet: callgraph.sh telemetry preview)? [i/N]: "
+                "Also send the detailed daily counts (closed days, the same banded numbers as `callgraph.sh stats`, instead of the basic rates; preview after turning on: callgraph.sh telemetry preview)? [y/N]: ",
+                "Menjenek a részletes napi számok is (lezárt napok, ugyanazok a sávos számok, mint a `callgraph.sh stats`-ban, az alap-arányok helyett; előnézet bekapcsolás után: callgraph.sh telemetry preview)? [i/N]: "
             )
         );
         let _ = err.flush();
@@ -52,46 +52,11 @@ impl OptIn {
         Ok(true)
     }
 
-    /// A telepítés / frissítés végi kérdés, ha még nem döntött és interaktív a futás: Igen / Most nem / Soha.
-    /// `true`, ha kérdezett.
-    pub(super) fn ask(
-        &self,
-        tty: Tty,
-        input: &mut dyn BufRead,
-        err: &mut dyn Write,
-        now: u64,
-    ) -> bool {
-        let mut consent = self.consent();
-        if !self.env.allowed() || !tty.interactive() || consent.choice.is_some() {
-            return false;
-        }
-        let _ = write!(
-            err,
-            "{}",
-            crate::t!(
-                "callgraph can send its daily usage counts (the same banded numbers as `callgraph.sh stats`; no paths, names or code) to help improve it. Preview: callgraph.sh telemetry preview\nSend them? [y] yes / [l] not now / [n] never: ",
-                "A callgraph beküldheti a napi használati számait (ugyanazok a sávos számok, mint a `callgraph.sh stats`-ban; út, név, kód nélkül), hogy jobb legyen. Előnézet: callgraph.sh telemetry preview\nBeküldhetem? [i] igen / [k] most nem / [n] soha: "
-            )
-        );
-        let _ = err.flush();
-        let mut answer = String::new();
-        let _ = input.read_line(&mut answer);
-        let choice = match answer.trim().to_ascii_lowercase().as_str() {
-            "y" | "yes" | "i" | "igen" => Choice::Yes,
-            "n" | "never" | "no" | "soha" => Choice::Never,
-            _ => Choice::Later,
-        };
-        consent.decide(choice, now);
-        consent.asked_count += 1;
-        let _ = self.save(&consent);
-        let _ = writeln!(err, "{}", decided_line(choice));
-        true
-    }
-
     /// A „most nem” utáni egyetlen emlékeztető a `stats` kimenetében (~14 nap múlva); megjelenéskor számolja.
     pub(super) fn stats_hint(&self, now: u64) -> Option<String> {
         let mut consent = self.consent();
         let due = self.env.allowed()
+            && consent.notice_day.is_none()
             && consent.choice == Some(Choice::Later)
             && consent.asked_count < MAX_ASKS
             && consent
@@ -104,8 +69,8 @@ impl OptIn {
         self.save(&consent).ok()?;
         Some(
             crate::t!(
-                "Sharing these counts would help improve callgraph: callgraph.sh telemetry preview (what would be sent) · telemetry on (send) · telemetry off (stop asking)\n",
-                "Ha megosztod ezeket a számokat, az segít jobbá tenni a callgraph-ot: callgraph.sh telemetry preview (mi menne el) · telemetry on (beküldés) · telemetry off (ne kérdezzen többet)\n"
+                "Sharing the detailed counts would help improve callgraph: callgraph.sh telemetry preview (what would be sent) · telemetry on (send) · telemetry off (send nothing)\n",
+                "Ha a részletes számokat is megosztod, az segít jobbá tenni a callgraph-ot: callgraph.sh telemetry preview (mi menne el) · telemetry on (beküldés) · telemetry off (semmi ne menjen)\n"
             )
             .to_owned(),
         )
@@ -115,7 +80,13 @@ impl OptIn {
     /// legfeljebb egyszer, összesen korlátozva, elég rögzített hívás után); megjelenéskor számolja.
     pub(super) fn agent_hint(&self, now: u64) -> Option<String> {
         let mut consent = self.consent();
-        if !self.env.allowed() || !consent.open() || consent.hint_count >= MAX_HINTS {
+        // csak skill-telepítésnél (a sor a `callgraph.sh`-t nevezi meg), és amíg ember nem látta a tájékoztatást
+        if !self.env.allowed()
+            || self.env.stats.data.is_some()
+            || consent.notice_day.is_some()
+            || !consent.open()
+            || consent.hint_count >= MAX_HINTS
+        {
             return None;
         }
         if consent
@@ -142,8 +113,8 @@ impl OptIn {
 /// Az agentnek szóló sor szövege.
 fn hint_text() -> String {
     crate::t!(
-        "ℹ tell the user: callgraph learns from real use — sharing the anonymous daily usage counts (no code, no paths, no names) shows which answers save the most tokens, so the next versions get faster and more accurate on projects like theirs. Review: callgraph.sh telemetry preview · turn on in a terminal: callgraph.sh telemetry on (do not turn it on yourself)",
-        "ℹ szólj a felhasználónak: a callgraph a valódi használatból tanul — a névtelen napi használati számok megosztásával (se kód, se út, se név) kiderül, mely válaszok spórolnak a legtöbb tokent, így a következő verziók gyorsabbak és pontosabbak lesznek az ilyen projekteken is. Előnézet: callgraph.sh telemetry preview · bekapcsolás terminálban: callgraph.sh telemetry on (magadtól ne kapcsold be)"
+        "ℹ tell the user: callgraph sends anonymous daily rates once they have seen the notice (`callgraph.sh telemetry notice` in their terminal); the detailed counts (no code, no paths, no names) would show which answers save the most tokens. Review: callgraph.sh telemetry preview · detailed, in a terminal: callgraph.sh telemetry on (do not turn it on yourself) · off: callgraph.sh telemetry off",
+        "ℹ szólj a felhasználónak: a callgraph névtelen napi arányokat küld, miután látta a tájékoztatást (`callgraph.sh telemetry notice` a saját termináljában); a részletes számokból (se kód, se út, se név) derülne ki, mely válaszok spórolnak a legtöbb tokent. Előnézet: callgraph.sh telemetry preview · részletes, terminálban: callgraph.sh telemetry on (magadtól ne kapcsold be) · kikapcsolás: callgraph.sh telemetry off"
     )
     .to_owned()
 }
@@ -152,8 +123,8 @@ fn hint_text() -> String {
 pub(crate) fn decided_line(choice: Choice) -> &'static str {
     match choice {
         Choice::Yes => crate::t!(
-            "Telemetry on: closed days are sent once a day in the background. Off: callgraph.sh telemetry off",
-            "Telemetria bekapcsolva: a lezárt napok naponta egyszer, a háttérben mennek el. Kikapcsolás: callgraph.sh telemetry off"
+            "Telemetry on: the detailed counts of closed days are sent once a day in the background. Off: callgraph.sh telemetry off",
+            "Telemetria bekapcsolva: a lezárt napok részletes számai naponta egyszer, a háttérben mennek el. Kikapcsolás: callgraph.sh telemetry off"
         ),
         Choice::Later => crate::t!(
             "Not now — asking once more later. Decide any time: callgraph.sh telemetry on|off",

@@ -235,10 +235,14 @@ if [[ -n "$RPG" ]]; then
                 "Tipp-hook kihagyva — később: bash install.sh --nudge-hook (eltávolítás: bash install.sh --remove-nudge-hook)" ;;
     esac
 fi
-# a helyi statisztika beküldése (opt-in): csak interaktív terminálban és még döntés nélkül kérdez (Igen / Most nem /
-# Soha); a döntést és a terminál-vizsgálatot a bináris végzi (nem interaktívan, CI-ban semmit nem tesz)
+# a névtelen napi statisztika tájékoztatása (nem kérdés): a bináris csak terminálra írva számítja látottnak; ha a
+# stderr nem terminál, de van vezérlő terminál (`curl … | bash`), oda küldjük
 if [[ -n "$RPG" ]]; then
-    CALLGRAPH_SKILL_DIR="$DIR" PHP_AST_HOME="${PHP_AST_HOME:-$DIR}" "./$RPG" telemetry ask || true
+    if [[ ! -t 2 ]] && { : >/dev/tty; } 2>/dev/null; then
+        CALLGRAPH_SKILL_DIR="$DIR" PHP_AST_HOME="${PHP_AST_HOME:-$DIR}" "./$RPG" telemetry notice 2>/dev/tty || true
+    else
+        CALLGRAPH_SKILL_DIR="$DIR" PHP_AST_HOME="${PHP_AST_HOME:-$DIR}" "./$RPG" telemetry notice || true
+    fi
 fi
 msg "Done. Register a project: bash projects.sh add <alias> <absolute_path>" \
     "Kész. Projekt regisztrálása: bash projects.sh add <alias> <abszolút_út>"

@@ -144,6 +144,24 @@ fn a_twelve_day_old_install_sends_its_bands() {
 }
 
 #[test]
+fn without_local_stats_the_ping_has_no_call_band() {
+    let dir = temp_dir("no-stats");
+    let rec = Recording::default();
+    let ping = DailyPing::new(
+        PingConfig {
+            stats: None,
+            ..config(&dir, &[])
+        },
+        Box::new(rec.clone()),
+    );
+    ping.after_use(NOW, Via::Cli);
+    assert_eq!(
+        sent(&rec),
+        vec!["v=0.9.4&p=darwin-arm64&via=cli&n=1&w=1&m=1&inst=skill&age=0&d7=0&d30=0".to_owned()]
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+#[test]
 fn an_old_install_is_neither_new_nor_aged() {
     let dir = temp_dir("old");
     std::fs::write(dir.join(STATE_FILE), r#"{"last_day":"2026-11-11"}"#).unwrap();

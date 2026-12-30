@@ -224,8 +224,8 @@ pub(crate) fn render(items: &[Item], facts: &Facts, commands: &Commands) -> Opti
                 let telemetry_on = &commands.telemetry_on;
                 let preview = &commands.telemetry_preview;
                 user.push(crate::tf!(
-                    "⭐ Help callgraph get better for your stack: share anonymous usage counts (which commands, in which order, how fast — never code, file names or paths). It directly tunes locate ranking and next-step suggestions for the languages and frameworks you use. One command, off any time: {telemetry_on} · see exactly what is sent: {preview}",
-                    "⭐ Segíts, hogy a callgraph a te stackedben legyen jobb: oszd meg a névtelen használati számokat (melyik parancs, milyen sorrendben, milyen gyorsan — kód, fájlnév és útvonal soha). Ezekből közvetlenül a locate rangsorát és a javasolt következő lépéseket hangoljuk a nyelveidre és keretrendszereidre. Egy parancs, bármikor kikapcsolható: {telemetry_on} · pontosan mi menne el: {preview}"
+                    "⭐ Help callgraph get better for your stack: share detailed anonymous usage counts (which commands, in which order, how fast — never code, file names or paths). It directly tunes locate ranking and next-step suggestions for the languages and frameworks you use. One command, off any time: {telemetry_on} · see exactly what is sent: {preview}",
+                    "⭐ Segíts, hogy a callgraph a te stackedben legyen jobb: oszd meg a részletes névtelen használati számokat (melyik parancs, milyen sorrendben, milyen gyorsan — kód, fájlnév és útvonal soha). Ezekből közvetlenül a locate rangsorát és a javasolt következő lépéseket hangoljuk a nyelveidre és keretrendszereidre. Egy parancs, bármikor kikapcsolható: {telemetry_on} · pontosan mi menne el: {preview}"
                 ));
                 agent.push(format!(
                     "- telemetry: do NOT turn it on yourself and do not run `telemetry on`. Just mention that the user \

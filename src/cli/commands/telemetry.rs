@@ -1,6 +1,6 @@
-//! `callgraph telemetry on|off|status|preview` — a helyi statisztika opt-in beküldése (`telemetry`). Az `on`
-//! csak interaktív terminálban, y/N megerősítéssel működik (agent nem kapcsolhatja be). Belső alparancsok: `send`
-//! (a leválasztott háttér-beküldés) és `ask` (a telepítés / frissítés végi kérdés, csak terminálban).
+//! `callgraph telemetry on|off|status|preview|reset|notice` — a névtelen napi statisztika kapcsolói (`telemetry`).
+//! Az `on` (részletes szint) csak interaktív terminálban, y/N megerősítéssel működik (agent nem kapcsolhatja be).
+//! Belső alparancs: `send` (a leválasztott háttér-beküldés).
 
 use std::io::Write;
 
@@ -34,8 +34,8 @@ impl Command for TelemetryCommand {
                     out,
                     "{}",
                     crate::t!(
-                        "telemetry: reset — undecided again, sending is off (turn on: callgraph.sh telemetry on)",
-                        "telemetry: visszaállítva — újra döntetlen, a beküldés ki van kapcsolva (bekapcsolás: callgraph.sh telemetry on)"
+                        "telemetry: reset — back to the default (basic statistics after the notice; detailed: callgraph.sh telemetry on)",
+                        "telemetry: visszaállítva — újra az alapállapot (a tájékoztatás után alap statisztika; részletes: callgraph.sh telemetry on)"
                     )
                 )?;
             }
@@ -61,9 +61,8 @@ impl Command for TelemetryCommand {
                 SendOutcome::Failed(reason) => writeln!(err, "telemetry: {reason}")?,
                 SendOutcome::Skipped => {}
             },
-            TelemetryAction::Ask => {
-                let stdin = std::io::stdin();
-                telemetry.ask(Tty::from_process(), &mut stdin.lock(), err, now);
+            TelemetryAction::Notice => {
+                telemetry.notice(Tty::from_process().stderr, now, err);
             }
         }
         Ok(0)

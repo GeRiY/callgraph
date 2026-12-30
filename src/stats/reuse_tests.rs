@@ -393,6 +393,7 @@ fn mcp_tool_call_symbols_are_compared_with_the_previous_result() {
     let dir = temp_dir("reuse-mcp");
     let stats = McpStats::new(Recorder::at(dir.clone()));
     let call = |tool, path: Option<&'static str>, symbol: Option<&'static str>| ToolCall {
+        opts: Vec::new(),
         tool,
         started: Instant::now(),
         project: Some("shop"),

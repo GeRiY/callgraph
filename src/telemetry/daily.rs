@@ -88,7 +88,14 @@ impl DailyPing {
             platform: &self.config.platform,
             inst: self.config.inst,
         };
-        query.plan(verdict, state, today, via, &|day| self.calls(day))
+        let mut plan = query.plan(verdict, state, today, via, &|day| self.calls(day))?;
+        // helyi statisztika nélkül (`CALLGRAPH_STATS=0`) nincs hívás-szám: a `c` (az utolsó mező) kimarad
+        if self.config.stats.is_none()
+            && let Some(end) = plan.query.find("&c=")
+        {
+            plan.query.truncate(end);
+        }
+        Some(plan)
     }
 
     /// Egy nap hívásai a helyi statisztikából (a hookok automatikus hívásai nélkül).

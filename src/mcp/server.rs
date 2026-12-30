@@ -90,6 +90,11 @@ impl CallgraphServer {
         let (project, path) = target.unzip();
         let symbol = query.as_ref().ok().and_then(ShowQuery::symbol);
         let variant = query.as_ref().ok().and_then(|q| q.stats_variant(tool));
+        let opts = query
+            .as_ref()
+            .ok()
+            .map(|q| q.option_names())
+            .unwrap_or_default();
         let runner = Arc::clone(&self.runner);
         let invalid = query.is_err();
         let result = match query {
@@ -107,6 +112,7 @@ impl CallgraphServer {
             symbol: symbol.as_deref(),
             invalid,
             variant,
+            opts,
         };
         self.finish(&call, result)
     }
@@ -119,6 +125,14 @@ impl CallgraphServer {
         to_result(result)
     }
 
+    /// A bekapcsolt logikai paraméterek nevei a híváshoz (statisztika; érték soha).
+    fn flagged<'a>(mut call: ToolCall<'a>, flags: &[(bool, &str)]) -> ToolCall<'a> {
+        for (_, name) in flags.iter().filter(|(on, _)| *on) {
+            crate::stats::options::add(&mut call.opts, name);
+        }
+        call
+    }
+
     /// Egy cél nélküli hívás (`projects`, `project_profile`, `package_usage`, `guide`) leírása.
     fn plain(tool: CommandKind, started: Instant, project: Option<&str>) -> ToolCall<'_> {
         ToolCall {
@@ -129,6 +143,7 @@ impl CallgraphServer {
             symbol: None,
             invalid: false,
             variant: None,
+            opts: project.map_or_else(Vec::new, |_| vec!["project"]),
         }
     }
 
@@ -293,6 +308,7 @@ impl CallgraphServer {
         let started = Instant::now();
         let project = p.project.clone();
         let runner = Arc::clone(&self.runner);
+        let flags = [(p.full, "full"), (p.packages, "packages"), (p.deps, "deps")];
         // a statisztikában (és a parancs-gráfban) külön lépés: `deps`
         let kind = if p.deps {
             CommandKind::Deps
@@ -309,7 +325,7 @@ impl CallgraphServer {
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
-        let call = Self::plain(kind, started, project.as_deref());
+        let call = Self::flagged(Self::plain(kind, started, project.as_deref()), &flags);
         self.finish(&call, result)
     }
 
@@ -325,13 +341,14 @@ impl CallgraphServer {
         let started = Instant::now();
         let project = p.project.clone();
         let runner = Arc::clone(&self.runner);
+        let flags = [(p.calls, "calls")];
         let result = tokio::task::spawn_blocking(move || {
             runner.uses(p.project.as_deref(), &p.package, p.calls)
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
         let call = Self::plain(CommandKind::PackageUsage, started, project.as_deref());
-        self.finish(&call, result)
+        self.finish(&Self::flagged(call, &flags), result)
     }
 
     #[tool(
@@ -378,11 +395,24 @@ impl CallgraphServer {
         let started = Instant::now();
         let project = p.project.clone();
         let runner = Arc::clone(&self.runner);
+        let flags = [
+            (p.dry, "dry"),
+            (p.diff, "diff"),
+            (p.upsert, "upsert"),
+            (p.write.is_some(), "write"),
+            (p.into.is_some(), "into"),
+            (p.after.is_some(), "after"),
+            (p.before.is_some(), "before"),
+            (p.at.is_some(), "at"),
+            (p.replace.is_some(), "replace"),
+            (p.expect.is_some(), "expect"),
+            (p.pin.is_some(), "pin"),
+        ];
         let result = tokio::task::spawn_blocking(move || runner.generate(&p))
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
         let call = Self::plain(CommandKind::Generate, started, project.as_deref());
-        self.finish(&call, result)
+        self.finish(&Self::flagged(call, &flags), result)
     }
 
     #[tool(
@@ -398,11 +428,16 @@ impl CallgraphServer {
         let started = Instant::now();
         let project = p.project.clone();
         let runner = Arc::clone(&self.runner);
+        let flags = [
+            (p.dry, "dry"),
+            (p.strings, "strings"),
+            (p.keep_table, "keep-table"),
+        ];
         let result = tokio::task::spawn_blocking(move || runner.rename(&p))
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
         let call = Self::plain(CommandKind::Rename, started, project.as_deref());
-        self.finish(&call, result)
+        self.finish(&Self::flagged(call, &flags), result)
     }
 
     #[tool(
@@ -438,11 +473,16 @@ impl CallgraphServer {
         let started = Instant::now();
         let project = p.project.clone();
         let runner = Arc::clone(&self.runner);
+        let flags = [
+            (p.dry, "dry"),
+            (p.force, "force"),
+            (p.imports == Some(false), "no-imports"),
+        ];
         let result = tokio::task::spawn_blocking(move || runner.modify(&p))
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
         let call = Self::plain(CommandKind::Modify, started, project.as_deref());
-        self.finish(&call, result)
+        self.finish(&Self::flagged(call, &flags), result)
     }
 
     #[tool(

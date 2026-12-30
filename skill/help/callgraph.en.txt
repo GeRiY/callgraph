@@ -137,15 +137,15 @@ Project profile (architecture, layers and patterns from folder / file names, che
   Own folder names: a .callgraph-layers file in the project root ("service = app/Logic", "ignore-role = app/Legacy").
   A big legacy subtree to leave out entirely (e.g. an old app copy): a path line in .callgraphignore ("sn_monitoring/").
 
-Local usage stats (stays on this computer unless the user turns sending on; no paths, names or search terms):
+Local usage stats (kept on this computer; no paths, names or search terms):
   bash ~/.claude/skills/callgraph/callgraph.sh stats [--days N]
                                                 calls per command / MCP tool, user errors vs internal errors, time and
                                                 output size in ranges, locate hit rate; last 7 days (max 90); off: CALLGRAPH_STATS=0
   bash ~/.claude/skills/callgraph/callgraph.sh stats --events [--days N]   local event log (one line per call, max 14 days, never sent) + top command transitions, and whether the next call's file / symbol was in the previous output
-  bash ~/.claude/skills/callgraph/callgraph.sh telemetry status|preview|on|off
-                                                opt-in sending of these daily counts (closed days only); preview: the exact
-                                                JSON; on: asks for a y/N confirmation in a terminal (only the user can turn it
-                                                on); hard off: CALLGRAPH_TELEMETRY=0
+  bash ~/.claude/skills/callgraph/callgraph.sh telemetry status|preview|on|off|reset|notice
+                                                anonymous daily statistics (rates and ranges) after a one-time notice;
+                                                preview: exactly what goes out; on: the detailed daily counts instead,
+                                                y/N in a terminal (only the user can); off: send nothing
 
 Suggested next step (opt-in: --next or CALLGRAPH_NEXT=1):
   a result may end with "↪ r7 possible next: [1] …  [2] …" (read-only navigation from names in that output)
@@ -196,10 +196,10 @@ Update (from GitHub Releases; projects.json, lang, errors.jsonl, feedback.jsonl,
   6 hours, SHA256SUMS required, same files as update) and restarts itself; on any failure it runs the current version
   and writes one line to stderr. During a session a tool result gets the "ℹ callgraph X is available" line, with or
   without the flag. Both only write into the skill dir; CALLGRAPH_UPDATE_CHECK=0 turns off all network access.
-  Anonymous daily count: once a day, on first use, the version, platform and three yes/no flags go to
-  check.callgraph.eu (no ID, no IP stored). Off: CALLGRAPH_COUNT=0 or DO_NOT_TRACK=1 (also with CALLGRAPH_UPDATE_CHECK=0);
-  DO_NOT_TRACK=1 also stops the opt-in telemetry. CALLGRAPH_COUNT=1 turns the daily count back on despite
-  DO_NOT_TRACK (callgraph only; telemetry stays off).
+  Anonymous daily count: once a day, on first use, the version, platform and a few coarse ranges go to
+  check.callgraph.eu (no ID, no IP stored). Off: telemetry off, CALLGRAPH_COUNT=0 or DO_NOT_TRACK=1 (also with CALLGRAPH_UPDATE_CHECK=0);
+  DO_NOT_TRACK=1 also stops the statistics packet. CALLGRAPH_COUNT=1 turns the daily count back on despite
+  DO_NOT_TRACK (the count only).
 
 Code generator (writes files; the MCP `generate`, `rename`, `modify` and `undo` tools are off unless the server runs with --generate or CALLGRAPH_GENERATE=1):
   bash ~/.claude/skills/callgraph/callgraph.sh gen '<expr>' [--dry] [--write <file> | --into <file>[::Class] [--after <method>] | --replace <file>(:L<a>-L<b> | ::<method>) [--expect <sha256-prefix>]] [--in <Class::method>] [--project alias]

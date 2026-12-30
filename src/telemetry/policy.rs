@@ -2,7 +2,9 @@
 //! függvény egy környezet-olvasón, a tárolt hozzájáruláson és a build adatain, hogy minden kombináció táblázatból
 //! tesztelhető legyen. A környezeti változók ÉRTÉKE sehova nem kerül (csak a kapcsoló neve jelenik meg).
 
+use super::consent::Choice;
 use super::install::BuildInfo;
+use crate::stats::Day;
 
 /// A telemetria vészkapcsolója: semmi nem megy el.
 pub(super) const KILL_ENV: &str = "CALLGRAPH_TELEMETRY";
@@ -25,6 +27,7 @@ pub(super) enum OffReason {
     DebugBuild,
     CheckBuild,
     NoStateDir,
+    StatsOff,
 }
 
 impl OffReason {
@@ -40,6 +43,7 @@ impl OffReason {
             Self::DebugBuild => crate::t!("debug build", "debug build"),
             Self::CheckBuild => crate::t!("check build", "check build"),
             Self::NoStateDir => crate::t!("no data directory", "nincs adatmappa"),
+            Self::StatsOff => "CALLGRAPH_STATS=0",
         }
     }
 }
@@ -61,11 +65,61 @@ pub(super) enum DetailedVerdict {
     Off(OffReason),
 }
 
+/// A napi csomag döntése: melyik szint megy, vagy miért nem megy semmi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PacketVerdict {
+    /// Az alap-csomag (3-as séma): mindenkinek, aki nem mondott nemet, a tájékoztatás utáni naptól.
+    Basic,
+    /// A részletes csomag (2-es séma): csak a kifejezett `telemetry on`.
+    Detailed,
+    Off(OffReason),
+    /// Ember még nem látta a tájékoztatást.
+    NoticePending,
+    /// Ma látta: az első küldés holnap.
+    NoticeToday,
+}
+
 /// A két döntés együtt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Policy {
     pub(super) ping: PingVerdict,
     pub(super) detailed: DetailedVerdict,
+}
+
+impl Policy {
+    /// A csomag döntése. `stats_on`: van-e helyi mérés; `build_off`: a build-őr (csak az alap-szintnél: aki
+    /// kifejezetten bekapcsolta, a sajátját küldi); `choice` / `notice`: a tárolt döntés és a tájékoztatás napja.
+    /// A `CALLGRAPH_COUNT=0` és a `CALLGRAPH_UPDATE_CHECK=0` az alapból bekapcsolt szintet is leállítja.
+    pub(super) fn packet(
+        self,
+        stats_on: bool,
+        build_off: Option<OffReason>,
+        choice: Option<Choice>,
+        notice: Option<Day>,
+        today: Day,
+    ) -> PacketVerdict {
+        use PacketVerdict as V;
+        if let DetailedVerdict::Off(reason) = self.detailed {
+            return V::Off(reason);
+        }
+        if !stats_on {
+            return V::Off(OffReason::StatsOff);
+        }
+        if choice == Some(Choice::Yes) {
+            return V::Detailed;
+        }
+        if let PingVerdict::Off(reason) = self.ping {
+            return V::Off(reason);
+        }
+        if let Some(reason) = build_off {
+            return V::Off(reason);
+        }
+        match notice {
+            None => V::NoticePending,
+            Some(day) if day >= today => V::NoticeToday,
+            Some(_) => V::Basic,
+        }
+    }
 }
 
 /// A környezet kapcsolói egyszer kiolvasva (az MCP-szerver ne olvassa újra minden hívásnál).
@@ -265,6 +319,84 @@ mod tests {
                 "{pairs:?} consent_off={consent_off}"
             );
         }
+    }
+
+    #[test]
+    fn packet_table() {
+        use Choice as C;
+        use OffReason as R;
+        use PacketVerdict as V;
+        let today = Day::parse("2026-11-10").unwrap();
+        let yesterday = Some(today.minus(1));
+        #[allow(clippy::type_complexity)]
+        let table: &[(Env, Option<C>, Option<Day>, bool, V)] = &[
+            (&[], None, None, true, V::NoticePending),
+            (&[], None, Some(today), true, V::NoticeToday),
+            (&[], None, yesterday, true, V::Basic),
+            (&[], Some(C::Later), yesterday, true, V::Basic),
+            (&[], Some(C::Yes), None, true, V::Detailed),
+            (&[], Some(C::Off), yesterday, true, V::Off(R::Consent)),
+            (&[], Some(C::Never), yesterday, true, V::Off(R::Consent)),
+            (&[("CI", "1")], None, yesterday, true, V::Off(R::Ci)),
+            (&[("CI", "1")], Some(C::Yes), yesterday, true, V::Off(R::Ci)),
+            (&[], None, yesterday, false, V::Off(R::StatsOff)),
+            (&[], Some(C::Yes), None, false, V::Off(R::StatsOff)),
+            (
+                &[("CALLGRAPH_TELEMETRY", "0")],
+                None,
+                yesterday,
+                true,
+                V::Off(R::Kill),
+            ),
+            (
+                &[("DO_NOT_TRACK", "1"), ("CALLGRAPH_COUNT", "1")],
+                None,
+                yesterday,
+                true,
+                V::Off(R::DoNotTrack),
+            ),
+            (
+                &[("CALLGRAPH_COUNT", "0")],
+                None,
+                yesterday,
+                true,
+                V::Off(R::CountOff),
+            ),
+            (
+                &[("CALLGRAPH_UPDATE_CHECK", "0")],
+                None,
+                yesterday,
+                true,
+                V::Off(R::UpdateCheckOff),
+            ),
+            (
+                &[("CALLGRAPH_COUNT", "0")],
+                Some(C::Yes),
+                None,
+                true,
+                V::Detailed,
+            ),
+        ];
+        for (pairs, choice, notice, stats_on, verdict) in table {
+            let refused = matches!(choice, Some(C::Off | C::Never));
+            let policy = read(pairs).evaluate(refused, &RELEASE);
+            assert_eq!(
+                policy.packet(*stats_on, None, *choice, *notice, today),
+                *verdict,
+                "{pairs:?} {choice:?} {notice:?} {stats_on}"
+            );
+        }
+        // fejlesztői build alapból nem küld, a kifejezett bekapcsolás igen
+        let policy = read(&[]).evaluate(false, &RELEASE);
+        let dev = Some(R::DebugBuild);
+        assert_eq!(
+            policy.packet(true, dev, None, yesterday, today),
+            V::Off(R::DebugBuild)
+        );
+        assert_eq!(
+            policy.packet(true, dev, Some(C::Yes), None, today),
+            V::Detailed
+        );
     }
 
     #[test]

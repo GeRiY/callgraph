@@ -5,7 +5,7 @@
 use std::fs::{OpenOptions, TryLockError};
 
 use super::optin::{OptIn, SendOutcome};
-use super::payload;
+use super::tier;
 use super::transport::Sender;
 use crate::stats::Day;
 
@@ -32,8 +32,12 @@ pub(super) fn send_now(telemetry: &OptIn, sender: &dyn Sender, now: u64) -> Send
     if !telemetry.due(&consent, now) {
         return SendOutcome::Skipped;
     }
-    let days = telemetry.pending(&consent, Day::from_secs(now));
-    let body = match serde_json::to_string(&payload::build(&telemetry.store(), &days)) {
+    let today = Day::from_secs(now);
+    let Some(tier) = tier::of(telemetry.verdict(&consent, today)) else {
+        return SendOutcome::Skipped;
+    };
+    let days = tier.pending(&telemetry.store(), &consent, today);
+    let body = match tier.body(&telemetry.store(), &days, false) {
         Ok(body) => body,
         Err(e) => return SendOutcome::Failed(e.to_string()),
     };

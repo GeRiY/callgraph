@@ -190,6 +190,7 @@ fn disabled_unless_in_a_skill_install_or_explicitly_pointed_to_a_dir() {
         dir: None,
         ci: false,
         in_skill: true,
+        data: None,
     };
     assert!(base.enabled());
     for off in ["0", "off", "FALSE", " no "] {
@@ -211,6 +212,13 @@ fn disabled_unless_in_a_skill_install_or_explicitly_pointed_to_a_dir() {
         ..base.clone()
     };
     assert!(!dev.enabled());
+    // skill-mappán kívüli telepítés (MCPB / kézi bináris) saját adatmappával: mérünk, CI-ben nem
+    let manual = StatsEnv {
+        data: Some(PathBuf::from("/tmp/data")),
+        ..dev.clone()
+    };
+    assert!(manual.enabled());
+    assert!(!StatsEnv { ci: true, ..manual }.enabled());
     // a CALLGRAPH_STATS_DIR kifejezetten bekapcsol (CI-ben és fejlesztői buildben is), a kikapcsolás erősebb
     let pointed = StatsEnv {
         dir: Some(PathBuf::from("/tmp/stats")),

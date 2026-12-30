@@ -6,6 +6,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::stats::Day;
+
 /// A felhasználó döntése.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,6 +50,9 @@ pub(super) struct Consent {
     /// Az utolsó ilyen sor ideje.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) hint_at: Option<u64>,
+    /// A tájékoztatás (`notice.rs`) napja, ha ember látta terminálban; a `telemetry reset` megtartja.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) notice_day: Option<Day>,
 }
 
 impl Consent {

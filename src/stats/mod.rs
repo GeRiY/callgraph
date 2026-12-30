@@ -34,6 +34,8 @@ mod events;
 mod hmac;
 mod locate_hits;
 mod mcp_probe;
+pub(crate) mod measure;
+pub(crate) mod options;
 mod policy;
 mod report;
 pub(crate) mod reuse;
@@ -71,8 +73,8 @@ use crate::skill::SkillHome;
 /// Az egyszeri tájékoztatás (stderr, csak CLI-n; MCP-n soha: az az agent csatornája).
 pub(crate) fn notice_text() -> String {
     crate::t!(
-        "ℹ callgraph keeps local usage counts on this machine only (nothing is sent) — see: callgraph.sh stats · off: CALLGRAPH_STATS=0",
-        "ℹ a callgraph helyi használati számlálókat vezet, csak ezen a gépen (semmi nem megy el) — lásd: callgraph.sh stats · kikapcsolás: CALLGRAPH_STATS=0"
+        "ℹ callgraph keeps local usage counts on this machine only; anonymous rates computed from them may be sent (callgraph.sh telemetry status) — see: callgraph.sh stats · off: CALLGRAPH_STATS=0",
+        "ℹ a callgraph helyi használati számlálókat vezet, csak ezen a gépen; az ezekből számolt névtelen arányok elmehetnek (callgraph.sh telemetry status) — lásd: callgraph.sh stats · kikapcsolás: CALLGRAPH_STATS=0"
     )
     .to_owned()
 }

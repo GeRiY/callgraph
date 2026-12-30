@@ -34,7 +34,7 @@ impl StatsCommand {
 }
 
 impl Command for StatsCommand {
-    fn run(&self, out: &mut dyn Write, _err: &mut dyn Write) -> Result<i32> {
+    fn run(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32> {
         let env = StatsEnv::from_process();
         let store = StatsStore::new(env.data_dir(&self.home));
         let today = Day::today();
@@ -50,6 +50,12 @@ impl Command for StatsCommand {
             text.push_str(&hint);
         }
         out.write_all(text.as_bytes())?;
+        // a `stats` nem mért parancs, ezért a tájékoztatás itt külön jön
+        telemetry.notice(
+            std::io::IsTerminal::is_terminal(&std::io::stderr()),
+            crate::telemetry::now_secs(),
+            err,
+        );
         Ok(0)
     }
 }

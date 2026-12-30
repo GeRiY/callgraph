@@ -1,28 +1,24 @@
-//! Minta: Service (a részletes, opt-in csomag folyamata). A helyi statisztika beküldése (csak kliensoldal). Kemény
-//! szabály: SEMMI nem megy el ebből, amíg a felhasználó kifejezetten be nem kapcsolta (`telemetry on`: interaktív
-//! terminálban y/N megerősítés; agent nem kapcsolhatja be).
+//! Minta: Service (a napi csomag folyamata, mindkét szinten). A helyi statisztikából számolt beküldés (csak
+//! kliensoldal). Két szint (`tier/`): az ALAP (3-as séma, arányok és sávok) mindenkinek, aki nem mondott nemet, de
+//! csak miután ember látta a tájékoztatást (`notice.rs`), a következő naptól; a RÉSZLETES (2-es séma) csak annak,
+//! aki a `telemetry on`-t interaktív terminálban y/N-nel megerősítette (agent nem kapcsolhatja be).
 //!
-//! - Állapot: `<skill>/stats/telemetry.json` (`consent.rs`); alapból nem döntött = KI.
-//! - Kérdezés: csak interaktív terminálban (stdin ÉS stderr terminál), telepítéskor / az első frissítéskor, ha még
-//!   nem döntött (Igen / Most nem / Soha); „Most nem” után egyszer még, ~14 nap múlva, a `stats` kimenetében (tipp,
-//!   nem kérdés). „Soha” végleges.
-//! - Szólás az agentnek (`agent_hint`): ritkán, csak nem döntött / „most nem” állapotban; a felhasználó dönt.
-//! - Beküldés (`send.rs`): a normál futásokra ráülve (CLI, MCP indulás + óránként), ha be van kapcsolva, az utolsó
-//!   sikeres beküldés > 24 órája volt és van lezárt, be nem küldött nap → leválasztott háttérfolyamat
-//!   (`callgraph telemetry send`), 5 s időkorlát, zárfájl; a napok csak HTTP 2xx után számítanak beküldöttnek.
-//! - Tartalom (`payload.rs`, 2-es séma): a lezárt napok számlálói, és mellettük a parancs-sorrend élei és a
-//!   munkamenet-sávok — út, név, szöveg, hash nélkül. A már bekapcsolt beküldésnél erről egyszer szól a CLI
-//!   (`order_notice`). A helyi eseménynapló és a munkamenet-állapot soha nem megy el.
-//! - Soha: CI-ban, `CALLGRAPH_STATS=0` mellett, `CALLGRAPH_TELEMETRY=0` vagy `DO_NOT_TRACK=1` (kemény tiltás)
-//!   mellett, kikapcsolt állapotban.
+//! - Állapot: `<stats>/telemetry.json` (`consent.rs`): döntés, tájékoztatás napja, beküldések.
+//! - Szólás az agentnek (`agent_hint`): ritkán, csak nem döntött állapotban és amíg a tájékoztatás nem jelent meg.
+//! - Beküldés (`send.rs`): a normál futásokra ráülve (CLI, MCP indulás + óránként), ha az utolsó sikeres beküldés
+//!   > 24 órája volt és van lezárt, be nem küldött nap → leválasztott háttérfolyamat (`callgraph telemetry send`),
+//!   5 s időkorlát, zárfájl; a napok csak HTTP 2xx után számítanak beküldöttnek.
+//! - Soha: CI-ban, `CALLGRAPH_STATS=0`, `CALLGRAPH_TELEMETRY=0`, `DO_NOT_TRACK=1`, `telemetry off` mellett; az
+//!   alap-szint a `CALLGRAPH_COUNT=0` / `CALLGRAPH_UPDATE_CHECK=0` mellett sem. A döntés helye a `policy.rs`.
 
 use std::path::PathBuf;
 
 use super::consent::{Choice, Consent};
 use super::install::BuildInfo;
-use super::policy::{DetailedVerdict, OffReason, Switches};
+use super::policy::{DetailedVerdict, OffReason, PacketVerdict, Switches};
+use super::send;
+use super::tier;
 use super::transport::Sender;
-use super::{payload, send};
 use crate::stats::{Day, StatsEnv, StatsStore};
 
 /// A végpont felülírása.
@@ -57,13 +53,17 @@ pub(super) struct TelemetryEnv {
     /// `CALLGRAPH_TELEMETRY=0` vagy `DO_NOT_TRACK`.
     pub(super) killed: bool,
     pub(super) url: String,
+    /// A környezet kapcsolói (a csomag döntéséhez).
+    pub(super) switches: Switches,
+    /// A build-őr (fejlesztői / check-build): az alap-szint nem megy.
+    pub(super) build_off: Option<OffReason>,
 }
 
 impl TelemetryEnv {
     pub(super) fn from_process() -> Self {
-        let detailed = Switches::read(|key| std::env::var(key).ok())
-            .evaluate(false, &BuildInfo::current())
-            .detailed;
+        let switches = Switches::read(|key| std::env::var(key).ok());
+        let build = BuildInfo::current();
+        let detailed = switches.evaluate(false, &build).detailed;
         Self {
             stats: StatsEnv::from_process(),
             killed: matches!(
@@ -74,6 +74,8 @@ impl TelemetryEnv {
                 .ok()
                 .filter(|u| !u.trim().is_empty())
                 .unwrap_or_else(|| DEFAULT_URL.to_owned()),
+            switches,
+            build_off: build.guard(),
         }
     }
 
@@ -115,13 +117,15 @@ pub(crate) enum SendOutcome {
     Failed(String),
 }
 
-/// Az opt-in beküldés: a környezet, a stats-mappa és a döntés mappája.
+/// A beküldés: a környezet, a stats-mappa és a döntés mappája.
 #[derive(Debug, Clone, Default)]
 pub(super) struct OptIn {
     pub(super) env: TelemetryEnv,
     pub(super) dir: PathBuf,
     /// Skill-mappán kívüli telepítésnél más, mint a `dir`.
     consent_dir: PathBuf,
+    /// Ezek bármelyikében a „ki” döntés itt is érvényes (kézi bináris mellett a skill-telepítés neme).
+    consent_files: Vec<PathBuf>,
 }
 
 impl OptIn {
@@ -130,7 +134,13 @@ impl OptIn {
             env,
             dir,
             consent_dir,
+            consent_files: Vec::new(),
         }
+    }
+
+    pub(super) fn with_consent_files(mut self, files: Vec<PathBuf>) -> Self {
+        self.consent_files = files;
+        self
     }
 
     #[cfg(test)]
@@ -164,16 +174,46 @@ impl OptIn {
         consent.save(&self.consent_path())
     }
 
-    /// A beküldésre váró lezárt napok.
+    /// A csomag döntése (`policy::Policy::packet`).
+    pub(super) fn verdict(&self, consent: &Consent, today: Day) -> PacketVerdict {
+        let refused = consent.refused()
+            || self
+                .consent_files
+                .iter()
+                .any(|file| Consent::load(file).refused());
+        // a build-őr külön jön (`build_off`): itt kiadási build
+        let release = BuildInfo {
+            debug: false,
+            version: "",
+        };
+        let mut policy = self.env.switches.evaluate(refused, &release);
+        if policy.detailed == DetailedVerdict::Allowed {
+            if self.env.killed {
+                policy.detailed = DetailedVerdict::Off(OffReason::Kill);
+            } else if self.env.stats.ci {
+                policy.detailed = DetailedVerdict::Off(OffReason::Ci);
+            }
+        }
+        policy.packet(
+            self.env.stats.enabled(),
+            self.env.build_off,
+            consent.choice,
+            consent.notice_day,
+            today,
+        )
+    }
+
+    /// A beküldésre váró lezárt napok (amíg nem megy semmi: üres).
     pub(super) fn pending(&self, consent: &Consent, today: Day) -> Vec<Day> {
-        payload::pending_days(&self.store(), consent.last_sent_day.as_deref(), today)
+        tier::of(self.verdict(consent, today))
+            .map_or_else(Vec::new, |tier| tier.pending(&self.store(), consent, today))
     }
 
     /// Esedékes-e egy beküldés.
     pub(super) fn due(&self, consent: &Consent, now: u64) -> bool {
+        // `telemetry on` nélkül az `enabled` hamis; a két mező ellentmondásánál nem küldünk
         self.env.allowed()
-            && consent.enabled
-            && consent.choice == Some(Choice::Yes)
+            && consent.enabled == (consent.choice == Some(Choice::Yes))
             && consent
                 .last_send
                 .is_none_or(|t| now.saturating_sub(t) >= SEND_INTERVAL)
@@ -195,40 +235,56 @@ impl OptIn {
         send::send_now(self, sender, now)
     }
 
-    /// A pontos JSON, ami most elmenne (a beküldésre váró lezárt napok).
+    /// A pontos JSON, ami most elmenne (a beküldésre váró lezárt napok), vagy hogy miért nem megy semmi.
     pub(super) fn preview(&self, now: u64) -> String {
         let consent = self.consent();
-        let days = self.pending(&consent, Day::from_secs(now));
-        let payload = payload::build(&self.store(), &days);
-        serde_json::to_string_pretty(&payload).unwrap_or_default()
+        let today = Day::from_secs(now);
+        let verdict = self.verdict(&consent, today);
+        let Some(tier) = tier::of(verdict) else {
+            let why = blocked_text(verdict);
+            return crate::tf!(
+                "packet: nothing would be sent — {why}",
+                "csomag: semmi nem menne el — {why}"
+            );
+        };
+        let days = tier.pending(&self.store(), &consent, today);
+        if days.is_empty() {
+            return crate::t!(
+                "packet: nothing would be sent — no closed day is waiting",
+                "csomag: semmi nem menne el — nincs várakozó lezárt nap"
+            )
+            .to_owned();
+        }
+        tier.body(&self.store(), &days, true).unwrap_or_default()
     }
 
-    /// Az állapot szövege (`telemetry status`).
+    /// Az állapot szövege (`telemetry status`): szint, tájékoztatás, utolsó nap, és hogy a csomag megy-e.
     pub(super) fn status(&self, now: u64) -> String {
         let consent = self.consent();
-        let state = match (consent.enabled, consent.choice) {
-            (true, _) => crate::t!("on", "be"),
-            (false, None) => crate::t!("off (not decided yet)", "ki (még nincs döntés)"),
-            (false, Some(Choice::Later)) => crate::t!("off (not now)", "ki (most nem)"),
-            (false, Some(Choice::Never)) => {
-                crate::t!("off (never ask again)", "ki (soha ne kérdezzen)")
-            }
-            (false, _) => crate::t!("off", "ki"),
+        let today = Day::from_secs(now);
+        let verdict = self.verdict(&consent, today);
+        let level = match consent.choice {
+            Some(Choice::Yes) => "detailed",
+            Some(Choice::Off | Choice::Never) => crate::t!("off", "ki"),
+            None | Some(Choice::Later) => "basic",
         };
-        let last = consent.last_sent_day.clone().unwrap_or_else(|| "-".into());
-        let pending = self.pending(&consent, Day::from_secs(now)).len();
-        let mut text = crate::tf!(
-            "telemetry: {state} · last sent day: {last} · closed days waiting: {pending} · endpoint: {}\n",
-            "telemetry: {state} · utolsó beküldött nap: {last} · várakozó lezárt nap: {pending} · végpont: {}\n",
-            self.env.url
+        let notice = consent.notice_day.map_or_else(
+            || crate::t!("not shown", "még nem jelent meg").to_owned(),
+            |day| crate::tf!("shown {day}", "megjelent: {day}"),
         );
-        if !self.env.allowed() {
-            text.push_str(crate::t!(
-                "Sending is blocked here (DO_NOT_TRACK, CALLGRAPH_TELEMETRY=0, CALLGRAPH_STATS=0, CI, or not a skill install).\n",
-                "A beküldés itt tiltva (DO_NOT_TRACK, CALLGRAPH_TELEMETRY=0, CALLGRAPH_STATS=0, CI, vagy nem skill-telepítés).\n"
-            ));
-        }
-        text
+        let last = consent.last_sent_day.clone().unwrap_or_else(|| "-".into());
+        let waiting = self.pending(&consent, today).len();
+        let packet = if tier::of(verdict).is_some() {
+            crate::t!("on", "be").to_owned()
+        } else {
+            let why = blocked_text(verdict);
+            crate::tf!("off ({why})", "ki ({why})")
+        };
+        crate::tf!(
+            "telemetry: {level} · notice: {notice} · last sent day: {last} · closed days waiting: {waiting} · endpoint: {}\npacket: {packet}\n",
+            "telemetria: {level} · tájékoztatás: {notice} · utolsó beküldött nap: {last} · várakozó lezárt nap: {waiting} · végpont: {}\ncsomag: {packet}\n",
+            self.env.url
+        )
     }
 
     /// Döntés rögzítése (`telemetry on` a megerősítés után, `telemetry off`, a kérdés válasza).
@@ -269,6 +325,24 @@ impl OptIn {
         consent.hint_count = 0;
         consent.hint_at = None;
         self.save(&consent)
+    }
+}
+
+/// Miért nem megy csomag (a kapcsoló neve, vagy a tájékoztatás állapota).
+fn blocked_text(verdict: PacketVerdict) -> String {
+    match verdict {
+        PacketVerdict::Off(reason) => reason.label().to_owned(),
+        PacketVerdict::NoticePending => crate::t!(
+            "the notice has not been shown yet: callgraph telemetry notice",
+            "a tájékoztatás még nem jelent meg: callgraph telemetry notice"
+        )
+        .to_owned(),
+        PacketVerdict::NoticeToday => crate::t!(
+            "the notice was shown today, the first send is tomorrow",
+            "a tájékoztatás ma jelent meg, az első küldés holnap"
+        )
+        .to_owned(),
+        PacketVerdict::Basic | PacketVerdict::Detailed => String::new(),
     }
 }
 

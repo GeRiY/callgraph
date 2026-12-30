@@ -24,6 +24,7 @@ use super::day::Day;
 use super::detail::{LocalDay, LocateMiss};
 use super::event::{Client, CommandKind, ErrorKind, Event, Outcome};
 use super::events::{EventLine, append as append_event, rfc3339_ms};
+use super::measure::DayMeasure;
 use super::reuse::{self, use_key};
 use super::session::{SESSION_FILE, SessionState, Sessions, Visit, add_edge, rep_band};
 use super::target::Call;
@@ -170,6 +171,10 @@ pub(crate) struct MonthFile {
     /// Nap → a csak helyi részletek (`detail.rs`); SOHA nem megy el.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) local: BTreeMap<Day, LocalDay>,
+    /// Nap → a 3-as sémájú alap-csomag számlálói (`measure.rs`): üres eredmények, kapcsoló-nevek, méret- és
+    /// hely-rekeszek. Csak nevek és darabszámok.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) measure: BTreeMap<Day, DayMeasure>,
 }
 
 impl Default for MonthFile {
@@ -181,6 +186,7 @@ impl Default for MonthFile {
             sessions: BTreeMap::new(),
             uses: BTreeMap::new(),
             local: BTreeMap::new(),
+            measure: BTreeMap::new(),
         }
     }
 }
@@ -342,6 +348,10 @@ impl StatsStore {
             keys,
         });
         // az előző kimenet elemeivel való összevetés, mielőtt ennek a hívásnak az elemei a helyére kerülnek
+        // a használt elem helye: még az előző kimenet elemei vannak az állapotban
+        let rank = (state.has_out && call.event.client != Client::Hook)
+            .then(|| reuse::file_position(&key, &state.out_files, call.target.as_ref()))
+            .flatten();
         let uses = reuse::step(&mut state, &key, call);
         let _ = write_atomic(&session_path, &state.to_json());
         let use_edge = step
@@ -387,6 +397,9 @@ impl StatsStore {
             add_edge(file.edges.entry(day).or_default(), &step.edge);
             if let Some(key) = &use_edge {
                 add_edge(file.uses.entry(day).or_default(), key);
+            }
+            if let Some(position) = rank {
+                file.measure.entry(day).or_default().add_rank(position);
             }
         });
     }
@@ -449,6 +462,14 @@ impl StatsStore {
             .unwrap_or_default()
     }
 
+    /// Egy nap alap-csomag számlálói (üres, ha nincs adat).
+    pub(crate) fn day_measure(&self, day: Day) -> DayMeasure {
+        MonthFile::load(&self.month_file(day))
+            .measure
+            .remove(&day)
+            .unwrap_or_default()
+    }
+
     /// Az átmenet-élek összege a `from..=to` napokra.
     pub(crate) fn edge_totals(&self, from: Day, to: Day) -> BTreeMap<String, u64> {
         self.key_totals(from, to, |file| &file.edges)
@@ -507,6 +528,10 @@ fn add_counts(file: &mut MonthFile, day: Day, call: &Call) {
     if let Some(target) = &call.target {
         counters.add_target(target.lang, target.input);
     }
+    file.measure
+        .entry(day)
+        .or_default()
+        .add(call.event.command, &call.detail);
     let local = file.local.entry(day).or_default();
     local.add_variant(
         call.event.command,

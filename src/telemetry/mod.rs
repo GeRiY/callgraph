@@ -1,18 +1,20 @@
-//! Minta: Facade. A program többi része csak a `Telemetry` típuson keresztül éri el a két küldést: a napi,
-//! azonosító nélküli pinget (`daily.rs`, alapból be) és a helyi statisztika opt-in beküldését (`optin.rs`, alapból
-//! ki). Kikapcsolók és build-őr egy helyen: `policy.rs`.
+//! Minta: Facade. A program többi része csak a `Telemetry` típuson keresztül éri el a küldéseket: a napi,
+//! azonosító nélküli pinget (`daily.rs`) és a napi csomagot (`optin.rs` + `tier/`): alapból a sávos „basic”, a
+//! tájékoztatás (`notice.rs`) utáni naptól; `telemetry on` után a részletes. Kikapcsolók és build-őr: `policy.rs`.
 
 mod bands;
 mod consent;
 mod daily;
 mod install;
-mod optin;
+mod install;
+mod notice;
 mod payload;
 mod ping;
 mod policy;
 mod prompt;
 mod send;
 mod state;
+mod tier;
 mod transport;
 
 #[cfg(test)]
@@ -20,6 +22,7 @@ mod daily_tests;
 #[cfg(test)]
 mod optin_tests;
 
+pub(crate) use bands::{OutputBand, RankBand};
 pub(crate) use consent::Choice;
 pub(crate) use optin::{SendOutcome, Tty, now_secs};
 pub(crate) use ping::Via;
@@ -78,6 +81,8 @@ impl Telemetry {
             .stats
             .enabled()
             .then(|| StatsStore::new(stats_dir.clone()));
+        let consent_files = locations.consent_files.clone();
+        let consent_dir = locations.consent_dir;
         let ping = DailyPing::new(
             PingConfig {
                 switches: Switches::read(|key| std::env::var(key).ok()),
@@ -93,10 +98,14 @@ impl Telemetry {
             },
             sender,
         );
-        Self {
-            optin: OptIn::with_consent_dir(env, stats_dir, locations.consent_dir),
-            ping,
-        }
+        let optin =
+            OptIn::with_consent_dir(env, stats_dir, consent_dir).with_consent_files(consent_files);
+        Self { optin, ping }
+    }
+
+    /// A tájékoztatás kiírása, ha még nem látta és `terminal` (a stderr terminál); `true`, ha most kiírta.
+    pub(crate) fn notice(&self, terminal: bool, now: u64, err: &mut dyn Write) -> bool {
+        self.optin.show_notice(terminal, now, err)
     }
 
     /// Egy valódi használat után (CLI-parancs, MCP-eszközhívás): a napi ping, ha esedékes.
@@ -121,9 +130,10 @@ impl Telemetry {
         self.optin.env().allowed()
     }
 
-    /// Még nem döntött, vagy „most nem”-et mondott.
+    /// Még nem döntött (vagy „most nem”), és a tájékoztatást sem látta.
     pub(crate) fn decision_open(&self) -> bool {
-        self.optin.consent().open()
+        let consent = self.optin.consent();
+        consent.open() && consent.notice_day.is_none()
     }
 
     /// `telemetry status`: a részletes csomag állapota és a ping sora.
@@ -158,16 +168,6 @@ impl Telemetry {
         self.optin.confirm_on(tty, input, err, now)
     }
 
-    pub(crate) fn ask(
-        &self,
-        tty: Tty,
-        input: &mut dyn BufRead,
-        err: &mut dyn Write,
-        now: u64,
-    ) -> bool {
-        self.optin.ask(tty, input, err, now)
-    }
-
     /// A részletes csomag beküldése (a háttérfolyamatban).
     pub(crate) fn send_detailed(&self, now: u64) -> SendOutcome {
         self.optin.send_now(&HttpSender, now)
@@ -188,4 +188,14 @@ impl Telemetry {
     pub(crate) fn order_notice(&self) -> Option<String> {
         self.optin.order_notice()
     }
+}
+
+/// A helyi statisztika mappája skill-mappán kívüli telepítésnél (MCPB: a csomag mappája; kézi bináris: a
+/// platform adatmappája).
+pub(crate) fn local_stats_dir(home: &SkillHome) -> Option<std::path::PathBuf> {
+    if InstallMode::detect(false, home.dir()) == InstallMode::Mcpb {
+        return Some(home.stats_dir());
+    }
+    install::platform_data_dir(std::env::consts::OS, |key| std::env::var_os(key))
+        .map(|dir| dir.join("stats"))
 }

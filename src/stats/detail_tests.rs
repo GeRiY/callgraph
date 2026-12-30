@@ -430,6 +430,7 @@ fn detail(variant: Option<&str>, user_error: Option<UserError>) -> Detail {
     Detail {
         variant: variant.map(str::to_owned),
         user_error,
+        ..Detail::default()
     }
 }
 

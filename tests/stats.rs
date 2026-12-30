@@ -145,7 +145,7 @@ fn records_cli_runs_and_reports_them() {
     // a felhasználói hiba fajtája (csak helyben): a hiányzó fájl
     assert!(report.contains("user errors: no such file 1\n"), "{report}");
     assert!(
-        report.contains("stays local unless") && report.contains("CALLGRAPH_STATS=0"),
+        report.contains("raw counts stay on this machine") && report.contains("CALLGRAPH_STATS=0"),
         "{report}"
     );
     assert!(!report.contains("Recording is off"), "{report}");

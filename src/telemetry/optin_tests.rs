@@ -1,6 +1,6 @@
-//! A részletes telemetria tesztjei: egy helyi HTTP-szerverrel (std `TcpListener` egy szálon) a beküldés feltételei
-//! (nem döntött / ki / be, egy nap egyszer, nem 2xx, kemény tiltás, CI), a törzs adatvédelme, a kérdés, az
-//! emlékeztető, az agent-tipp ritkítása és a `telemetry on` terminál-feltétele.
+//! A napi csomag tesztjei: egy helyi HTTP-szerverrel (std `TcpListener` egy szálon) a beküldés feltételei
+//! (tájékoztatás előtt / után, ki / be, egy nap egyszer, nem 2xx, kemény tiltás, CI), a törzs adatvédelme, a
+//! `preview` / `status` szövege, a régi döntések átvétele, az emlékeztető, az agent-tipp és a `telemetry on`.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -80,6 +80,7 @@ fn env(dir: &std::path::Path, url: &str) -> TelemetryEnv {
         },
         killed: false,
         url: url.to_owned(),
+        ..TelemetryEnv::default()
     }
 }
 
@@ -125,7 +126,7 @@ fn turned_on(dir: &std::path::Path, url: &str) -> OptIn {
 }
 
 #[test]
-fn nothing_is_sent_unless_turned_on() {
+fn nothing_is_sent_before_the_notice_or_after_off() {
     let (url, bodies) = server(200);
     let dir = temp_dir("undecided");
     populate(&dir, 3);
@@ -215,7 +216,7 @@ fn kill_switch_stats_off_and_ci_block_sending_even_when_on() {
 fn the_payload_has_no_paths_or_names() {
     let dir = temp_dir("payload");
     populate(&dir, 5);
-    let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
+    let telemetry = turned_on(&dir, "http://127.0.0.1:1/");
     let text = telemetry.preview(NOW);
     let dir_text = dir.display().to_string();
     assert!(!text.contains('/') && !text.contains('\\'), "{text}");
@@ -236,28 +237,90 @@ fn the_payload_has_no_paths_or_names() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[test]
-fn asks_only_in_a_terminal_and_reminds_once_after_not_now() {
-    let dir = temp_dir("ask");
+fn an_old_not_now_gets_one_reminder_about_the_detailed_counts() {
+    let dir = temp_dir("later");
     let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
-    let mut err = Vec::new();
-    assert!(!telemetry.ask(NO_TTY, &mut "y\n".as_bytes(), &mut err, NOW));
-    assert_eq!(telemetry.consent().choice, None);
-    assert!(telemetry.ask(TTY, &mut "l\n".as_bytes(), &mut err, NOW));
-    assert_eq!(telemetry.consent().choice, Some(Choice::Later));
+    telemetry.decide(Choice::Later, NOW).unwrap();
     assert!(!telemetry.consent().enabled);
-    // már döntött: nem kérdez újra
-    assert!(!telemetry.ask(TTY, &mut "y\n".as_bytes(), &mut err, NOW + 1));
+    // a régi telepítői kérdés már egyet számolt
+    let mut consent = telemetry.consent();
+    consent.asked_count = 1;
+    telemetry.save(&consent).unwrap();
     assert!(telemetry.stats_hint(NOW + 60).is_none());
     assert!(telemetry.stats_hint(NOW + REMIND_AFTER).is_some());
     assert!(telemetry.stats_hint(NOW + 2 * REMIND_AFTER).is_none());
-    let _ = std::fs::remove_dir_all(dir);
-
-    let dir = temp_dir("never");
-    let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
-    assert!(telemetry.ask(TTY, &mut "n\n".as_bytes(), &mut err, NOW));
-    assert_eq!(telemetry.consent().choice, Some(Choice::Never));
+    // a tájékoztatás után nincs emlékeztető
+    telemetry.reset().unwrap();
+    let mut err = Vec::new();
+    assert!(telemetry.show_notice(true, NOW, &mut err));
+    telemetry.decide(Choice::Later, NOW).unwrap();
     assert!(telemetry.stats_hint(NOW + REMIND_AFTER).is_none());
+    assert!(telemetry.agent_hint(NOW + REMIND_AFTER).is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A régi `telemetry.json` döntései: a „most nem” / nem döntött a tájékoztatás után alap szint, a nem marad nem.
+#[test]
+fn old_decisions_carry_over() {
+    let day = 86_400;
+    for (stored, sends) in [
+        (r#"{"enabled":false,"asked_count":0}"#, true),
+        (r#"{"choice":"later","asked_count":1,"decided_at":1}"#, true),
+        (
+            r#"{"choice":"never","asked_count":1,"decided_at":1}"#,
+            false,
+        ),
+        (r#"{"choice":"off","decided_at":1}"#, false),
+    ] {
+        let (url, bodies) = server(200);
+        let dir = temp_dir("migrate");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("telemetry.json"), stored).unwrap();
+        populate(&dir, 1);
+        let telemetry = OptIn::new(env(&dir, &url), dir.clone());
+        let mut err = Vec::new();
+        // a tájékoztatás tegnapelőtt: a tegnapelőtti és a tegnapi nap mehet
+        assert_eq!(
+            telemetry.show_notice(true, NOW - 2 * day, &mut err),
+            sends,
+            "{stored}"
+        );
+        let expected = if sends {
+            SendOutcome::Sent(2)
+        } else {
+            SendOutcome::Skipped
+        };
+        assert_eq!(telemetry.send_now(&HttpSender, NOW), expected, "{stored}");
+        if sends {
+            let body = bodies.lock().unwrap()[0].clone();
+            assert!(body.starts_with(r#"{"schema":3,"#), "{body}");
+            assert!(!body.contains('\n'), "compact: {body}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn preview_and_status_say_the_tier_or_why_nothing_goes_out() {
+    let dir = temp_dir("texts");
+    populate(&dir, 1);
+    let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
+    let text = telemetry.preview(NOW);
+    assert!(text.contains("callgraph telemetry notice"), "{text}");
+    let text = telemetry.status(NOW);
+    assert!(text.contains("basic"), "{text}");
+    assert!(text.contains("callgraph telemetry notice"), "{text}");
+    let mut err = Vec::new();
+    assert!(telemetry.show_notice(true, NOW - 86_400, &mut err));
+    // a tájékoztatás napja előtti nap nem megy el, a napja már igen
+    let body: serde_json::Value = serde_json::from_str(&telemetry.preview(NOW)).unwrap();
+    assert_eq!(body["schema"], 3);
+    assert_eq!(body["days"].as_array().unwrap().len(), 1);
+    assert_eq!(body["days"][0]["day"], "2026-11-09");
+    telemetry.decide(Choice::Off, NOW).unwrap();
+    for text in [telemetry.preview(NOW), telemetry.status(NOW)] {
+        assert!(text.contains("telemetry off"), "{text}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -336,6 +399,7 @@ fn populate_flow(dir: &std::path::Path) {
         detail: crate::stats::detail::Detail {
             variant: Some("flow full".to_owned()),
             user_error: Some(crate::stats::detail::UserError::NoSuchMethod),
+            ..Default::default()
         },
     };
     store.record_call(&call(CommandKind::Locate, yesterday_ms));
@@ -351,7 +415,7 @@ fn payload_schema_2_adds_edges_and_sessions_without_names() {
     let dir = temp_dir("schema2");
     populate(&dir, 2);
     populate_flow(&dir);
-    let telemetry = OptIn::new(env(&dir, "http://127.0.0.1:1/"), dir.clone());
+    let telemetry = turned_on(&dir, "http://127.0.0.1:1/");
     let text = telemetry.preview(NOW);
     let body: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(body["schema"], 2);

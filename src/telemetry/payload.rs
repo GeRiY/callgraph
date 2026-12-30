@@ -1,7 +1,8 @@
 //! Minta: Data Transfer Object (és az összeállítója). A beküldött JSON: a meglévő napi összesítők (ugyanazok a
 //! sávos számok, mint a `stats`-ban — út, név, szöveg, azonosító nincs bennük), csak LEZÁRT napok (a mai nem),
-//! legfeljebb 7 nap visszamenőleg, és mellé a verzió, az os/arch, napónként egy véletlen kötegazonosító (a
-//! szerveroldali duplikátum-szűréshez; nem tároljuk) és a séma verziója.
+//! legfeljebb 7 nap visszamenőleg, és mellé a verzió, az os/arch, napónként egy véletlen kötegazonosító (csak a
+//! szerveroldali duplikátum-szűrésre; a szerver addig tartja meg, a tervezett szerver-módosítás után kb. 9 napig)
+//! és a séma verziója. Ez a 2-es séma (részletes szint); a 3-as alap-szint a `tier/basic.rs`.
 //!
 //! A 2-es séma naponként a parancs-sorrend számait is hordozza: `edges` (`{előző}[!]>{ez}|{rel}|{szünet}` → darab;
 //! csak parancsnevek, a cél-viszony neve és sávok) és `sessions` (a lezárt munkamenetek hossz-, időtartam- és
@@ -85,7 +86,7 @@ pub(super) fn build(store: &StatsStore, days: &[Day]) -> Payload {
 }
 
 /// Véletlen UUID v4 alakú azonosító (a szabványos könyvtár véletlen hash-kulcsaiból).
-fn batch_id() -> String {
+pub(super) fn batch_id() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut words = [0u64; 2];
     for (at, word) in words.iter_mut().enumerate() {

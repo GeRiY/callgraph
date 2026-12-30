@@ -486,55 +486,96 @@ többit megtartja, és előtte `settings.json.bak` mentést ír. Eltávolítás:
 
 A `bash install.sh` egyszer rákérdez (alapból igen; nem interaktívan: `--session-hook`), hogy felvegyen-e egy Claude
 Code `SessionStart` hookot (`callgraph.sh hook install-session`). Új session elején hálózat nélkül megnézi, ki van-e
-kapcsolva egy ajánlott beállítás — a fenti frissítő hook, az MCP-szerver `--auto-update`-tel, a használati számok
+kapcsolva egy ajánlott beállítás — a fenti frissítő hook, az MCP-szerver `--auto-update`-tel, a részletes használati számok
 megosztása —, vagy van-e újabb callgraph; ha igen, egy rövid sort mutat, és megkéri az agentet, hogy kérdezzen meg.
-Az igened nélkül semmi nem változik; a telemetriát csak te kapcsolhatod be, terminálban. Egy tétel legfeljebb 2
+Az igened nélkül semmi nem változik; a részletes telemetriát csak te kapcsolhatod be, terminálban. Egy tétel legfeljebb 2
 naponta és összesen 3-szor (a használati számok megosztását legfeljebb 10-szer, nemleges válasz után soha); a `callgraph.sh hook never hook|mcp|telemetry` egyet (a `hook reset [tétel]` visszahozza),
 a `CALLGRAPH_RECOMMEND=0` mindet elhallgattatja; CI-ban soha. Eltávolítás: `callgraph.sh hook uninstall`.
 
 ### Helyi használati statisztika
 
-A callgraph a gépeden egy kis használati összesítőt vezet: melyik parancs vagy MCP-eszköz hányszor futott, volt-e
-hiba, és sávokban mennyi ideig tartott és mekkora volt a kimenete. Az MCP-n futó `locate`-nél azt is, hogy az agent
-utána az első találatot nyitotta-e meg; naponként azt is, melyik parancs után melyik jött (a szünettel, és hogy
-ugyanarra a fájlra, mappára vagy projektre vonatkozott-e, és hogy a következő hívás fájlja / szimbóluma benne volt-e
-az előző hívás kimenetében — csak a hely sávja), a munkamenet-hossz sávjait, és a célfájl nyelvét és
-méretsávját. A `stats --events` a helyi, hívásonkénti naplót mutatja (14 napig marad, soha nem megy el, és ebben sincs
-név). Utat, fájl- és szimbólumnevet, keresési kifejezést, projektnevet és
-hibaszöveget soha nem rögzít, és **semmit nem küld el**, hacsak be nem kapcsolod a beküldést (lent). Megtekintés:
-`bash ~/.claude/skills/callgraph/callgraph.sh stats [--days N]` (alapból az elmúlt 7 nap). Az adat helye:
-`~/.claude/skills/callgraph/stats/` (havonta egy kis fájl, kb. 90 napig marad meg); kikapcsolás:
-`CALLGRAPH_STATS=0`. CI-ben és skill-telepítésen kívül magától ki van kapcsolva. Amikor egy gépen először rögzít, egy
-sor a stderr-en jelzi.
+A callgraph kis használati összesítőt vezet a gépeden: melyik parancs vagy MCP-eszköz hányszor futott, hibázott-e,
+mennyi ideig tartott és mekkora volt a kimenete (sávokban), hányszor nem adott eredményt egy sikeres hívás, és mely
+kapcsolókat használtad (egy rögzített listáról a nevük, érték soha). MCP-n a `locate`-nál azt is, hogy az agent által
+utána megnyitott fájl az első találat volt-e, valamint naponta, hogy melyik parancs után melyik jött (a szünettel, hogy
+ugyanarra a fájlra, mappára vagy projektre vonatkozott-e, és hogy a fájl / szimbólum benne volt-e az előző
+kimenetben), a munkamenet-hossz sávjait és a célfájl nyelvét és méretsávját. A `stats --events` a helyi
+hívásonkénti naplót mutatja (14 napig marad, soha nem megy el). Út, fájl- vagy szimbólumnév, keresőkifejezés,
+projektnév és hibaszöveg soha nem kerül bele. Megnézni:
+`bash ~/.claude/skills/callgraph/callgraph.sh stats [--days N]` (alapból az elmúlt 7 nap). Helye
+`~/.claude/skills/callgraph/stats/` (MCPB-csomagnál a saját `stats/`, kézzel elhelyezett binárisnál a platform
+felhasználói adatmappája), havonta egy kis fájl, kb. 90 napig; kikapcsolás: `CALLGRAPH_STATS=0`. CI-ban is ki van
+kapcsolva. Gépenként az első rögzítéskor egy stderr-sor szól róla.
 
-A hibák két oszlopban állnak: **felh. hiba** (hibás használat, nem létező fájl, nem támogatott fájl) és **belső** (a
-callgraph hibája). A felhasználói hibákat 0.5.1 óta csak számolja, az `errors.jsonl`-be nem írja; a belső hibák
-error-id-vel az `errors.jsonl`-ben is ott vannak.
+A hibák két oszlopban: **felhasználói** (rossz használat, nem létező vagy nem támogatott fájl) és **belső** (a
+callgraph hibája). A felhasználói hibákat 0.5.1 óta csak számolja, az `errors.jsonl`-be nem naplózza; a belső hibák
+ott is szerepelnek hibaazonosítóval.
 
-#### A statisztika megosztása (opt-in)
+### Telemetria
 
-Alapból ki van kapcsolva, és csak te kapcsolhatod be: a `bash ~/.claude/skills/callgraph/callgraph.sh telemetry on`
-terminálban y/N megerősítést kér (agent nem tud rá válaszolni). A `telemetry preview` pontosan azt a JSON-t írja ki,
-ami elmenne, a `telemetry status` az állapotot mutatja, a `telemetry off` leállítja. **Mi megy el:** a fenti számok a
-lezárt napokra, a parancs-sorrend számaival és a munkamenet-sávokkal együtt (út, fájl-, szimbólum- és projektnév, keresési kifejezés és kód nélkül), legfeljebb az utolsó 7 napra, a
-callgraph verziója, az operációs rendszer / architektúra, naponta egy véletlen kötegazonosító és a séma verziója —
-naponta egyszer, a háttérben, ide: `https://telemetry.callgraph.eu/v1`. CI-ben, `CALLGRAPH_STATS=0`, `DO_NOT_TRACK=1`
-vagy `CALLGRAPH_TELEMETRY=0` (végleges tiltás) mellett soha. A `telemetry reset` újra döntetlenre állítja (kikapcsolva). Adatkezelő: Makra Gergő (mgeri1993@gmail.com); a nyers napi
-adatok 90 napig maradnak meg, utána csak havi összesítők. A telepítő egyszer rákérdez (Igen / Most nem / Soha),
-interaktív terminálban; „Most nem” után a `stats` kb. két hét múlva még egyszer emlékeztet, és nagyon ritkán az agent
-is kérést kaphat, hogy szóljon neked.
+Semmilyen azonosító nincs, az értékek pedig durvák (a gépeden számolt sávok). Soha nem megy el: kód, név, útvonal,
+keresőkifejezés, kapcsoló-érték, projektnév, repository-URL, git-felhasználó, gépnév, e-mail-cím, környezeti változó
+értéke (hash-elve sem). Adatkezelő: Makra Gergő (mgeri1993@gmail.com).
+
+**A tájékoztatás.** Mielőtt bármilyen statisztika-csomag elmenne, egyszer látod ezt valódi terminálon (a telepítőtől,
+a `setup`-tól vagy egy parancs kimenete után; MCP-szerverből, hookból, csőbe vagy CI-ban soha):
+
+```
+A callgraph naponta egyszer névtelen használati statisztikát küld: verzió, platform,
+mely parancsok és kapcsolók futottak, és mennyire váltak be az eredmények (a te
+gépeden számolt arányok és sávok). Kód, név, útvonal, keresőkifejezés soha.
+Kikapcsolás: callgraph telemetry off  (vagy DO_NOT_TRACK=1)
+Pontosan mi megy el: callgraph telemetry preview
+Részletek: https://callgraph.eu/privacy
+```
+
+Az első csomag a következő napon mehet. Ahol senki nem látta a tájékoztatást, csak az alábbi napi számlálás megy el.
+
+A `callgraph.sh telemetry preview` pontosan azt írja ki, ami elmenne (vagy hogy miért nem menne semmi), a
+`telemetry status` a szintet, a tájékoztatás napját, az utolsó beküldött napot és a ping / csomag állapotát, a
+`telemetry off` mindent leállít (a napi számlálást is), a `telemetry reset` visszaáll az alapállapotra, a
+`telemetry notice` a tájékoztatást írja ki.
+
+#### A napi statisztika-csomag
+
+Naponta egyszer, a háttérben a `https://telemetry.callgraph.eu/v1` címre: a sémaverzió, a callgraph verziója, az OS /
+architektúra és legfeljebb az utolsó 7 lezárt nap (csak a tájékoztatás napjától). Egy nap mezői:
+
+| mező | tartalom | értékek |
+| --- | --- | --- |
+| `day`, `batch` | a dátum; naponta új véletlen szám, csak a szerveroldali duplikátum-szűréshez | |
+| `commands.<fajta>.calls` | egy parancsfajta hívásai | `1-10`, `11-50`, `51-200`, `200p` |
+| `…err`, `…empty` | a hibás hívások aránya; az eredmény nélküli sikeres hívások aránya | `0`, `lt5`, `5-20`, `20-50`, `50p` (%) |
+| `…lat` | medián futási idő | `lt50ms`, `50-200ms`, `200ms-1s`, `1-5s`, `5sp` |
+| `…size` | medián kimenet-méret karakterben | `lt1k`, `1-4k`, `4-16k`, `16kp` |
+| `opts.<fajta>.<kapcsoló>` | a kapcsolót használó hívások (nevek rögzített listáról, legfeljebb 60) | mint a `calls` |
+| `quality.used`, `.reask` | a hívások, amelyek célja benne volt az előző kimenetben; amelyek az előző parancsfajtát ismételték a kimenete felhasználása nélkül | mint az `err` |
+| `quality.rank` | a következő hívás által használt találat tipikus helye | `1`, `2-3`, `4-10`, `10p`, `none` |
+| `quality.session` | medián hívás-szám munkamenetenként | `1`, `2-5`, `6-20`, `20p` |
+| `order.<előző>><következő>` | a 20 leggyakoribb parancs-pár | mint a `calls` |
+
+**Részletes számok (opt-in).** A `bash ~/.claude/skills/callgraph/callgraph.sh telemetry on` terminálban y/N
+megerősítést kér (agent nem tud válaszolni), és a fenti csomag helyett a `stats` lezárt napjainak számait küldi, a
+parancs-sorrend számaival és a munkamenet-sávokkal (út, név, keresőkifejezés és kód nélkül). Ha korábban bekapcsoltad,
+pontosan ez marad. A szerver a nyers napi rekordokat 90 napig őrzi, utána csak havi összesítőket.
+
+Kikapcsolás: `telemetry off`, `DO_NOT_TRACK=1`, `CALLGRAPH_TELEMETRY=0`, `CALLGRAPH_STATS=0` (nincs csomag), CI-ban
+soha. A `CALLGRAPH_COUNT=0` és a `CALLGRAPH_UPDATE_CHECK=0` is leállítja a csomagot, hacsak a részletes számokat be nem
+kapcsoltad. Fejlesztői és check-build alapból semmit nem küld.
 
 #### Névtelen napi számlálás
 
-Naponta egyszer, az első valódi használatkor (egy `callgraph.sh` parancs vagy egy MCP-eszközhívás) a callgraph egy
-kérést küld ide: `https://check.callgraph.eu/v1/check`. Benne csak a verzió, az operációs rendszer / architektúra, hogy
-a CLI-ből vagy az MCP-szerverből jött, és három igen/nem jelző, amit egy helyi dátumfájlból számol (első használat ezen
-a telepítésen, első a héten, első a hónapban). Semmilyen azonosító nincs, a szerver IP-címet nem tárol, csak napi
-összesítőket. A frissítés-ellenőrzés és a frissítés letöltése a `https://update.callgraph.eu`-n át megy (átirányít a
-GitHubra; ha nem elérhető, közvetlenül a GitHub). Kikapcsolás: `CALLGRAPH_COUNT=0`, `DO_NOT_TRACK=1`,
-`CALLGRAPH_UPDATE_CHECK=0` vagy `CALLGRAPH_TELEMETRY=0`; CI-ben soha. A `CALLGRAPH_COUNT=1` a `DO_NOT_TRACK` ellenére
-visszakapcsolja a napi számlálást (csak a callgraph-ét; a telemetria kikapcsolva marad).
-
+Naponta egyszer, az első valódi használatkor (`callgraph.sh` parancs vagy MCP-eszközhívás) egy kérés megy a
+`https://check.callgraph.eu/v1/check` címre, csak ezzel: verzió (`v`), OS / architektúra (`p`), CLI vagy MCP-szerver
+(`via`), három igen/nem jelző egy helyi dátumfájlból (első használat ezen a telepítésen `n`, az első a héten `w`, a
+hónapban `m`), a telepítés fajtája (`inst`: skill, mcpb vagy manual), a telepítés kora (`age`: `0`, `1-7`, `8-30`,
+`31-90`, `90+`, `old`), az elmúlt 7 és 30 napból hányon használtad (`d7`: 0-7, `d30`: `0`, `1`, `2-5`, `6-15`,
+`16-30`) és a tegnapi hívások száma (`c`: `0`, `1-10`, `11-50`, `51-200`, `200+`; helyi statisztika nélkül kimarad).
+CI-ban csak `v`, `p` és `ci=1` megy, ez nem számít aktív telepítésnek. A szerver IP-címet nem tárol, csak napi
+összesítést. A frissítés-ellenőrzés és a letöltés a `https://update.callgraph.eu`-n megy (GitHubra irányít; ha nem
+elérhető, egyenesen a GitHubra). Kikapcsolás: `telemetry off`, `CALLGRAPH_COUNT=0`, `DO_NOT_TRACK=1`,
+`CALLGRAPH_UPDATE_CHECK=0` vagy `CALLGRAPH_TELEMETRY=0`. A `CALLGRAPH_COUNT=1` a `DO_NOT_TRACK` ellenére
+visszakapcsolja a napi számlálást (csak azt).
 ### Javasolt következő lépés (opt-in)
 
 `CALLGRAPH_NEXT=1` (vagy `--next`; MCP: `callgraph mcp --next`) mellett egy eredmény egy sorral végződhet, pl.

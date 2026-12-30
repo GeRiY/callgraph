@@ -11,6 +11,9 @@ concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
 
+# a saját CI-nk soha nem pingel
+env:
+  CALLGRAPH_TELEMETRY: "0"
 jobs:
   linux:
     runs-on: ubuntu-24.04

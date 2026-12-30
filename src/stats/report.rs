@@ -265,13 +265,13 @@ fn next_line(totals: &Totals) -> Option<String> {
 fn footer(dir: &Path, enabled: bool) -> String {
     let dir = dir.display();
     let mut text = crate::tf!(
-        "Data: {dir} (stays local unless the user turned sending on: callgraph.sh telemetry status) · turn off: CALLGRAPH_STATS=0\n",
-        "Adat: {dir} (helyben marad, hacsak a felhasználó be nem kapcsolta a beküldést: callgraph.sh telemetry status) · kikapcsolás: CALLGRAPH_STATS=0\n"
+        "Data: {dir} (the raw counts stay on this machine; what is sent: callgraph.sh telemetry status) · turn off: CALLGRAPH_STATS=0\n",
+        "Adat: {dir} (a nyers számok ezen a gépen maradnak; mi megy el: callgraph.sh telemetry status) · kikapcsolás: CALLGRAPH_STATS=0\n"
     );
     if !enabled {
         text.push_str(crate::t!(
-            "Recording is off here (CALLGRAPH_STATS=0, CI, or not running from a skill install).\n",
-            "A mérés itt ki van kapcsolva (CALLGRAPH_STATS=0, CI, vagy nem skill-telepítésből fut).\n"
+            "Recording is off here (CALLGRAPH_STATS=0, CI, or a development build outside a skill install).\n",
+            "A mérés itt ki van kapcsolva (CALLGRAPH_STATS=0, CI, vagy skill-telepítésen kívüli fejlesztői build).\n"
         ));
     }
     text

@@ -193,6 +193,7 @@ fn the_day_file_holds_no_paths_or_names() {
         symbol: Some("processRefund"),
         invalid: false,
         variant: None,
+        opts: Vec::new(),
     };
     stats.tool_call(&call(CommandKind::Locate, None), &Ok(locate_output.into()));
     stats.tool_call(
@@ -348,6 +349,11 @@ pub(super) fn known_words() -> Vec<&'static str> {
             "dur",
             "rep_max",
             "uses",
+            // a 3-as sémájú csomag helyi számlálói (`measure.rs`)
+            "measure",
+            "empty",
+            "opts",
+            "ranks",
         ])
         // az eseménynapló mezői és sávjai
         .chain([

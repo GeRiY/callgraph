@@ -26,6 +26,10 @@ concurrency:
 permissions:
   contents: write
 
+# a saját CI-nk soha nem pingel
+env:
+  CALLGRAPH_TELEMETRY: "0"
+
 jobs:
   build:
     # Kiadási commit (tools/release.sh): a develop-push kimarad, mert ugyanazt az SHA-t a `v*` tag-futás építi

@@ -1,6 +1,6 @@
-//! Mikor mérünk, és hová írunk. Ugyanaz a szabály, mint a frissítés-ellenőrzésnél (`update::check::CheckEnv`):
-//! csak skill-telepítésből futva, `CI` nélkül; `CALLGRAPH_STATS=0|off|false|no` mindig kikapcsol. A
-//! `CALLGRAPH_STATS_DIR` kifejezett bekapcsolás egy megadott mappába (a tesztek ezzel mérnek egy ideiglenes
+//! Mikor mérünk, és hová írunk. A helyi mérés MINDEN telepítési módban megy (skill, MCPB, kézi bináris), `CI`
+//! nélkül; `CALLGRAPH_STATS=0|off|false|no` mindig kikapcsol. Skill-mappán kívül a fejlesztői (debug) build nem
+//! mér. A `CALLGRAPH_STATS_DIR` kifejezett bekapcsolás egy megadott mappába (a tesztek ezzel mérnek egy ideiglenes
 //! mappába) — ilyenkor a `CI` és a telepítés-vizsgálat nem számít, a `CALLGRAPH_STATS=0` igen.
 
 use std::path::PathBuf;
@@ -23,6 +23,8 @@ pub(crate) struct StatsEnv {
     pub(crate) ci: bool,
     /// Skill-telepítésből fut-e a bináris.
     pub(crate) in_skill: bool,
+    /// Skill-mappán kívüli telepítés adatmappája (MCPB: a csomag `stats/`-a, kézi bináris: a platform adatmappája).
+    pub(crate) data: Option<PathBuf>,
 }
 
 impl StatsEnv {
@@ -35,9 +37,13 @@ impl StatsEnv {
                 .map(PathBuf::from),
             ci: std::env::var_os("CI").is_some_and(|v| !v.is_empty()),
             in_skill: false,
+            data: None,
         };
         if !env.opted_out() && env.dir.is_none() && !env.ci {
             env.in_skill = crate::update::InstallTarget::current().is_some();
+            if !env.in_skill && !cfg!(debug_assertions) {
+                env.data = crate::telemetry::local_stats_dir(&SkillHome::from_env());
+            }
         }
         env
     }
@@ -54,11 +60,15 @@ impl StatsEnv {
 
     /// Mérünk-e.
     pub(crate) fn enabled(&self) -> bool {
-        !self.opted_out() && (self.dir.is_some() || (!self.ci && self.in_skill))
+        !self.opted_out()
+            && (self.dir.is_some() || (!self.ci && (self.in_skill || self.data.is_some())))
     }
 
-    /// Az adatmappa: a `CALLGRAPH_STATS_DIR`, különben `<skill>/stats`.
+    /// Az adatmappa: a `CALLGRAPH_STATS_DIR`, különben a skill-mappán kívüli adatmappa, különben `<skill>/stats`.
     pub(crate) fn data_dir(&self, home: &SkillHome) -> PathBuf {
-        self.dir.clone().unwrap_or_else(|| home.stats_dir())
+        self.dir
+            .clone()
+            .or_else(|| self.data.clone())
+            .unwrap_or_else(|| home.stats_dir())
     }
 }

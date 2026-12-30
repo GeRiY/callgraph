@@ -399,6 +399,18 @@ impl ShowQuery {
         crate::stats::variant(tool, sub, &self.flags)
     }
 
+    /// A megadott paraméterek nevei a statisztikához (`stats::options`: csak a rögzített listából, érték soha).
+    pub(crate) fn option_names(&self) -> Vec<&'static str> {
+        let mut names = crate::stats::options::names(&self.flags);
+        if !self.methods.is_empty() {
+            crate::stats::options::add(&mut names, "method");
+        }
+        if self.project.is_some() {
+            crate::stats::options::add(&mut names, "project");
+        }
+        names
+    }
+
     /// A kért szimbólum(ok) szövege a helyi használati méréshez (`stats::ToolCall::symbol`, csak a memóriában): a
     /// metódusnevek, a hívó-minta (`--grep`), és a string- / konstans-keresés szövege, ha egyetlen azonosító. A
     /// `locate` kifejezései nem számítanak.

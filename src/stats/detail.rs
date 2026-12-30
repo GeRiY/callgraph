@@ -466,4 +466,10 @@ pub(crate) struct Detail {
     pub(crate) variant: Option<String>,
     /// A felhasználói hiba fajtája (vagy a sikeres, de kérdéses válasz: `LinesOutside`).
     pub(crate) user_error: Option<UserError>,
+    /// A használt kapcsolók / MCP-paraméterek NEVEI a rögzített listából (`options.rs`), érték soha.
+    pub(crate) opts: Vec<&'static str>,
+    /// Sikeres, de eredmény nélküli hívás (`measure::is_empty_result`).
+    pub(crate) empty: bool,
+    /// A kimenet karakterszáma (a napi fájlba csak a rekesze kerül).
+    pub(crate) chars: usize,
 }

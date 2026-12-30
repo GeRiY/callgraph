@@ -1,4 +1,5 @@
-//! Minta: Value Object. A pingbe kerülő sávok: pontos szám soha nem megy el, csak a sáv címkéje.
+//! Minta: Value Object. A kimenő sávok: pontos szám soha nem megy el, csak a sáv címkéje. Az első három a pingé, a
+//! többi a napi alap-csomagé (3-as séma); az `OutputBand` és a `RankBand` a helyi számlálás rekesze is.
 
 /// A telepítés kora: hány napja futott először.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,10 +108,204 @@ impl CallsBand {
     }
 }
 
+/// Egy szám sávja (3-as séma, `CB`); nullánál nincs sáv (a bejegyzés kimarad).
+pub(super) fn count_band(n: u64) -> Option<&'static str> {
+    match n {
+        0 => None,
+        1..=10 => Some("1-10"),
+        11..=50 => Some("11-50"),
+        51..=200 => Some("51-200"),
+        _ => Some("200p"),
+    }
+}
+
+/// Arány sávja (`RB`): `part` a `whole` hány százaléka; a pontosan nulla külön sáv, a határ a felső sávé.
+pub(super) fn rate_band(part: u64, whole: u64) -> &'static str {
+    let scaled = part.saturating_mul(100);
+    if part == 0 || whole == 0 {
+        "0"
+    } else if scaled < whole.saturating_mul(5) {
+        "lt5"
+    } else if scaled < whole.saturating_mul(20) {
+        "5-20"
+    } else if scaled < whole.saturating_mul(50) {
+        "20-50"
+    } else {
+        "50p"
+    }
+}
+
+/// A medián rekesz indexe egy rekesz-hisztogramban (páros számnál az alsó medián); üresnél `None`.
+pub(super) fn median_index(counts: &[u64]) -> Option<usize> {
+    let total: u64 = counts.iter().sum();
+    if total == 0 {
+        return None;
+    }
+    let mut seen = 0;
+    counts.iter().position(|n| {
+        seen += n;
+        seen * 2 >= total
+    })
+}
+
+/// A medián futási idő (`LB`), a `LatencyBucket` hisztogramjából.
+pub(super) fn latency_band(counts: &[u64]) -> Option<&'static str> {
+    const LABELS: [&str; 5] = ["lt50ms", "50-200ms", "200ms-1s", "1-5s", "5sp"];
+    median_index(counts).and_then(|i| LABELS.get(i).copied())
+}
+
+/// A kimenet mérete karakterben (`SB`): <1k, 1–4k, 4–16k, 16k+ (k = 1000; a határ a felső sávé).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutputBand {
+    Under1K,
+    To4K,
+    To16K,
+    Over16K,
+}
+
+impl OutputBand {
+    pub(crate) const COUNT: usize = 4;
+
+    pub(crate) fn from_chars(chars: usize) -> Self {
+        match chars {
+            0..1_000 => Self::Under1K,
+            1_000..4_000 => Self::To4K,
+            4_000..16_000 => Self::To16K,
+            _ => Self::Over16K,
+        }
+    }
+
+    pub(crate) fn index(self) -> usize {
+        self as usize
+    }
+
+    /// A medián méret címkéje a rekesz-hisztogramból.
+    pub(super) fn median(counts: &[u64; Self::COUNT]) -> Option<&'static str> {
+        const LABELS: [&str; OutputBand::COUNT] = ["lt1k", "1-4k", "4-16k", "16kp"];
+        median_index(counts).and_then(|i| LABELS.get(i).copied())
+    }
+}
+
+/// A következő hívás által használt elem helye az előző kimenetben (`KB`): 1., 2–3., 4–10., azon túl.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RankBand {
+    First,
+    To3,
+    To10,
+    Over10,
+}
+
+impl RankBand {
+    pub(crate) const COUNT: usize = 4;
+
+    /// 0-tól számolt helyből.
+    pub(crate) fn from_position(position: usize) -> Self {
+        match position {
+            0 => Self::First,
+            1..=2 => Self::To3,
+            3..=9 => Self::To10,
+            _ => Self::Over10,
+        }
+    }
+
+    pub(crate) fn index(self) -> usize {
+        self as usize
+    }
+
+    /// A tipikus (medián) hely; ha egyetlen hívás sem használt elemet, `none`.
+    pub(super) fn typical(counts: &[u64; Self::COUNT]) -> &'static str {
+        const LABELS: [&str; RankBand::COUNT] = ["1", "2-3", "4-10", "10p"];
+        median_index(counts)
+            .and_then(|i| LABELS.get(i).copied())
+            .unwrap_or("none")
+    }
+}
+
+/// A medián munkamenet-hossz (`NB`) a lezárt munkamenetek sávjaiból (`Sessions::len`: 1, 2–5, 6–20, 21–50, 50+).
+pub(super) fn session_band(len: &[u64; 5]) -> Option<&'static str> {
+    const LABELS: [&str; 5] = ["1", "2-5", "6-20", "20p", "20p"];
+    median_index(len).and_then(|i| LABELS.get(i).copied())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn report_band_edges() {
+        for (n, label) in [
+            (0, None),
+            (1, Some("1-10")),
+            (10, Some("1-10")),
+            (11, Some("11-50")),
+            (50, Some("11-50")),
+            (51, Some("51-200")),
+            (200, Some("51-200")),
+            (201, Some("200p")),
+        ] {
+            assert_eq!(count_band(n), label, "{n}");
+        }
+        for (part, whole, label) in [
+            (0, 10, "0"),
+            (0, 0, "0"),
+            (1, 1000, "lt5"),
+            (49, 1000, "lt5"),
+            (5, 100, "5-20"),
+            (199, 1000, "5-20"),
+            (20, 100, "20-50"),
+            (499, 1000, "20-50"),
+            (1, 2, "50p"),
+            (3, 3, "50p"),
+        ] {
+            assert_eq!(rate_band(part, whole), label, "{part}/{whole}");
+        }
+        assert_eq!(median_index(&[0, 0]), None);
+        assert_eq!(median_index(&[1, 1]), Some(0));
+        assert_eq!(median_index(&[1, 2]), Some(1));
+        for (i, label) in ["lt50ms", "50-200ms", "200ms-1s", "1-5s", "5sp"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut counts = [0u64; 5];
+            counts[i] = 1;
+            assert_eq!(latency_band(&counts), Some(label));
+        }
+        assert_eq!(latency_band(&[0; 5]), None);
+        for (chars, index, label) in [
+            (0, 0, "lt1k"),
+            (999, 0, "lt1k"),
+            (1_000, 1, "1-4k"),
+            (3_999, 1, "1-4k"),
+            (4_000, 2, "4-16k"),
+            (15_999, 2, "4-16k"),
+            (16_000, 3, "16kp"),
+        ] {
+            assert_eq!(OutputBand::from_chars(chars).index(), index, "{chars}");
+            let mut counts = [0u64; 4];
+            counts[index] = 1;
+            assert_eq!(OutputBand::median(&counts), Some(label), "{chars}");
+        }
+        assert_eq!(OutputBand::median(&[0; 4]), None);
+        for (position, label) in [
+            (0, "1"),
+            (1, "2-3"),
+            (2, "2-3"),
+            (3, "4-10"),
+            (9, "4-10"),
+            (10, "10p"),
+        ] {
+            let mut counts = [0u64; 4];
+            counts[RankBand::from_position(position).index()] = 1;
+            assert_eq!(RankBand::typical(&counts), label, "{position}");
+        }
+        assert_eq!(RankBand::typical(&[0; 4]), "none");
+        for (i, label) in ["1", "2-5", "6-20", "20p", "20p"].into_iter().enumerate() {
+            let mut len = [0u64; 5];
+            len[i] = 1;
+            assert_eq!(session_band(&len), Some(label));
+        }
+        assert_eq!(session_band(&[0; 5]), None);
+    }
     #[test]
     fn every_edge() {
         for (days, label) in [

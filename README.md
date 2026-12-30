@@ -494,8 +494,8 @@ kept and a `settings.json.bak` backup is written first.
 `bash install.sh` asks once (default yes; non-interactive: `--session-hook`) whether to add a Claude Code
 `SessionStart` hook (`callgraph.sh hook install-session`). At the start of a new session it checks, offline, whether a
 recommended setting is off — the refresh hook above, the MCP server with `--auto-update`, opting in to the shared
-usage counts — or a newer callgraph is out, and if so shows one short note and asks your agent to ask you. Nothing is
-changed without your yes; telemetry can only be turned on by you in a terminal. Each item at most every 2 days and 3
+detailed usage counts — or a newer callgraph is out, and if so shows one short note and asks your agent to ask you. Nothing is
+changed without your yes; detailed telemetry can only be turned on by you in a terminal. Each item at most every 2 days and 3
 times in total (the usage-counts suggestion up to 10 times, never after you said no); `callgraph.sh hook never hook|mcp|telemetry` silences one (`hook reset [item]` brings it back),
 `CALLGRAPH_RECOMMEND=0` all; never in CI.
 Remove: `callgraph.sh hook uninstall`.
@@ -503,43 +503,86 @@ Remove: `callgraph.sh hook uninstall`.
 ### Local usage stats
 
 callgraph keeps a small usage summary on your computer: how often each command or MCP tool ran, whether it
-failed, and how long it took and how big its output was, in ranges. For `locate` over MCP it also notes whether the
+failed, how long it took and how big its output was, in ranges, how often a successful call returned nothing, and
+which options were used (names from a fixed list, never values). For `locate` over MCP it also notes whether the
 file the agent opened next was the first result, and per day which command followed which (with the gap and whether
 the target was the same file, folder or project, and whether the next call's file / symbol appeared in the previous
 call's output — only its position band), session-length bands, and the target file's language and size band.
-`stats --events` shows the local per-call log (kept 14 days, never sent; it also has no names). It never records paths, file or symbol names, search terms,
-project names or error texts, and **nothing is sent** unless you turn sending on (below). See it with
-`bash ~/.claude/skills/callgraph/callgraph.sh stats [--days N]` (last 7 days by default). The data lives in
-`~/.claude/skills/callgraph/stats/` (one small file per month, kept for about 90 days); turn it off with
-`CALLGRAPH_STATS=0`. It is also off in CI and when callgraph does not run from a skill install. The first time it
-records on a machine, one line on stderr tells you so.
+`stats --events` shows the local per-call log (kept 14 days, never sent; it also has no names). It never records
+paths, file or symbol names, search terms, project names or error texts. See it with
+`bash ~/.claude/skills/callgraph/callgraph.sh stats [--days N]` (last 7 days by default). It is kept in
+`~/.claude/skills/callgraph/stats/` (an MCPB bundle: its own `stats/`; a hand-placed binary: the platform's user data
+folder), one small file per month, for about 90 days; turn it off with `CALLGRAPH_STATS=0`. It is also off in CI. The
+first time it records on a machine, one line on stderr tells you so.
 
 Errors are split in two columns: **user err** (wrong usage, a file that does not exist, an unsupported file) and
 **internal** (a fault of callgraph). Since 0.5.1 user mistakes are only counted, not logged to `errors.jsonl`; the
 internal errors are also in `errors.jsonl` with an error id.
 
-#### Sharing the stats (opt-in)
+### Telemetry
 
-Off by default, and only you can turn it on: `bash ~/.claude/skills/callgraph/callgraph.sh telemetry on` asks for a
-y/N confirmation in a terminal (an agent cannot answer it). `telemetry preview` prints exactly the JSON that would be
-sent, `telemetry status` shows the state, `telemetry off` stops it. **What is sent:** the closed days' counts from
-above, including the command-order counts and session bands (no paths, file, symbol or project names, no search terms or code), at most the last 7 days, the callgraph
-version, the OS / architecture, a random batch id per day and the schema version — once a day, in the background, to
-`https://telemetry.callgraph.eu/v1`. Never in CI, with `CALLGRAPH_STATS=0`, with `DO_NOT_TRACK=1` or with
-`CALLGRAPH_TELEMETRY=0` (a hard off switch). `telemetry reset` makes it undecided again (still off). Controller: Makra Gergő (mgeri1993@gmail.com); the raw daily records are
-kept for 90 days, then only monthly totals. The installer asks once (Yes / Not now / Never) in an interactive terminal;
-after "Not now" `stats` reminds you once more about two weeks later, and an agent may very rarely be asked to mention it
-to you.
+There is no identifier of any kind, and the values are coarse (ranges computed on your machine). Never sent: code,
+names, paths, search terms, option values, project names, repository URLs, git user, hostname, e-mail address or
+environment values (not hashed either). Controller: Makra Gergő (mgeri1993@gmail.com).
+
+**The notice.** Before any statistics packet is sent you see this once, on a real terminal (from the installer,
+`setup`, or after a command's output; never from the MCP server, a hook, a pipe or CI):
+
+```
+callgraph sends anonymous usage statistics once a day: version, platform,
+which commands and options ran, and how well the results worked (rates and
+ranges computed on your machine). Never code, names, paths or search terms.
+Turn off: callgraph telemetry off  (or DO_NOT_TRACK=1)
+See exactly what is sent: callgraph telemetry preview
+Details: https://callgraph.eu/privacy
+```
+
+The first packet goes the day after. Where nobody saw the notice, only the daily count below is sent.
+
+`callgraph.sh telemetry preview` prints exactly what would be sent (or why nothing would be), `telemetry status`
+shows the tier, the notice day, the last day sent and whether the ping and the packet are on, `telemetry off` stops
+everything including the daily count, `telemetry reset` returns to the default, `telemetry notice` shows the notice.
+
+#### The daily statistics packet
+
+Once a day, in the background, to `https://telemetry.callgraph.eu/v1`: the schema version, the callgraph version, the
+OS / architecture and at most the last 7 closed days (only days from the notice day on). Each day has:
+
+| field | content | values |
+| --- | --- | --- |
+| `day`, `batch` | the date; a new random number per day, only to drop duplicates on the server | |
+| `commands.<kind>.calls` | calls of a command kind | `1-10`, `11-50`, `51-200`, `200p` |
+| `…err`, `…empty` | share of calls that failed; share of successful calls with no result | `0`, `lt5`, `5-20`, `20-50`, `50p` (%) |
+| `…lat` | median run time | `lt50ms`, `50-200ms`, `200ms-1s`, `1-5s`, `5sp` |
+| `…size` | median output size in characters | `lt1k`, `1-4k`, `4-16k`, `16kp` |
+| `opts.<kind>.<option>` | calls that used an option (names from a fixed list, at most 60) | as `calls` |
+| `quality.used`, `.reask` | share of calls whose target was in the previous output; share repeating the previous command kind without using its output | as `err` |
+| `quality.rank` | typical position of the result the next call used | `1`, `2-3`, `4-10`, `10p`, `none` |
+| `quality.session` | median calls per session | `1`, `2-5`, `6-20`, `20p` |
+| `order.<prev>><next>` | the 20 most frequent command pairs | as `calls` |
+
+**Detailed counts (opt-in).** `bash ~/.claude/skills/callgraph/callgraph.sh telemetry on` asks for a y/N confirmation
+in a terminal (an agent cannot answer it) and sends, instead of the packet above, the closed days' counts from
+`stats`, including the command-order counts and session bands (still no paths, names, search terms or code). If you
+had turned this on earlier, you keep exactly that. On the server the raw daily records are kept for 90 days, then only
+monthly totals.
+
+Off: `telemetry off`, `DO_NOT_TRACK=1`, `CALLGRAPH_TELEMETRY=0`, `CALLGRAPH_STATS=0` (no packet), and never in CI.
+`CALLGRAPH_COUNT=0` and `CALLGRAPH_UPDATE_CHECK=0` also stop the packet, unless you turned the detailed counts on.
+Development and check builds send nothing by default.
 
 #### Anonymous daily count
 
 Once a day, on the first real use (a `callgraph.sh` command or an MCP tool call), callgraph sends one request to
-`https://check.callgraph.eu/v1/check` with only its version, the OS / architecture, whether it came from the CLI or the
-MCP server, and three yes/no flags it works out from a local date file (first use on this install, first this week,
-first this month). There is no ID of any kind, and the server stores no IP addresses, only daily totals. Update checks
-and update downloads go through `https://update.callgraph.eu` (redirects to GitHub; straight to GitHub if it is down).
-Off: `CALLGRAPH_COUNT=0`, `DO_NOT_TRACK=1`, `CALLGRAPH_UPDATE_CHECK=0` or `CALLGRAPH_TELEMETRY=0`; never in CI.
-`CALLGRAPH_COUNT=1` turns the daily count back on despite `DO_NOT_TRACK` (callgraph only; telemetry stays off).
+`https://check.callgraph.eu/v1/check` with only: its version (`v`), the OS / architecture (`p`), CLI or MCP server
+(`via`), three yes/no flags from a local date file (first use on this install `n`, first this week `w`, first this
+month `m`), the kind of install (`inst`: skill, mcpb or manual), the install's age (`age`: `0`, `1-7`, `8-30`,
+`31-90`, `90+`, `old`), how many of the last 7 and 30 days it was used (`d7`: 0-7, `d30`: `0`, `1`, `2-5`, `6-15`,
+`16-30`) and yesterday's number of calls (`c`: `0`, `1-10`, `11-50`, `51-200`, `200+`; left out without local stats).
+In CI only `v`, `p` and `ci=1` are sent, which does not count as an active install. The server stores no IP addresses, only daily
+totals. Update checks and downloads go through `https://update.callgraph.eu` (redirects to GitHub; straight to GitHub
+if it is down). Off: `telemetry off`, `CALLGRAPH_COUNT=0`, `DO_NOT_TRACK=1`, `CALLGRAPH_UPDATE_CHECK=0` or
+`CALLGRAPH_TELEMETRY=0`. `CALLGRAPH_COUNT=1` turns the daily count back on despite `DO_NOT_TRACK` (the count only).
 
 ### Suggested next step (opt-in)
 

@@ -276,13 +276,14 @@ fn target_path(target: &Target) -> Option<&str> {
     Some(file.split_once('\u{0}').map_or(file, |(_, rel)| rel))
 }
 
-/// A célfájl az előző kimenet fájl-elemei között: az útja utolsó 1..=8 komponensének (út-utótag
+/// A célfájl helye az előző kimenet fájl-elemei között (0-tól): az útja utolsó 1..=8 komponensének (út-utótag
 /// komponens-határon) bármelyike egyezik egy elemmel; a legjobb (legkisebb) hely számít.
-pub(crate) fn file_use(key: &[u8], out_files: &[String], target: Option<&Target>) -> FileUse {
-    let Some(path) = target.and_then(target_path) else {
-        return FileUse::None;
-    };
-    let parts = components(path);
+pub(crate) fn file_position(
+    key: &[u8],
+    out_files: &[String],
+    target: Option<&Target>,
+) -> Option<usize> {
+    let parts = components(target.and_then(target_path)?);
     (1..=parts.len().min(MAX_SUFFIX))
         .filter_map(|n| {
             let suffix = parts[parts.len() - n..].join("/");
@@ -290,7 +291,14 @@ pub(crate) fn file_use(key: &[u8], out_files: &[String], target: Option<&Target>
             out_files.iter().position(|f| *f == hash)
         })
         .min()
-        .map_or(FileUse::Miss, FileUse::from_position)
+}
+
+/// A célfájl az előző kimenetben (a `file_position` sávja).
+pub(crate) fn file_use(key: &[u8], out_files: &[String], target: Option<&Target>) -> FileUse {
+    if target.and_then(target_path).is_none() {
+        return FileUse::None;
+    }
+    file_position(key, out_files, target).map_or(FileUse::Miss, FileUse::from_position)
 }
 
 /// A kért szimbólumok bármelyike benne van-e az előző kimenet azonosítói között.

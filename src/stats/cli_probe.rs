@@ -4,7 +4,7 @@
 //! memóriában). A háttérben indított gyerekfolyamatok (`CLIENT_ENV`) a hook frissítései kivételével nem mérnek; a
 //! `callgraph mcp` és a `callgraph stats` sem (az MCP-hívásokat a szerver méri).
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -15,6 +15,7 @@ use super::event::{Client, CommandKind, ErrorKind, Event, Outcome, truncated};
 use super::events::now_ms;
 use super::reuse::{OutputItems, SAMPLE_BYTES};
 use super::target::{Call, cli_symbols, cli_target};
+use super::{measure, options};
 use crate::error::{CallgraphError, Result};
 use crate::skill::SkillHome;
 
@@ -90,7 +91,7 @@ impl CliProbe {
     pub fn failed(self, error: &CallgraphError) {
         let kind = ErrorKind::of(error);
         let user_error = UserError::of(kind, &error.to_string());
-        self.record(Outcome::Error(kind), 0, false, None, user_error);
+        self.record(Outcome::Error(kind), 0, false, None, user_error, false);
     }
 
     /// A futás vége: az eredmény, a kimenet mérete, és nem nulla kilépési kódnál a hibacsatorna eleje (csak a
@@ -133,7 +134,11 @@ impl CliProbe {
             }
             _ => None,
         };
-        self.record(outcome, out.chars(), cut, output, user_error);
+        let empty = matches!(outcome, Outcome::Ok)
+            && self.target.is_some_and(|(command, _)| {
+                measure::is_empty_result(command, &String::from_utf8_lossy(out.sample()), &err_head)
+            });
+        self.record(outcome, out.chars(), cut, output, user_error, empty);
     }
 
     fn record(
@@ -143,6 +148,7 @@ impl CliProbe {
         truncated: bool,
         output: Option<OutputItems>,
         user_error: Option<UserError>,
+        empty: bool,
     ) {
         let Some((command, client)) = self.target else {
             return;
@@ -160,6 +166,12 @@ impl CliProbe {
             if let Some(notice) = telemetry.order_notice() {
                 eprintln!("{notice}");
             }
+            // a névtelen napi statisztika tájékoztatása: géperenként egyszer, csak terminálra (`telemetry::notice`)
+            telemetry.notice(
+                std::io::stderr().is_terminal(),
+                crate::telemetry::now_secs(),
+                &mut std::io::stderr(),
+            );
         }
         let elapsed = self.started.elapsed().as_millis();
         let cwd = std::env::current_dir().unwrap_or_default();
@@ -180,6 +192,9 @@ impl CliProbe {
             detail: Detail {
                 variant: cli_variant(command, &self.args),
                 user_error,
+                opts: options::names(&self.args),
+                empty,
+                chars,
             },
         });
         // opt-in beküldés a normál futásokra ráülve (bekapcsolva és esedékesen: leválasztott háttérfolyamat)

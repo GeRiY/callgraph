@@ -1,5 +1,5 @@
-//! A `telemetry` parancs kapcsolói: `callgraph telemetry on|off|status|preview` (és a belső `send` / `ask`:
-//! a háttér-beküldés, illetve a telepítés / frissítés végi kérdés).
+//! A `telemetry` parancs kapcsolói: `callgraph telemetry on|off|status|preview|reset|notice` (és a belső `send`:
+//! a háttér-beküldés).
 
 use crate::error::{CallgraphError, Result};
 
@@ -16,14 +16,14 @@ pub enum TelemetryAction {
     Reset,
     /// Belső: a leválasztott háttér-beküldés.
     Send,
-    /// Belső: a telepítés / frissítés végi kérdés (csak interaktív terminálban, ha még nem döntött).
-    Ask,
+    /// A tájékoztatás kiírása, ha még nem látta (a telepítő hívja; csak terminálban számít látottnak).
+    Notice,
 }
 
 pub(super) fn telemetry_usage() -> String {
     crate::t!(
-        "callgraph telemetry status|preview|on|off|reset  (opt-in sending of the local usage counts; only the user can turn it on; reset = undecided again)",
-        "callgraph telemetry status|preview|on|off|reset  (a helyi használati számok opt-in beküldése; csak a felhasználó kapcsolhatja be; reset = újra döntetlen)"
+        "callgraph telemetry status|preview|on|off|reset|notice  (anonymous daily statistics, basic after the notice; on = detailed counts, only the user can turn it on; off = send nothing; reset = default again)",
+        "callgraph telemetry status|preview|on|off|reset|notice  (névtelen napi statisztika, a tájékoztatás után alap szinten; on = részletes számok, csak a felhasználó kapcsolhatja be; off = semmi ne menjen; reset = újra alapállapot)"
     )
     .to_owned()
 }
@@ -39,7 +39,7 @@ pub(crate) fn parse_telemetry(args: &[String]) -> Result<CliArgs> {
             "preview" => TelemetryAction::Preview,
             "reset" => TelemetryAction::Reset,
             "send" => TelemetryAction::Send,
-            "ask" => TelemetryAction::Ask,
+            "notice" | "ask" => TelemetryAction::Notice,
             _ => return Err(CallgraphError::Usage(telemetry_usage())),
         },
         _ => return Err(CallgraphError::Usage(telemetry_usage())),
@@ -69,5 +69,14 @@ mod tests {
         );
         assert!(parse(&["maybe"]).is_err());
         assert!(parse(&["on", "off"]).is_err());
+        // a régi telepítő `ask` hívása ma a tájékoztatást írja ki
+        for name in ["notice", "ask"] {
+            assert_eq!(
+                parse(&[name]).unwrap(),
+                CliArgs::Telemetry {
+                    action: TelemetryAction::Notice
+                }
+            );
+        }
     }
 }
