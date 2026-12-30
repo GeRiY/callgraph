@@ -174,13 +174,23 @@ impl OptIn {
         consent.save(&self.consent_path())
     }
 
-    /// A csomag döntése (`policy::Policy::packet`).
-    pub(super) fn verdict(&self, consent: &Consent, today: Day) -> PacketVerdict {
-        let refused = consent.refused()
+    /// Kifejezett nem (`telemetry off` / „soha”), bármelyik állapotfájlban.
+    fn refused_with(&self, consent: &Consent) -> bool {
+        consent.refused()
             || self
                 .consent_files
                 .iter()
-                .any(|file| Consent::load(file).refused());
+                .any(|file| Consent::load(file).refused())
+    }
+
+    /// A tárolt döntés kifejezett nem.
+    pub(super) fn refused(&self) -> bool {
+        self.refused_with(&self.consent())
+    }
+
+    /// A csomag döntése (`policy::Policy::packet`).
+    pub(super) fn verdict(&self, consent: &Consent, today: Day) -> PacketVerdict {
+        let refused = self.refused_with(consent);
         // a build-őr külön jön (`build_off`): itt kiadási build
         let release = BuildInfo {
             debug: false,

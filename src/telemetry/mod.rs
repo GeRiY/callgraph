@@ -127,7 +127,14 @@ impl Telemetry {
 
     /// Lehet-e a saját (számoló) frissítő szerver az első a forrásláncban.
     pub(crate) fn update_server_allowed() -> bool {
+        // a kifejezett nem (`telemetry off` / „soha”) után a frissítés-keresés sem megy a számláló szerverre
         Switches::read(|key| std::env::var(key).ok()).counted_update()
+            && !Self::disabled_by_choice(&SkillHome::from_env())
+    }
+
+    /// A tárolt döntés kifejezett nem.
+    fn disabled_by_choice(home: &SkillHome) -> bool {
+        Self::build(home, Box::new(ThreadSender)).optin.refused()
     }
 
     /// Szabad-e a részletes telemetriával foglalkozni (kérdezni, szólni, küldeni).

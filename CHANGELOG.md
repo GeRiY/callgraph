@@ -80,6 +80,32 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ### Changed
 
+- **Anonymous usage statistics are now sent by default, once a day:** until now this happened only if you turned it
+  on. Before the first packet a notice is shown once on a real terminal (by the installer, `setup` or after a
+  command), and the first packet goes the day after. It holds the version, the platform and values worked out on your
+  computer: per command a range for the number of calls, the error rate, the share of empty results, run time and
+  output size; which options were used (names from a fixed list, never values); ranges for how well results were used;
+  and which command followed which. There is no identifier of any kind, and never code, names, paths, search terms,
+  option values or project names. Where nobody has seen the notice (a machine used only by an agent), only the daily
+  count below is sent.
+- **How to turn it off:** `callgraph telemetry off` (`callgraph.sh telemetry off` in a skill install; it now also
+  stops the daily count, and update checks then go straight to GitHub instead of through callgraph's counting update
+  server; an earlier "Never" does the same), `DO_NOT_TRACK=1` or `CALLGRAPH_TELEMETRY=0`. `CALLGRAPH_COUNT=0` and
+  `CALLGRAPH_UPDATE_CHECK=0` stop the daily count and the default packet, `CALLGRAPH_STATS=0` stops the packet.
+  `telemetry preview` shows exactly what would be sent, `telemetry status` the current state, `telemetry notice`
+  prints the notice, and `telemetry reset` now returns to this default.
+- **The installer and `self-update` no longer ask Yes / Not now / Never:** the installer shows the notice instead. An
+  earlier "Never" or `telemetry off` stays off; "Not now" does not count as a no. `telemetry on` still exists for the
+  older, more detailed counts, which are sent instead of the default packet; if you had turned it on, nothing changes
+  for you.
+- **The anonymous daily count comes from every kind of install and says a little more:** skill, MCPB bundle and
+  hand-placed binary all send it, on the first use of the day, now with the install kind, ranges for the install's age
+  and the previous active day's number of calls, on how many of the last 7 days it was used, and a range for the last
+  30 days. CI runs, which sent nothing before, now send only the version, the platform and a CI flag, and are counted
+  separately.
+- **Local usage counts are also kept for MCPB bundles and hand-placed binaries:** in the bundle's own `stats/` folder,
+  or in the platform's user data folder for a binary. In every install they now also record empty results, option names
+  (never values), output size and the position of the result the next call used. `CALLGRAPH_STATS=0` turns them off.
 - **`impact` output is shorter and less noisy:** tests are grouped by file; name-only guesses are left out of the
   suggested test command, and those on generic names (`setUp`, `up`, `handle`…) are only counted; a component is
   linked to its own spec file and a test class's `setUp` to the tests of that class only; closures fold into their

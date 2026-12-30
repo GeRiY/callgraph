@@ -86,6 +86,34 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ### Változás
 
+- **A névtelen használati statisztika mostantól alapból elmegy, naponta egyszer:** eddig csak akkor, ha
+  bekapcsoltad. Az első csomag előtt egyszer egy tájékoztatás jelenik meg valódi terminálon (a telepítőtől, a
+  `setup`-tól vagy egy parancs után), és az első csomag a következő napon megy. Benne van a verzió, a platform és a
+  gépeden kiszámolt értékek: parancsonként a hívásszám sávja, a hibaarány, az üres eredmények aránya, a futási idő és
+  a kimenet méretének sávja; mely kapcsolókat használták (nevek rögzített listából, érték soha); sávok arról, mennyire
+  váltak be az eredmények; és melyik parancs után melyik jött. Semmilyen azonosító nincs benne, és soha nincs kód,
+  név, útvonal, keresőkifejezés, kapcsoló-érték vagy projektnév. Ahol a tájékoztatást senki nem látta (csak agent
+  által használt gép), ott csak az alábbi napi számlálás megy el.
+- **Így kapcsolható ki:** `callgraph telemetry off` (skill-telepítésnél `callgraph.sh telemetry off`; mostantól a napi
+  számlálást is leállítja, és a frissítés-ellenőrzés ekkor a callgraph számláló frissítő szervere helyett közvetlenül
+  a GitHubhoz megy; a korábbi „Soha” ugyanígy hat), `DO_NOT_TRACK=1` vagy `CALLGRAPH_TELEMETRY=0`. A
+  `CALLGRAPH_COUNT=0` és a `CALLGRAPH_UPDATE_CHECK=0` a napi számlálást és az alap csomagot állítja le, a
+  `CALLGRAPH_STATS=0` a csomagot. A `telemetry preview` pontosan megmutatja, mi menne el, a `telemetry status` az
+  aktuális állapotot, a `telemetry notice` kiírja a tájékoztatást, a `telemetry reset` pedig mostantól erre az
+  alapállapotra állít vissza.
+- **A telepítő és a `self-update` már nem kérdez Igen / Most nem / Soha kérdést:** a telepítő helyette a tájékoztatást
+  mutatja. A korábbi „Soha” vagy `telemetry off` érvényben marad; a „Most nem” nem számít nemnek. A `telemetry on`
+  továbbra is megvan a régebbi, részletesebb számokhoz, amelyek az alap csomag helyett mennek el; ha korábban
+  bekapcsoltad, számodra semmi nem változik.
+- **A névtelen napi számlálás minden telepítési módból elmegy, és valamivel többet mond:** a skill, az MCPB-csomag és
+  a kézzel elhelyezett bináris is küldi a nap első használatakor, mostantól a telepítés módjával, a telepítés korának
+  és az előző aktív nap hívásszámának sávjával, azzal, hogy az utolsó 7 napból hányon használták, és az utolsó 30 nap
+  sávjával. A CI-futások, amelyek eddig semmit nem küldtek, mostantól csak a verziót, a platformot és egy CI-jelzőt
+  küldenek, és külön számoljuk őket.
+- **A helyi használati számlálók MCPB-csomagnál és kézzel elhelyezett binárisnál is vezetve vannak:** a csomag saját
+  `stats/` mappájában, binárisnál a platform felhasználói adatmappájában. Minden telepítésnél mostantól az üres
+  eredményeket, a kapcsolók nevét (értéket soha), a kimenet méretét és a következő hívás által használt eredmény
+  helyét is rögzítik. A `CALLGRAPH_STATS=0` kikapcsolja őket.
 - **Az `impact` kimenete rövidebb és kevésbé zajos:** a teszteket fájlonként csoportosítja; a csak névegyezésen alapuló
   találgatások kimaradnak a javasolt tesztparancsból, az általános nevűek (`setUp`, `up`, `handle`…) pedig csak
   darabszámként jelennek meg; a komponens a saját spec fájljához, egy tesztosztály `setUp`-ja csak az osztály saját
