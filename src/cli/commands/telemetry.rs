@@ -62,7 +62,10 @@ impl Command for TelemetryCommand {
                 SendOutcome::Skipped => {}
             },
             TelemetryAction::Notice => {
-                telemetry.notice(Tty::from_process().stderr, now, err);
+                // kifejezett kérésre a szöveg mindig látszik; látottnak csak a valódi terminálos kiírás számít
+                if !telemetry.notice(Tty::from_process().stderr, now, err) {
+                    writeln!(out, "{}", Telemetry::notice_text())?;
+                }
             }
         }
         Ok(0)

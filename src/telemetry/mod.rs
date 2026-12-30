@@ -103,6 +103,11 @@ impl Telemetry {
         Self { optin, ping }
     }
 
+    /// A tájékoztatás szövege (a kifejezett `telemetry notice` mindig megmutatja).
+    pub(crate) fn notice_text() -> &'static str {
+        notice::text()
+    }
+
     /// A tájékoztatás kiírása, ha még nem látta és `terminal` (a stderr terminál); `true`, ha most kiírta.
     pub(crate) fn notice(&self, terminal: bool, now: u64, err: &mut dyn Write) -> bool {
         self.optin.show_notice(terminal, now, err)
