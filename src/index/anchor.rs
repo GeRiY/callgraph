@@ -240,7 +240,7 @@ impl<'a> Anchor<'a> {
         let Some(owner) = self.kin.first() else {
             return (Vec::new(), rows);
         };
-        if !crate::lang::filetype::is_php_path(&self.file) || rows.is_empty() {
+        if !crate::lang::filetype::is_php_path(self.file) || rows.is_empty() {
             return (Vec::new(), rows);
         }
         let unique = !probable::is_common(name) && self.single_family(owner, name);
@@ -344,7 +344,7 @@ impl CallerIndex {
         let Some(owner) = anchor.kin.first() else {
             return Ok((Vec::new(), Vec::new()));
         };
-        if !crate::lang::filetype::is_php_path(&anchor.file)
+        if !crate::lang::filetype::is_php_path(anchor.file)
             || method.is_abstract
             || name == "__construct"
         {
