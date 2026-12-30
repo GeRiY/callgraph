@@ -409,6 +409,8 @@ pub enum CliArgs {
     Generate {
         request: crate::generate::GenRequest,
         project: Option<String>,
+        /// `--in <Osztály::metódus>`: a címzett soroknak ezen a szimbólumon belül kell lenniük.
+        pin: Option<String>,
     },
     /// `rename <route|class|method> <régi> <új> [--dry] [--strings] [--keep-table]`: biztonságos átnevezés (`crate::rename`).
     Rename {

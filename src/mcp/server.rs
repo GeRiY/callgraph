@@ -432,7 +432,7 @@ impl CallgraphServer {
             idempotent_hint = false,
             open_world_hint = false
         ),
-        description = "Edit lines of existing files, no old/new text. edits: `@@ <where> <op> [text]`, multi-line text below until the next `@@`. where: 42, 42-45, method, Class::method, method{} (body), method:3, Class$ (class end), 0, $. op: = replace, > insert after, < before, - delete, s/old/new/[g]. Line numbers = the file as read; indentation is added; `@@ file <path>` for more files. A new syntax error is refused; undo reverts."
+        description = "Edit lines of existing files, no old/new text. edits: `@@ <where> <op> [text]`, multi-line text below until the next `@@`. where: 42, 42-45, method, Class::method, method{} (body), method:3, Class$ (class end), 0, $; `42 in Class::method` refuses unless the line is inside it. op: = replace, > insert after, < before, - delete, s/old/new/[g]. Line numbers = the file as read; indentation is added; `@@ file <path>` for more files. A new syntax error is refused; undo reverts."
     )]
     async fn modify(&self, Parameters(p): Parameters<ModifyParams>) -> CallToolResult {
         let started = Instant::now();

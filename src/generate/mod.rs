@@ -47,6 +47,7 @@ pub mod report;
 pub mod resolve;
 pub mod route_check;
 pub mod stmt;
+pub mod symbol;
 pub mod target;
 #[cfg(test)]
 #[allow(dead_code)] // a fixture közös: nem minden teszt használ minden segédet

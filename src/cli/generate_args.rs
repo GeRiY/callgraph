@@ -11,8 +11,8 @@ use super::CliArgs;
 
 pub(super) fn gen_usage() -> String {
     crate::t!(
-        "callgraph gen '<expr>' [--dry|--diff] [--write <file> | --into <file>[::Class] [--after <method> | --before <method> | --at L<n>] [--upsert] | --replace <file>(:L<a>-L<b> | ::<method>) [--expect <sha256-prefix>]] [--project alias]  (e.g. gen 'c!:Pay<Base> > ctor(-Client $http) + +charge(Order $o):Receipt' --write app/Pay.php)",
-        "callgraph gen '<kifejezés>' [--dry|--diff] [--write <fájl> | --into <fájl>[::Osztály] [--after <metódus> | --before <metódus> | --at L<n>] [--upsert] | --replace <fájl>(:L<a>-L<b> | ::<metódus>) [--expect <sha256-előtag>]] [--project alias]  (pl. gen 'c!:Pay<Base> > ctor(-Client $http) + +charge(Order $o):Receipt' --write app/Pay.php)"
+        "callgraph gen '<expr>' [--dry|--diff] [--write <file> | --into <file>[::Class] [--after <method> | --before <method> | --at L<n>] [--upsert] | --replace <file>(:L<a>-L<b> | ::<method>) [--expect <sha256-prefix>]] [--in <Class::method>] [--project alias]  (e.g. gen 'c!:Pay<Base> > ctor(-Client $http) + +charge(Order $o):Receipt' --write app/Pay.php)",
+        "callgraph gen '<kifejezés>' [--dry|--diff] [--write <fájl> | --into <fájl>[::Osztály] [--after <metódus> | --before <metódus> | --at L<n>] [--upsert] | --replace <fájl>(:L<a>-L<b> | ::<metódus>) [--expect <sha256-előtag>]] [--in <Osztály::metódus>] [--project alias]  (pl. gen 'c!:Pay<Base> > ctor(-Client $http) + +charge(Order $o):Receipt' --write app/Pay.php)"
     )
     .to_owned()
 }
@@ -116,6 +116,7 @@ pub(crate) fn parse_gen(args: &[String]) -> Result<CliArgs> {
     }
     let (mut dry, mut project) = (false, None);
     let (mut write, mut into, mut after, mut replace, mut expect) = (None, None, None, None, None);
+    let mut pin = None;
     let (mut diff, mut upsert, mut before, mut at) = (false, false, None, None);
     let mut positional = Vec::new();
     let mut it = args.iter();
@@ -131,6 +132,7 @@ pub(crate) fn parse_gen(args: &[String]) -> Result<CliArgs> {
             "--after" => after = Some(value(&mut it, &gen_usage)?),
             "--replace" => replace = Some(value(&mut it, &gen_usage)?),
             "--expect" => expect = Some(value(&mut it, &gen_usage)?),
+            "--in" => pin = Some(value(&mut it, &gen_usage)?),
             "--project" => project = Some(value(&mut it, &gen_usage)?),
             // minden más (a kifejezés is, akkor is, ha `-`-lel kezdődik: `-sign()`) a kifejezés
             _ => positional.push(arg.clone()),
@@ -174,6 +176,21 @@ pub(crate) fn parse_gen(args: &[String]) -> Result<CliArgs> {
             gen_usage()
         )));
     }
+    // a rögzítés sor-címhez tartozik: `--replace f:La-Lb`, vagy `--into` `--at L<n>` / `--after L<n>` mellett
+    let by_line = replace.as_ref().is_some_and(|s| !s.contains("::"))
+        || (into.is_some()
+            && (at.is_some()
+                || after
+                    .as_deref()
+                    .and_then(|a| a.strip_prefix('L'))
+                    .is_some_and(|n| n.parse::<usize>().is_ok())));
+    if pin.is_some() && !by_line {
+        return Err(CallgraphError::Usage(crate::tf!(
+            "--in only works with line addresses: --replace <file>:L<a>-L<b>, or --into with --at L<n> / --after L<n>. {}",
+            "Az --in csak sor-címmel megy: --replace <fájl>:L<a>-L<b>, vagy --into --at L<n> / --after L<n> mellett. {}",
+            gen_usage()
+        )));
+    }
     let target = if let Some(file) = write {
         Target::Write { file }
     } else if let Some(spec) = into {
@@ -202,6 +219,7 @@ pub(crate) fn parse_gen(args: &[String]) -> Result<CliArgs> {
             target,
         },
         project,
+        pin,
     })
 }
 
@@ -413,6 +431,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn in_pins_only_line_addresses() {
+        let pin = |args: &[&str]| match parse_gen(&s(args)) {
+            Ok(CliArgs::Generate { pin, .. }) => pin,
+            _ => None,
+        };
+        for ok in [
+            &["+x()", "--replace", "a.php:L1-L2", "--in", "A::x"][..],
+            &["php{1;}", "--into", "a.php", "--at", "L3", "--in", "A::x"],
+            &[
+                "php{1;}", "--into", "a.php", "--after", "L3", "--in", "A::x",
+            ],
+        ] {
+            assert_eq!(pin(ok).as_deref(), Some("A::x"), "{ok:?}");
+        }
+        for bad in [
+            &["+x()", "--replace", "a.php::go", "--in", "A::x"][..],
+            &["+x()", "--into", "a.php", "--in", "A::x"],
+            &["+x()", "--into", "a.php", "--after", "go", "--in", "A::x"],
+            &["c:A", "--in", "A"],
+        ] {
+            assert!(parse_gen(&s(bad)).is_err(), "{bad:?}");
+        }
+    }
     #[test]
     fn a_member_expression_may_start_with_a_dash() {
         assert_eq!(request(&["-sign():string", "--dry"]).expr, "-sign():string");

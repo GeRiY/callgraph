@@ -1831,3 +1831,118 @@ fn a_closure_address_edits_just_the_closure_lines() {
     f.run("a.php", "@@ run.{closure@6}:2 = return 2;");
     assert_eq!(line_of(&f.get("a.php"), 7), "            return 2;");
 }
+
+// ───────────────────────────── befoglaló szimbólum és rögzítés ─────────────────────────────
+
+/// `cancel` L5-11, `refund` L13-19 azonos őr-feltétellel; osztályszintű sor: 21.
+const BILLING: &str = "<?php
+
+class Billing
+{
+    public function cancel(Order $o): void
+    {
+        if (! $o->open) {
+            return;
+        }
+        $o->cancel();
+    }
+
+    public function refund(Order $o): void
+    {
+        if (! $o->open) {
+            return;
+        }
+        $o->refund();
+    }
+
+    private int $n = 0;
+}
+";
+
+fn billing() -> Fixture {
+    Fixture::new(&[("app/Billing.php", BILLING)])
+}
+
+/// A `in …` / `itt: …` jegyzet-sorok.
+fn notes(out: &[String]) -> Vec<&str> {
+    out.iter()
+        .filter(|l| l.starts_with("in ") || l.starts_with("itt: "))
+        .map(String::as_str)
+        .collect()
+}
+
+#[test]
+fn a_pin_after_the_line_address_parses_and_stays_out_of_the_content() {
+    let edits = parse_one("@@ 42 in Billing::cancel = x");
+    assert_eq!(edits[0].pin.as_deref(), Some("Billing::cancel"));
+    assert_eq!(edits[0].action, Action::Replace(vec!["x".to_owned()]));
+    let edits = parse_one("@@ 42 = in x");
+    assert_eq!(edits[0].pin, None);
+    assert_eq!(edits[0].action, Action::Replace(vec!["in x".to_owned()]));
+    assert!(parse_err("@@ charge in x -").contains("in"));
+    assert!(parse_err("@@ 42 in -").contains("in"));
+}
+
+#[test]
+fn line_edits_name_the_enclosing_symbol_in_dry_and_real_reports() {
+    for dry in [true, false] {
+        let f = billing();
+        let request = ModifyRequest {
+            dry,
+            ..f.request(Some("app/Billing.php"), "@@ 10 = $o->stop();")
+        };
+        let out = f.run_request(&request).unwrap();
+        let notes = notes(&out);
+        assert_eq!(notes.len(), 1, "{out:?}");
+        assert!(notes[0].ends_with("Billing::cancel L5-11"), "{out:?}");
+    }
+}
+
+#[test]
+fn spanning_class_and_top_level_lines_and_symbol_addresses() {
+    let out = billing().run("app/Billing.php", "@@ 8-16 s/return/exit/g");
+    assert!(
+        notes(&out)[0].ends_with("Billing::cancel … Billing::refund"),
+        "{out:?}"
+    );
+    let out = billing().run("app/Billing.php", "@@ 21 = private int $n = 1;");
+    assert!(notes(&out)[0].ends_with("Billing L3-22"), "{out:?}");
+    let out = billing().run("app/Billing.php", "@@ 2 > // top");
+    assert!(notes(&out).is_empty(), "{out:?}");
+    let out = billing().run("app/Billing.php", "@@ /refund\\(\\);/ = $o->back();");
+    assert!(
+        notes(&out)[0].ends_with("Billing::refund L13-19"),
+        "{out:?}"
+    );
+    for edits in ["@@ Billing::cancel -", "@@ cancel:6 = $o->stop();"] {
+        let out = billing().run("app/Billing.php", edits);
+        assert!(notes(&out).is_empty(), "{edits}: {out:?}");
+    }
+    let f = Fixture::new(&[("notes.txt", "a\nb\n")]);
+    assert!(notes(&f.run("notes.txt", "@@ 1 = c")).is_empty());
+}
+
+#[test]
+fn a_line_pin_accepts_its_symbol_and_refuses_the_whole_call_otherwise() {
+    for pin in ["Billing::cancel", "Billing.cancel", "cancel", "Billing"] {
+        let f = billing();
+        f.run("app/Billing.php", &format!("@@ 7-9 in {pin} = return;"));
+    }
+    let f = billing();
+    let e = f.fail(
+        "app/Billing.php",
+        "@@ 10 = $o->stop();\n@@ 7 in Billing::refund -",
+    );
+    assert_eq!(e.kind(), Kind::Changed);
+    for part in [
+        "edits L2",
+        "Billing::refund",
+        "L13-19",
+        "Billing::cancel L5-11",
+    ] {
+        assert!(e.message().contains(part), "{part}: {e}");
+    }
+    assert_eq!(f.get("app/Billing.php"), BILLING);
+    let f = Fixture::new(&[("notes.txt", "a\n")]);
+    f.fail("notes.txt", "@@ 1 in a = b");
+}

@@ -359,6 +359,9 @@ pub(crate) struct GenerateParams {
     /// With `replace`: refuse unless the replaced text still has this sha256 prefix.
     #[serde(default)]
     pub expect: Option<String>,
+    /// `Class::method` the addressed lines must be inside (line addresses).
+    #[serde(default, rename = "in")]
+    pub pin: Option<String>,
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -384,6 +387,7 @@ impl GenerateParams {
             ("--at", &self.at),
             ("--replace", &self.replace),
             ("--expect", &self.expect),
+            ("--in", &self.pin),
         ] {
             if let Some(value) = value {
                 args.push(flag.to_owned());

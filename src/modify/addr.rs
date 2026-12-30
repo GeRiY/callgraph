@@ -422,6 +422,7 @@ impl Scope<'_> {
                     addr: Addr::Method(name.to_owned()),
                     action: edit.action.clone(),
                     input_line: edit.input_line,
+                    pin: None,
                 };
                 return self.resolve(&as_method);
             }

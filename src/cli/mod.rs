@@ -231,11 +231,14 @@ pub fn build_command(args: CliArgs) -> Result<Box<dyn Command>> {
             action,
             crate::skill::SkillHome::from_env(),
         ))),
-        CliArgs::Generate { request, project } => Ok(Box::new(commands::GenerateCommand::new(
+        CliArgs::Generate {
             request,
             project,
-            crate::skill::SkillHome::from_env(),
-        ))),
+            pin,
+        } => Ok(Box::new(
+            commands::GenerateCommand::new(request, project, crate::skill::SkillHome::from_env())
+                .pinned(pin),
+        )),
         CliArgs::Rename { request, project } => Ok(Box::new(commands::RenameCommand::new(
             request,
             project,

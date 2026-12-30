@@ -6,6 +6,7 @@ use std::io::Write;
 
 use crate::cli::Command;
 use crate::error::Result;
+use crate::generate::symbol::run_pinned;
 use crate::generate::{
     Env, GenRequest, Generator, PhpEmitter, PresetGenerator, RealFs, SystemClock, VueGenerator,
     undo, wants_preset, wants_vue,
@@ -17,6 +18,7 @@ pub struct GenerateCommand {
     request: GenRequest,
     project: Option<String>,
     home: SkillHome,
+    pin: Option<String>,
 }
 
 impl GenerateCommand {
@@ -25,7 +27,15 @@ impl GenerateCommand {
             request,
             project,
             home,
+            pin: None,
         }
+    }
+
+    /// Az `--in` rögzítés.
+    #[must_use]
+    pub fn pinned(mut self, pin: Option<String>) -> Self {
+        self.pin = pin;
+        self
     }
 }
 
@@ -39,13 +49,15 @@ impl Command for GenerateCommand {
         };
         // Vue / JS / TS / HTML (`html:` fej, .html / .htm cél): a cél-fájl kiterjesztése (vagy cél nélkül a kifejezés feje) dönt; minden más a PHP-generátoré
         // `laravel:` fejű kifejezés: preset (több fájl, egy tranzakció)
-        let result = if wants_preset(&self.request) {
-            PresetGenerator::new(env).run(&self.request)
-        } else if wants_vue(&self.request) {
-            VueGenerator::new(env).run(&self.request)
-        } else {
-            Generator::new(env, PhpEmitter).run(&self.request)
-        };
+        let result = run_pinned(env, &self.request, self.pin.as_deref(), || {
+            if wants_preset(&self.request) {
+                PresetGenerator::new(env).run(&self.request)
+            } else if wants_vue(&self.request) {
+                VueGenerator::new(env).run(&self.request)
+            } else {
+                Generator::new(env, PhpEmitter).run(&self.request)
+            }
+        });
         match result {
             Ok(output) => {
                 write!(out, "{}", output.render())?;

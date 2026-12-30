@@ -22,6 +22,8 @@ pub struct OpLine {
     pub new_at: usize,
     pub new_len: usize,
     pub label: Option<String>,
+    /// A sor-címek befoglaló szimbóluma (`in Billing::cancel L40-58`); szimbólum-címnél nincs.
+    pub enclosing: Option<String>,
     pub summary: String,
 }
 
@@ -243,6 +245,9 @@ impl Report {
             }
         };
         self.lines.push(format!("{place}{label} {}", op.summary));
+        if let Some(enclosing) = &op.enclosing {
+            self.lines.push(enclosing.clone());
+        }
         if self.diff {
             let (os, oe) = op.old_span;
             let mut shown = 0;

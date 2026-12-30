@@ -12,6 +12,7 @@
 //! ```
 //!
 //! Címek: `42`, `42-45`, `1-$` (a fájl végéig), `charge` / `Pay::charge` (metódus), `charge{}` (törzs), `charge:3-4` (a
+//! Sor- és regex-cím mögé `in Pay::charge` írható: a soroknak azon belül kell lenniük, különben elutasítás.
 //! metódus 3–4. sora), `Pay$` (az osztály vége), `0` (a fájl eleje), `$` (a fájl vége), `/regex/[+N]` (az egyetlen
 //! illeszkedő sor, N-nel lejjebb), `charge/regex/` (az első illeszkedés a metódusban), `name>` / `name<` (beszúrás az
 //! egész elem — függvény, metódus, típus — után / elé), `mod$` (a legfelső szintű elemek vége, a záró tesztmodul előtt).
@@ -76,6 +77,8 @@ pub struct Edit {
     pub addr: Addr,
     pub action: Action,
     pub input_line: usize,
+    /// `@@ 42 in Osztály::metódus …`: a címzett soroknak ezen a szimbólumon belül kell lenniük.
+    pub pin: Option<String>,
 }
 
 /// Egy fájl szerkesztései.
@@ -371,7 +374,42 @@ fn whole_item(addr_text: &str, op_text: &str, line: usize) -> Option<Edit> {
             Action::Before(content)
         },
         input_line: line,
+        pin: None,
     })
+}
+
+/// Az `in <szimbólum>` a sor-cím és a művelet között (művelet nem kezdődhet `i`-vel, így nem ütközik semmivel).
+fn take_pin<'a>(
+    addr: &Addr,
+    op_text: &'a str,
+    line: usize,
+) -> Result<(Option<String>, &'a str), ParseError> {
+    let Some(rest) = op_text
+        .strip_prefix("in")
+        .filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))
+    else {
+        return Ok((None, op_text));
+    };
+    if !matches!(addr, Addr::Lines(..) | Addr::Regex { .. }) {
+        return Err(err(
+            line,
+            "`in` pins a line or regex address; this address already names its symbol",
+            "az `in` sor- vagy regex-címet rögzít; ez a cím már megnevezi a szimbólumot",
+        ));
+    }
+    let rest = rest.trim_start();
+    let (name, tail) = match rest.find(char::is_whitespace) {
+        Some(at) => (&rest[..at], rest[at..].trim_start()),
+        None => (rest, ""),
+    };
+    if !symbol_ok(name) {
+        return Err(err(
+            line,
+            "`in` needs a symbol: `@@ 42 in Class::method = …`",
+            "az `in` után szimbólum kell: `@@ 42 in Osztály::metódus = …`",
+        ));
+    }
+    Ok((Some(name.to_owned()), tail))
 }
 
 /// Egy parancssor (`@@` után): `<cím> <művelet> [tartalom]`.
@@ -384,11 +422,13 @@ fn parse_command(rest: &str, line: usize) -> Result<Edit, ParseError> {
         ));
     }
     if let Some((addr, op_text)) = regex_addr(rest, line)? {
+        let (pin, op_text) = take_pin(&addr, op_text, line)?;
         let action = parse_action(op_text, line)?;
         return Ok(Edit {
             addr,
             action,
             input_line: line,
+            pin,
         });
     }
     let (addr_text, op_text) = match rest.find(char::is_whitespace) {
@@ -406,6 +446,7 @@ fn parse_command(rest: &str, line: usize) -> Result<Edit, ParseError> {
         return Ok(edit);
     }
     let addr = parse_addr(addr_text, line)?;
+    let (pin, op_text) = take_pin(&addr, op_text, line)?;
     let action = parse_action(op_text, line)?;
     // a címhez nem illő művelet
     match (&addr, &action) {
@@ -426,6 +467,7 @@ fn parse_command(rest: &str, line: usize) -> Result<Edit, ParseError> {
         addr,
         action,
         input_line: line,
+        pin,
     })
 }
 

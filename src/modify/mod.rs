@@ -32,6 +32,7 @@ use crate::generate::edit::split_lines;
 use crate::generate::error::{GenError, GenResult, Kind};
 use crate::generate::fs::Env;
 use crate::generate::route_check;
+use crate::generate::symbol::Symbols;
 use crate::generate::target;
 
 use addr::Scope;
@@ -223,6 +224,28 @@ impl<'a> Modifier<'a> {
             force,
         };
         guard::run(&guard::before_apply(), &check)?;
+        // a sor-címek befoglaló szimbóluma a látott fájlban, és a rögzítés (`in …`) ellenőrzése — írás előtt
+        let symbols = Symbols::new(
+            &rel,
+            old_graph.filter(|_| !crate::io::envfile::is_env_file(&rel)),
+            &old_lines,
+        );
+        let mut enclosing = Vec::with_capacity(ops.len());
+        for (edit, op) in file.edits.iter().zip(&ops) {
+            let lines = addressed_lines(edit, op.span(), count);
+            if let (Some(pin), Some((from, to))) = (&edit.pin, lines) {
+                symbols.pin(pin, from, to).map_err(|e| {
+                    GenError::new(crate::tf!(
+                        "edits L{}: {}",
+                        "edits L{}: {}",
+                        edit.input_line,
+                        e.message()
+                    ))
+                    .with_kind(e.kind())
+                })?;
+            }
+            enclosing.push(lines.and_then(|(from, to)| symbols.note(from, to, None)));
+        }
         let applied = op::apply(&old_lines, &ops).map_err(|e| with_file(e, &rel))?;
         let mut new_lines = applied.lines;
         let mut placed = applied.placed;
@@ -292,13 +315,15 @@ impl<'a> Modifier<'a> {
         let op_lines = ops
             .iter()
             .zip(&placed)
-            .map(|(op, &(at, len))| OpLine {
+            .zip(enclosing)
+            .map(|((op, &(at, len)), enclosing)| OpLine {
                 input_line: op.input_line(),
                 old_span: op.span(),
                 new_at: at,
                 new_len: len,
                 label: op.label().map(str::to_owned),
                 summary: op.summary(len),
+                enclosing,
             })
             .collect();
         // az új / megváltozott sorok kliens-hívásai a route-táblával (JS / TS / Vue; route nélküli projektben semmi)
@@ -416,4 +441,22 @@ fn changed_signatures(
 fn with_file(error: GenError, rel: &str) -> GenError {
     let kind = error.kind();
     GenError::new(format!("{rel}: {error}")).with_kind(kind)
+}
+
+/// Egy sor- / regex-cím által megcímzett (1-alapú, zárt) régi sorok; a szimbólum-címeké és a teljes fájlé (`*`) semmi.
+fn addressed_lines(
+    edit: &dsl::Edit,
+    (start, end): (usize, usize),
+    count: usize,
+) -> Option<(usize, usize)> {
+    match edit.addr {
+        dsl::Addr::Lines(1, usize::MAX) => None,
+        dsl::Addr::Lines(a, b) => Some((a, b.min(count))),
+        dsl::Addr::Regex { .. } => Some(match edit.action {
+            dsl::Action::After(_) => (end, end),
+            dsl::Action::Before(_) => (start + 1, start + 1),
+            _ => (start + 1, end),
+        }),
+        _ => None,
+    }
 }
