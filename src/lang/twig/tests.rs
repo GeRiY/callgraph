@@ -152,3 +152,14 @@ fn view_refs_list_the_used_templates() {
     assert_eq!(refs[0], ("base.html.twig".into(), "extends", 1));
     assert!(refs.contains(&("@Admin/card.html.twig".into(), "embed", 18)));
 }
+
+#[test]
+fn a_reference_belongs_to_the_block_around_its_position_not_its_line() {
+    let graph = build::build(
+        "templates/base.html.twig",
+        "{% block outer %}\n<body id=\"{% block body_id %}{% endblock %}\" class=\"{{ is_rtl(x) }}\">\n{% endblock %}\n<a {% block y %}{% endblock %} href=\"{{ path('p') }}\">\n",
+    );
+    let owner = |target: &str| find(&graph, target).caller.as_deref();
+    assert_eq!(owner("is_rtl"), Some("outer"));
+    assert_eq!(owner("path"), Some("template"));
+}

@@ -267,6 +267,10 @@ impl CallersOfCommand {
     /// A `<fájl>::<metódus>` cél kimenete a naprakész gráfon.
     fn definition_text(&self, root: &Path, graph: &ProjectGraph) -> Result<String> {
         let key = self.key(root);
+        // Twig-sablon mint cél (`template` / a sablon neve): a hivatkozói (`extends`, `include` …), nem metódus-hívások
+        if let Some(text) = self.template_callers(root, &key) {
+            return Ok(text);
+        }
         let Some(file_graph) = graph.slim_graph(&key) else {
             return Err(CallgraphError::Usage(tf!(
                 "Not an indexed source file of the project: {}",
@@ -350,6 +354,56 @@ impl CallersOfCommand {
             }));
         }
         Ok(text)
+    }
+
+    /// `<sablon>.twig::template` (vagy a sablon neve): a sablont hivatkozó sorok, soronként a fajtával; más célra
+    /// `None`.
+    fn template_callers(&self, root: &Path, key: &str) -> Option<String> {
+        if !key.ends_with(".twig") {
+            return None;
+        }
+        let view = crate::lang::twig::view_name(key);
+        let selector = self
+            .method
+            .strip_prefix(&format!("{view}::"))
+            .unwrap_or(&self.method);
+        if selector != "template" && selector != view {
+            return None;
+        }
+        let lang = crate::i18n::lang();
+        let file = relative(root, key).replace('\\', "/");
+        let shown_from = self.shown_from(root);
+        let mut out = format!("{}  {view}  [template]\n", relative(&shown_from, key));
+        out.push_str(pick(
+            lang,
+            "== level 1 — direct callers\n",
+            "== 1. szint — közvetlen hívók\n",
+        ));
+        let refs = crate::uses::template_refs(root, &file);
+        if refs.is_empty() {
+            out.push_str(pick(
+                lang,
+                "  (no certain caller)\n",
+                "  (nincs biztos hívó)\n",
+            ));
+        }
+        for found in &refs {
+            let path = root.join(&found.file).to_string_lossy().into_owned();
+            let _ = write!(
+                out,
+                "  {}:{} ({})",
+                relative(&shown_from, &path),
+                found.line,
+                found.how
+            );
+            // az `extends` sora a fajtán túl nem mond semmit
+            if found.how != "extends" {
+                let _ = write!(out, " │ {}", found.text);
+            }
+            out.push('\n');
+        }
+        let limit = crate::query::OutputLimit::from_env(self.full);
+        Some(capped(out, limit.limit, limit.full, lang))
     }
 
     /// A kiírt utak alapja (a gráf kulcsai a gyökérhez fűzött utak maradnak).

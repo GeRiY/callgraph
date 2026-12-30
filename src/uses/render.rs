@@ -13,11 +13,33 @@ const MAX_LISTED: usize = 12;
 const MAX_WRITE_FILES: usize = 6;
 const MAX_WRITE_SITES: usize = 12;
 
+/// Twig-sablonok `tpl` / `import` sorai: az egyetlen kimaradó sor is kiíródik (a `+1` sor ugyanannyiba kerül), és a
+/// korlátnál a hívás-sorok előzik meg az `import` / `from` / `use` / `macro` sorokat.
+fn twig_shown(group: &[&Item]) -> Vec<bool> {
+    let mut order: Vec<usize> = (0..group.len()).collect();
+    if group.len() > MAX_SITES + 1 {
+        order.sort_by_key(|&at| {
+            ["{% import", "{% from", "{% use", "{% macro"]
+                .iter()
+                .any(|binding| group[at].text.starts_with(binding))
+        });
+        order.truncate(MAX_SITES);
+    }
+    let mut picked = vec![false; group.len()];
+    for at in order {
+        picked[at] = true;
+    }
+    picked
+}
+
 /// Mely elemek íródnak ki a fajta (fájl, sor szerint rendezett) csoportjából. A `MAX_SITES` hely előbb fájlonként
 /// egyet kap (egy fájl sok helye ne szorítsa ki egy másik fájl egyetlen helyét), a maradék sorban töltődik fel.
 fn shown(kind: Kind, group: &[&Item], full: bool) -> Vec<bool> {
     if full {
         return vec![true; group.len()];
+    }
+    if matches!(kind, Kind::Tpl | Kind::Import) && group.iter().all(|i| i.file.ends_with(".twig")) {
+        return twig_shown(group);
     }
     let mut picked = vec![false; group.len()];
     if kind != Kind::Write {

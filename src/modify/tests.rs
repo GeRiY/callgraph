@@ -1902,7 +1902,8 @@ fn line_edits_name_the_enclosing_symbol_in_dry_and_real_reports() {
 fn spanning_class_and_top_level_lines_and_symbol_addresses() {
     let out = billing().run("app/Billing.php", "@@ 8-16 s/return/exit/g");
     assert!(
-        notes(&out)[0].ends_with("Billing::cancel … Billing::refund"),
+        out.iter()
+            .any(|l| l == "⚠ spans Billing::cancel L5-11 … Billing::refund L13-19"),
         "{out:?}"
     );
     let out = billing().run("app/Billing.php", "@@ 21 = private int $n = 1;");
@@ -1943,6 +1944,16 @@ fn a_line_pin_accepts_its_symbol_and_refuses_the_whole_call_otherwise() {
         assert!(e.message().contains(part), "{part}: {e}");
     }
     assert_eq!(f.get("app/Billing.php"), BILLING);
+    assert!(
+        e.message()
+            .starts_with("app/Billing.php: edits L2: L7 is not inside"),
+        "{e}"
+    );
+    // a sikertelen `s///` sor-címnél megnevezi a szimbólumot, szimbólum-címnél nem
+    let e = billing().fail("app/Billing.php", "@@ 10 s/nothing/x/");
+    assert!(e.message().ends_with("\nin Billing::cancel L5-11"), "{e}");
+    let e = billing().fail("app/Billing.php", "@@ cancel:6 s/nothing/x/");
+    assert!(!e.message().contains("in Billing"), "{e}");
     let f = Fixture::new(&[("notes.txt", "a\n")]);
     f.fail("notes.txt", "@@ 1 in a = b");
 }

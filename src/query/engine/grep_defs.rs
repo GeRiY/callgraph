@@ -239,6 +239,15 @@ fn candidates(scope: &[&FileGraph], target: &Wanted, language: &str) -> Vec<Stri
                     push(method_line(graph, method));
                 }
                 // a típus maga a cél (`new Order`, `Order::class`): a konténer sora
+                // Twig: a cél maga a sablon (`extends` / `include`): a sablon sora, hogy a `← templates/x.twig` sorok is
+                // saját definíció alatt álljanak
+                let view = graph.containers.first().filter(|_| {
+                    key.ends_with(".twig")
+                        && (graph.file == *key || graph.file.ends_with(&format!("/{key}")))
+                });
+                if let Some(view) = view {
+                    push(format!("{}:1 template {}", graph.file, view.name));
+                }
                 let namespace = graph.namespace.as_deref().unwrap_or_default();
                 let typed = key.contains('\\') && !key.contains("::");
                 for container in graph.containers.iter().filter(|_| typed) {

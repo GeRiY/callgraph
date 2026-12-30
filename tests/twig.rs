@@ -27,6 +27,14 @@ impl Project {
         Self(root.canonicalize().unwrap())
     }
 
+    fn add(&self, files: &[(&str, &str)]) {
+        for (path, body) in files {
+            let path = self.0.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        }
+    }
+
     fn run(&self, args: &[&str], graph: bool) -> String {
         let mut command = Command::new(env!("CARGO_BIN_EXE_callgraph"));
         command
@@ -102,6 +110,25 @@ const LIST: &str = "<h1><?= $this->title ?></h1>
 <?php $this->partial('views/row.phtml') ?>
 ";
 
+/// Háromszintű lánc (a középső sablon nem definiálja a blokkot), hiányzó blokk és körkörös `extends`.
+const CHAIN: &[(&str, &str)] = &[
+    (
+        "templates/admin/mid.html.twig",
+        "{% extends 'base.html.twig' %}\n",
+    ),
+    (
+        "templates/admin/edit.html.twig",
+        "{% extends 'admin/mid.html.twig' %}\n{% block content %}\n{{ parent() }}\n{{ block('missing') }}\n{% endblock %}\n",
+    ),
+    (
+        "templates/loop_a.html.twig",
+        "{% extends 'loop_b.html.twig' %}\n{% block x %}{{ parent() }}{% endblock %}\n",
+    ),
+    (
+        "templates/loop_b.html.twig",
+        "{% extends 'loop_a.html.twig' %}\n",
+    ),
+];
 const FILES: &[(&str, &str)] = &[
     ("composer.json", "{\"name\": \"acme/shop\"}\n"),
     ("templates/base.html.twig", BASE),
@@ -173,4 +200,56 @@ fn phtml_is_parsed_as_mixed_php() {
     assert!(callers.contains("views/list.phtml"), "{callers}");
     let strings = project.run(&["show", ".", "--strings", "Price of the item"], true);
     assert!(strings.contains("views/list.phtml"), "{strings}");
+}
+
+#[test]
+fn parent_and_block_point_at_the_defining_ancestor_only() {
+    let project = Project::new();
+    project.add(CHAIN);
+    for graph in [true, false] {
+        let out = project.run(&["show", "templates/admin/edit.html.twig"], graph);
+        assert!(out.contains("base.html.twig::content"), "{graph}: {out}");
+        assert!(!out.contains("admin/mid.html.twig::"), "{graph}: {out}");
+        assert!(!out.contains("::missing"), "{graph}: {out}");
+        let cycle = project.run(&["show", "templates/loop_a.html.twig"], graph);
+        assert!(!cycle.contains("::x"), "{graph}: {cycle}");
+    }
+    let callers = project.run(&["callers", "templates/base.html.twig::content"], true);
+    assert!(
+        callers.contains("templates/admin/edit.html.twig"),
+        "{callers}"
+    );
+}
+
+#[test]
+fn callers_and_uses_of_a_template_list_its_references() {
+    let project = Project::new();
+    project.add(CHAIN);
+    let callers = project.run(&["callers", "templates/base.html.twig::template"], true);
+    for want in [
+        "templates/admin/mid.html.twig:1 (extends)",
+        "templates/blog/show.html.twig:1 (extends)",
+    ] {
+        assert!(callers.contains(want), "{want}: {callers}");
+    }
+    let partial = project.run(
+        &["callers", "templates/partials/footer.html.twig::template"],
+        true,
+    );
+    assert!(
+        partial.contains("templates/base.html.twig:7 (include) │ {% include"),
+        "{partial}"
+    );
+    for args in [
+        &["uses", "templates/partials/footer.html.twig"][..],
+        &["show", ".", "--uses", "partials/footer.html.twig"][..],
+    ] {
+        let out = project.run(args, true);
+        assert!(
+            out.contains("templates/base.html.twig:7"),
+            "{args:?}: {out}"
+        );
+    }
+    let none = project.run(&["show", ".", "--uses", "nothing.html.twig"], true);
+    assert_eq!(none, "no use of nothing.html.twig\n");
 }

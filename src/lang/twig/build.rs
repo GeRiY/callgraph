@@ -42,6 +42,9 @@ struct Unit {
     params: Vec<String>,
     start: u32,
     end: u32,
+    /// Bájt-tartomány (`from..to`): a hivatkozás gazdáját a helye dönti el, nem a sora (`<a {% block x %}{% endblock %} {{ f() }}>`).
+    from: usize,
+    to: usize,
 }
 
 /// Egy nyitott `for` / `if`.
@@ -169,45 +172,45 @@ impl Builder<'_> {
         self.lines.line_of(at.min(self.len))
     }
 
-    /// A sor gazdája: a legbelső blokk / makró, különben a felső szint.
-    fn owner(&self, line: u32) -> String {
+    /// Egy bájt-hely gazdája: a legbelső blokk / makró, különben a felső szint.
+    fn owner(&self, at: usize) -> String {
         self.units
             .iter()
-            .filter(|u| u.start <= line && line <= u.end)
-            .max_by_key(|u| u.start)
+            .filter(|u| u.from <= at && at < u.to)
+            .max_by_key(|u| u.from)
             .map_or_else(|| TEMPLATE.to_owned(), |u| u.name.clone())
     }
 
-    fn call(&self, line: u32, kind: &str, target: &str, category: &str) -> Call {
+    fn call(&self, at: usize, kind: &str, target: &str, category: &str) -> Call {
         Call::new(kind, target, category)
-            .at(line)
-            .within(Some(self.name.clone()), Some(self.owner(line)))
+            .at(self.line_of(at))
+            .within(Some(self.name.clone()), Some(self.owner(at)))
     }
 
     /// Hivatkozás egy másik sablonra.
-    fn template_ref(&mut self, line: u32, kind: &str, spec: &str) {
+    fn template_ref(&mut self, at: usize, kind: &str, spec: &str) {
         let spec = view::normalize(spec);
         if spec.is_empty() {
             return;
         }
-        let mut call = self.call(line, kind, &spec, "view_use");
+        let mut call = self.call(at, kind, &spec, "view_use");
         call.resolved = view::template_file(&spec, self.path);
         self.calls.push(call);
     }
 
     /// Makróhívás: a `resolved` a definiáló sablon `név::makró` kulcsa.
-    fn macro_call(&mut self, line: u32, written: &str, template: &str, name: &str) {
+    fn macro_call(&mut self, at: usize, written: &str, template: &str, name: &str) {
         let category = if template == self.name {
             "internal_helper"
         } else {
             "module_use"
         };
-        let mut call = self.call(line, "macro_call", written, category);
+        let mut call = self.call(at, "macro_call", written, category);
         call.resolved = Some(format!("{template}::{name}"));
         self.calls.push(call);
     }
 
-    fn string(&mut self, value: &str, line: u32, inline: bool) {
+    fn string(&mut self, value: &str, at: usize, inline: bool) {
         let short_key = value.len() == 2
             && value
                 .bytes()
@@ -222,8 +225,8 @@ impl Builder<'_> {
         self.strings.push(StringLit {
             inline,
             container: Some(self.name.clone()),
-            caller: Some(self.owner(line)),
-            line,
+            caller: Some(self.owner(at)),
+            line: self.line_of(at),
             value: shown,
             end_line: None,
         });
@@ -257,26 +260,26 @@ impl Builder<'_> {
         }
         let mut i = 0;
         while i < toks.len() {
-            let line = self.line_of(base + toks[i].1);
+            let at = base + toks[i].1;
             match &toks[i].0 {
                 Tok::Str(value) => {
                     let value = value.clone();
-                    self.string(&value, line, false);
+                    self.string(&value, at, false);
                     i += 1;
                 }
-                Tok::Name(_) => i = self.name(&toks, i, line),
+                Tok::Name(_) => i = self.name(&toks, i, at),
                 _ => i += 1,
             }
         }
     }
 
     /// Az `i` helyű név feldolgozása; a következő feldolgozandó token helyét adja.
-    fn name(&mut self, toks: &[(Tok, usize)], i: usize, line: u32) -> usize {
+    fn name(&mut self, toks: &[(Tok, usize)], i: usize, at: usize) -> usize {
         let Some(first) = name_at(toks, i) else {
             return i + 1;
         };
         if i > 0 && is_punct(toks, i - 1, '|') {
-            let call = self.call(line, "filter", &format!("|{first}"), "framework_use");
+            let call = self.call(at, "filter", &format!("|{first}"), "framework_use");
             self.calls.push(call);
             return i + 1;
         }
@@ -311,9 +314,9 @@ impl Builder<'_> {
                 return i + 1;
             }
             if open {
-                self.function(toks, end + 1, first, line);
+                self.function(toks, end + 1, first, at);
             } else {
-                self.read(first, line);
+                self.read(first, self.line_of(at));
             }
             return end + 1;
         }
@@ -325,41 +328,41 @@ impl Builder<'_> {
                 self.aliases.get(head).cloned()
             };
             if let Some(template) = template {
-                self.macro_call(line, &parts.join("."), &template, parts[1]);
+                self.macro_call(at, &parts.join("."), &template, parts[1]);
                 return end + 1;
             }
         }
         if open {
-            let mut call = self.call(line, "method_call", &parts.join("."), "external_call");
+            let mut call = self.call(at, "method_call", &parts.join("."), "external_call");
             call.on = Some(head.to_owned());
             self.calls.push(call);
         }
-        self.read(head, line);
+        self.read(head, self.line_of(at));
         end + 1
     }
 
     /// Függvényhívás; `open`: a `(` token helye.
-    fn function(&mut self, toks: &[(Tok, usize)], open: usize, name: &str, line: u32) {
+    fn function(&mut self, toks: &[(Tok, usize)], open: usize, name: &str, at: usize) {
         if let Some((template, original)) = self.imported.get(name).cloned() {
-            self.macro_call(line, name, &template, &original);
+            self.macro_call(at, name, &template, &original);
             return;
         }
         match name {
             "include" | "source" => {
                 for spec in first_argument(toks, open) {
-                    self.template_ref(line, name, &spec);
+                    self.template_ref(at, name, &spec);
                 }
             }
             "block" => {
-                let mut call = self.call(line, "func_call", "block", "internal_helper");
+                let mut call = self.call(at, "func_call", "block", "internal_helper");
                 if let Some(block) = first_argument(toks, open).first() {
                     call.resolved = Some(format!("{}::{block}", self.name));
                 }
                 self.calls.push(call);
             }
             "parent" => {
-                let mut call = self.call(line, "func_call", "parent", "internal_helper");
-                let owner = self.owner(line);
+                let mut call = self.call(at, "func_call", "parent", "internal_helper");
+                let owner = self.owner(at);
                 if let Some(parent) = &self.parent
                     && owner != TEMPLATE
                 {
@@ -368,7 +371,7 @@ impl Builder<'_> {
                 self.calls.push(call);
             }
             _ => {
-                let call = self.call(line, "func_call", name, "framework_use");
+                let call = self.call(at, "func_call", name, "framework_use");
                 self.calls.push(call);
             }
         }
@@ -380,7 +383,10 @@ impl Builder<'_> {
         let mut open: Vec<Option<usize>> = Vec::new();
         for item in items {
             let Item::Tag {
-                name, rest, start, ..
+                name,
+                rest,
+                rest_at,
+                start,
             } = item
             else {
                 continue;
@@ -408,6 +414,12 @@ impl Builder<'_> {
                         params: Vec::new(),
                         start: line,
                         end: if toks.len() == 1 { total } else { line },
+                        from: *start,
+                        to: if toks.len() == 1 {
+                            self.len + 1
+                        } else {
+                            rest_at + rest.len()
+                        },
                     });
                 }
                 "macro" => {
@@ -430,6 +442,8 @@ impl Builder<'_> {
                         params,
                         start: line,
                         end: total,
+                        from: *start,
+                        to: self.len + 1,
                     });
                 }
                 "embed" => open.push(None),
@@ -438,6 +452,7 @@ impl Builder<'_> {
                         && let Some(Some(unit)) = open.get(at).copied()
                     {
                         self.units[unit].end = line;
+                        self.units[unit].to = *start;
                         open.truncate(at);
                     }
                 }
@@ -518,8 +533,7 @@ pub(super) fn build(path: &str, text: &str) -> FileGraph {
                     if found.value.chars().count() < 3 {
                         continue;
                     }
-                    let line = b.line_of(start + found.start);
-                    b.string(&found.value, line, true);
+                    b.string(&found.value, start + found.start, true);
                 }
             }
             Item::Output { body, body_at } => b.expression(body, *body_at),
@@ -530,7 +544,7 @@ pub(super) fn build(path: &str, text: &str) -> FileGraph {
                 start,
             } => {
                 let line = b.line_of(*start);
-                tag(&mut b, name, rest, *rest_at, line);
+                tag(&mut b, name, rest, *rest_at, *start);
                 match name.as_str() {
                     "for" | "if" => {
                         let kind = if name == "for" { "foreach" } else { "if" };
@@ -538,7 +552,7 @@ pub(super) fn build(path: &str, text: &str) -> FileGraph {
                             kind,
                             cond: collapse_ws(rest),
                             line,
-                            owner: b.owner(line),
+                            owner: b.owner(*start),
                             branches: vec![(format!("{kind} ({})", collapse_ws(rest)), line)],
                         });
                     }
@@ -573,12 +587,12 @@ pub(super) fn build(path: &str, text: &str) -> FileGraph {
 }
 
 /// Egy `{% … %}` címke kifejezései és hivatkozásai.
-fn tag(b: &mut Builder<'_>, name: &str, rest: &str, at: usize, line: u32) {
+fn tag(b: &mut Builder<'_>, name: &str, rest: &str, at: usize, start: usize) {
     let toks = tokens(rest);
     match name {
         "extends" => {
             for spec in strings_in(&toks) {
-                b.template_ref(line, name, &spec);
+                b.template_ref(start, name, &spec);
             }
             b.expression(rest, at);
         }
@@ -591,15 +605,15 @@ fn tag(b: &mut Builder<'_>, name: &str, rest: &str, at: usize, line: u32) {
                 })
                 .unwrap_or(toks.len());
             for spec in strings_in(&toks[..end]) {
-                b.template_ref(line, name, &spec);
+                b.template_ref(start, name, &spec);
             }
             b.expression(rest, at);
         }
         "use" | "import" | "from" => {
             if let Some((Tok::Str(spec), _)) = toks.first() {
                 let spec = spec.clone();
-                b.template_ref(line, name, &spec);
-                b.string(&spec, line, false);
+                b.template_ref(start, name, &spec);
+                b.string(&spec, start, false);
             }
         }
         "block" => {
@@ -613,8 +627,7 @@ fn tag(b: &mut Builder<'_>, name: &str, rest: &str, at: usize, line: u32) {
                 if *tok == Tok::Punct('=')
                     && let Some((Tok::Str(value), _)) = toks.get(i + 1)
                 {
-                    let line = b.line_of(at + from);
-                    b.string(value, line, false);
+                    b.string(value, at + from, false);
                 }
             }
         }
@@ -624,7 +637,7 @@ fn tag(b: &mut Builder<'_>, name: &str, rest: &str, at: usize, line: u32) {
                 if let Tok::Name(var) = tok
                     && !b.sets.iter().any(|(seen, _)| seen == var)
                 {
-                    b.sets.push((var.clone(), line));
+                    b.sets.push((var.clone(), b.line_of(start)));
                 }
             }
             if let Some(assign) = assign {
@@ -651,7 +664,7 @@ fn tag(b: &mut Builder<'_>, name: &str, rest: &str, at: usize, line: u32) {
         // `apply upper|escape`: az első név is szűrő
         "apply" => {
             if let Some((Tok::Name(filter), _)) = toks.first() {
-                let call = b.call(line, "filter", &format!("|{filter}"), "framework_use");
+                let call = b.call(start, "filter", &format!("|{filter}"), "framework_use");
                 b.calls.push(call);
                 let from = filter.len();
                 b.expression(&rest[from..], at + from);

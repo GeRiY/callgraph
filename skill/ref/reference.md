@@ -88,7 +88,7 @@ when the user asks how callgraph is used; off: `CALLGRAPH_STATS=0`. Sending them
 NEVER run `telemetry on` yourself (it asks for a terminal confirmation). If an output ends with a `ℹ for the user:` line
 about sharing usage counts, pass it on to the user once and do nothing else.
 
-Processed files: only the supported extensions (upper case too: `B.PHP`), without generated files
+Processed files: only the supported extensions (upper case too: `B.PHP`; also `.twig`, and `.phtml` read as PHP), without generated files
 (`package-lock.json`, `*.min.js`, `*.min.css`, minified / bundled JS / CSS by content), binary content, the built-in
 folders (`vendor`, `node_modules`, …) and what the `.gitignore` files exclude (git rules; every folder's own file). A
 `.callgraphignore` file in the project: a line `md` / `.md` / `*.md` skips an extension (the nearest file applies; a

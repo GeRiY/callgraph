@@ -65,11 +65,26 @@ fn points_at(spec: &str, importer_dir: &str, target: &str) -> bool {
     ends(target) || ends(noext)
 }
 
-/// Egy Twig-sablon hivatkozói: az `extends` / `include` / `embed` / `import` … sorok más sablonokban.
-fn templates(root: &Path, target: &str) -> Vec<Item> {
-    let wanted = crate::lang::twig::view_name(target);
-    let mut items = Vec::new();
-    for path in files_under(root, &["twig"]) {
+/// Egy Twig-sablon egy hivatkozója: fájl, sor, a hivatkozás fajtája és a sor szövege.
+pub(crate) struct TemplateRef {
+    pub file: String,
+    pub line: u32,
+    pub how: &'static str,
+    pub text: String,
+}
+
+/// Egy Twig-sablon hivatkozói (`extends` / `include` / `embed` / `import` … más sablonokban); a `target` a sablon
+/// fájlja vagy neve (`blog/_tags.html.twig`).
+pub(crate) fn template_refs(root: &Path, target: &str) -> Vec<TemplateRef> {
+    let wanted = if root.join(target).is_file() {
+        crate::lang::twig::view_name(target)
+    } else {
+        target.trim_start_matches('/').to_owned()
+    };
+    let mut out = Vec::new();
+    let mut files = files_under(root, &["twig"]);
+    files.sort();
+    for path in files {
         let file = rel_path(root, &path);
         if file == target || std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES) {
             continue;
@@ -86,16 +101,28 @@ fn templates(root: &Path, target: &str) -> Vec<Item> {
                 .lines()
                 .nth(found.line.saturating_sub(1) as usize)
                 .unwrap_or_default();
-            items.push(Item {
-                kind: Kind::Import,
+            out.push(TemplateRef {
                 file: file.clone(),
                 line: found.line,
+                how: found.how,
                 text: shown.trim().chars().take(100).collect(),
-                unsure: false,
             });
         }
     }
-    items
+    out
+}
+
+fn templates(root: &Path, target: &str) -> Vec<Item> {
+    template_refs(root, target)
+        .into_iter()
+        .map(|found| Item {
+            kind: Kind::Import,
+            file: found.file,
+            line: found.line,
+            text: found.text,
+            unsure: false,
+        })
+        .collect()
 }
 
 /// A fájl importálói és (komponensnél) használatai.

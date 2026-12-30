@@ -24,7 +24,7 @@ Each edit: `@@ <where> <op> [text]`; longer text follows on the next lines until
 starts with `@@` is written `\@@`).
 
 - **where:** `42` · `42-45` · `charge` / `Pay::charge` (whole method, signature to closing brace) · `charge{}` (its body)
-  · `charge:3` / `charge:3-5` (lines counted from the method's first line) · `Pay$` (end of class: a new member)
+  · `charge:3` / `charge:3-5` (line 1 = the signature line) · `Pay$` (end of class: a new member)
   · `0` / `$` (start / end of file).
   · `*` / `all` (the whole file: replace it entirely, e.g. a new `.vue` over its skeleton; a method named `all` needs `Class::all`).
   · `1-$` (to the end of file; a range end past EOF is clamped with a note) · `/regex/` (the single matching line; `/re/+2` =
@@ -51,6 +51,11 @@ starts with `@@` is written `\@@`).
 - **Version:** the answer ends the file name with `@rev` (`app/Pay.php@d4af`); give it back (`modify app/Pay.php@d4af …`)
   and nothing is written if the file changed meanwhile. Over MCP the server remembers the version it showed you and
   checks line-numbered edits automatically.
+- **Pin:** `@@ 42-45 in Billing::cancel = …` refuses the whole call unless the lines are inside that symbol (`Class::method`,
+  `method` or `Class`; an ambiguous bare name is refused). Use it when the file may have changed since you read it, or two
+  methods hold identical text that `--expect` cannot tell apart. Line and `/regex/` edits answer with the enclosing symbol
+  (`⚠ spans A L… … B L…` across two):
+  `modify app/Billing.php '@@ 10 in Billing::cancel = $o->stop();'` → `L10 =1` / `in Billing::cancel L5-11` / `10|        $o->stop();`
 - `--dry` previews, `--diff` shows old / new lines (both write nothing), `--force` writes despite a new syntax error,
   `--no-imports` turns off the PHP auto-import.
 - **Route check:** in a Laravel project, a new / changed `fetch` / `axios.get|post|put|patch|delete` call to an own `/…` URL that no route serves (typo, wrong method) gets a `⚠ no route for GET /api/contact (L12) — did you mean /api/contacts?` line (max 3 + `… +N`).

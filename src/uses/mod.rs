@@ -23,6 +23,7 @@ mod class;
 pub(crate) mod config;
 pub(crate) mod cssvars;
 mod importers;
+pub(crate) use importers::template_refs;
 mod js;
 mod jsname;
 mod keys;
@@ -356,6 +357,15 @@ pub(crate) fn run_with(root: &Path, scope: &Path, input: &str, full: bool, tests
         items.dedup_by(|b, a| a.kind == b.kind && a.file == b.file && a.line == b.line);
         note.unwrap_or_default() + &render::render(input.trim(), &items, full, php_files, tests)
     };
+    // Twig-sablon útja vagy neve (`blog/_tags.html.twig`): ki `extends` / `include` / `import` … — sosem a súgó
+    let template = input.trim();
+    if template.ends_with(".twig") && !template.contains(char::is_whitespace) {
+        let items = importers::run(&root, template);
+        if items.is_empty() {
+            return crate::tf!("no use of {template}\n", "nincs használat: {template}\n");
+        }
+        return finish(items, None);
+    }
     // egy fájl útja (`src/comp/Card.vue`): ki importálja / regisztrálja / rendereli
     let file_input = input.trim();
     if file_input.contains('.')

@@ -49,7 +49,6 @@ fn short(name: &str) -> &str {
 
 /// Egy fájl szimbólumai (a látott tartalom alapján).
 pub struct Symbols {
-    rel: String,
     syms: Vec<Sym>,
 }
 
@@ -106,10 +105,7 @@ impl Symbols {
                 });
             }
         }
-        Self {
-            rel: rel.to_owned(),
-            syms,
-        }
+        Self { syms }
     }
 
     /// A fájl szövegéből (a nyelv elemzőjével; ismeretlen nyelvnél üres).
@@ -131,8 +127,9 @@ impl Symbols {
             .min_by_key(|s| (s.end - s.from, s.class))
     }
 
-    /// `in Billing::cancel L40-58`; két szimbólumon átívelő tartománynál `in A … B`; a legfelső szinten semmi.
-    /// `skip_class`: a cím már ezt az osztályt nevezte meg.
+    /// `in Billing::cancel L40-58`; a legfelső szinten semmi. Két egymást nem tartalmazó szimbólumon átívelő
+    /// tartománynál `⚠` jelzés, egyébként (felső szint, osztály és tagja) `in A … B`. `skip_class`: a cím már ezt
+    /// az osztályt nevezte meg.
     pub fn note(&self, from: usize, to: usize, skip_class: Option<&str>) -> Option<String> {
         let (first, last) = (self.innermost(from), self.innermost(to));
         let text = match (first, last) {
@@ -143,12 +140,20 @@ impl Symbols {
                 }
                 a.described()
             }
+            (Some(a), Some(b)) if !a.holds(b.line, b.end) && !b.holds(a.line, a.end) => {
+                return Some(crate::tf!(
+                    "⚠ spans {} … {}",
+                    "⚠ átível: {} … {}",
+                    a.described(),
+                    b.described()
+                ));
+            }
             (a, b) => {
                 let top = || crate::t!("top level", "felső szint").to_owned();
                 format!(
                     "{} … {}",
-                    a.map_or_else(top, |s| s.label.clone()),
-                    b.map_or_else(top, |s| s.label.clone())
+                    a.map_or_else(top, Sym::described),
+                    b.map_or_else(top, Sym::described)
                 )
             }
         };
@@ -188,13 +193,12 @@ impl Symbols {
     }
 
     /// A `from..=to` sorok a `spec` szimbólumon belül vannak-e; különben a hiba megnevezi, hol vannak valójában, és hol
-    /// van most a várt szimbólum.
+    /// van a várt szimbólum. A fájlnevet a hívó teszi a hiba elé.
     pub fn pin(&self, spec: &str, from: usize, to: usize) -> GenResult<()> {
         if self.syms.is_empty() {
             return Err(GenError::new(crate::tf!(
-                "{} has no symbols to pin `{}` to — drop the pin",
-                "a(z) {} fájlban nincs szimbólum, amihez a `{}` rögzíthető — hagyd el a rögzítést",
-                self.rel,
+                "no symbols to pin `{}` to — drop the pin",
+                "nincs szimbólum, amihez a `{}` rögzíthető — hagyd el a rögzítést",
                 spec
             )));
         }
@@ -204,10 +208,9 @@ impl Symbols {
         labels.dedup();
         if labels.len() > 1 && !named.iter().all(|s| s.class) {
             return Err(GenError::new(crate::tf!(
-                "`{}` is ambiguous in {}: {} — use Class::method",
-                "a(z) `{}` nem egyértelmű itt: {}: {} — Osztály::metódus alakban add meg",
+                "`{}` is ambiguous: {} — use Class::method",
+                "a(z) `{}` nem egyértelmű: {} — Osztály::metódus alakban add meg",
                 spec,
-                self.rel,
                 named
                     .iter()
                     .map(|s| s.described())
@@ -218,33 +221,88 @@ impl Symbols {
         if named.iter().any(|s| s.holds(from, to)) {
             return Ok(());
         }
+        Err(GenError::new(crate::tf!(
+            "{} — fix the lines or the pinned name",
+            "{} — javítsd a sorokat vagy a rögzített nevet",
+            self.refusal(spec, &named, from, to)
+        ))
+        .with_kind(Kind::Changed))
+    }
+
+    /// Miért nincs a tartomány a rögzített szimbólumon belül: túlnyúlik a végén, előtte kezdődik, vagy máshol van.
+    fn refusal(&self, spec: &str, named: &[&Sym], from: usize, to: usize) -> String {
         let lines = if to > from {
             format!("L{from}-{to}")
         } else {
             format!("L{from}")
         };
         let top = || crate::t!("top level", "felső szint").to_owned();
-        let at = |s: Option<&Sym>| s.map_or_else(top, Sym::described);
+        // egy szimbólumon belül a puszta osztálysor metóduson kívüli
+        let at = |s: Option<&Sym>| match s {
+            None => top(),
+            Some(s) if s.class => crate::tf!(
+                "{}, outside any method",
+                "{}, metóduson kívül",
+                s.described()
+            ),
+            Some(s) => s.described(),
+        };
         let (first, last) = (self.innermost(from), self.innermost(to));
-        let actual = if first.map(|s| (s.line, s.end)) == last.map(|s| (s.line, s.end)) {
-            at(first)
-        } else {
-            format!("{} … {}", at(first), at(last))
-        };
-        let expected = match named.first() {
-            Some(s) => crate::tf!("now {}", "most {}", s.range()),
-            None => crate::t!("not found", "nem található").to_owned(),
-        };
-        Err(GenError::new(crate::tf!(
-            "{} of {} is not inside `{}` ({}), it is in {} — read it again",
-            "{} ({}) nincs a(z) `{}` belsejében ({}), hanem itt: {} — olvasd újra",
+        if let Some(s) = named.iter().find(|s| from <= s.end && s.from <= to) {
+            if s.from <= from {
+                return crate::tf!(
+                    "{} runs past the end of `{}` ({}) into {}",
+                    "{} túlnyúlik a(z) `{}` ({}) végén, ide: {}",
+                    lines,
+                    spec,
+                    s.range(),
+                    at(last)
+                );
+            }
+            if to <= s.end {
+                return crate::tf!(
+                    "{} starts before `{}` ({}), in {}",
+                    "{} a(z) `{}` ({}) előtt kezdődik, itt: {}",
+                    lines,
+                    spec,
+                    s.range(),
+                    at(first)
+                );
+            }
+        }
+        let expected = named.first().map_or_else(
+            || crate::t!("not found", "nem található").to_owned(),
+            |s| s.range(),
+        );
+        if first.map(|s| (s.line, s.end)) != last.map(|s| (s.line, s.end)) {
+            return crate::tf!(
+                "{} is not inside `{}` ({}), it is in {} … {}",
+                "{} nincs a(z) `{}` belsejében ({}), hanem itt: {} … {}",
+                lines,
+                spec,
+                expected,
+                first.map_or_else(top, Sym::described),
+                last.map_or_else(top, Sym::described)
+            );
+        }
+        if first.is_some_and(|s| s.class) {
+            return crate::tf!(
+                "{} is not inside `{}` ({}): it is in {}",
+                "{} nincs a(z) `{}` belsejében ({}): itt van: {}",
+                lines,
+                spec,
+                expected,
+                at(first)
+            );
+        }
+        crate::tf!(
+            "{} is not inside `{}` ({}), it is in {}",
+            "{} nincs a(z) `{}` belsejében ({}), hanem itt: {}",
             lines,
-            self.rel,
             spec,
             expected,
-            actual
-        ))
-        .with_kind(Kind::Changed))
+            at(first)
+        )
     }
 }
 
@@ -295,7 +353,9 @@ pub fn run_pinned(
         && from <= to
         && to <= split_lines(&text).0.len()
     {
-        symbols.pin(pin, from, to)?;
+        symbols
+            .pin(pin, from, to)
+            .map_err(|e| GenError::new(format!("{rel}: {}", e.message())).with_kind(e.kind()))?;
     }
     let note = symbols.note(from, to, class);
     let mut output = run()?;
@@ -390,6 +450,10 @@ class Billing
         assert_eq!(err.kind(), Kind::Changed);
         for part in ["L7-9", "Billing::cancel", "L13-19", "Billing::refund L5-11"] {
             assert!(err.message().contains(part), "{part}: {err}");
+            assert!(
+                err.message().starts_with("app/Billing.php: L7-9 is not"),
+                "{err}"
+            );
         }
         assert_eq!(fs.get("app/Billing.php").unwrap(), moved);
         // rögzítés nélkül az `--expect` átengedi
@@ -412,9 +476,9 @@ class Billing
     fn notes_cover_spans_class_lines_top_level_and_other_languages() {
         let symbols = Symbols::of("app/Billing.php", BILLING);
         let spanning = symbols.note(8, 16, None).unwrap();
-        assert!(
-            spanning.ends_with("Billing::cancel … Billing::refund"),
-            "{spanning}"
+        assert_eq!(
+            spanning,
+            "⚠ spans Billing::cancel L5-11 … Billing::refund L13-19"
         );
         assert!(
             symbols
@@ -448,6 +512,37 @@ class Billing
         ] {
             let note = Symbols::of(file, text).note(line, line, None).unwrap();
             assert!(note.ends_with(end), "{file}: {note}");
+        }
+    }
+
+    #[test]
+    fn a_refused_pin_says_how_the_lines_miss_the_symbol() {
+        let symbols = Symbols::of("app/Billing.php", BILLING);
+        for (pin, from, to, expected) in [
+            (
+                "Billing::cancel",
+                9,
+                14,
+                "L9-14 runs past the end of `Billing::cancel` (L5-11) into Billing::refund L13-19",
+            ),
+            (
+                "Billing::refund",
+                9,
+                14,
+                "L9-14 starts before `Billing::refund` (L13-19), in Billing::cancel L5-11",
+            ),
+            (
+                "Billing::cancel",
+                12,
+                12,
+                "L12 is not inside `Billing::cancel` (L5-11): it is in Billing L3-22, outside any method",
+            ),
+        ] {
+            let err = symbols.pin(pin, from, to).unwrap_err();
+            assert_eq!(
+                err.message(),
+                format!("{expected} — fix the lines or the pinned name")
+            );
         }
     }
 }

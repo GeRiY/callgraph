@@ -39,4 +39,4 @@ Question → call (each after `bash $CG`; `<dir>` may be `.`):
 
 ## Read next (only what the task needs)
 
-`ref/<name>.md` in this skill's directory: `php`, `blade`, `livewire`, `filament`, `js`, `jsx`, `vue`, `css`, `rust`, `swift`, `kotlin`, `python`, `go` (language notes), `formats` (every format and view, limits), `reference` (profile, notes, project aliases, recipes), `mcp`, `gen` (code generation), `modify` (editing lines by address).
+`ref/<name>.md` in this skill's directory: `php`, `blade`, `twig`, `livewire`, `filament`, `js`, `jsx`, `vue`, `css`, `rust`, `swift`, `kotlin`, `python`, `go` (language notes), `formats` (every format and view, limits), `reference` (profile, notes, project aliases, recipes), `mcp`, `gen` (code generation), `modify` (editing lines by address).

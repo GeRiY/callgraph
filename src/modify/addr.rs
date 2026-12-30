@@ -23,6 +23,8 @@ pub struct Target {
     pub verbatim: bool,
     /// `.env*` fájl: a hibaüzenet nem idézheti a sorokat (titkok).
     pub secret: bool,
+    /// A címzett sorok szimbóluma (`in …`, sor- és regex-címnél): a sikertelen `s///` hibája idézi.
+    pub within: Option<String>,
 }
 
 impl Target {
@@ -36,6 +38,7 @@ impl Target {
             pad_after: false,
             verbatim: false,
             secret: false,
+            within: None,
         }
     }
 

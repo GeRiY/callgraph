@@ -301,6 +301,10 @@ impl QueryEngine {
                 json_keys::add_key_sections(&abs, graph.to_mut(), names);
             }
             self.note_parse_issue(&abs, &graph);
+            // Twig `parent()` / `block()`: a blokkot ténylegesen definiáló sablonra (a szülő-lánc olvasásával)
+            if graph.file.ends_with(".twig") {
+                crate::lang::twig::settle(graph.to_mut(), &abs);
+            }
             if graph.binary {
                 if selectors
                     .items

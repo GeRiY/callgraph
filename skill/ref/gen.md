@@ -26,8 +26,10 @@ A one-line `{body}` (also `php{…}`) is split into one statement per line; a bo
 Unknown class names are imported from the project (`unresolved:` lists the ones it could not place). `--dry` prints the
 code; with `--into` / `--replace` a first `→ file::Class after method (L41)` line says where it would go.
 `--replace ...:L42-L87 --expect <sha256-prefix>` refuses if those lines changed since you read them.
+`--in Class::method` (or `method` / `Class`) refuses `--replace …:L42-L87` / `--into --at L<n>` / `--after L<n>` unless those
+lines are inside it (stale numbers, identical methods); the answer names the symbol: `in Billing::cancel L5-11`.
 Placement: `--into <file>::Class` takes `--after <method>`, `--before <method>` or `--at L<n>`; `--into x.vue::template#id` appends to that element; `--upsert` replaces the member if it already exists. `--replace x.vue::template` / `::script` / `::style` swaps a whole section (tags stay); `--diff` (with `--replace`) prints only the old / new lines of the change instead of the new code (nothing is written).
-MCP `generate` parameters: `expr`, `dry`, `write`, `into`, `after`, `before`, `at`, `upsert`, `diff`, `replace`, `expect`, `project`.
+MCP `generate` parameters: `expr`, `dry`, `write`, `into`, `after`, `before`, `at`, `upsert`, `diff`, `replace`, `expect`, `in`, `project`.
 
 Also Vue / React / JS / TS / HTML (by the file extension; React: `react:Card>props(title:str)+ref:n:int=0+jsx>h1{{ title }}` with `--write x.tsx|.jsx`, `hook:useCart>…` with `--write x.ts`, `--into x.tsx` adds props / members / elements; see [jsx.md](jsx.md)) and `laravel:Fee>create(name:str)+index` (a whole feature, one undo).
 Vue grammar: `vue:Card>(script>props(title:str)+ref:open:bool=false+computed:n:int{ open ? 1 : 0 }+fn:toggle():void{ open = !open })+(template>div.card>h1{{ title }})+(style>.card{color:red})`;

@@ -35,12 +35,13 @@ impl Command for UsesCommand {
         let root = super::project_root(&self.home, self.project.as_deref())?;
         let lang = crate::i18n::lang();
         let packages = crate::packages::open(&root);
-        // `config.app.name` / `config:app.name` / `env.APP_NAME`: konfig-kulcs / környezeti változó, nem csomagnév
+        // `config.app.name` / `env.APP_NAME` / `x.html.twig`: konfig-kulcs, környezeti változó, sablon — nem csomagnév
         let term = self.package.trim();
-        if ["config.", "config:", "env.", "env:"]
-            .iter()
-            .filter_map(|prefix| term.strip_prefix(prefix))
-            .any(|rest| !rest.is_empty())
+        if term.ends_with(".twig")
+            || ["config.", "config:", "env.", "env:"]
+                .iter()
+                .filter_map(|prefix| term.strip_prefix(prefix))
+                .any(|rest| !rest.is_empty())
         {
             let key = term;
             let text = crate::uses::run(&root, &root, key, false);

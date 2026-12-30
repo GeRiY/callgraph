@@ -205,11 +205,19 @@ impl<'a> Modifier<'a> {
         };
         let mut ops: Vec<Box<dyn Operation>> = Vec::with_capacity(file.edits.len());
         let prose = is_prose(&rel);
+        // a sor-címek befoglaló szimbóluma a látott fájlban (`in …`)
+        let symbols = Symbols::new(
+            &rel,
+            old_graph.filter(|_| !crate::io::envfile::is_env_file(&rel)),
+            &old_lines,
+        );
         for edit in &file.edits {
             let mut target = scope.resolve(edit).map_err(|e| with_file(e, &rel))?;
             target.secret = crate::io::envfile::is_env_file(&rel);
             target.verbatim =
                 prose && matches!(edit.action, dsl::Action::After(_) | dsl::Action::Before(_));
+            target.within = addressed_lines(edit, (target.start, target.end), count)
+                .and_then(|(from, to)| symbols.note(from, to, None));
             ops.push(op::build(edit, target));
         }
         let check = guard::Check {
@@ -224,24 +232,19 @@ impl<'a> Modifier<'a> {
             force,
         };
         guard::run(&guard::before_apply(), &check)?;
-        // a sor-címek befoglaló szimbóluma a látott fájlban, és a rögzítés (`in …`) ellenőrzése — írás előtt
-        let symbols = Symbols::new(
-            &rel,
-            old_graph.filter(|_| !crate::io::envfile::is_env_file(&rel)),
-            &old_lines,
-        );
+        // a rögzítés (`@@ 42 in …`) ellenőrzése — írás előtt
         let mut enclosing = Vec::with_capacity(ops.len());
         for (edit, op) in file.edits.iter().zip(&ops) {
             let lines = addressed_lines(edit, op.span(), count);
             if let (Some(pin), Some((from, to))) = (&edit.pin, lines) {
                 symbols.pin(pin, from, to).map_err(|e| {
-                    GenError::new(crate::tf!(
+                    let message = crate::tf!(
                         "edits L{}: {}",
                         "edits L{}: {}",
                         edit.input_line,
                         e.message()
-                    ))
-                    .with_kind(e.kind())
+                    );
+                    with_file(GenError::new(message).with_kind(e.kind()), &rel)
                 })?;
             }
             enclosing.push(lines.and_then(|(from, to)| symbols.note(from, to, None)));

@@ -200,7 +200,12 @@ impl Substitute {
                 found
             )
         };
-        GenError::new(format!("{head}\n{}", shown.join("\n"))).with_kind(Kind::Changed)
+        let mut message = format!("{head}\n{}", shown.join("\n"));
+        if let Some(within) = &self.target.within {
+            message.push('\n');
+            message.push_str(within);
+        }
+        GenError::new(message).with_kind(Kind::Changed)
     }
 }
 
