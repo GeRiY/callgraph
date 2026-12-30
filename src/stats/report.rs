@@ -272,8 +272,8 @@ fn footer(dir: &Path, off: Option<&str>) -> String {
     let dir = dir.display();
     let cmd = crate::telemetry::command_name();
     let mut text = crate::tf!(
-        "Data: {dir} (the raw counts stay on this machine; what is sent: {cmd} telemetry status) · turn off: CALLGRAPH_STATS=0\n",
-        "Adat: {dir} (a nyers számok ezen a gépen maradnak; mi megy el: {cmd} telemetry status) · kikapcsolás: CALLGRAPH_STATS=0\n"
+        "Data: {dir} (the raw counts stay on this machine; what is sent: {cmd} telemetry preview) · turn off: CALLGRAPH_STATS=0\n",
+        "Adat: {dir} (a nyers számok ezen a gépen maradnak; mi megy el: {cmd} telemetry preview) · kikapcsolás: CALLGRAPH_STATS=0\n"
     );
     if let Some(why) = off {
         text.push_str(&crate::tf!(
