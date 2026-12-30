@@ -200,8 +200,8 @@ impl Query {
 /// A parancs használata.
 pub(crate) fn usage() -> &'static str {
     crate::t!(
-        "callgraph show [<path>] --uses <X> [--full]  (everything touching X in PHP / JS / TS / Vue / Python: def, write, read, call, key, const, tpl (Blade, Vue template); X = name | Class.x | 'key' | PHP Class (impl, bind, cfg, new, static, type) | config.key (what it drives) | env.NAME (reads + .env keys, never values); ? = uncertain; --full lifts the per-kind caps)",
-        "callgraph show [<út>] --uses <X> [--full]  (minden, ami X-hez nyúl PHP-ban / JS-ben / TS-ben / Vue-ban / Pythonban: def, write, read, call, key, const, tpl (Blade, Vue template); X = név | Osztály.x | 'kulcs' | PHP Osztály (impl, bind, cfg, new, static, type) | config.kulcs (mit hajt) | env.NÉV (olvasások + .env kulcsok, érték sosem); ? = bizonytalan; --full leveszi a fajtánkénti korlátot)"
+        "callgraph show [<path>] --uses <X> [--full]  (everything touching X in PHP / JS / TS / Vue / Python: def, write, read, call, key, const, tpl (Blade, Vue, Twig template); X = name | Class.x | 'key' | PHP Class (impl, bind, cfg, new, static, type) | config.key (what it drives) | env.NAME (reads + .env keys, never values); ? = uncertain; --full lifts the per-kind caps)",
+        "callgraph show [<út>] --uses <X> [--full]  (minden, ami X-hez nyúl PHP-ban / JS-ben / TS-ben / Vue-ban / Pythonban: def, write, read, call, key, const, tpl (Blade, Vue, Twig template); X = név | Osztály.x | 'kulcs' | PHP Osztály (impl, bind, cfg, new, static, type) | config.kulcs (mit hajt) | env.NÉV (olvasások + .env kulcsok, érték sosem); ? = bizonytalan; --full leveszi a fajtánkénti korlátot)"
     )
 }
 
@@ -214,7 +214,7 @@ fn env_hits(root: &Path, name: &str, in_scope: &dyn Fn(&str) -> bool) -> Option<
         format!("getenv('{name}'"),
         format!("getenv(\"{name}\""),
     ];
-    let mut files: Vec<String> = files_under(root, &["php"])
+    let mut files: Vec<String> = files_under(root, crate::lang::filetype::PHP_EXTENSIONS)
         .iter()
         .map(|path| rel_path(root, path))
         .filter(|file| in_scope(file))
@@ -344,7 +344,7 @@ pub(crate) fn run_with(root: &Path, scope: &Path, input: &str, full: bool, tests
                 .is_some_and(|rest| rest.starts_with('/'))
     };
     // van-e PHP-fájl a hatókörben (a „nincs érintési pont” válasz csak ekkor említi a PHP-t)
-    let php_files = files_under(&root, &["php"])
+    let php_files = files_under(&root, crate::lang::filetype::PHP_EXTENSIONS)
         .iter()
         .any(|path| in_scope(&rel_path(&root, path)));
     // az osztály- és a konfig-mód találatai: hatókör, sorrend, kiírás
@@ -501,7 +501,7 @@ pub(crate) fn run_with(root: &Path, scope: &Path, input: &str, full: bool, tests
         Query::Quoted(_) => {}
     }
     if php {
-        let files = files_under(&root, &["php"]);
+        let files = files_under(&root, &["php", "phtml", "twig"]);
         items.extend(text::scan(
             &root,
             &files,
@@ -526,7 +526,10 @@ pub(crate) fn run_with(root: &Path, scope: &Path, input: &str, full: bool, tests
     // PHP: a `key` sor (a sor szövege), ha ugyanaz a fájl:sor már `write` / `read` — ugyanazt a sort nem mutatja kétszer
     let accessed: std::collections::HashSet<(String, u32)> = items
         .iter()
-        .filter(|item| matches!(item.kind, Kind::Write | Kind::Read) && item.file.ends_with(".php"))
+        .filter(|item| {
+            matches!(item.kind, Kind::Write | Kind::Read)
+                && crate::lang::filetype::is_php_path(&item.file)
+        })
         .map(|item| (item.file.clone(), item.line))
         .collect();
     items.retain(|item| {

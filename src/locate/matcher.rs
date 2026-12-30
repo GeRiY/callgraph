@@ -687,7 +687,7 @@ impl<'a> Matcher<'a> {
     /// Swift / Python / Go property, Vue prop): a név pontosan (a `$` / `#` jel nélkül is: `fillable` = `$fillable`,
     /// vagy `Típus::$név`) definíció, a szavai között név-részlet.
     fn properties(&self, rel: &str, graph: &FileGraph, hits: &mut Vec<Hit>) {
-        let php = rel.to_ascii_lowercase().ends_with(".php");
+        let php = crate::lang::filetype::is_php_path(rel);
         for p in &graph.properties {
             let bare = p.name.trim_start_matches(['$', '#']);
             if bare.is_empty() {
@@ -1068,7 +1068,7 @@ fn collapse_spaces(text: &str) -> String {
 pub(crate) fn container_sep(path: &str) -> &'static str {
     let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
     match ext.to_ascii_lowercase().as_str() {
-        "php" | "rs" => "::",
+        "php" | "phtml" | "rs" => "::",
         _ => ".",
     }
 }

@@ -30,8 +30,8 @@ fn syntax(file: &str) -> Option<Syntax> {
         .to_string_lossy()
         .to_ascii_lowercase();
     match ext.as_str() {
-        "php" | "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" | "vue" | "swift"
-        | "kt" | "kts" | "java" => Some(Syntax::Braces),
+        "php" | "phtml" | "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" | "vue"
+        | "swift" | "kt" | "kts" | "java" => Some(Syntax::Braces),
         "rs" | "go" => Some(Syntax::BracesChar),
         "py" => Some(Syntax::Indent),
         _ => None,
@@ -65,7 +65,7 @@ pub(super) fn method_depth(file: &str, source: &str, m: &Method) -> Option<usize
         .collect();
     Some(match syntax {
         Syntax::Indent => indent_depth(&text),
-        Syntax::Braces => brace_depth(&text, false, file.to_ascii_lowercase().ends_with(".php")),
+        Syntax::Braces => brace_depth(&text, false, crate::lang::filetype::is_php_path(file)),
         Syntax::BracesChar => brace_depth(&text, true, false),
     })
 }

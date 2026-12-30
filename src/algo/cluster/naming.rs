@@ -87,6 +87,7 @@ const STOP: [&str; 80] = [
     "use",
     "util",
     "view",
+    "twig",
 ];
 
 /// Naiv egyes szám: `repositories` → `repository`, `orders` → `order`; az `-ss`, `-us`, `-is` végű szó marad.

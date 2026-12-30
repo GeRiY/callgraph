@@ -36,12 +36,15 @@ pub(crate) use i18n::I18n;
 pub(crate) use views::Views;
 
 /// A beolvasott fájltípusok.
-const EXTS: [&str; 12] = [
-    "vue", "js", "jsx", "ts", "tsx", "mjs", "php", "html", "htm", "css", "scss", "json",
+const EXTS: [&str; 14] = [
+    "vue", "js", "jsx", "ts", "tsx", "mjs", "php", "phtml", "twig", "html", "htm", "css", "scss",
+    "json",
 ];
 
 /// A használatot kereső forrás-kiterjesztések.
-const SOURCE_EXTS: [&str; 9] = ["vue", "js", "jsx", "ts", "tsx", "mjs", "php", "html", "htm"];
+const SOURCE_EXTS: [&str; 10] = [
+    "vue", "js", "jsx", "ts", "tsx", "mjs", "php", "phtml", "html", "htm",
+];
 
 /// Ennél nagyobb fájlt nem olvasunk be.
 const MAX_BYTES: u64 = 1_500_000;
@@ -149,11 +152,14 @@ impl CrossRef {
         let views = need.views.then(|| {
             let mut views = Views::default();
             for (rel, ext, path) in &files {
-                if ext != "php" || i18n::is_lang_path(rel) {
+                let twig = ext == "twig";
+                if !(twig || crate::lang::filetype::is_php_ext(ext)) || i18n::is_lang_path(rel) {
                     continue;
                 }
                 let Some(text) = read(path) else { continue };
-                if rel.ends_with(".blade.php") {
+                if twig {
+                    views.add_twig(rel, &text);
+                } else if rel.ends_with(".blade.php") {
                     views.add_blade(rel, &text);
                 } else {
                     views.add_php(rel, &text);
@@ -172,6 +178,12 @@ impl CrossRef {
                 }
                 let Some(text) = read(path) else { continue };
                 if scan_i18n && let Some(i18n) = i18n.as_mut() {
+                    // a `.phtml` az i18n-szabályokban PHP
+                    let ext = if crate::lang::filetype::is_php_ext(ext) {
+                        "php"
+                    } else {
+                        ext.as_str()
+                    };
                     i18n.add_source(rel, ext, &text);
                 }
                 if scan_classes && let Some(classes) = classes.as_mut() {
@@ -255,8 +267,8 @@ fn need_for(rows: &[QueryResult], format: &str) -> Need {
                     need.classes = true;
                 }
                 // a provider registers `Blade::directive(..)`: its outline lists them
-                if (file.ends_with(".blade.php") || file.contains("Providers/")) && rows.len() <= 20
-                {
+                let template = file.ends_with(".blade.php") || file.ends_with(".twig");
+                if (template || file.contains("Providers/")) && rows.len() <= 20 {
                     need.views = true;
                 }
             }

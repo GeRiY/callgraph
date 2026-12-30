@@ -131,7 +131,7 @@ pub(crate) fn language(path: &Path) -> &'static str {
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     match ext.as_str() {
-        "php" => "php",
+        "php" | "phtml" => "php",
         "js" | "mjs" | "cjs" | "jsx" => "js",
         "ts" | "mts" | "cts" | "tsx" => "ts",
         "vue" => "vue",

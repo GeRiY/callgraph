@@ -26,7 +26,7 @@ use crate::generate::fs::{Env, stamp};
 use crate::generate::{GenError, GenResult};
 
 /// A bejárt fájlfajták.
-const EXTS: &[&str] = &["php", "vue", "js", "ts", "jsx", "tsx", "mjs"];
+const EXTS: &[&str] = &["php", "phtml", "vue", "js", "ts", "jsx", "tsx", "mjs"];
 const MIGRATIONS: &str = "database/migrations";
 /// A HTTP-hívások nevei: ezek nem a fogalom részei.
 const HTTP_CALLS: &[&str] = &[

@@ -199,7 +199,7 @@ fn property_receiver_type(
 fn php_property_hints(records: &[(&str, &FileGraph)]) -> HashMap<(String, String), String> {
     let mut out = HashMap::new();
     for (path, graph) in records {
-        if !path.ends_with(".php") {
+        if !crate::lang::filetype::is_php_path(path) {
             continue;
         }
         let namespace = graph.namespace.as_deref().unwrap_or("");
@@ -350,7 +350,8 @@ impl CallerIndex {
         for &(path, graph) in &records {
             let namespace = graph.namespace.as_deref().unwrap_or("");
             // PHP: a kifejezésen hívott metódusok előtti builder-hívások (hívó, sor) — az `after_builder` jelöléshez
-            let builders: Vec<(&Option<String>, &Option<String>, u32)> = if path.ends_with(".php") {
+            let is_php = crate::lang::filetype::is_php_path(path);
+            let builders: Vec<(&Option<String>, &Option<String>, u32)> = if is_php {
                 graph
                     .calls
                     .iter()
@@ -393,8 +394,7 @@ impl CallerIndex {
                         // PHP: a reláció-lekérdezésen hívott scope (`$account->contacts()->filter()`,
                         // `Auth::user()->account->contacts()->filter()` → `Contact::scopeFilter`) — a visszatérési
                         // típus (`contacts(): HasMany`) előtt; a több célmodellű láncszemnél bizonytalan (`?`)
-                        let (target, sure) = path
-                            .ends_with(".php")
+                        let (target, sure) = crate::lang::filetype::is_php_path(path)
                             .then(|| wiring.relation_scope_target(&returns, &hierarchy, call))
                             .flatten()?;
                         unsure = !sure;
@@ -402,13 +402,13 @@ impl CallerIndex {
                     })
                     .or_else(|| {
                         // PHP: `X::make('k')->id()->push()` → `X::push` (a lánc a visszatérési típusokon át)
-                        path.ends_with(".php")
+                        crate::lang::filetype::is_php_path(path)
                             .then(|| returns.chain_target(&hierarchy, call))
                             .flatten()
                     })
                     .or_else(|| {
                         // PHP: `Shelf::query()->stocked()` → `Shelf::scopeStocked`
-                        path.ends_with(".php")
+                        crate::lang::filetype::is_php_path(path)
                             .then(|| wiring.scope_target(path, call))
                             .flatten()
                     })
@@ -416,8 +416,7 @@ impl CallerIndex {
                         // PHP: a projekt saját homlokzata (`License::isPlus()`): a `getFacadeAccessor` mögötti osztály
                         // metódusa; a sztring-kulcsú akcesszor csak találgatás (`?`)
                         let called = call.resolved.as_deref().unwrap_or(&call.target);
-                        let (target, certain) = path
-                            .ends_with(".php")
+                        let (target, certain) = crate::lang::filetype::is_php_path(path)
                             .then(|| wiring.facade_target(called))
                             .flatten()?;
                         unsure |= !certain;
@@ -479,12 +478,13 @@ impl CallerIndex {
                     wire: (call.kind == "wire")
                         .then_some((call.line, call.end_line.unwrap_or(call.line))),
                     form: call.form(),
-                    receiver: (call.resolved.is_none() && path.ends_with(".php"))
+                    receiver: (call.resolved.is_none() && crate::lang::filetype::is_php_path(path))
                         .then(|| call.on.as_deref().map(Box::from))
                         .flatten(),
-                    receiver_type: (call.resolved.is_none() && path.ends_with(".php"))
-                        .then(|| property_receiver_type(graph, call, &inherited, &hierarchy))
-                        .flatten(),
+                    receiver_type: (call.resolved.is_none()
+                        && crate::lang::filetype::is_php_path(path))
+                    .then(|| property_receiver_type(graph, call, &inherited, &hierarchy))
+                    .flatten(),
                     after_builder,
                     group: 0,
                 });

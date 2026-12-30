@@ -195,7 +195,7 @@ pub(crate) fn qualified(
     let namespace = namespace
         .map(|space| space.trim_matches('\\'))
         .filter(|space| !space.is_empty());
-    let sep = if file.ends_with(".php") {
+    let sep = if crate::lang::filetype::is_php_path(file) {
         "\\"
     } else if namespace.is_some_and(|space| space.contains("::")) {
         "::"

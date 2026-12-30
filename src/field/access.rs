@@ -54,7 +54,7 @@ pub(crate) struct Access {
 /// A PHP-fájlok, amelyekben a mező vagy az osztály neve előfordul, elemezve.
 pub(crate) fn parse_all(root: &Path, class: &str, field: &str) -> Vec<Parsed> {
     let _timing = crate::timing::span("php_sites");
-    let files: Vec<PathBuf> = files_under(root, &["php"]);
+    let files: Vec<PathBuf> = files_under(root, crate::lang::filetype::PHP_EXTENSIONS);
     let mut parsed: Vec<Parsed> = files
         .par_iter()
         .filter_map(|path| {

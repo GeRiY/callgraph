@@ -223,7 +223,7 @@ impl PropStyle {
         match ext.as_str() {
             "go" => Self::Go,
             "py" | "pyi" | "rs" | "swift" | "kt" | "kts" | "js" | "mjs" | "cjs" | "jsx" | "ts"
-            | "mts" | "cts" | "tsx" | "vue" => Self::Typed,
+            | "mts" | "cts" | "tsx" | "vue" | "twig" => Self::Typed,
             _ => Self::Php,
         }
     }

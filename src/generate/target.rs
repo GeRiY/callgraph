@@ -125,7 +125,7 @@ impl Checker {
             return Self::Skip;
         }
         match rel.rsplit('.').next().unwrap_or("") {
-            "php" => Self::Php(rel.to_owned()),
+            "php" | "phtml" => Self::Php(rel.to_owned()),
             "vue" => Self::Vue,
             "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => {
                 Self::Script(rel.to_owned())

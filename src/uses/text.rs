@@ -36,6 +36,7 @@ struct Ctx<'a> {
     const_decl: Regex,
     arrow: Regex,
     class_decl: Regex,
+    word: Regex,
 }
 
 impl<'a> Ctx<'a> {
@@ -59,6 +60,7 @@ impl<'a> Ctx<'a> {
             call: re(format!(r"(?:\?->|->)\s*{n}\s*\("))?,
             scoped: re(format!(r"([\w\\]+)\s*::\s*{n}\b(\s*\()?"))?,
             const_decl: re(format!(r"\bconst\s+(?:[\w\\?|]+\s+)?{n}\s*="))?,
+            word: re(format!(r"\b{n}\b"))?,
             arrow: re(format!(r"(?:\?->|->)\s*{n}\b(\s*\()?"))?,
             class_decl: re(
                 r"^\s*(?:(?:abstract|final|readonly)\s+)*(?:class|trait|interface|enum)\s+(\w+)"
@@ -99,6 +101,7 @@ fn short(qualifier: &str) -> &str {
 /// Egy fájl érintései; a `bool`: van-e itt (az osztály családjában) `function <név>(` deklaráció.
 fn scan_file(ctx: &Ctx, file: &str, source: &str) -> (Vec<Item>, bool) {
     let blade = file.ends_with(".blade.php");
+    let twig = file.ends_with(".twig");
     let config = file.starts_with("config/");
     let family_file = ctx
         .member
@@ -115,6 +118,7 @@ fn scan_file(ctx: &Ctx, file: &str, source: &str) -> (Vec<Item>, bool) {
             continue;
         }
         if !blade
+            && !twig
             && (trimmed.starts_with("//")
                 || trimmed.starts_with('#')
                 || trimmed.starts_with('*')
@@ -137,6 +141,16 @@ fn scan_file(ctx: &Ctx, file: &str, source: &str) -> (Vec<Item>, bool) {
         if ctx.quoted {
             if ctx.lit.is_match(raw) {
                 push(if config { Kind::Def } else { Kind::Key }, false);
+            }
+            continue;
+        }
+        // Twig: a `{{ }}` / `{% %}` sorban álló név (`order.status`, `status`)
+        if twig {
+            if (raw.contains("{{") || raw.contains("{%")) && ctx.word.is_match(raw) {
+                let unsure = ctx.member.is_some_and(|(class, _)| {
+                    !raw.contains(&format!("{}.", class.to_ascii_lowercase()))
+                });
+                push(Kind::Tpl, unsure);
             }
             continue;
         }

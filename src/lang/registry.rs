@@ -15,6 +15,7 @@ use super::python::PythonFrontend;
 use super::rs::RustBackend;
 use super::scss::ScssFrontend;
 use super::swift::SwiftFrontend;
+use super::twig::TwigFrontend;
 use super::{Language, LanguageBackend, LanguageDocument, LanguageFrontend};
 
 /// A regisztrált backend-, frontend- és dokumentum-nyelvek. A keresés a regisztráció sorrendjében fut:
@@ -31,12 +32,13 @@ impl LanguageRegistry {
         Self::default()
     }
 
-    /// Az alapértelmezett összeállítás: backend `PhpBackend`, `RustBackend`; frontend `BladeFrontend` (`.blade.php`, a PHP elé illesztve), `CssFrontend`, `ScssFrontend`, `JsFrontend`, `SwiftFrontend`, `KotlinFrontend`, `PythonFrontend`, `GoFrontend`; dokumentum `JsonDocument`, `MdDocument`, `HtmlDocument`.
+    /// Az alapértelmezett összeállítás: backend `PhpBackend`, `RustBackend`; frontend `BladeFrontend` (`.blade.php`, a PHP elé illesztve), `TwigFrontend`, `CssFrontend`, `ScssFrontend`, `JsFrontend`, `SwiftFrontend`, `KotlinFrontend`, `PythonFrontend`, `GoFrontend`; dokumentum `JsonDocument`, `MdDocument`, `HtmlDocument`.
     pub fn with_defaults() -> Self {
         let mut registry = Self::new();
         registry.register_backend(Box::new(PhpBackend::with_defaults()));
         registry.register_backend(Box::new(RustBackend::with_defaults()));
         registry.register_frontend(Box::new(BladeFrontend::with_defaults()));
+        registry.register_frontend(Box::new(TwigFrontend::with_defaults()));
         registry.register_frontend(Box::new(CssFrontend::new()));
         registry.register_frontend(Box::new(ScssFrontend::new()));
         registry.register_frontend(Box::new(JsFrontend::with_defaults()));
@@ -184,8 +186,8 @@ mod tests {
         assert_eq!(
             r.extensions(),
             vec![
-                "php", "rs", "css", "scss", "js", "mjs", "cjs", "ts", "tsx", "jsx", "vue", "swift",
-                "kt", "kts", "py", "pyi", "go", "json", "md", "html", "htm"
+                "php", "phtml", "rs", "twig", "css", "scss", "js", "mjs", "cjs", "ts", "tsx",
+                "jsx", "vue", "swift", "kt", "kts", "py", "pyi", "go", "json", "md", "html", "htm"
             ]
         );
         let php = r.for_path(Path::new("src/A.php")).unwrap();

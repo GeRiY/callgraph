@@ -18,7 +18,7 @@ pub(super) fn functions(row: &QueryResult, s: &mut String, lang: Lang) {
 
 fn listed_functions(row: &QueryResult, s: &mut String, lang: Lang) {
     let g = &row.graph;
-    if !g.file.to_ascii_lowercase().ends_with(".php") {
+    if !crate::lang::filetype::is_php_path(&g.file) {
         return;
     }
     let mut list: Vec<_> = g

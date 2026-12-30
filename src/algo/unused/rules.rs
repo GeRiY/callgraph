@@ -337,6 +337,8 @@ pub(super) fn is_template(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     [
         ".blade.php",
+        ".phtml",
+        ".twig",
         ".vue",
         ".svelte",
         ".js",

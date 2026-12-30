@@ -474,8 +474,14 @@ pub(crate) fn parens(m: &Method) -> &'static str {
     let plain = matches!(
         m.kind.as_deref(),
         Some("rule" | "at-rule" | "key" | "title" | "import")
-    ) || m.kind.as_deref() == Some(crate::lang::blade::BLOCK_KIND)
-        || heading_level(m).is_some();
+    ) || matches!(
+        m.kind.as_deref(),
+        Some(
+            crate::lang::blade::BLOCK_KIND
+                | crate::lang::twig::TEMPLATE_KIND
+                | crate::lang::twig::BLOCK_KIND
+        )
+    ) || heading_level(m).is_some();
     if plain { "" } else { "()" }
 }
 
@@ -490,6 +496,18 @@ pub(super) fn method_line(s: &mut String, m: &Method) {
             m.end_line.unwrap_or(m.line)
         )
         .unwrap();
+        return;
+    }
+    // Twig: `block név  L…` / `macro név(a, b = 1)  L…`
+    let twig = match m.kind.as_deref() {
+        Some(crate::lang::twig::BLOCK_KIND) => Some(format!("block {}", m.name)),
+        Some(crate::lang::twig::MACRO_KIND) => {
+            Some(format!("macro {}({})", m.name, m.params.join(", ")))
+        }
+        _ => None,
+    };
+    if let Some(label) = twig {
+        writeln!(s, "  {label}  L{}-{}", m.line, m.end_line.unwrap_or(m.line)).unwrap();
         return;
     }
     // a HTML `<title>`: a címsorok előtt, saját jelöléssel (`<title> Tervdokumentum  L4-4`)
@@ -844,7 +862,7 @@ fn short_go_target(row: &QueryResult, call: &Call) -> Option<String> {
 /// Minden más esetben (nincs import, álnév, más osztály viseli a rövid nevet) `None`: a teljes név marad. A gráf
 /// kulcsa (a hívó-keresés) a teljes név marad.
 pub(crate) fn short_php_target<'t>(g: &FileGraph, target: &'t str) -> Option<&'t str> {
-    if !g.file.to_ascii_lowercase().ends_with(".php") {
+    if !crate::lang::filetype::is_php_path(&g.file) {
         return None;
     }
     let class = target.split_once("::").map_or(target, |(class, _)| class);

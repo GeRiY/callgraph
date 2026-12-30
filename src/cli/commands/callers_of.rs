@@ -94,7 +94,7 @@ impl<'s> Wanted<'s> {
                         _ => own.to_owned(),
                     };
                     // csak a PHP osztálynevei kisbetű-érzéketlenek; JS / TS / Rust / Python alatt `a` ≠ `A`
-                    if graph.file.to_ascii_lowercase().ends_with(".php") {
+                    if crate::lang::filetype::is_php_path(&graph.file) {
                         let wanted = normalize_type(wanted);
                         wanted == normalize_type(own) || wanted == normalize_type(&full)
                     } else {
@@ -471,7 +471,7 @@ impl FieldTarget {
     /// A `<fájl>::<szelektor>` cél mint mező: `status`, `$status`, `Order.status`, `Order::status` — a fájl megnevezett
     /// (konténer nélkül: egyetlen) PHP-osztályán.
     fn in_file(graph: &FileGraph, selector: &str) -> Option<Self> {
-        if !graph.file.to_ascii_lowercase().ends_with(".php") {
+        if !crate::lang::filetype::is_php_path(&graph.file) {
             return None;
         }
         let wanted = Wanted::parse(selector);
@@ -587,7 +587,7 @@ fn dynamic_entries(
             }
             let key = entry.key(&config.name);
             for &(path, other) in files {
-                if !path.to_ascii_lowercase().ends_with(".php") {
+                if !crate::lang::filetype::is_php_path(path) {
                     continue;
                 }
                 for call in other.calls.iter().filter(|call| call.is_dynamic()) {

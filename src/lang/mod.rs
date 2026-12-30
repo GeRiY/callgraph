@@ -24,6 +24,7 @@ pub mod swift;
 pub(crate) mod testkit;
 pub(crate) mod treesitter;
 mod treesitter_frontend;
+pub mod twig;
 
 pub use backend::LanguageBackend;
 pub use document::LanguageDocument;

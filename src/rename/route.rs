@@ -458,7 +458,7 @@ fn argument(text: &str, p: usize) -> Arg {
 
 /// A projekt fájljainak hivatkozásai.
 fn references(env: Env<'_>, mapping: &Mapping, plan: &mut Plan) {
-    let exts = ["php", "vue", "js", "ts", "jsx", "tsx", "mjs"];
+    let exts = ["php", "phtml", "vue", "js", "ts", "jsx", "tsx", "mjs"];
     for (rel, path) in walk(env.fs, env.root, &exts) {
         let Ok(text) = env.fs.read(&path) else {
             continue;

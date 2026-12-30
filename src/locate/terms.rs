@@ -51,6 +51,9 @@ pub(crate) fn is_verb_uri(route: &str) -> bool {
 /// Ismert forrás- / dokumentum-kiterjesztések (a `Név.kiterjesztés` kifejezés fájlnévnek számít); a hosszabb elöl.
 const SOURCE_EXTS: &[&str] = &[
     "blade.php",
+    "html.twig",
+    "twig",
+    "phtml",
     "php",
     "js",
     "jsx",

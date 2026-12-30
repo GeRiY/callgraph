@@ -47,6 +47,7 @@ fn family(file: &str) -> String {
         .to_ascii_lowercase();
     match ext.as_str() {
         "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "vue" => "js".to_owned(),
+        ext if crate::lang::filetype::is_php_ext(ext) => "php".to_owned(),
         _ => ext,
     }
 }

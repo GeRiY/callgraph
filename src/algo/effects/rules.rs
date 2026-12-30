@@ -85,7 +85,7 @@ pub(crate) const RULED: &str = "PHP / JS / Python / Rust / Go";
 pub(crate) fn family_of(path: &str) -> Family {
     let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
     match ext.to_ascii_lowercase().as_str() {
-        "php" => Family::Php,
+        "php" | "phtml" => Family::Php,
         "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "vue" | "svelte" => Family::Js,
         "py" | "pyi" => Family::Python,
         "rs" => Family::Rust,

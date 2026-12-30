@@ -176,7 +176,7 @@ impl<'a> Anchor<'a> {
             }
         }
         let mut shadowed = Vec::new();
-        if file.to_ascii_lowercase().ends_with(".php")
+        if crate::lang::filetype::is_php_path(file)
             && !method.is_abstract
             && let Some(owner) = kin.first()
         {
@@ -240,7 +240,7 @@ impl<'a> Anchor<'a> {
         let Some(owner) = self.kin.first() else {
             return (Vec::new(), rows);
         };
-        if !self.file.to_ascii_lowercase().ends_with(".php") || rows.is_empty() {
+        if !crate::lang::filetype::is_php_path(&self.file) || rows.is_empty() {
             return (Vec::new(), rows);
         }
         let unique = !probable::is_common(name) && self.single_family(owner, name);
@@ -344,7 +344,7 @@ impl CallerIndex {
         let Some(owner) = anchor.kin.first() else {
             return Ok((Vec::new(), Vec::new()));
         };
-        if !anchor.file.to_ascii_lowercase().ends_with(".php")
+        if !crate::lang::filetype::is_php_path(&anchor.file)
             || method.is_abstract
             || name == "__construct"
         {
@@ -432,7 +432,7 @@ impl CallerIndex {
         demoted.extend(more_demoted);
         certain.retain(|row| !(row.level == 1 && own(row)));
         // PHP: a privát metódust csak a saját osztály hívhatja — kívülről a név szerinti egyezés nem jelölt
-        let private = file.to_ascii_lowercase().ends_with(".php")
+        let private = crate::lang::filetype::is_php_path(file)
             && method.visibility.as_deref() == Some("private");
         let uncertain = {
             let seen: HashSet<(&str, u32)> = certain

@@ -143,7 +143,7 @@ impl ReturnTable {
         let mut builders: HashMap<String, (String, Vec<String>)> = HashMap::new();
         let known = KnownNames::collect(records);
         for (path, graph) in records {
-            if !path.ends_with(".php") {
+            if !crate::lang::filetype::is_php_path(path) {
                 continue;
             }
             let namespace = graph.namespace.as_deref().unwrap_or("");
@@ -599,7 +599,10 @@ struct KnownNames {
 impl KnownNames {
     fn collect(records: &[(&str, &FileGraph)]) -> Self {
         let mut known = Self::default();
-        for (_, graph) in records.iter().filter(|(path, _)| path.ends_with(".php")) {
+        let php = records
+            .iter()
+            .filter(|(path, _)| crate::lang::filetype::is_php_path(path));
+        for (_, graph) in php {
             let namespace = graph.namespace.as_deref().unwrap_or("");
             let mut prefix = normalize(namespace);
             while !prefix.is_empty() {

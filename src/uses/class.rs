@@ -765,7 +765,7 @@ pub(super) fn with_project<R>(root: &Path, visit: impl FnOnce(&[PhpFile<'_>]) ->
             let php: Vec<PhpFile<'_>> = files
                 .iter()
                 .map(|file| (rel_path(root, file.path), file.graph))
-                .filter(|(rel, _)| rel.to_ascii_lowercase().ends_with(".php"))
+                .filter(|(rel, _)| crate::lang::filetype::is_php_path(rel))
                 .collect();
             visit(&php)
         })

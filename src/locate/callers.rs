@@ -32,6 +32,7 @@ fn family(file: &str) -> String {
             "js".to_owned()
         }
         "kt" | "kts" => "kt".to_owned(),
+        ext if crate::lang::filetype::is_php_ext(ext) => "php".to_owned(),
         _ => ext,
     }
 }

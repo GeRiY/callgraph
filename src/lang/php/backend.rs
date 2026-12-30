@@ -90,7 +90,7 @@ impl<P: PhpParser + Send + Sync> Language for PhpBackend<P> {
     }
 
     fn extensions(&self) -> &'static [&'static str] {
-        &["php"]
+        crate::lang::filetype::PHP_EXTENSIONS
     }
 
     fn analyze(&self, file: &SourceFile) -> Result<Analysis> {
@@ -140,7 +140,7 @@ mod tests {
         let b = PhpBackend::with_defaults();
         assert_eq!(
             (b.id(), b.role(), b.extensions()),
-            ("php", LanguageRole::Backend, &["php"][..])
+            ("php", LanguageRole::Backend, &["php", "phtml"][..])
         );
         let file = SourceFile::new("a.php", b"<?php\nclass A {}\n".to_vec(), None);
         assert_eq!(b.analyze(&file).unwrap().graph.containers[0].line, 2);

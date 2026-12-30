@@ -65,9 +65,45 @@ fn points_at(spec: &str, importer_dir: &str, target: &str) -> bool {
     ends(target) || ends(noext)
 }
 
+/// Egy Twig-sablon hivatkozói: az `extends` / `include` / `embed` / `import` … sorok más sablonokban.
+fn templates(root: &Path, target: &str) -> Vec<Item> {
+    let wanted = crate::lang::twig::view_name(target);
+    let mut items = Vec::new();
+    for path in files_under(root, &["twig"]) {
+        let file = rel_path(root, &path);
+        if file == target || std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        for found in crate::lang::twig::view_refs(&file, &text) {
+            if found.view != wanted {
+                continue;
+            }
+            let shown = text
+                .lines()
+                .nth(found.line.saturating_sub(1) as usize)
+                .unwrap_or_default();
+            items.push(Item {
+                kind: Kind::Import,
+                file: file.clone(),
+                line: found.line,
+                text: shown.trim().chars().take(100).collect(),
+                unsure: false,
+            });
+        }
+    }
+    items
+}
+
 /// A fájl importálói és (komponensnél) használatai.
 pub(super) fn run(root: &Path, target: &str) -> Vec<Item> {
     let target = normalize(target);
+    if target.ends_with(".twig") {
+        return templates(root, &target);
+    }
     let stem = Path::new(&target)
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())

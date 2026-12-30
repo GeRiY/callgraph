@@ -562,7 +562,7 @@ impl<'a> Builder<'a> {
         for (fi, &(path, graph)) in records.iter().enumerate() {
             let namespace = graph.namespace.as_deref().unwrap_or("");
             let test_file = is_test_path(path);
-            let php = path.ends_with(".php");
+            let php = crate::lang::filetype::is_php_path(path);
             let interfaces: HashSet<&str> = graph
                 .containers
                 .iter()
@@ -1248,7 +1248,7 @@ impl<'a> Builder<'a> {
     fn add_calls(&mut self, records: &[(&'a str, &'a FileGraph)]) {
         for (fi, &(path, graph)) in records.iter().enumerate() {
             let namespace = graph.namespace.as_deref().unwrap_or("");
-            let php = path.ends_with(".php");
+            let php = crate::lang::filetype::is_php_path(path);
             for call in &graph.calls {
                 // stíluslap / dokumentum hivatkozás, nem hívás
                 if category_language(&call.category).is_some() {

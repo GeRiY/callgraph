@@ -28,7 +28,7 @@ fn rules(file: &str) -> Option<Rules> {
         .to_string_lossy()
         .to_ascii_lowercase();
     let (ext, char_quote, ternary) = match ext.as_str() {
-        "php" => ("php", false, true),
+        "php" | "phtml" => ("php", false, true),
         "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" | "vue" => ("js", false, true),
         "swift" => ("swift", false, true),
         "java" => ("java", true, true),

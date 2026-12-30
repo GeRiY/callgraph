@@ -22,6 +22,7 @@ enum Family {
 fn family_name(path: &str) -> &str {
     match path.rsplit('.').next().unwrap_or("") {
         "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "vue" | "svelte" => "js",
+        ext if crate::lang::filetype::is_php_ext(ext) => "php",
         other => other,
     }
 }

@@ -52,6 +52,8 @@ pub(crate) struct Views {
     references: BTreeMap<String, Vec<Reference>>,
     /// The lines of `<x-dynamic-component>` tags, by view name.
     dynamic: BTreeMap<String, Vec<u32>>,
+    /// A Twig-sablonok szülője és blokkjai, név szerint (az `overrides` sorhoz).
+    twig_blocks: BTreeMap<String, (Option<String>, Vec<String>)>,
 }
 
 fn render_re() -> &'static Regex {
@@ -136,6 +138,85 @@ impl Views {
         }
     }
 
+    /// Egy Twig-sablon hivatkozásai más sablonokra, a blokkjai és a szülője.
+    pub(super) fn add_twig(&mut self, rel: &str, text: &str) {
+        let who = crate::lang::twig::view_name(rel);
+        self.known_views.insert(who.clone());
+        self.twig_blocks
+            .insert(who.clone(), crate::lang::twig::blocks_of(rel, text));
+        for found in crate::lang::twig::view_refs(rel, text) {
+            self.references
+                .entry(who.clone())
+                .or_default()
+                .push(Reference {
+                    view: found.view.clone(),
+                    line: found.line,
+                    how: found.how,
+                });
+            self.uses.entry(found.view).or_default().push(Use {
+                who: who.clone(),
+                line: found.line,
+                how: found.how,
+            });
+        }
+    }
+
+    /// Egy Twig-sablon fejsorai: a hiányzó sablonok és a szülő-láncban felülírt blokkok.
+    fn twig_lines(
+        &self,
+        rel: &str,
+        lang: Lang,
+        capped: &dyn Fn(Vec<String>) -> String,
+    ) -> Vec<String> {
+        let who = crate::lang::twig::view_name(rel);
+        let mut out = Vec::new();
+        // `@Namespace/…`: a fájlja a konfigurációtól függ, sosem hiányzó
+        let missing: Vec<String> = self
+            .references
+            .get(&who)
+            .into_iter()
+            .flatten()
+            .filter(|r| !r.view.starts_with('@') && !self.known_views.contains(&r.view))
+            .map(|r| format!("{} ({} L{})", r.view, r.how, r.line))
+            .collect();
+        if !missing.is_empty() {
+            out.push(format!(
+                "{}{}",
+                lang.pick("⚠ missing template: ", "⚠ hiányzó sablon: "),
+                capped(missing)
+            ));
+        }
+        let Some((mut parent, blocks)) = self.twig_blocks.get(&who).cloned() else {
+            return out;
+        };
+        // blokk → a legközelebbi ős, amely definiálja
+        let mut overridden: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut left: Vec<String> = blocks;
+        let mut seen = BTreeSet::from([who]);
+        while let Some(name) = parent {
+            if !seen.insert(name.clone()) {
+                break;
+            }
+            let Some((next, theirs)) = self.twig_blocks.get(&name) else {
+                break;
+            };
+            let (found, rest): (Vec<String>, Vec<String>) =
+                left.into_iter().partition(|b| theirs.contains(b));
+            if !found.is_empty() {
+                overridden.insert(name, found);
+            }
+            left = rest;
+            parent = next.clone();
+        }
+        for (name, blocks) in overridden {
+            out.push(format!(
+                "{}{name}: {}",
+                lang.pick("overrides ", "felülírja: "),
+                capped(blocks)
+            ));
+        }
+        out
+    }
     /// Egy Blade-sablon hivatkozásai más nézetekre.
     pub(super) fn add_blade(&mut self, rel: &str, text: &str) {
         let who = crate::lang::blade::view_name(rel);
@@ -207,7 +288,9 @@ impl Views {
             }
             text
         };
-        if rel.ends_with(".blade.php") {
+        if rel.ends_with(".twig") {
+            out.extend(self.twig_lines(rel, lang, &capped));
+        } else if rel.ends_with(".blade.php") {
             let who = crate::lang::blade::view_name(rel);
             let missing: Vec<String> = self
                 .references
@@ -292,7 +375,11 @@ impl Views {
     /// A nézet fejléc-sorai az outline-ban: `rendered by: UserController::index L23 (+1)` és `used by:
     /// admin.users.index L1 @extends, … (+N)`; használat nélkül nincs sor.
     pub(crate) fn lines(&self, rel: &str, lang: Lang) -> Vec<String> {
-        let name = crate::lang::blade::view_name(rel);
+        let name = if rel.ends_with(".twig") {
+            crate::lang::twig::view_name(rel)
+        } else {
+            crate::lang::blade::view_name(rel)
+        };
         let mut out = Vec::new();
         let empty = Vec::new();
         let uses = self.uses.get(&name).unwrap_or(&empty);

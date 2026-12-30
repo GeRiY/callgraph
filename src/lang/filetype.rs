@@ -9,6 +9,25 @@ pub fn extension_lower(path: &Path) -> Option<String> {
     Some(path.extension()?.to_str()?.to_ascii_lowercase())
 }
 
+/// A PHP-elemzővel olvasott kiterjesztések: a `.phtml` (natív PHP-sablon, vegyes PHP / HTML) ugyanaz, mint a
+/// `.php`. Aki „PHP-fájl-e” kérdést tesz fel, ezt (és a lenti két függvényt) használja, ne saját listát.
+pub const PHP_EXTENSIONS: &[&str] = &["php", "phtml"];
+
+/// PHP-kiterjesztés-e (kis-/nagybetűtől függetlenül).
+pub fn is_php_ext(ext: &str) -> bool {
+    PHP_EXTENSIONS
+        .iter()
+        .any(|php| ext.eq_ignore_ascii_case(php))
+}
+
+/// PHP-elemzővel olvasott fájl-e az út (a `.blade.php` is az: a kiterjesztése `php`).
+pub fn is_php_path(path: impl AsRef<Path>) -> bool {
+    path.as_ref()
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(is_php_ext)
+}
+
 /// Generált, nem kézzel írt fájl, amelyet a callgraph a támogatott kiterjesztése ellenére kihagy: a
 /// `package-lock.json` és a minifikált `*.min.js` / `*.min.css` (kis-/nagybetűtől függetlenül).
 pub fn is_generated(path: &Path) -> bool {

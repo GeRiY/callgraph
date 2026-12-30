@@ -21,7 +21,9 @@ impl Syntax {
             .to_str()?
             .to_ascii_lowercase();
         match ext.as_str() {
-            "php" | "phtml" | "inc" => Some(Self::Php),
+            // `.inc`: nem indexelt, de ha mégis idejut, PHP-ként szűrjük
+            "inc" => Some(Self::Php),
+            ext if crate::lang::filetype::is_php_ext(ext) => Some(Self::Php),
             "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" | "vue" => Some(Self::Js),
             "rs" => Some(Self::Rust),
             "swift" => Some(Self::Swift),

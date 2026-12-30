@@ -177,7 +177,7 @@ pub(crate) fn breakdown<'a>(calls: impl IntoIterator<Item = (&'a str, &'a Call)>
             call.kind.as_str(),
             "method_call" | "nullsafe_method_call" | "static_call"
         );
-        if !method || call.resolved.is_some() || !file.ends_with(".php") {
+        if !method || call.resolved.is_some() || !crate::lang::filetype::is_php_path(file) {
             continue;
         }
         let shape = shape_of(call);
