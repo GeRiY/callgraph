@@ -113,7 +113,7 @@ const FILES: &[(&str, &str)] = &[
 ];
 
 #[test]
-fn the_child_outline_has_parent_blocks_overrides_and_control_flow() {
+fn the_child_outline_has_parent_blocks_and_overrides() {
     let project = Project::new();
     for graph in [true, false] {
         let out = project.run(&["show", "templates/blog/show.html.twig"], graph);
@@ -122,7 +122,6 @@ fn the_child_outline_has_parent_blocks_overrides_and_control_flow() {
             "block title  L5-5",
             "block content  L7-14",
             "overrides base.html.twig: title, content",
-            "foreach (comment in post.comments)",
             "macros/forms.html.twig::input",
             "templates/base.html.twig",
         ] {

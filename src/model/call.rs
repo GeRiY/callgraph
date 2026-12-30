@@ -361,13 +361,14 @@ mod tests {
     }
 
     /// A kategória-szerű alakú, de nem kategória literálok (hívás-fajták, PHP-függvénynevek, makró-fajta).
-    const NOT_CATEGORIES: [&str; 6] = [
+    const NOT_CATEGORIES: [&str; 7] = [
         "func_call",
         "method_call",
         "nullsafe_method_call",
         "forward_static_call",
         "spl_autoload_call",
         "proc_macro",
+        "macro_call",
     ];
 
     /// Egy mappa minden `.rs` fájlja (rekurzívan; a teszt-fájlok és -mappák kimaradnak).
