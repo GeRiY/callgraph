@@ -31,7 +31,7 @@ const OWNED_DIR: &str = "ref";
 
 /// A régi (nyelvi változatos) skill `skill-i18n/` mappája: a skill ma csak angol, ezért minden frissítés törli.
 ///
-/// KOMPATIBILITÁSI SHIM — NE TÁVOLÍTSD EL (még néhány kiadásig): a release csomag (`tools/build-skill.sh`, `release.yml`)
+/// KOMPATIBILITÁSI SHIM — NE TÁVOLÍTSD EL (még néhány kiadásig): a release csomag (`tools/build-skill.sh`, `platform-publish.yml`)
 /// szándékosan tartalmaz `skill-i18n/SKILL.en.md` és `SKILL.hu.md` fájlt, mindkettő az angol `SKILL.md` másolata. A
 /// v1.0.2-es (régi) bináris `self-update`-je kicsomagolás után a telepítés maradék `skill-i18n/SKILL.<lang>.md`
 /// fájljából írja újra a `SKILL.md`-t; a shim nélkül a magyar felhasználó a régi magyar skillt kapná vissza. Az ÚJ

@@ -1,5 +1,5 @@
 //! A release platform-neve (`<os>-<arch>`): ugyanaz, mint a skill `bin/` almappái és a release zipek
-//! (`skill/lib.sh` `callgraph_bin()`, `.github/workflows/release.yml`).
+//! (`skill/lib.sh` `callgraph_bin()`, `.github/workflows/platform-publish.yml`).
 
 /// Egy release-platform: `darwin-arm64`, `darwin-x86_64`, `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, ….
 #[derive(Debug, Clone, PartialEq, Eq)]
