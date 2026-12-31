@@ -183,7 +183,12 @@ jobs:
             gh release create dev --verify-tag --prerelease --latest=false --title "$title" --notes "$notes"
           fi
           files=(dist/callgraph-*.tar.gz dist/callgraph-*.zip dist/SHA256SUMS dist/VERSION)
-          gh release upload dev "${files[@]}" --clobber
+          # a GitHub feltöltése néha átmeneti 5xx-et ad; a --clobber miatt az ismétlés biztonságos
+          for try in 1 2 3 4; do
+            gh release upload dev "${files[@]}" --clobber && break
+            [[ "$try" == 4 ]] && { echo "✗ a dev-feltöltés négyszer elbukott"; exit 1; }
+            sleep $((try * 20))
+          done
           # elavult assetek (pl. egy régebbi verziószámú callgraph-X.Y.Z.tar.gz) törlése
           keep="$(printf '%s\n' "${files[@]##*/}")"
           gh release view dev --json assets --jq '.assets[].name' | while read -r name; do
