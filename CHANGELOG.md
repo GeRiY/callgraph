@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+## [1.10.1] — 2026-12-31
+
 ### Fixed
 
 - **The anonymous daily count no longer misses days:** from the command line, only the file view forms (`<file>`,
@@ -2307,7 +2309,8 @@ First release.
 - Built-in update: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Prebuilt packages for macOS (arm64, x86_64), Linux (x86_64, ARM64, static musl) and Windows.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.10.0...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.10.1...develop
+[1.10.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.10.1
 [1.10.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.10.0
 [1.9.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.9.1
 [1.9.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.9.0

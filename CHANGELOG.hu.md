@@ -6,6 +6,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+## [1.10.1] — 2026-12-31
+
 ### Javítás
 
 - **A névtelen napi számlálás nem hagy ki napokat:** parancssorból csak a fájlnézet-formák (`<fájl>`, `--body`,
@@ -2456,7 +2458,8 @@ Első kiadás.
 - Beépített frissítés: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Előre fordított csomagok macOS-re (arm64, x86_64), Linuxra (x86_64, ARM64, statikus musl) és Windowsra.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.10.0...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.10.1...develop
+[1.10.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.10.1
 [1.10.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.10.0
 [1.9.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.9.1
 [1.9.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.9.0
