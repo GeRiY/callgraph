@@ -1,0 +1,54 @@
+# macOS (arm64 + Intel; mindkettő arm64-es futtatón, párhuzamosan — az Intel keresztfordítás, teszt nélkül): build + teszt a develop-pushnál, a develop / main felé nyitott PR-en, a `v*` tagnél és a `ci/**` próbaágakon.
+# Platformonként külön workflow (build-linux.yml, build-macos.yml, build-windows.yml): külön jelzés, napló és
+# újraindítás. A fordítás receptje közös (platform-build.yml), a csomagolás és a közzététel is (platform-publish.yml):
+# az a futás csomagol, amelyik utolsónak végez, így a kiadás továbbra is egyben, teljesként jelenik meg.
+#   - `v*` tag: GitHub Release + MCP Registry + a gördülő `dev` előzetes kiadás
+#   - develop-push: a gördülő `dev` előzetes kiadás (a binárisok verziója `X.Y.Z-dev.<sha7>`)
+#   - `ci/**` ág: teljes próba éles közzététel nélkül (piszkozat Release, amit a futás töröl)
+# Kiadási commitnál (üzenete pontosan `Release x.y.z: version and changelog` / `Merge main into develop before release …`,
+# a tools/release.sh adja) a develop-push nem épít: ugyanazt az SHA-t a `v*` tag-futás építi.
+name: build-macos
+
+on:
+  push:
+    # a main csak kiadáskor változik, és azt a `v*` tag-futás építi: main-pushra nincs külön (dupla) build
+    branches: [develop, "ci/**"]
+    tags: ["v*"]
+    # csak dokumentáció változott → nincs build (a tag-pusholásra a paths-ignore nem vonatkozik)
+    paths-ignore: ["**/*.md", "docs/**", ".github/ISSUE_TEMPLATE/**", "LICENSE"]
+  pull_request:
+    branches: [develop, main]
+    paths-ignore: ["**/*.md", "docs/**", ".github/ISSUE_TEMPLATE/**", "LICENSE"]
+
+# egymás utáni pusholásnál a régi futás leáll; a release-t készítő tag-futás soha
+concurrency:
+  group: build-macos-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Kiadási commit (tools/release.sh): a develop-push kimarad, mert ugyanazt az SHA-t a `v*` tag-futás építi
+    # (és az frissíti a `dev` előzetes kiadást is) → kiadásonként egyetlen build. A publish a `needs` miatt magától kimarad.
+    if: >-
+      ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/develop'
+      && ((startsWith(github.event.head_commit.message, 'Release ')
+      && contains(github.event.head_commit.message, ': version and changelog'))
+      || startsWith(github.event.head_commit.message, 'Merge main into develop before release'))) }}
+    uses: ./.github/workflows/platform-build.yml
+    with:
+      skip_tests_on_tag: false
+      include: >-
+        [{"os": "macos-15", "target": "aarch64-apple-darwin", "dir": "darwin-arm64"},
+         {"os": "macos-15", "target": "x86_64-apple-darwin", "dir": "darwin-x86_64", "test": false}]
+  publish:
+    needs: build
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/platform-publish.yml
+    with:
+      self: build-macos.yml

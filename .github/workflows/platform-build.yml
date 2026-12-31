@@ -1,0 +1,115 @@
+# Közös recept egy platform fordítására (újrahasználható workflow): clippy + teszt, kiadási bináris, telepíthető csomag.
+# A build-linux.yml / build-macos.yml / build-windows.yml hívja; a `github` kontextus a hívóé (esemény, ref).
+# Eredmény feladatonként két artifact: `bin-<dir>` (a bináris) és `callgraph-<dir>` (a telepíthető csomag mappája);
+# ezeket a platform-publish.yml gyűjti össze mindhárom platform-workflow futásából.
+name: platform-build
+
+on:
+  workflow_call:
+    inputs:
+      # JSON-tömb, elemei: { os, target, dir, test? } — `test: false`: csak fordítás (keresztfordított target)
+      include:
+        required: true
+        type: string
+      # `v*` tagnél a clippy + teszt kimarad (Linux: a tools/release.sh ugyanazon a commiton már lefuttatta)
+      skip_tests_on_tag:
+        required: false
+        type: boolean
+        default: false
+
+# a saját CI-nk soha nem pingel (a hívó workflow `env`-je ide nem öröklődik)
+env:
+  CALLGRAPH_TELEMETRY: "0"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.include) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: clippy
+      # a függőségek fordítása (target/) cache-ben platformonként: nem fordul le minden futásnál újra a ~300 crate
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      # musl-tools: natív musl-gcc. A C-kódos crate-ek (tree-sitter, ring) cc-je aarch64-en a nem létező
+      # `aarch64-linux-musl-gcc`-t keresné (x86_64-en a musl-gcc-t magától megtalálja) — ezért explicit CC.
+      - name: musl-tools
+        if: contains(matrix.target, 'musl')
+        shell: bash
+        run: |
+          # a runnerek apt-tükre néha átmenetileg nem érhető el (DNS): három próba, köztük szünet
+          for try in 1 2 3; do
+            sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools && break
+            [ "$try" = 3 ] && exit 1
+            sleep 30
+          done
+          t="${{ matrix.target }}"
+          echo "CC_${t//-/_}=musl-gcc" >> "$GITHUB_ENV"
+      # debug profillal (LTO nélkül): a tesztekhez nem kell a release-optimalizálás; a kiadott bináris lent, release+LTO
+      - name: clippy + test (natív target)
+        if: ${{ matrix.test != false && !(inputs.skip_tests_on_tag && startsWith(github.ref, 'refs/tags/')) }}
+        shell: bash
+        run: |
+          cargo clippy --all-targets --target ${{ matrix.target }} -- -D warnings
+          cargo test --target ${{ matrix.target }}
+      - name: build
+        shell: bash
+        # a binárisba ne égjen be a runner útvonala (home: cargo registry; workspace: a mi forrásunk — az utolsó egyező nyer)
+        run: |
+          home="$HOME"; [[ "$RUNNER_OS" == Windows ]] && home="$USERPROFILE"
+          export RUSTFLAGS="--remap-path-prefix=$home=~ --remap-path-prefix=$GITHUB_WORKSPACE=callgraph"
+          # a C-kódos crate-ek (tree-sitter, ring) assert()-jei a __FILE__-lal a teljes forrásutat égetnék be:
+          # gcc/clang-on átírjuk, MSVC-n (nincs file-prefix-map) NDEBUG-gal kivesszük az assert-eket
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export CFLAGS="/DNDEBUG"
+          else
+            export CFLAGS="-ffile-prefix-map=$home=~ -ffile-prefix-map=$GITHUB_WORKSPACE=callgraph"
+          fi
+          # develop-push (dev-csatorna): a bináris verziója X.Y.Z-dev.<sha7> (`callgraph --version`, a frissítő
+          # ehhez hasonlít); tag-, PR- és próbaág-buildnél nincs beállítva → a Cargo.toml verziója
+          if [[ "${{ github.event_name }}" == push && "${{ github.ref }}" == refs/heads/develop ]]; then
+            base="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
+            export CALLGRAPH_BUILD_VERSION="$base-dev.${GITHUB_SHA::7}"
+            echo "CALLGRAPH_BUILD_VERSION=$CALLGRAPH_BUILD_VERSION"
+          fi
+          cargo build --release --locked --target ${{ matrix.target }}
+      - name: bináris összegyűjtése
+        shell: bash
+        run: |
+          ext=""; [[ "${{ matrix.target }}" == *windows* ]] && ext=".exe"
+          mkdir -p "out/${{ matrix.dir }}"
+          cp "target/${{ matrix.target }}/release/callgraph$ext" "out/${{ matrix.dir }}/"
+          [[ "${{ runner.os }}" == macOS ]] && codesign -s - -f "out/${{ matrix.dir }}/callgraph" || true
+      # 7 nap: ha egy másik platform futását később újra kell indítani, a többi binárisa még meglegyen
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.dir }}
+          path: out/
+          retention-days: 7
+      # a letölthető, telepíthető csomag: skill-fájlok + útmutató + ennek a platformnak a binárisa
+      - name: telepíthető csomag
+        shell: bash
+        run: |
+          p=pkg/callgraph
+          mkdir -p $p/bin
+          cp skill/SKILL.md skill/README.md skill/TELEPITES.md skill/*.sh LICENSE $p/
+          cp -R skill/extras $p/extras
+          cp -R skill/ref $p/ref
+          cp -R skill/help $p/help
+          # kompatibilitási shim a v1.0.2-es self-updatehez (tartsd meg még néhány kiadásig): mindkét nyelvi fájl az angol mag másolata
+          mkdir -p $p/skill-i18n
+          cp skill/SKILL.md $p/skill-i18n/SKILL.en.md
+          cp skill/SKILL.md $p/skill-i18n/SKILL.hu.md
+          cp -R "out/${{ matrix.dir }}" $p/bin/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: callgraph-${{ matrix.dir }}
+          path: pkg/
+          retention-days: 7
