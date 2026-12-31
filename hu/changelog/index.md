@@ -8,6 +8,14 @@ Minden kiadás dátummal, a legújabb elöl: mi új, mi változott és mi javult
 
 [A legújabb verzió telepítése](https://callgraph.eu/hu/#install)[Legfrissebb kiadás a GitHubon](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.10.1 — 2026-12-31
+
+[Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.10.1)
+
+### Javítás
+
+- **A névtelen napi számlálás nem hagy ki napokat:** parancssorból csak a fájlnézet-formák (`<fájl>`, `--body`, `--grep`, `--strings`, `--uses`) küldték el, így az a nap, amikor csak `locate`, `callers`, `impact`, `modify` vagy hasonló futott, nem számított bele. Mostantól minden kódot olvasó, elemző vagy szerkesztő parancs számít; a `stats`, `telemetry`, `update`, `setup`, `refresh`, a hookok és az MCP-szerver indulása nem (az MCP tool-hívások eddig is számítottak). Nem változott: naponta legfeljebb egy kérés a `check.callgraph.eu`-ra, ugyanazok a mezők (verzió, platform, néhány durva tartomány; nincs azonosító, IP-cím nem tárolódik) és a kikapcsolók (`callgraph.sh telemetry off`, `DO_NOT_TRACK=1`, `CALLGRAPH_COUNT=0`, `CALLGRAPH_TELEMETRY=0` és a többi).
+
 ## v1.10.0 — 2026-12-31
 
 [Kiadási jegyzet és letöltések a GitHubon](https://github.com/GeRiY/callgraph/releases/tag/v1.10.0)

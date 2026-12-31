@@ -8,6 +8,14 @@ Every release with its date, newest first: what was added, changed and fixed. Do
 
 [Install the latest version](https://callgraph.eu/#install)[Latest release on GitHub](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.10.1 — 2026-12-31
+
+[Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.10.1)
+
+### Fixed
+
+- **The anonymous daily count no longer misses days:** from the command line, only the file view forms (`<file>`, `--body`, `--grep`, `--strings`, `--uses`) sent it, so a day with only `locate`, `callers`, `impact`, `modify` or the like was not counted. Now every command that reads, analyses or edits code counts; `stats`, `telemetry`, `update`, `setup`, `refresh`, hooks and the MCP server start do not (MCP tool calls already did). Unchanged: at most one request a day to `check.callgraph.eu`, the same fields (version, platform, a few coarse ranges; no ID, no IP stored), and the off switches (`callgraph.sh telemetry off`, `DO_NOT_TRACK=1`, `CALLGRAPH_COUNT=0`, `CALLGRAPH_TELEMETRY=0` and the others).
+
 ## v1.10.0 — 2026-12-31
 
 [Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.10.0)

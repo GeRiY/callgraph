@@ -9,6 +9,15 @@
   <author><name>Gergő Makra</name></author>
   <icon>https://callgraph.eu/assets/favicon.svg</icon>
   <entry>
+    <title>callgraph v1.10.1</title>
+    <link rel="alternate" type="text/html" href="https://callgraph.eu/changelog/#v1.10.1"/>
+    <link rel="related" type="text/html" href="https://github.com/GeRiY/callgraph/releases/tag/v1.10.1"/>
+    <id>https://github.com/GeRiY/callgraph/releases/tag/v1.10.1</id>
+    <updated>2026-12-31T00:00:00Z</updated>
+    <published>2026-12-31T00:00:00Z</published>
+    <content type="html">&lt;h3&gt;Fixed&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;&lt;b&gt;The anonymous daily count no longer misses days:&lt;/b&gt; from the command line, only the file view forms (&lt;code&gt;&amp;lt;file&amp;gt;&lt;/code&gt;, &lt;code&gt;--body&lt;/code&gt;, &lt;code&gt;--grep&lt;/code&gt;, &lt;code&gt;--strings&lt;/code&gt;, &lt;code&gt;--uses&lt;/code&gt;) sent it, so a day with only &lt;code&gt;locate&lt;/code&gt;, &lt;code&gt;callers&lt;/code&gt;, &lt;code&gt;impact&lt;/code&gt;, &lt;code&gt;modify&lt;/code&gt; or the like was not counted. Now every command that reads, analyses or edits code counts; &lt;code&gt;stats&lt;/code&gt;, &lt;code&gt;telemetry&lt;/code&gt;, &lt;code&gt;update&lt;/code&gt;, &lt;code&gt;setup&lt;/code&gt;, &lt;code&gt;refresh&lt;/code&gt;, hooks and the MCP server start do not (MCP tool calls already did). Unchanged: at most one request a day to &lt;code&gt;check.callgraph.eu&lt;/code&gt;, the same fields (version, platform, a few coarse ranges; no ID, no IP stored), and the off switches (&lt;code&gt;callgraph.sh telemetry off&lt;/code&gt;, &lt;code&gt;DO_NOT_TRACK=1&lt;/code&gt;, &lt;code&gt;CALLGRAPH_COUNT=0&lt;/code&gt;, &lt;code&gt;CALLGRAPH_TELEMETRY=0&lt;/code&gt; and the others).&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+  <entry>
     <title>callgraph v1.10.0</title>
     <link rel="alternate" type="text/html" href="https://callgraph.eu/changelog/#v1.10.0"/>
     <link rel="related" type="text/html" href="https://github.com/GeRiY/callgraph/releases/tag/v1.10.0"/>
