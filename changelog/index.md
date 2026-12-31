@@ -8,6 +8,88 @@ Every release with its date, newest first: what was added, changed and fixed. Do
 
 [Install the latest version](https://callgraph.eu/#install)[Latest release on GitHub](https://github.com/GeRiY/callgraph/releases/latest)
 
+## v1.10.0 — 2026-12-31
+
+[Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.10.0)
+
+### Added
+
+- **Twig templates (`.twig`, `.html.twig`) are indexed:** the outline shows the `extends` parent, blocks with line ranges and which parent blocks they override, macros, includes / embeds, `set` and read variables and a `used by:` line. `extends`, `include`, `embed`, `use`, `import`, `from … import` and `source()` resolve to project files, and `callers` finds the calls of a macro made through `import … as` or `from … import`. `callers` on a template (`<file>::template`) lists the templates that extend / include / embed / import it, `uses <template path>` lists the references to a template, and `parent()` resolves to the nearest ancestor that defines the block. String literals (route names in `path('…')`, `|trans` keys) and HTML text are searchable, and `locate` ranks templates. Symfony wiring (routes, controller → template) is not included, `@Namespace/…` names stay unresolved and attribute chains such as `user.profile.name` are not stored as identifiers. The manual has a new topic: `guide twig`.
+
+- **`.phtml` files are read as PHP** wherever `.php` files are: outline, `locate`, string search, `callers`, the syntax check of `modify` and `rename`. The extension check ignores case (`.PHP`).
+
+- **Laravel container bindings are followed:** a call on an interface goes to the implementation bound in a ServiceProvider (`bind` / `singleton` / `scoped`, the `$bindings` / `$singletons` arrays, or a closure that gives exactly one class). `callers` and `trace` show it as `via binding <Provider> L<n>`; `--uses <Interface>` shows the bound class (`⇒ Concrete`). Other implementations of the interface stay as uncertain (`?`) candidates. When the class is chosen at runtime, callers are uncertain, e.g. `binding: closure <Provider> L<n> (chosen at runtime: A | B)`. The `providers` and `di` formats print what each call binds (`bind Interface → Class`).
+
+- **Project facades and facade-dispatched jobs are followed:** A class extending Laravel's `Facade` resolves through `getFacadeAccessor` (a class constant, or a string key bound in a provider, then uncertain) to the class behind it, so `License::isPlus()` is listed as a caller of the service method. Jobs dispatched through a facade or an instance (`Dispatcher::dispatch(new Job)`, `$bus->dispatchNow(new Job)`) lead to the job's `handle()`.
+
+- **`field Model.column` shows which request key flows into the column:** `request` rows name the route, the controller line that reads the key and the line that writes it (`$request->x`, `validated('x')`, `Request::validate([...])`, `->only([...])`, `->all()`; property assignment, `create` / `update` / `fill`, also through a relation); `?` when uncertain. A `mass-assignable:` line appears when an unfiltered mass assignment can set the column. `Request::validate([...])` rules now count as the field's validation rules.
+
+- **`show <dir> --format risks` lists Laravel security risks** (MCP outline: format `risks`): controller write routes (POST / PUT / PATCH / DELETE) that reach a database write with no authorization, on any path or on some paths only, and mass assignment of unfiltered request data (`Model::create($request->all())`) on a model without `$fillable`. Not reported: routes that write only the signed-in user's own data, public routes without `auth` middleware, routes guarded by `can:` / `permission:` / `role:` / `signed` or by a custom middleware that refuses requests, ownership checks with `abort_unless` / `abort_if` / `throw_unless` / `Assert`, and records loaded through a user-scoped query. Uncertain findings are marked `?` with the reason; a footer counts the skipped routes. `--full` shows every finding and lists the skipped routes.
+
+- **A line edit can be pinned to its method or class:** `gen --in <Class::method | method | Class>` (MCP `generate`: `in`) and `modify '@@ 42-45 in Billing::cancel = …'`. If the lines are no longer inside it, the whole call is refused and nothing is written. The message says how the lines miss it (they are elsewhere, run past its end, start before it or fall between methods), names what holds them and ends with `— fix the lines or the pinned name`. This catches lines that moved into another method with the same text, which `--expect` does not; `--expect` and `@rev` work as before.
+
+- **Line edits name the method they land in:** `gen` (`--replace <file>:L<a>-L<b>`, `--after L<n>`, `--into … --at L<n>`) and `modify` (line and `/regex/` addresses) print one more line per edit with the enclosing method, function or class, e.g. `in Billing::cancel L5-11`, both in the `--dry` preview and in the success report. A range across two methods is flagged instead: `⚠ spans A L5-11 … B L13-19`. A failed `s///` on a line or `/regex/` address also ends its error with the `in <symbol> L<a>-<b>` line. Symbol addresses and files without symbols get no extra line.
+
+- **`trace A --to B --to C` prints one connecting tree:** several targets share the common path instead of separate traces; the MCP `trace` tool takes a list in `to`. A target can also be an effect (`db write`, `http`, `mail`). Targets are not joined just because a route file or a common callee links them; unreachable ones are listed as missing, and an unknown name gets a `closest:` suggestion. A single `--to` works as before.
+
+- **Git co-change in `impact`, `locate` and `clusters`:** `impact` prints `usually changed together: …` for each changed file (up to 3 files that are missing from the diff); JSON has a `cochange` field. `locate` uses it as a small tiebreak (`co-change with …`) and `clusters` as a small weight. Turn it off with `--no-cochange` or `CALLGRAPH_NO_COCHANGE=1`; without git it is silent. It reads at most 5000 commits from the last 2 years, skips commits that touch more than 30 files and stores no author names.
+
+- **`--uses` and `uses` look up config keys and environment variables:** `config.app.name` finds the reads of the key, `env.APP_KEY` lists the `env()` / `getenv()` reads and which `.env` files define the key, as `.env:12 APP_KEY (set)` or `(empty)`; values are never shown.
+
+- **`show <dir> --format layout` takes a depth or a size limit:** `--depth N` lists the folders up to N levels below the shown folder with their file counts (MCP outline: format `layout` plus `depth`); a folder's own files and those in its subfolders are counted separately, a folder that holds only subfolders gets a summary line, and with `--project` paths are relative to that root. `--budget [N]` gives a folder overview that fits in N bytes (default 2000): folder names and file counts only, the largest folders expanded first; it works without an index, command line only.
+
+- **`--format hotspots` shows cognitive complexity:** each row ends with `cog:N`, a score of the method's branches, loops and nesting, computed for the listed rows. Not available for Python.
+
+- **`--format arch` has a `coupling` section:** the strongest namespace → namespace call counts (folders outside PHP), top 8 with at least 5 calls; `--full` lists more.
+
+- **Rust `type X = …;` aliases can be fetched by name** (`::X --body`).
+
+- **`stats --clear` deletes the local usage data:** `callgraph stats --clear` (`callgraph.sh stats --clear` in a skill install) removes the monthly counts, the session file and the per-call event log. Telemetry settings are kept, and cleared days can no longer be sent.
+
+### Changed
+
+- **Anonymous usage statistics are now sent by default, once a day:** until now this happened only if you turned it on. Before the first packet a notice is shown once on a real terminal (by the installer, `setup` or after a command); it also mentions the daily count. The first packet goes the day after and holds the version, the platform and values worked out on your computer: per command a range for the number of calls, the error rate, the share of empty results, run time and output size; which options were used (names from a fixed list, never values); ranges for how well results were used; and which command followed which. There is no identifier of any kind, and never code, names, paths, search terms, option values or project names. Where nobody has seen the notice (a machine used only by an agent), only the daily count below is sent.
+
+- **How to turn it off:** `callgraph telemetry off` (`callgraph.sh telemetry off` in a skill install; it now also stops the daily count, and update checks then go straight to GitHub instead of through callgraph's counting update server; an earlier "Never" does the same), `DO_NOT_TRACK=1` or `CALLGRAPH_TELEMETRY=0`. `CALLGRAPH_COUNT=0` stops the daily count and the default packet, `CALLGRAPH_STATS=0` stops the packet. `CALLGRAPH_UPDATE_CHECK=0` turns off all network access, now including the detailed counts you turned on with `telemetry on`. `telemetry preview` shows exactly what would be sent (before the notice is shown, or with no finished day waiting, what the packet would look like), `telemetry status` the current state, `telemetry notice` prints the notice, and `telemetry reset` now returns to this default.
+
+- **The installer and `self-update` no longer ask Yes / Not now / Never:** the installer shows the notice instead. An earlier "Never" or `telemetry off` stays off; "Not now" does not count as a no. `telemetry on` still exists for the older, more detailed counts, which are sent instead of the default packet; if you had turned it on, it stays on.
+
+- **The anonymous daily count comes from every kind of install and says a little more:** skill, MCPB bundle and hand-placed binary all send it, on the first use of the day, now with the install kind, ranges for the install's age and the previous active day's number of calls, on how many of the last 7 days it was used, and a range for the last 30 days. CI runs, which sent nothing before, now send only the version, the platform and a CI flag, and are counted separately.
+
+- **Local usage counts are also kept for MCPB bundles and hand-placed binaries:** in the bundle's own `stats/` folder, or in the platform's user data folder for a binary. In every install they now also record empty results, option names (never values), output size and the position of the result the next call used. `CALLGRAPH_STATS=0` turns them off. `telemetry` commands are no longer counted (they appeared as `setup`), so they are not in the statistics packet either.
+
+- **Telemetry messages say what happens and why:** `telemetry status` shows where the daily count goes and when it was last sent, `telemetry off` lists what stops, and `telemetry notice` or a manual `telemetry send` say when and why nothing counted or went out. `help telemetry` describes both things sent and every off switch, and `stats` with recording off shows the real data folder and the one reason. Messages use the command name of your install (`callgraph.sh` or `callgraph`).
+
+- **Values in env files are never printed:** for `.env`, `.env.*`, `*.env` and `.envrc`, the output of `--lines`, `--strings`, `--grep` and `modify` shows `KEY=•••` instead of the value.
+
+- **`impact` output is shorter and less noisy:** tests are grouped by file; name-only guesses are left out of the suggested test command, and those on generic names (`setUp`, `up`, `handle`…) are only counted; a component is linked to its own spec file and a test class's `setUp` to the tests of that class only; closures fold into their method and identical caller lines collapse (`×33`). The JSON shape is unchanged.
+
+- **`callers` is more precise and keeps the uncertain section short:** calls to inherited methods through subclasses are found; uncertain (`?`) callers whose receiver is known to be another type are dropped, the rest are ordered by closeness. The `?` section is capped at 12 lines with a note counting the remaining callers; `--full` shows all.
+
+- **PHP receiver typing is more precise** (`callers`, `trace`, `impact`, `unused`): - a chain through a link that gives a collection or an unknown value (`get`, `all`, `pluck`, `createMany`, `map`, a factory with a count…) no longer keeps the model's type, so `->map()`, `->pluck()` or `->modelKeys()` on the result are not listed as calls of the model's methods; - a declared return type (`: T` or `@return T`) reaches the variable it is assigned to (`$x = $service->make(); $x->run()`), also for free functions, `use function` included; such calls are certain callers instead of name-only (`?` / `≈`) matches; - common Eloquent calls are known: `find` / `first` / `findOrFail` / `create`… give the model, `where*` / `with` / `orderBy`… a query builder (only scopes and custom builder methods resolve on it), `get` / `all`… a collection. A project method with the same name takes precedence. Custom builders declared with `#[UseEloquentBuilder]` or as the return type of `query()` / `newEloquentBuilder()` are followed; - a declared type with a leading backslash (`: \App\Models\Playlist`) resolves to that class from any namespace; - a variable assigned differently in the branches of an `if` or loop stays untyped, and a closure does not see outer variables it does not take with `use`; - PHPDoc class templates are followed: with `@template T` on a parent class, interface or trait and `@extends Base<X>` / `@implements I<X>` / `@use Trait<X>` (also the `@phpstan-`, `@psalm-` and `@template-` spellings), a method declared `@return T` gives the bound class (`Repository<Song>::getOne()` → `Song`), through several levels. A method without its own `@return` (e.g. `@inheritDoc`) takes the tags of its parent or interface; a method-level template with `@param class-string<T>` is bound by a literal `X::class` argument. A docblock only narrows the native type, and an unbound or ambiguous template changes nothing; - elements of collections are typed: `Collection<int, X>`, `X[]`, `array<X>`, `list<X>` or `iterable<X>` declared on a method, function or property, and the result of `get()` / `all()` / `createMany()`… on a model query, give the element class to the `foreach` variable and to the untyped first parameter of an `each` / `map` / `filter` / `first`… callback. On a documented collection, `first()` / `last()` / `sole()` give the element. `filter` / `sortBy` / `values`… keep the element type, `map` / `pluck` drop it. The collection variable itself has no model type; - a type check narrows the variable or `$this->prop`: inside `if ($x instanceof Foo)` (also joined with `&&`), after an early exit such as `if (!$x instanceof Foo) { return; }`, and after `assert`, `abort_unless` or `throw_unless` with `instanceof`; `||` and a plain negated condition do not narrow. An inline `/** @var Foo $x */` above a statement types the variable, and a `?:` / `??` / `match` assignment is typed when every arm other than `null` or `throw` gives the same class; - query closures know their builder: the first parameter of a closure passed to `when` / `unless` / `tap` / `where` / `orWhere` / `whereNot` is the same model's builder, so scopes and custom builder methods called on it are certain callers. `whereHas` / `whereDoesntHave` / `withWhereHas` and the array forms of `with` / `withCount` / `load` give the related model's builder (a dotted name only when every segment resolves). The first parameter of a `scopeX` or `#[Scope]` method is the model's builder.
+
+- **An absolute folder path outside the current folder uses that folder's own project root** in `arch`, `unused`, `clusters`, `risks` and folder `hotspots`, so the answer is the same as with `--project`.
+
+- **Writes through Eloquent relations** (`->contacts()->create()`) count as database writes in `trace --effects`.
+
+- **`--strings` and `--uses` skip test files by default:** a count line says how many hits were left out; `--tests` or `--full` brings them back. If every hit is in tests, they are shown.
+
+- **`locate` explains files it does not index:** a file-name term that matches only a `.gitignore`d file prints a short "not indexed, ignored by .gitignore" note, and a non-code file is named (`not indexed (non-code file): ./phpunit.xml.dist (closest name)`) instead of "no match".
+
+- **`field` on a value that is not a table column says so** instead of listing missing parts.
+
+- **Route files loaded through a computed path** (`sprintf('routes/%s.base.php', …)`) are read.
+
+- **Clearer messages:** writing outside the project root names the root and the `--project <dir>` switch; the outline of a large Rust file hints at `--format api`.
+
+- **The index is rebuilt once after updating** (index format 28): projects with `.phtml` or `.twig` files get them indexed, so file and symbol counts in summaries change.
+
+### Fixed
+
+- **Rust `callers`:** calls such as `Command::new(..).args(..)` on external types are no longer name-only candidates for a project method, and `callers module::fn` selects a Rust free function by its module.
+
+- **`locate` "no code match" warning:** it now says the listed files match only string literals / UI text.
+
 ## v1.9.1 — 2026-12-22
 
 [Release notes and downloads on GitHub](https://github.com/GeRiY/callgraph/releases/tag/v1.9.1)
