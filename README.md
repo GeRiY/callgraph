@@ -26,7 +26,9 @@ app/Models/User.php  User::isDemoUser()  L71-74
 The same answer comes from the MCP tool `find_callers`, so the agent never opens the files.
 
 <p align="center">
-  <a href="https://github.com/GeRiY/callgraph/actions/workflows/release.yml"><img alt="build" src="https://github.com/GeRiY/callgraph/actions/workflows/release.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/GeRiY/callgraph/actions/workflows/build-linux.yml"><img alt="build linux" src="https://github.com/GeRiY/callgraph/actions/workflows/build-linux.yml/badge.svg?branch=develop"></a>
+  <a href="https://github.com/GeRiY/callgraph/actions/workflows/build-macos.yml"><img alt="build macos" src="https://github.com/GeRiY/callgraph/actions/workflows/build-macos.yml/badge.svg?branch=develop"></a>
+  <a href="https://github.com/GeRiY/callgraph/actions/workflows/build-windows.yml"><img alt="build windows" src="https://github.com/GeRiY/callgraph/actions/workflows/build-windows.yml/badge.svg?branch=develop"></a>
   <a href="https://github.com/GeRiY/callgraph/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/GeRiY/callgraph"></a>
   <a href="LICENSE"><img alt="license: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="platforms" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey">
@@ -646,7 +648,7 @@ The build output is shared by all checkouts / worktrees (`CALLGRAPH_DEV_TARGET`,
 `~/.cache/callgraph-dev/target`; `CALLGRAPH_DEV_TARGET=local` keeps a per-checkout `target/docker/`), so a new branch
 doesn't rebuild every dependency. `check-release` runs the same checks with the release profile (LTO, slow).
 With a local toolchain the usual `cargo build --release` / `cargo test` work too. CI
-([`.github/workflows/release.yml`](.github/workflows/release.yml)) builds and tests macOS (arm64, x86_64),
+([`.github/workflows/build-*.yml`](.github/workflows), one workflow per platform) builds and tests macOS (arm64, x86_64),
 Linux (arm64, x86_64, static musl) and Windows on every push, and publishes a GitHub Release on `v*` tags.
 
 ### Bugs and feedback

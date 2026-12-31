@@ -3,7 +3,7 @@
 # Használat: bash tools/release.sh <x.y.z> [--dry]
 #   --dry   minden lépést és parancsot kiír, de semmit nem változtat (a precondíciók ellenőrzése is csak olvas)
 # A változásnapló SZÖVEGÉT a changelog-writer agent írja (/changelog), ezt a script soha; ha a `[x.y.z]` szakasz
-# hiányzik, megáll. Egyetlen build fut: a develop- és a main-push kiadási commitnál kimarad (lásd release.yml),
+# hiányzik, megáll. Egyetlen build fut: a develop- és a main-push kiadási commitnál kimarad (lásd .github/workflows/build-*.yml),
 # a `v*` tag-futás épít, és az frissíti a gördülő `dev` előzetes kiadást is.
 # Opcionális: CALLGRAPH_DEPLOY_KEY = a push SSH-kulcsa (ha be van állítva, GIT_SSH_COMMAND-ba kerül).
 set -euo pipefail
@@ -48,12 +48,15 @@ echo "   develop = origin/develop = $(git rev-parse --short HEAD)"
 
 if command -v gh >/dev/null; then
     sha="$(git rev-parse HEAD)"
-    concl="$(gh run list --branch develop --commit "$sha" --workflow build --limit 1 --json conclusion --jq '.[0].conclusion' 2>/dev/null || true)"
-    case "$concl" in
-        success) echo "   CI ($sha): success" ;;
-        "")      die "nincs CI-futás a develop HEAD-hez ($sha); várd meg, vagy nézd meg kézzel" ;;
-        *)       die "a develop HEAD CI-futása nem sikeres: $concl" ;;
-    esac
+    # platformonként külön workflow: mindháromnak sikeresnek kell lennie
+    for wf in build-linux build-macos build-windows; do
+        concl="$(gh run list --branch develop --commit "$sha" --workflow "$wf.yml" --limit 1 --json conclusion --jq '.[0].conclusion' 2>/dev/null || true)"
+        case "$concl" in
+            success) echo "   CI $wf ($sha): success" ;;
+            "")      die "nincs $wf CI-futás a develop HEAD-hez ($sha); várd meg, vagy nézd meg kézzel" ;;
+            *)       die "a develop HEAD $wf CI-futása nem sikeres: $concl" ;;
+        esac
+    done
 else
     echo "   FIGYELEM: nincs gh → a CI-eredményt kézzel ellenőrizd (develop HEAD zöld-e)"
 fi
@@ -112,8 +115,8 @@ run git push origin "v$VER"
 
 step "7. teendők a kiadás után"
 cat <<EOF
-   - tag-futás figyelése: gh run watch \$(gh run list --branch v$VER --limit 1 --json databaseId --jq '.[0].databaseId')
-     (Release + dev előzetes kiadás + MCP Registry; ellenőrizd: gh release view v$VER)
+   - tag-futások figyelése (platformonként egy: build-linux, build-macos, build-windows): gh run list --branch v$VER
+     (az utolsónak végző futás csomagol: Release + dev előzetes kiadás + MCP Registry; ellenőrizd: gh release view v$VER)
    - weboldal (gh-pages ág): checkout, majd
        python3 site/build.py --changelog-only <gh-pages checkout>   # csak a változásnapló + verziószövegek
        python3 site/check.py <gh-pages checkout>

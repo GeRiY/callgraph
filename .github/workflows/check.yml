@@ -1,5 +1,5 @@
 # Linux-only check for work-in-progress branches (`check/**`): fmt + clippy + tests + a static linux-x86_64 binary as
-# an artifact. Keeps heavy builds off the development machine; the full 5-platform build stays in release.yml (develop).
+# an artifact. Keeps heavy builds off the development machine; the full 5-platform build is build-linux.yml / build-macos.yml / build-windows.yml (develop, tags, ci/**).
 name: check
 
 on:

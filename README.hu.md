@@ -25,7 +25,9 @@ app/Models/User.php  User::isDemoUser()  L71-74
 Ugyanezt adja az MCP `find_callers` eszköze is, így az agentnek nem kell megnyitnia a fájlokat.
 
 <p align="center">
-  <a href="https://github.com/GeRiY/callgraph/actions/workflows/release.yml"><img alt="build" src="https://github.com/GeRiY/callgraph/actions/workflows/release.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/GeRiY/callgraph/actions/workflows/build-linux.yml"><img alt="build linux" src="https://github.com/GeRiY/callgraph/actions/workflows/build-linux.yml/badge.svg?branch=develop"></a>
+  <a href="https://github.com/GeRiY/callgraph/actions/workflows/build-macos.yml"><img alt="build macos" src="https://github.com/GeRiY/callgraph/actions/workflows/build-macos.yml/badge.svg?branch=develop"></a>
+  <a href="https://github.com/GeRiY/callgraph/actions/workflows/build-windows.yml"><img alt="build windows" src="https://github.com/GeRiY/callgraph/actions/workflows/build-windows.yml/badge.svg?branch=develop"></a>
   <a href="https://github.com/GeRiY/callgraph/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/GeRiY/callgraph"></a>
   <a href="LICENSE"><img alt="licenc: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="platformok" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey">
@@ -636,7 +638,7 @@ A buildkimenet minden munkapéldánynak (worktree-nek) közös (`CALLGRAPH_DEV_T
 `~/.cache/callgraph-dev/target`; `CALLGRAPH_DEV_TARGET=local`: munkapéldányonkénti `target/docker/`), így egy új ág nem
 fordít újra minden függőséget. A `check-release` ugyanezt a release-profillal futtatja (LTO, lassú).
 Helyi toolchainnel a szokásos `cargo build --release` / `cargo test` is működik. A CI
-([`.github/workflows/release.yml`](.github/workflows/release.yml)) minden pushnál buildel és tesztel macOS-re
+([`.github/workflows/build-*.yml`](.github/workflows), platformonként egy workflow) minden pushnál buildel és tesztel macOS-re
 (arm64, x86_64), Linuxra (arm64, x86_64, statikus musl) és Windowsra, `v*` tagnél pedig GitHub Release-t készít.
 
 ### Hibajelentés és visszajelzés

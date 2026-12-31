@@ -1,21 +1,12 @@
-# Build + teszt a develop-pushnál és a develop / main felé nyitott PR-en; `v*` tagnél a négy platform binárisaiból skill-csomag és GitHub Release.
-# develop-pushnál ugyanezek a csomagok a gördülő `dev` előzetes kiadásba kerülnek (a `dev` tag az épített commitra
-# mozdul; `callgraph.sh update --dev`), a binárisok verziója `X.Y.Z-dev.<sha7>` (CALLGRAPH_BUILD_VERSION).
-# A `dev` tag pusholása nem indít új futást: a tag-szűrő `v*`, és a GITHUB_TOKEN-nel küldött push amúgy sem indít workflow-t.
-# Kiadási commitnál (üzenete pontosan `Release x.y.z: version and changelog` / `Merge main into develop before release …`, a tools/release.sh adja) a develop-push nem épít: ugyanazt az SHA-t a `v*`
-# tag-futás építi, és az a Release mellett a gördülő `dev` előzetes kiadást is frissíti (a `dev` sosem marad a kiadás mögött).
-name: build
+# RÉGI, EGYBEN FUTÓ BUILD — csak kézi tartalék (Actions → „build (legacy, manual)” → Run workflow, a `v*` tagen).
+# A rendes build platformonként külön workflow: build-linux.yml, build-macos.yml, build-windows.yml (közös recept:
+# platform-build.yml, platform-publish.yml). Ez a fájl az első sikeres, új folyamattal készült kiadás után törölhető.
+# Tagen kézzel indítva ugyanazt teszi, mint korábban: négy platform, skill-csomag, GitHub Release, MCP Registry
+# (a `dev` előzetes kiadást nem frissíti; ha a Release már létezik, a létrehozás hibával megáll).
+name: build (legacy, manual)
 
 on:
-  push:
-    # a main csak kiadáskor változik, és azt a `v*` tag-futás építi: main-pushra nincs külön (dupla) build
-    branches: [develop]
-    tags: ["v*"]
-    # csak dokumentáció változott → nincs build (a tag-pusholásra a paths-ignore nem vonatkozik)
-    paths-ignore: ["**/*.md", "docs/**", ".github/ISSUE_TEMPLATE/**", "LICENSE"]
-  pull_request:
-    branches: [develop, main]
-    paths-ignore: ["**/*.md", "docs/**", ".github/ISSUE_TEMPLATE/**", "LICENSE"]
+  workflow_dispatch:
 
 # egymás utáni pusholásnál a régi futás leáll; a release-t készítő tag-futás soha
 concurrency:

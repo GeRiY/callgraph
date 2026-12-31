@@ -65,4 +65,4 @@ Kiadás a `tools/release.sh <x.y.z> [--dry]`-rel, develop-checkoutból. Jóváha
 5. Mérési számok a repóba, README-be, weboldalra soha nem kerülnek (csak az owner kapja meg a chatben).
 
 ## Build
-A több platformos build (macOS / Linux / Windows) a GitHub Actions-ben fut (`.github/workflows/release.yml`); helyben a `tools/dev.sh` (Docker: `build`, `test`, `check`, `skill`, `shell`), vagy helyi toolchainnel `cargo build --release` és a `tools/build-skill.sh` (a natív platformra).
+A több platformos build (macOS / Linux / Windows) a GitHub Actions-ben fut (platformonként egy workflow: `.github/workflows/build-linux.yml`, `build-macos.yml`, `build-windows.yml`; próbafutás éles közzététel nélkül: `ci/**` ág); helyben a `tools/dev.sh` (Docker: `build`, `test`, `check`, `skill`, `shell`), vagy helyi toolchainnel `cargo build --release` és a `tools/build-skill.sh` (a natív platformra).
