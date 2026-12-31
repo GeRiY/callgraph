@@ -569,7 +569,7 @@ kapcsoltad. Fejlesztői és check-build alapból semmit nem küld.
 
 #### Névtelen napi számlálás
 
-Naponta egyszer, az első valódi használatkor (`callgraph.sh` parancs vagy MCP-eszközhívás) egy kérés megy a
+Naponta egyszer, az első valódi használatkor (kódot olvasó, elemző vagy szerkesztő parancs, illetve MCP-eszközhívás) egy kérés megy a
 `https://check.callgraph.eu/v1/check` címre, csak ezzel: verzió (`v`), OS / architektúra (`p`), CLI vagy MCP-szerver
 (`via`), három igen/nem jelző egy helyi dátumfájlból (első használat ezen a telepítésen `n`, az első a héten `w`, a
 hónapban `m`), a telepítés fajtája (`inst`: skill, mcpb vagy manual), a telepítés kora (`age`: `0`, `1-7`, `8-30`,

@@ -54,8 +54,13 @@ fn main() -> ExitCode {
     let args = cli::normalize(args);
     callgraph::update::cleanup_stale_binary();
     let probe = CliProbe::start(&args);
-    let command = match CliArgs::parse(args.clone()).and_then(cli::build_command) {
-        Ok(c) => callgraph::next::decorate(&args, c),
+    let parsed = CliArgs::parse(args.clone()).and_then(|parsed| {
+        // a napi ping döntése a feldolgozott argumentumokból (használati hibánál nincs)
+        let daily = cli::DailyUse::of(&parsed);
+        Ok((daily, cli::build_command(parsed)?))
+    });
+    let (daily, command) = match parsed {
+        Ok((daily, c)) => (daily, callgraph::next::decorate(&args, c)),
         Err(e) => {
             eprintln!("{e}");
             probe.failed(&e);
@@ -79,6 +84,8 @@ fn main() -> ExitCode {
         let _ = writeln!(out, "{line}");
     }
     let _ = out.flush();
+    // a parancs után (nem nulla kilépési kódnál is); a kimeneten és a kilépési kódon nem változtat
+    daily.finish();
     probe.finish(&result, &out, &err);
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }

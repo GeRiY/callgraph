@@ -4,6 +4,7 @@ mod args;
 mod bare_args;
 mod command;
 pub mod commands;
+mod daily_use;
 mod field_args;
 mod generate_args;
 mod help_args;
@@ -22,6 +23,7 @@ pub use args::{CliArgs, HookAction, NO_GITIGNORE_FLAG, NoteAction, take_no_gitig
 pub(crate) use args::{field_target, path_like_target};
 pub use bare_args::{bare_path_is_show, normalize};
 pub use command::Command;
+pub use daily_use::DailyUse;
 pub(crate) use generate_args::compact_usage;
 #[cfg(test)]
 pub(crate) use help_args::TOPICS as HELP_TOPICS;

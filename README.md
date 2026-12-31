@@ -577,7 +577,7 @@ Development and check builds send nothing by default.
 
 #### Anonymous daily count
 
-Once a day, on the first real use (a `callgraph.sh` command or an MCP tool call), callgraph sends one request to
+Once a day, on the first real use (a command that reads, analyses or edits code, or an MCP tool call), callgraph sends one request to
 `https://check.callgraph.eu/v1/check` with only: its version (`v`), the OS / architecture (`p`), CLI or MCP server
 (`via`), three yes/no flags from a local date file (first use on this install `n`, first this week `w`, first this
 month `m`), the kind of install (`inst`: skill, mcpb or manual), the install's age (`age`: `0`, `1-7`, `8-30`,

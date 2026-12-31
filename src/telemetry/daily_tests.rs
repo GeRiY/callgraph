@@ -3,13 +3,16 @@
 
 use std::path::{Path, PathBuf};
 
+use super::Telemetry;
 use super::consent::{Choice, Consent};
 use super::daily::{DailyPing, PingConfig};
 use super::install::{BuildInfo, InstallMode};
+use super::optin::OptIn;
 use super::ping::Via;
 use super::policy::Switches;
 use super::state::{STATE_FILE, StateStore};
 use super::transport::Recording;
+use crate::cli::{CliArgs, DailyUse};
 use crate::stats::buckets::{LatencyBucket, SizeBucket};
 use crate::stats::event::{Client, CommandKind, Event, Outcome};
 use crate::stats::{Day, StatsStore};
@@ -290,4 +293,50 @@ fn disabled_does_nothing() {
     let ping = DailyPing::disabled();
     ping.after_use(NOW, Via::Cli);
     assert!(!ping.preview_line(NOW).contains("GET"));
+}
+
+/// A `main` útja (`cli::DailyUse`) rögzítő küldővel, hálózat nélkül.
+fn cli_run(dir: &Path, line: &[&str], client: Option<&str>, stats: bool, now: u64) -> Vec<String> {
+    let rec = Recording::default();
+    let mut config = config(dir, &[]);
+    if !stats {
+        config.stats = None;
+    }
+    let telemetry = Telemetry {
+        optin: OptIn::default(),
+        ping: DailyPing::new(config, Box::new(rec.clone())),
+    };
+    let args = CliArgs::parse(line.iter().map(|a| (*a).to_owned())).unwrap();
+    DailyUse::with_client(&args, client).send(&telemetry, now);
+    sent(&rec)
+}
+
+#[test]
+fn a_locate_run_pings_exactly_once_a_day() {
+    let dir = temp_dir("cli-locate");
+    let line = ["locate", "main"];
+    assert_eq!(cli_run(&dir, &line, None, true, NOW).len(), 1);
+    assert!(cli_run(&dir, &line, None, true, NOW + 60).is_empty());
+    assert_eq!(cli_run(&dir, &line, None, true, NOW + DAY).len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn hook_and_background_runs_send_nothing_and_write_nothing() {
+    let dir = temp_dir("cli-client");
+    let line = ["locate", "main"];
+    for client in ["hook", "background"] {
+        assert!(cli_run(&dir, &line, Some(client), true, NOW).is_empty());
+    }
+    assert!(!dir.join(STATE_FILE).exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_run_without_local_stats_still_pings() {
+    let dir = temp_dir("cli-no-stats");
+    let queries = cli_run(&dir, &["locate", "main"], None, false, NOW);
+    assert_eq!(queries.len(), 1);
+    assert!(!queries[0].contains("&c="), "{queries:?}");
+    let _ = std::fs::remove_dir_all(dir);
 }

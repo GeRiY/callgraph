@@ -54,7 +54,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 pub(crate) mod tracking_tests;
 
-pub(crate) use cli_probe::{CLIENT_ENV, note_failure};
+pub(crate) use cli_probe::{CLIENT_ENV, is_cli_client, note_failure};
 pub use cli_probe::{CliProbe, Meter};
 pub(crate) use day::Day;
 pub(crate) use detail::variant;

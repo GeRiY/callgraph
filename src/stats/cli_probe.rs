@@ -262,6 +262,11 @@ fn client_of(env: Option<&str>) -> Option<Client> {
     }
 }
 
+/// Parancssori (nem hookból és nem háttérben indított) folyamat-e: a napi ping is ebből dönt (`cli::DailyUse`).
+pub(crate) fn is_cli_client(env: Option<&str>) -> bool {
+    client_of(env) == Some(Client::Cli)
+}
+
 /// A `telemetry …` hívás nem számolódik (mint a `stats`), de ami eddig utána járt (egyszeri tájékoztatások, a
 /// beküldés indítása), az marad: ennek a kliense.
 pub(crate) fn unrecorded_client(args: &[String], env: Option<&str>) -> Option<Client> {
