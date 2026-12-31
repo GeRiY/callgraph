@@ -5,20 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+## [1.10.0] — 2026-12-31
+
 ### Added
 
-- **Line edits name the method they land in:** `gen` (`--replace <file>:L<a>-L<b>`, `--after L<n>`,
-  `--into … --at L<n>`) and `modify` (line and `/regex/` addresses) print one more line per edit with the enclosing
-  method, function or class, e.g. `in Billing::cancel L5-11`, both in the `--dry` preview and in the success report. A
-  range across two methods is flagged instead: `⚠ spans A L5-11 … B L13-19`. A failed `s///` on a line or `/regex/`
-  address also ends its error with the `in <symbol> L<a>-<b>` line. Symbol addresses and files without symbols get no
-  extra line.
-- **A line edit can be pinned to its method or class:** `gen --in <Class::method | method | Class>` (MCP `generate`:
-  `in`) and `modify '@@ 42-45 in Billing::cancel = …'`. If the lines are no longer inside it, the whole call is
-  refused and nothing is written. The message says how the lines miss it (they are elsewhere, run past its end, start
-  before it or fall between methods), names what holds them and ends with `— fix the lines or the pinned name`. This
-  catches lines that moved into another method with the same text, which `--expect` does not; `--expect` and `@rev`
-  work as before.
 - **Twig templates (`.twig`, `.html.twig`) are indexed:** the outline shows the `extends` parent, blocks with line
   ranges and which parent blocks they override, macros, includes / embeds, `set` and read variables and a `used by:`
   line. `extends`, `include`, `embed`, `use`, `import`, `from … import` and `source()` resolve to project files, and
@@ -30,6 +20,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   such as `user.profile.name` are not stored as identifiers. The manual has a new topic: `guide twig`.
 - **`.phtml` files are read as PHP** wherever `.php` files are: outline, `locate`, string search, `callers`, the syntax
   check of `modify` and `rename`. The extension check ignores case (`.PHP`).
+- **Laravel container bindings are followed:** a call on an interface goes to the implementation bound in a
+  ServiceProvider (`bind` / `singleton` / `scoped`, the `$bindings` / `$singletons` arrays, or a closure that gives
+  exactly one class). `callers` and `trace` show it as `via binding <Provider> L<n>`; `--uses <Interface>` shows the
+  bound class (`⇒ Concrete`). Other implementations of the interface stay as uncertain (`?`) candidates. When the class
+  is chosen at runtime, callers are uncertain, e.g. `binding: closure <Provider> L<n> (chosen at runtime: A | B)`.
+  The `providers` and `di` formats print what each call binds (`bind Interface → Class`).
+- **Project facades and facade-dispatched jobs are followed:** A class extending Laravel's `Facade` resolves through
+  `getFacadeAccessor` (a class constant, or a string key bound in a provider, then uncertain) to the class behind it,
+  so `License::isPlus()` is listed as a caller of the service method. Jobs dispatched through a facade or an instance
+  (`Dispatcher::dispatch(new Job)`, `$bus->dispatchNow(new Job)`) lead to the job's `handle()`.
+- **`field Model.column` shows which request key flows into the column:** `request` rows name the route, the controller
+  line that reads the key and the line that writes it (`$request->x`, `validated('x')`, `Request::validate([...])`,
+  `->only([...])`, `->all()`; property assignment, `create` / `update` / `fill`, also through a relation); `?` when
+  uncertain. A `mass-assignable:` line appears when an unfiltered mass assignment can set the column.
+  `Request::validate([...])` rules now count as the field's validation rules.
 - **`show <dir> --format risks` lists Laravel security risks** (MCP outline: format `risks`): controller write routes
   (POST / PUT / PATCH / DELETE) that reach a database write with no authorization, on any path or on some paths only,
   and mass assignment of unfiltered request data (`Model::create($request->all())`) on a model without `$fillable`.
@@ -38,48 +43,44 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   checks with `abort_unless` / `abort_if` / `throw_unless` / `Assert`, and records loaded through a user-scoped query.
   Uncertain findings are marked `?` with the reason; a footer counts the skipped routes. `--full` shows every finding
   and lists the skipped routes.
-- **`field Model.column` shows which request key flows into the column:** `request` rows name the route, the controller
-  line that reads the key and the line that writes it (`$request->x`, `validated('x')`, `Request::validate([...])`,
-  `->only([...])`, `->all()`; property assignment, `create` / `update` / `fill`, also through a relation); `?` when
-  uncertain. A `mass-assignable:` line appears when an unfiltered mass assignment can set the column.
-  `Request::validate([...])` rules now count as the field's validation rules.
-- **Laravel container bindings are followed:** a call on an interface goes to the implementation bound in a
-  ServiceProvider (`bind` / `singleton` / `scoped`, the `$bindings` / `$singletons` arrays, or a closure that gives
-  exactly one class). `callers` and `trace` show it as `via binding <Provider> L<n>`; `--uses <Interface>` shows the
-  bound class (`⇒ Concrete`). Other implementations of the interface stay as uncertain (`?`) candidates. When the class
-  is chosen at runtime, callers are uncertain, e.g. `binding: closure <Provider> L<n> (chosen at runtime: A | B)`.
-  The `providers` and `di` formats print what each call binds (`bind Interface → Class`).
-- **Project facades are followed:** a class extending Laravel's `Facade` resolves through `getFacadeAccessor` (a class
-  constant, or a string key bound in a provider, then uncertain) to the class behind it, so `License::isPlus()` is
-  listed as a caller of the service method.
-- **Jobs dispatched through a facade or an instance** (`Dispatcher::dispatch(new Job)`, `$bus->dispatchNow(new Job)`)
-  lead to the job's `handle()`.
+- **A line edit can be pinned to its method or class:** `gen --in <Class::method | method | Class>` (MCP `generate`:
+  `in`) and `modify '@@ 42-45 in Billing::cancel = …'`. If the lines are no longer inside it, the whole call is
+  refused and nothing is written. The message says how the lines miss it (they are elsewhere, run past its end, start
+  before it or fall between methods), names what holds them and ends with `— fix the lines or the pinned name`. This
+  catches lines that moved into another method with the same text, which `--expect` does not; `--expect` and `@rev`
+  work as before.
+- **Line edits name the method they land in:** `gen` (`--replace <file>:L<a>-L<b>`, `--after L<n>`,
+  `--into … --at L<n>`) and `modify` (line and `/regex/` addresses) print one more line per edit with the enclosing
+  method, function or class, e.g. `in Billing::cancel L5-11`, both in the `--dry` preview and in the success report. A
+  range across two methods is flagged instead: `⚠ spans A L5-11 … B L13-19`. A failed `s///` on a line or `/regex/`
+  address also ends its error with the `in <symbol> L<a>-<b>` line. Symbol addresses and files without symbols get no
+  extra line.
+- **`trace A --to B --to C` prints one connecting tree:** several targets share the common path instead of separate
+  traces; the MCP `trace` tool takes a list in `to`. A target can also be an effect (`db write`, `http`, `mail`).
+  Targets are not joined just because a route file or a common callee links them; unreachable ones are listed as
+  missing, and an unknown name gets a `closest:` suggestion. A single `--to` works as before.
 - **Git co-change in `impact`, `locate` and `clusters`:** `impact` prints `usually changed together: …` for each
   changed file (up to 3 files that are missing from the diff); JSON has a `cochange` field. `locate` uses it as a small
   tiebreak (`co-change with …`) and `clusters` as a small weight. Turn it off with `--no-cochange` or
   `CALLGRAPH_NO_COCHANGE=1`; without git it is silent. It reads at most 5000 commits from the last 2 years, skips
   commits that touch more than 30 files and stores no author names.
-- **`trace A --to B --to C` prints one connecting tree:** several targets share the common path instead of separate
-  traces; the MCP `trace` tool takes a list in `to`. A target can also be an effect (`db write`, `http`, `mail`).
-  Targets are not joined just because a route file or a common callee links them; unreachable ones are listed as
-  missing, and an unknown name gets a `closest:` suggestion. A single `--to` works as before.
-- **`show <dir> --format layout --depth N`:** lists the folders up to N levels below the shown folder with their file
-  counts (MCP outline: format `layout` plus `depth`). A folder's own files and those in its subfolders are counted
-  separately; a folder that holds only subfolders gets a summary line. With `--project`, paths are relative to that
-  root.
-- **`show <dir> --format layout --budget [N]` gives a folder overview that fits in N bytes** (default 2000): folder
-  names and file counts only, the largest folders expanded first. It works without an index; command line only.
+- **`--uses` and `uses` look up config keys and environment variables:** `config.app.name` finds the reads of the key,
+  `env.APP_KEY` lists the `env()` / `getenv()` reads and which `.env` files define the key, as
+  `.env:12 APP_KEY (set)` or `(empty)`; values are never shown.
+- **`show <dir> --format layout` takes a depth or a size limit:** `--depth N` lists the folders up to N levels below
+  the shown folder with their file counts (MCP outline: format `layout` plus `depth`); a folder's own files and those
+  in its subfolders are counted separately, a folder that holds only subfolders gets a summary line, and with
+  `--project` paths are relative to that root. `--budget [N]` gives a folder overview that fits in N bytes (default
+  2000): folder names and file counts only, the largest folders expanded first; it works without an index, command
+  line only.
 - **`--format hotspots` shows cognitive complexity:** each row ends with `cog:N`, a score of the method's branches,
   loops and nesting, computed for the listed rows. Not available for Python.
 - **`--format arch` has a `coupling` section:** the strongest namespace → namespace call counts (folders outside PHP),
   top 8 with at least 5 calls; `--full` lists more.
-- **`--uses` and `uses` look up config keys and environment variables:** `config.app.name` finds the reads of the key,
-  `env.APP_KEY` lists the `env()` / `getenv()` reads and which `.env` files define the key, as
-  `.env:12 APP_KEY (set)` or `(empty)`; values are never shown.
+- **Rust `type X = …;` aliases can be fetched by name** (`::X --body`).
 - **`stats --clear` deletes the local usage data:** `callgraph stats --clear` (`callgraph.sh stats --clear` in a skill
   install) removes the monthly counts, the session file and the per-call event log. Telemetry settings are kept, and
   cleared days can no longer be sent.
-- **Rust `type X = …;` aliases can be fetched by name** (`::X --body`).
 
 ### Changed
 
@@ -117,6 +118,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   nothing counted or went out. `help telemetry` describes both things sent and every off switch, and `stats` with
   recording off shows the real data folder and the one reason. Messages use the command name of your install
   (`callgraph.sh` or `callgraph`).
+- **Values in env files are never printed:** for `.env`, `.env.*`, `*.env` and `.envrc`, the output of `--lines`,
+  `--strings`, `--grep` and `modify` shows `KEY=•••` instead of the value.
 - **`impact` output is shorter and less noisy:** tests are grouped by file; name-only guesses are left out of the
   suggested test command, and those on generic names (`setUp`, `up`, `handle`…) are only counted; a component is
   linked to its own spec file and a test class's `setUp` to the tests of that class only; closures fold into their
@@ -172,11 +175,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 - **Route files loaded through a computed path** (`sprintf('routes/%s.base.php', …)`) are read.
 - **Clearer messages:** writing outside the project root names the root and the `--project <dir>` switch; the outline
   of a large Rust file hints at `--format api`.
-- **Values in env files are never printed:** for `.env`, `.env.*`, `*.env` and `.envrc`, the output of `--lines`,
-  `--strings`, `--grep` and `modify` shows `KEY=•••` instead of the value.
-- **The index is rebuilt once after updating** (index format 28).
-- **Projects with `.phtml` or `.twig` files get them indexed after updating**, so file and symbol counts in summaries
-  change.
+- **The index is rebuilt once after updating** (index format 28): projects with `.phtml` or `.twig` files get them
+  indexed, so file and symbol counts in summaries change.
 
 ### Fixed
 
@@ -2297,7 +2297,8 @@ First release.
 - Built-in update: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Prebuilt packages for macOS (arm64, x86_64), Linux (x86_64, ARM64, static musl) and Windows.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.9.1...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.10.0...develop
+[1.10.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.10.0
 [1.9.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.9.1
 [1.9.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.9.0
 [1.8.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.8.1

@@ -6,20 +6,10 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 
 ## [Unreleased]
 
+## [1.10.0] — 2026-12-31
+
 ### Új
 
-- **A sor-szerkesztés megnevezi, melyik metódusba ír:** a `gen` (`--replace <fájl>:L<a>-L<b>`, `--after L<n>`,
-  `--into … --at L<n>`) és a `modify` (sor- és `/regex/` címek) szerkesztésenként még egy sort ír ki a befoglaló
-  metódussal, függvénnyel vagy osztállyal, pl. `itt: Billing::cancel L5-11`, a `--dry` előnézetben és a sikeres
-  jelentésben is. A két metóduson átívelő tartományt ehelyett figyelmeztetés jelzi: `⚠ átível: A L5-11 … B L13-19`.
-  Sor- vagy `/regex/` címnél a sikertelen `s///` hibaüzenete is az `itt: <szimbólum> L<a>-<b>` sorral végződik.
-  Szimbólum-címnél és szimbólum nélküli fájlnál nincs plusz sor.
-- **A sor-szerkesztés metódushoz vagy osztályhoz rögzíthető:** `gen --in <Osztály::metódus | metódus | Osztály>` (MCP
-  `generate`: `in`) és `modify '@@ 42-45 in Billing::cancel = …'`. Ha a sorok már nincsenek benne, az egész hívást
-  elutasítja, és semmit nem ír. Az üzenet megmondja, hogyan esnek a sorok a rögzített helyen kívülre (máshol vannak,
-  túlnyúlnak a végén, előtte kezdődnek vagy metódusok között vannak), megnevezi, mi tartalmazza őket, és így végződik:
-  `— javítsd a sorokat vagy a rögzített nevet`. Ez elkapja az azonos szöveggel egy másik metódusba került sorokat,
-  amit az `--expect` nem; az `--expect` és az `@rev` a régi módon működik.
 - **A Twig-sablonokat (`.twig`, `.html.twig`) is indexeli:** az outline mutatja az `extends` szülőt, a blokkokat
   sortartománnyal és azt, hogy mely szülő-blokkokat írják felül, a makrókat, az include / embed hivatkozásokat, a
   `set` és a kiolvasott változókat, valamint egy `használja:` sort. Az `extends`, `include`, `embed`, `use`, `import`,
@@ -34,6 +24,23 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **A `.phtml` fájlokat PHP-ként olvassa** mindenhol, ahol a `.php` fájlokat: outline, `locate`, string-keresés,
   `callers`, a `modify` szintaxis-ellenőrzése és `rename`. A kiterjesztés vizsgálata nem különbözteti meg a kis- és
   nagybetűt (`.PHP`).
+- **A Laravel container-kötéseket követi:** az interfészen hívott metódus a ServiceProviderben hozzákötött
+  implementációra megy (`bind` / `singleton` / `scoped`, a `$bindings` / `$singletons` tömbök, vagy pontosan egy
+  osztályt adó closure). A `callers` és a `trace` `via binding <Provider> L<n>` jelöléssel mutatja; a
+  `--uses <Interface>` a hozzákötött osztályt írja ki (`⇒ Concrete`). Az interfész többi implementációja bizonytalan
+  (`?`) jelölt marad. Ha az osztály futásidőben dől el, a hívók bizonytalanok, pl.
+  `binding: closure <Provider> L<n> (chosen at runtime: A | B)`. A `providers` és a `di` formátum kiírja, mit mihez köt
+  egy-egy hívás (`bind Interface → Class`).
+- **A projekt saját facade-jeit és a facade-en át indított jobokat is követi:** A Laravel `Facade`-ot bővítő osztály a
+  `getFacadeAccessor` alapján (osztály-konstans, vagy providerben kötött string kulcs, ekkor bizonytalanként) a
+  mögötte álló osztályra oldódik fel, így a `License::isPlus()` a szolgáltatás-metódus hívójaként jelenik meg. A
+  facade-en vagy példányon át indított jobok (`Dispatcher::dispatch(new Job)`, `$bus->dispatchNow(new Job)`) a job
+  `handle()` metódusához vezetnek.
+- **A `field Model.column` megmutatja, melyik kérés-kulcs kerül az oszlopba:** a `request` sorok megnevezik a route-ot,
+  a kulcsot olvasó controller-sort és az író sort (`$request->x`, `validated('x')`, `Request::validate([...])`,
+  `->only([...])`, `->all()`; property-értékadás, `create` / `update` / `fill`, reláción át is); bizonytalan esetben
+  `?`. `mass-assignable:` sor jelenik meg, ha az oszlop szűretlen tömeges értékadással beállítható. A
+  `Request::validate([...])` szabályai mostantól a mező validációs szabályának számítanak.
 - **A `show <dir> --format risks` a Laravel biztonsági kockázatait listázza** (MCP outline: `risks` formátum): azokat
   az író controller route-okat (POST / PUT / PATCH / DELETE), amelyek úgy jutnak el adatbázis-írásig, hogy egyetlen
   útvonalon vagy csak egyes útvonalakon van jogosultság-ellenőrzés, valamint a szűretlen kérés-adattal történő tömeges
@@ -43,49 +50,44 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   `abort_unless` / `abort_if` / `throw_unless` / `Assert` tulajdonos-ellenőrzéseket, és a felhasználóra szűkített
   lekéréssel betöltött rekordokat. A bizonytalan találat `?` jelet és indoklást kap; egy lábléc számolja a kihagyott
   route-okat. A `--full` minden találatot mutat, és felsorolja a kihagyott route-okat.
-- **A `field Model.column` megmutatja, melyik kérés-kulcs kerül az oszlopba:** a `request` sorok megnevezik a route-ot,
-  a kulcsot olvasó controller-sort és az író sort (`$request->x`, `validated('x')`, `Request::validate([...])`,
-  `->only([...])`, `->all()`; property-értékadás, `create` / `update` / `fill`, reláción át is); bizonytalan esetben
-  `?`. `mass-assignable:` sor jelenik meg, ha az oszlop szűretlen tömeges értékadással beállítható. A
-  `Request::validate([...])` szabályai mostantól a mező validációs szabályának számítanak.
-- **A Laravel container-kötéseket követi:** az interfészen hívott metódus a ServiceProviderben hozzákötött
-  implementációra megy (`bind` / `singleton` / `scoped`, a `$bindings` / `$singletons` tömbök, vagy pontosan egy
-  osztályt adó closure). A `callers` és a `trace` `via binding <Provider> L<n>` jelöléssel mutatja; a
-  `--uses <Interface>` a hozzákötött osztályt írja ki (`⇒ Concrete`). Az interfész többi implementációja bizonytalan
-  (`?`) jelölt marad. Ha az osztály futásidőben dől el, a hívók bizonytalanok, pl.
-  `binding: closure <Provider> L<n> (chosen at runtime: A | B)`. A `providers` és a `di` formátum kiírja, mit mihez köt
-  egy-egy hívás (`bind Interface → Class`).
-- **A projekt saját facade-jeit is követi:** a Laravel `Facade`-ot bővítő osztály a `getFacadeAccessor` alapján
-  (osztály-konstans, vagy providerben kötött string kulcs, ekkor bizonytalanként) a mögötte álló osztályra oldódik fel,
-  így a `License::isPlus()` a szolgáltatás-metódus hívójaként jelenik meg.
-- **A facade-en vagy példányon át indított jobok** (`Dispatcher::dispatch(new Job)`, `$bus->dispatchNow(new Job)`) a
-  job `handle()` metódusához vezetnek.
+- **A sor-szerkesztés metódushoz vagy osztályhoz rögzíthető:** `gen --in <Osztály::metódus | metódus | Osztály>` (MCP
+  `generate`: `in`) és `modify '@@ 42-45 in Billing::cancel = …'`. Ha a sorok már nincsenek benne, az egész hívást
+  elutasítja, és semmit nem ír. Az üzenet megmondja, hogyan esnek a sorok a rögzített helyen kívülre (máshol vannak,
+  túlnyúlnak a végén, előtte kezdődnek vagy metódusok között vannak), megnevezi, mi tartalmazza őket, és így végződik:
+  `— javítsd a sorokat vagy a rögzített nevet`. Ez elkapja az azonos szöveggel egy másik metódusba került sorokat,
+  amit az `--expect` nem; az `--expect` és az `@rev` a régi módon működik.
+- **A sor-szerkesztés megnevezi, melyik metódusba ír:** a `gen` (`--replace <fájl>:L<a>-L<b>`, `--after L<n>`,
+  `--into … --at L<n>`) és a `modify` (sor- és `/regex/` címek) szerkesztésenként még egy sort ír ki a befoglaló
+  metódussal, függvénnyel vagy osztállyal, pl. `itt: Billing::cancel L5-11`, a `--dry` előnézetben és a sikeres
+  jelentésben is. A két metóduson átívelő tartományt ehelyett figyelmeztetés jelzi: `⚠ átível: A L5-11 … B L13-19`.
+  Sor- vagy `/regex/` címnél a sikertelen `s///` hibaüzenete is az `itt: <szimbólum> L<a>-<b>` sorral végződik.
+  Szimbólum-címnél és szimbólum nélküli fájlnál nincs plusz sor.
+- **A `trace A --to B --to C` egyetlen összekötő fát ír ki:** több cél esetén a közös szakasz osztott, nem külön
+  trace-ek; az MCP `trace` eszköz a `to` mezőben listát fogad. Cél lehet hatás is (`db write`, `http`, `mail`). Nem köt
+  össze célokat pusztán azért, mert egy route-fájl vagy egy közösen hívott metódus kapcsolja őket; az elérhetetleneket
+  hiányzóként sorolja fel, az ismeretlen névhez `closest:` javaslatot ad. Egyetlen `--to` a régi módon működik.
 - **Git co-change az `impact`, a `locate` és a `clusters` parancsban:** az `impact` minden módosított fájlhoz kiírja:
   `usually changed together: …` (legfeljebb 3, a diffből hiányzó fájl); a JSON-ban `cochange` mező van. A `locate`
   kis döntetlen-feloldóként használja (`co-change with …`), a `clusters` kis súlyként. Kikapcsolás: `--no-cochange`
   vagy `CALLGRAPH_NO_COCHANGE=1`; git nélkül néma. Legfeljebb 5000 commitot olvas az utolsó 2 évből, a 30-nál több
   fájlt érintő commitokat kihagyja, és nem tárol szerzőneveket.
-- **A `trace A --to B --to C` egyetlen összekötő fát ír ki:** több cél esetén a közös szakasz osztott, nem külön
-  trace-ek; az MCP `trace` eszköz a `to` mezőben listát fogad. Cél lehet hatás is (`db write`, `http`, `mail`). Nem köt
-  össze célokat pusztán azért, mert egy route-fájl vagy egy közösen hívott metódus kapcsolja őket; az elérhetetleneket
-  hiányzóként sorolja fel, az ismeretlen névhez `closest:` javaslatot ad. Egyetlen `--to` a régi módon működik.
-- **`show <dir> --format layout --depth N`:** a megadott mappa alatti, legfeljebb N szint mélyen lévő mappákat listázza
-  a fájlszámukkal (MCP outline: `layout` formátum és `depth`). A mappa saját és almappákban lévő fájljait külön
-  számolja; a csak almappákat tartalmazó mappa összesítő sort kap. `--project` esetén az utak ahhoz a gyökérhez
-  viszonyítottak.
-- **A `show <dir> --format layout --budget [N]` N bájtba férő mappa-áttekintést ad** (alapértéke 2000): csak a mappák
-  neve és fájlszáma, a legnagyobb mappákat bontja ki először. Index nélkül is működik; csak parancssorból érhető el.
+- **A `--uses` és a `uses` config-kulcsokat és környezeti változókat is keres:** a `config.app.name` a kulcs
+  olvasásait adja, az `env.APP_KEY` pedig az `env()` / `getenv()` olvasásokat, és hogy mely `.env` fájlok definiálják
+  a kulcsot, `.env:12 APP_KEY (set)` vagy `(empty)` alakban; az értékek soha nem jelennek meg.
+- **A `show <dir> --format layout` mélység- vagy méretkorlátot kapott:** a `--depth N` a megadott mappa alatti,
+  legfeljebb N szint mélyen lévő mappákat listázza a fájlszámukkal (MCP outline: `layout` formátum és `depth`); a
+  mappa saját és almappákban lévő fájljait külön számolja, a csak almappákat tartalmazó mappa összesítő sort kap,
+  `--project` esetén pedig az utak ahhoz a gyökérhez viszonyítottak. A `--budget [N]` N bájtba férő mappa-áttekintést
+  ad (alapértéke 2000): csak a mappák neve és fájlszáma, a legnagyobb mappákat bontja ki először; index nélkül is
+  működik, csak parancssorból érhető el.
 - **A `--format hotspots` kiírja a kognitív bonyolultságot:** minden sor végén `cog:N` áll, a metódus elágazásai,
   ciklusai és beágyazása alapján számolt pontszám, a kiírt sorokra. Pythonhoz nincs.
 - **A `--format arch` kapott egy `coupling` szakaszt:** a legerősebb névtér → névtér hívásszámok (PHP-n kívül mappák
   között), a 8 legnagyobb, legalább 5 hívástól; a `--full` többet listáz.
-- **A `--uses` és a `uses` config-kulcsokat és környezeti változókat is keres:** a `config.app.name` a kulcs
-  olvasásait adja, az `env.APP_KEY` pedig az `env()` / `getenv()` olvasásokat, és hogy mely `.env` fájlok definiálják
-  a kulcsot, `.env:12 APP_KEY (set)` vagy `(empty)` alakban; az értékek soha nem jelennek meg.
+- **A Rust `type X = …;` aliasok név szerint lekérhetők** (`::X --body`).
 - **A `stats --clear` törli a helyi használati adatot:** a `callgraph stats --clear` (skill-telepítésnél
   `callgraph.sh stats --clear`) eltávolítja a havi számlálókat, a munkamenet-fájlt és a hívásonkénti eseménynaplót. A
   telemetria beállításai megmaradnak, a törölt napok pedig már nem küldhetők el.
-- **A Rust `type X = …;` aliasok név szerint lekérhetők** (`::X --body`).
 
 ### Változás
 
@@ -113,7 +115,7 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   a kézzel elhelyezett bináris is küldi a nap első használatakor, mostantól a telepítés módjával, a telepítés korának
   és az előző aktív nap hívásszámának sávjával, azzal, hogy az utolsó 7 napból hányon használták, és az utolsó 30 nap
   sávjával. A CI-futások, amelyek eddig semmit nem küldtek, mostantól csak a verziót, a platformot és egy CI-jelzőt
-  küldenek, és külön számoljuk őket.
+  küldenek, és külön vannak számolva.
 - **A helyi használati számlálók MCPB-csomagnál és kézzel elhelyezett binárisnál is vezetve vannak:** a csomag saját
   `stats/` mappájában, binárisnál a platform felhasználói adatmappájában. Minden telepítésnél mostantól az üres
   eredményeket, a kapcsolók nevét (értéket soha), a kimenet méretét és a következő hívás által használt eredmény
@@ -124,6 +126,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
   futtatott `telemetry send` pedig jelzi, ha valami nem számított vagy nem ment el, és miért. A `help telemetry` leírja
   mindkét elküldött adatot és minden kikapcsolót, a `stats` pedig kikapcsolt mérésnél a valódi adatmappát és az egyetlen
   okot mutatja. Az üzenetek a telepítésednek megfelelő parancsnevet használják (`callgraph.sh` vagy `callgraph`).
+- **Az env fájlok értékei soha nem jelennek meg:** a `.env`, `.env.*`, `*.env` és `.envrc` fájloknál a `--lines`, a
+  `--strings`, a `--grep` és a `modify` kimenete az érték helyett `KEY=•••` alakot mutat.
 - **Az `impact` kimenete rövidebb és kevésbé zajos:** a teszteket fájlonként csoportosítja; a csak névegyezésen alapuló
   találgatások kimaradnak a javasolt tesztparancsból, az általános nevűek (`setUp`, `up`, `handle`…) pedig csak
   darabszámként jelennek meg; a komponens a saját spec fájljához, egy tesztosztály `setUp`-ja csak az osztály saját
@@ -182,11 +186,8 @@ Angol változat: [CHANGELOG.md](CHANGELOG.md) — a kettő tartalma azonos.
 - **A számított útvonalon betöltött route-fájlokat** (`sprintf('routes/%s.base.php', …)`) is beolvassa.
 - **Érthetőbb üzenetek:** a projektgyökéren kívüli írás hibaüzenete megnevezi a gyökeret és a `--project <dir>`
   kapcsolót; egy nagy Rust-fájl outline-ja a `--format api`-ra hívja fel a figyelmet.
-- **Az env fájlok értékei soha nem jelennek meg:** a `.env`, `.env.*`, `*.env` és `.envrc` fájloknál a `--lines`, a
-  `--strings`, a `--grep` és a `modify` kimenete az érték helyett `KEY=•••` alakot mutat.
-- **Frissítés után az index egyszer újraépül** (28-as indexformátum).
-- **A `.phtml` vagy `.twig` fájlokat tartalmazó projektekben ezek frissítés után bekerülnek az indexbe**, ezért az
-  összesítők fájl- és szimbólumszámai megváltoznak.
+- **Frissítés után az index egyszer újraépül** (28-as indexformátum): a `.phtml` vagy `.twig` fájlokat tartalmazó
+  projektekben ezek is bekerülnek, ezért az összesítők fájl- és szimbólumszámai megváltoznak.
 
 ### Javítás
 
@@ -2445,7 +2446,8 @@ Első kiadás.
 - Beépített frissítés: `callgraph --version`, `callgraph.sh update [--check|--force]`.
 - Előre fordított csomagok macOS-re (arm64, x86_64), Linuxra (x86_64, ARM64, statikus musl) és Windowsra.
 
-[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.9.1...develop
+[Unreleased]: https://github.com/GeRiY/callgraph/compare/v1.10.0...develop
+[1.10.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.10.0
 [1.9.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.9.1
 [1.9.0]: https://github.com/GeRiY/callgraph/releases/tag/v1.9.0
 [1.8.1]: https://github.com/GeRiY/callgraph/releases/tag/v1.8.1
